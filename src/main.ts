@@ -56,6 +56,7 @@ const mem = new Remember();
 function applyLook(s: Settings) {
   const vars = SKINS[s.skin];
   for (const k in vars) document.documentElement.style.setProperty(k, vars[k]);
+  document.documentElement.classList.toggle("no-outline", !s.outline);
   const acc = s.accessory;
   buddy.hat = acc === "auto" || acc === "none" ? "" : acc;
   const w = buddy.world;
@@ -265,20 +266,20 @@ function menuModel(): MenuModel {
 function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (e: unknown) => void, asleep: boolean): MenuAct[] {
   const cc = claude ? countLabel(claude.counts()) : "";
   const all: [MenuItemId | null, MenuAct | null][] = [
-    ["claude", cc ? { label: `Claude · ${cc}`, icon: "laptop", fn: showClaudeSessions } : null],
-    ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")) }],
-    ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")) }],
-    ["copytext", { label: "Copy text", icon: "copy", fn: () => void ocrSnip(buddy, ui) }],
-    ["pinsnip", { label: "Pin a screenshot", icon: "camera", fn: pinSnip }],
-    [null, copiedVideo ? { label: "Download copied link", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo) } : null],
-    [null, inbox?.pending() ? { label: `Answer: ${inbox.pending()}`, icon: "chat", fn: () => inbox!.reshow() } : null],
-    ["clipboard", { label: "Clipboard", icon: "clipboard", fn: panel("clipboard") }],
-    ["reminders", { label: "Reminders", icon: "clock", fn: panel("reminders") }],
-    ["day", { label: "My day", icon: "comic", fn: panel("day") }],
-    ["launcher", { label: "Launcher", icon: "rocket", fn: panel("launcher") }],
-    ["nap", { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }) }],
-    ["surprise", { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }) }],
-    ["lab", { label: "Animation lab", icon: "film", fn: panel("lab") }],
+    ["claude", cc ? { label: `Claude · ${cc}`, icon: "laptop", fn: showClaudeSessions, tip: "Which Claude Code sessions are working or waiting for you" } : null],
+    ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")), tip: "The weather where you are (set your city in Settings)" }],
+    ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")), tip: "A story from Hacker News" }],
+    ["copytext", { label: "Copy text", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
+    ["pinsnip", { label: "Pin a screenshot", icon: "camera", fn: pinSnip, tip: "Snip an area and keep it floating on top. Ctrl+Alt+T keeps any window on top" }],
+    [null, copiedVideo ? { label: "Download copied link", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo), tip: "Save the video you copied, as MP4 or MP3" } : null],
+    [null, inbox?.pending() ? { label: `Answer: ${inbox.pending()}`, icon: "chat", fn: () => inbox!.reshow(), tip: "Bring back the question that's waiting for you" } : null],
+    ["clipboard", { label: "Clipboard", icon: "clipboard", fn: panel("clipboard"), tip: "Your last 30 copies. Ctrl+Alt+V pastes as plain text" }],
+    ["reminders", { label: "Reminders", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns" }],
+    ["day", { label: "My day", icon: "comic", fn: panel("day"), tip: "Your day as a comic, standup notes and the weekly report" }],
+    ["launcher", { label: "Launcher", icon: "rocket", fn: panel("launcher"), tip: "Open apps, folders and sites. Ctrl+Alt+Space from anywhere" }],
+    ["nap", { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }), tip: asleep ? "Wake him up" : "He naps until you wake him" }],
+    ["surprise", { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }), tip: "A random trick" }],
+    ["lab", { label: "Animation lab", icon: "film", fn: panel("lab"), tip: "Play any of his animations" }],
   ];
   return all.filter(([id, it]) => it && (id === null || menuShows(settings.menu, id))).map(([, it]) => it!);
 }

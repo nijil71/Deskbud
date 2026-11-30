@@ -76,7 +76,7 @@ const PARAM: Partial<Record<Mouth, [number, number, number]>> = {
 
 // ------------------------------------------------------------------ the rig
 
-interface Limb { path: SVGElement; hand: SVGElement; prop: SVGElement; propId: string; ox: number; oy: number; l1: number; l2: number; back: boolean; }
+interface Limb { path: SVGElement; hand: SVGElement; prop: SVGElement; propId: string; ox: number; oy: number; l1: number; l2: number; layer: "front" | "back" | "under"; halo: SVGElement; }
 /** A face shape re-drawn through the deformer each frame, keeping 3 hand-drawn boil variants. */
 interface Soft { el: SVGElement; v: Pt[][]; kind: "blob" | "stroke"; hair: number; dy?: number }
 
@@ -126,6 +126,7 @@ export class Rig {
   private arms: Limb[] = [];
   private armBack!: SVGElement;   // raised arms go behind the head
   private armFront!: SVGElement;
+  private armUnder!: SVGElement;  // arms behind a held scene (the sign), hands still in front
   private boilers: { el: SVGElement; d: string[] }[] = [];
   private boilI = 0;
   private cur = { eye: "", mouth: "", hat: "", scene: "", sceneText: "", param: true };
@@ -169,10 +170,15 @@ export class Rig {
     this.root = el("g", {}, s);
     this.body = el("g", {}, this.root);
 
-    // legs (behind torso)
-    for (const ox of [-9, 9]) {
-      const path = el("path", { class: "leg" }, this.body);
-      const foot = el("ellipse", { rx: 8.5, ry: 5.2, class: "ink-f" }, this.body);
+    // legs (behind torso). Outline ("halo"): a live copy of the thin dark parts (legs, feet, arms,
+    // hair) drawn just behind them, wider and in the paper colour, so he doesn't vanish on a
+    // dark wallpaper. <use> mirrors the original's shape every frame for free; CSS recolours it.
+    const legHalo = el("g", { class: "halo" }, this.body);
+    for (const [i, ox] of [-9, 9].entries()) {
+      const path = el("path", { class: "leg", id: `${id}leg${i}` }, this.body);
+      const foot = el("ellipse", { rx: 8.5, ry: 5.2, class: "ink-f", id: `${id}foot${i}` }, this.body);
+      el("use", { href: `#${id}leg${i}` }, legHalo);
+      el("use", { href: `#${id}foot${i}` }, legHalo);
       this.legs.push({ path, foot, ox });
     }
 
@@ -184,6 +190,7 @@ export class Rig {
     this.chinShade = el("ellipse", { cx: 0, cy: -39, rx: 15, ry: 4.5, fill: "#000", opacity: 0.16 }, this.torso);
     el("path", { d: "M-7 -40 Q0 -33 7 -40", class: "ln thin" }, this.torso);
     el("path", { d: "M-22 -4 H22", class: "ln", "stroke-width": 5 }, this.torso);
+    this.armUnder = el("g", {}, this.torso);
     this.sceneG = el("g", { class: "scene" }, this.torso);
 
     // head
@@ -270,8 +277,9 @@ export class Rig {
       this.mouthModes[m] = g;
     }
 
-    // hair over everything on the face
-    this.hairG = el("g", {}, face);
+    // hair over everything on the face (its outline just behind it)
+    el("use", { href: `#${id}hair`, class: "halo" }, face);
+    this.hairG = el("g", { id: `${id}hair` }, face);
     for (const t of TUFTS) {
       const g = el("g", {}, this.hairG);
       const p = el("path", { class: "hair" }, g);
@@ -285,12 +293,13 @@ export class Rig {
 
     // arms last: in front of torso AND head, so hands can reach the face
     this.armFront = el("g", {}, this.torso);
-    for (const ox of [-15, 15]) {
-      const path = el("path", { class: "arm" }, this.armFront);
+    for (const [i, ox] of [-15, 15].entries()) {
+      const halo = el("use", { href: `#${id}arm${i}`, class: "halo" }, this.armFront);
+      const path = el("path", { class: "arm", id: `${id}arm${i}` }, this.armFront);
       const hand = el("g", {}, this.armFront);
       el("circle", { r: 5.6, class: "hand" }, hand);
       const prop = el("g", {}, hand);
-      this.arms.push({ path, hand, prop, propId: "", ox, oy: -36, l1: 16, l2: 15, back: false });
+      this.arms.push({ path, hand, prop, propId: "", ox, oy: -36, l1: 16, l2: 15, layer: "front", halo });
     }
   }
 
@@ -303,8 +312,39 @@ export class Rig {
   setSceneText(text: string) {
     if (this.cur.sceneText === text) return;
     this.cur.sceneText = text;
-    const t = this.sceneG.querySelector(".sign-text");
-    if (t) t.textContent = text;
+    const t = this.sceneG.querySelector<SVGTextElement>(".sign-text");
+    if (!t) return;
+    // fit the 92 px sign: one line if it fits, else two lines split near the middle, then shrink
+    const MAXW = 80;
+    t.removeAttribute("font-size");
+    t.textContent = text;
+    const w1 = t.getComputedTextLength?.() ?? 0;
+    if (w1 <= MAXW) return;
+    const words = text.split(" ");
+    let lines = [text];
+    if (words.length > 1) {
+      let best = 1, bestDiff = Infinity;
+      for (let i = 1; i < words.length; i++) {
+        const d = Math.abs(words.slice(0, i).join(" ").length - words.slice(i).join(" ").length);
+        if (d < bestDiff) { bestDiff = d; best = i; }
+      }
+      lines = [words.slice(0, best).join(" "), words.slice(best).join(" ")];
+    }
+    t.textContent = "";
+    // the text's baseline is y=-21; two smaller lines sit at -27 / -15, clear of the chin and the hands
+    const two = lines.length > 1;
+    const y0 = two ? -6 : 0;
+    if (two) t.setAttribute("font-size", "12");
+    lines.forEach((ln, i) => {
+      const s = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
+      s.setAttribute("x", "0");
+      s.setAttribute("dy", i === 0 ? String(y0) : "12");
+      s.textContent = ln;
+      t.appendChild(s);
+    });
+    const widest = Math.max(...Array.from(t.children).map((s) => (s as SVGTextContentElement).getComputedTextLength?.() ?? 0));
+    const maxw = two ? 64 : MAXW; // the bottom line runs between the hands
+    if (widest > maxw) t.setAttribute("font-size", String(Math.max(8, Math.floor((two ? 12 : 14) * (maxw / widest)))));
   }
 
   /** Approximate hit box of the character (window CSS px). */
@@ -425,12 +465,15 @@ export class Rig {
         ex += (bex - ex) * raise; ey += (bey - ey) * raise;
         hx += (bhx - hx) * raise; hy += (bhy - hy) * raise;
       }
-      const back = raise > 0.5;
-      if (back !== A.back) {
-        A.back = back;
-        const parent = back ? this.armBack : this.armFront;
-        parent.appendChild(A.path);
-        parent.appendChild(A.hand);
+      // raised arms tuck behind the head; holding the sign, the arms go behind it and only the
+      // hands grip its front corners (otherwise the arm lines cross out the text: "C|aud|e!")
+      const layer = raise > 0.5 ? "back" : this.cur.scene === "sign" ? "under" : "front";
+      if (layer !== A.layer) {
+        A.layer = layer;
+        const g = layer === "back" ? this.armBack : layer === "under" ? this.armUnder : this.armFront;
+        g.appendChild(A.halo); // the outline travels with its arm, just behind it
+        g.appendChild(A.path);
+        (layer === "back" ? this.armBack : this.armFront).appendChild(A.hand);
       }
       const cx = ex + (ex - (sx + hx) / 2) * 0.5, cy = ey + (ey - (sy + hy) / 2) * 0.5;
       A.path.setAttribute("d", `M${f(sx)} ${f(sy)}Q${f(cx)} ${f(cy)} ${f(hx)} ${f(hy)}`);

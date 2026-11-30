@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Outline: a thin light edge around his hair, arms and legs, so he stays visible on dark wallpapers (invisible on light ones; Settings → Look & personality → Outline, on by default).
+- Hover text in the right-click menu: the small entries now say what they do, with their keyboard shortcuts (Launcher: Ctrl+Alt+Space, Clipboard: Ctrl+Alt+V, Pin a screenshot: Ctrl+Alt+T for windows), and show their full name when it's cut off.
+
+### Fixed
+- Signs he holds up ("Claude!", meeting and page signs) were partly hidden behind his arms. He now holds them by the corners with his arms behind the sign.
+- Longer sign text ran off the edges of the sign; it now wraps onto two lines and shrinks to fit.
+
 ## 1.0.10 - 2026-11-30
 
 ### Added

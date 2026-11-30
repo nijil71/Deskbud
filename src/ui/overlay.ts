@@ -31,6 +31,19 @@ export class Overlay {
 
     this.menu = div("menu");
     host.appendChild(this.menu);
+    // hover text for the compact list rows: its own element, because the menu scrolls (and would clip it)
+    this.tip = div("mtip");
+    this.tip.setAttribute("role", "tooltip");
+    host.appendChild(this.tip);
+    this.menu.addEventListener("pointerover", (e) => {
+      const row = (e.target as Element).closest<HTMLElement>("[data-tip]");
+      if (row === this.tipFor) return;
+      this.hideTip();
+      if (!row) return;
+      this.tipFor = row;
+      this.tipTimer = window.setTimeout(() => this.showTip(row), 450);
+    });
+    this.menu.addEventListener("pointerleave", () => this.hideTip());
     // ways out: Esc, or a click anywhere in the window that isn't the menu
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.menuOpen) this.closeMenu(); });
     document.addEventListener("pointerdown", (e) => {
@@ -167,6 +180,7 @@ export class Overlay {
     clearInterval(this.menuTick);
     if (this.menuOpen) this.menuClosedAt = performance.now();
     this.menu.classList.remove("show");
+    this.hideTip();
     this.menuOpen = false;
     this.build = null;
     if (this.b.actionName === "menuHold") this.b.stop(); // free to wander again
@@ -231,7 +245,11 @@ export class Overlay {
 
     // everything else, compact
     const list = div("ml", m);
-    for (const it of M.items) btn("ml-b", list, `${icon(it.icon)}<span>${it.label}</span>`).onclick = act(it);
+    for (const it of M.items) {
+      const e = btn("ml-b", list, `${icon(it.icon)}<span>${it.label}</span>`);
+      if (it.tip) { e.dataset.tip = it.tip; e.setAttribute("aria-description", it.tip); }
+      e.onclick = act(it);
+    }
 
     div("msep", m);
 
@@ -253,6 +271,33 @@ export class Overlay {
     }
 
     this.placeMenu();
+  }
+
+  private tip: HTMLDivElement;
+  private tipFor: HTMLElement | null = null;
+  private tipTimer = 0;
+
+  private showTip(row: HTMLElement) {
+    if (!this.menuOpen || !row.isConnected) return;
+    const label = row.querySelector("span")?.textContent ?? "";
+    this.tip.innerHTML = `<b>${label.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)}</b><span>${row.dataset.tip!.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)}</span>`;
+    // host coordinates (the host may be scaled with the buddy's size)
+    const h = this.host.getBoundingClientRect(), r = row.getBoundingClientRect();
+    const k = this.host.offsetWidth ? h.width / this.host.offsetWidth : 1;
+    const tw = this.tip.offsetWidth, th = this.tip.offsetHeight;
+    const v = this.visibleArea();
+    const x = Math.min(v.x1 - tw - 4, Math.max(v.x0 + 4, (r.left - h.left) / k + r.width / k / 2 - tw / 2));
+    const below = (r.bottom - h.top) / k + 6, above = (r.top - h.top) / k - th - 6;
+    const y = below + th <= v.y1 - 4 ? below : Math.max(v.y0 + 4, above);
+    this.tip.style.left = `${Math.round(x)}px`;
+    this.tip.style.top = `${Math.round(y)}px`;
+    this.tip.classList.add("show");
+  }
+
+  private hideTip() {
+    clearTimeout(this.tipTimer);
+    this.tipFor = null;
+    this.tip.classList.remove("show");
   }
 
   private placeMenu() {
@@ -280,7 +325,7 @@ export class Overlay {
   }
 }
 
-export interface MenuAct { label: string; icon: string; fn: () => void; hint?: string; accent?: boolean; }
+export interface MenuAct { label: string; icon: string; fn: () => void; hint?: string; accent?: boolean; /** hover text for the compact list */ tip?: string; }
 export interface MenuModel {
   title: string;
   status: string;

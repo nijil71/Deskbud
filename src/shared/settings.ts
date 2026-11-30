@@ -62,6 +62,8 @@ export interface Settings {
   pinHotkey: boolean;
   /** smooth movement: a see-through window covers his monitor and he moves inside it */
   smoothMove: boolean;
+  /** a thin light edge around his hair, arms and legs, so he stays visible on dark wallpapers */
+  outline: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -111,6 +113,7 @@ export const DEFAULTS: Settings = {
   micHotkey: true,
   pinHotkey: true,
   smoothMove: true,
+  outline: true,
 };
 
 let storeP: Promise<Store> | null = null;

@@ -33,6 +33,7 @@ Most features can be turned on or off in **Settings** (right-click the buddy →
 | **Notes** | Colored sticky notes that save automatically. | Holds the note up |
 | **Screenshot** | Opens the Windows snipping overlay. | Camera pose and flash |
 | **Weather** | Open-Meteo (no key). Set your city in Settings. | Umbrella and rain, snowflakes, sunglasses |
+| **Outline** | A thin light edge around his hair, arms and legs keeps him visible on dark wallpapers; on light ones you won't notice it. Uses the skin's paper colour (dark for the Night skin). Settings → Look & personality → Outline. | — |
 | **Life** | Walks the taskbar, jumps onto the top edge of the focused window and rides along or falls off when it moves or closes, peeks from screen edges. Hobbies: reading, juggling, music, doodling, yo-yo, magic, coffee, thinking. Time of day: morning coffee, lunch sign, evening yawn, late-night nightcap. | — |
 | **You** | Drag it, with dangling legs and swinging hair. Throw it: it follows a physics arc, bounces, and gets dizzy on hard landings. Click it to poke, double-click to wave, rub its head to pet it (blush and hearts), right-click for a menu. Settings → **Right-click menu** chooses which entries the menu lists (Clipboard, Reminders and Animation lab are off by default). | — |
 
