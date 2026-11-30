@@ -204,11 +204,18 @@ export class Buddy {
     this.queued = false;
     if (!this.running || this.hidden) return;
     const dt = clamp((now - this.lastFrame) / 1000, 0.001, 0.1);
+    const interval = now - this.lastFrame;
     this.lastFrame = now;
     this.time += dt;
+    const t0 = this.probe ? performance.now() : 0;
     this.tick(dt);
+    this.probe?.(interval, performance.now() - t0, FPS[this.fpsNow()]);
     this.schedule();
   };
+
+  /** Dev-only frame probe (scripts/bench.mjs): interval since the last frame, this frame's cost
+   *  (ms), and the tier's target fps. Unset in the app, so it costs nothing there. */
+  probe?: (intervalMs: number, costMs: number, targetFps: number) => void;
 
   private tick(dt: number) {
     const p = this.target;

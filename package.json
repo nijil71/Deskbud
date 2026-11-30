@@ -21,6 +21,7 @@
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
     "release": "node scripts/release.mjs",
+    "bench": "node scripts/bench.mjs",
     "test": "node --experimental-strip-types --no-warnings --test tests/state.test.ts tests/news.test.ts tests/features.test.ts"
   },
   "dependencies": {
