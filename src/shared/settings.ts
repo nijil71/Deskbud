@@ -58,6 +58,8 @@ export interface Settings {
   plainPaste: boolean;
   /** Ctrl+Alt+M mutes / unmutes the microphone for every app */
   micHotkey: boolean;
+  /** Ctrl+Alt+T keeps the window you're in above all others (press again to undo) */
+  pinHotkey: boolean;
   /** smooth movement: a see-through window covers his monitor and he moves inside it */
   smoothMove: boolean;
 }
@@ -107,6 +109,7 @@ export const DEFAULTS: Settings = {
   menu: { ...MENU_DEFAULTS },
   plainPaste: true,
   micHotkey: true,
+  pinHotkey: true,
   smoothMove: true,
 };
 

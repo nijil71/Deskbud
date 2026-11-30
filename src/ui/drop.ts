@@ -66,8 +66,12 @@ export async function setupDrop(b: Buddy, ui: Overlay, onTouch: () => void) {
     onTouch();
     const d = await read(dt);
     if (!d) { if (b.actionName === "eager") b.stop(); return; }
-    const targets = d.path && d.kind !== "folder" ? await convertTargets(d.path) : NO_TARGETS;
-    react(b, ui, d, targets);
+    const isFile = !!d.path && d.kind !== "folder";
+    const [targets, lockers] = await Promise.all([
+      isFile ? convertTargets(d.path!) : NO_TARGETS,
+      isFile ? invoke<Locker[]>("file_lockers", { paths: d.paths.slice(0, 50) }).catch(() => [] as Locker[]) : [] as Locker[],
+    ]);
+    react(b, ui, d, targets, lockers);
   });
 }
 
@@ -101,13 +105,16 @@ async function pin(ui: Overlay, name: string, target: string) {
 const open = (ui: Overlay, target: string) =>
   invoke<boolean>("shell_open", { target }).then((ok) => { if (!ok) ui.say("Couldn't open that 😕", { ms: 2500 }); }).catch(() => ui.say("Couldn't open that 😕", { ms: 2500 }));
 
-function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets) {
-  const more = d.more > 0 ? `<br><small>+ ${d.more} more</small>` : "";
+function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Locker[] = []) {
+  // a file some program has open: say who, and offer to sort it out
+  const inUse = lockers.length ? `<br><small>${ic("eye")} Open in <b>${esc(short(lockers.map((l) => l.name).join(", "), 40))}</b></small>` : "";
+  const more = (d.more > 0 ? `<br><small>+ ${d.more} more</small>` : "") + inUse;
   const btn = (label: string, fn: () => void, primary = false) => ({ label, fn, primary });
+  const lockBtn = lockers.length ? [btn("Who's using it?", () => showLockers(ui, d, lockers))] : [];
   const convertBtn = targets.formats.length
     ? [btn("Convert…", () => offerConvert(b, ui, d, targets.formats))]
     : targets.missing ? [btn("Convert…", () => explainMissing(ui, d.name, targets.missing!))] : [];
-  const fileBtns = (name: string) => d.path ? [btn("Pin to launcher", () => pin(ui, name, d.path!), true), btn("Open", () => open(ui, d.path!)), ...convertBtn] : [];
+  const fileBtns = (name: string) => d.path ? [...lockBtn, btn("Pin to launcher", () => pin(ui, name, d.path!), !lockBtn.length), btn("Open", () => open(ui, d.path!)), ...convertBtn] : [];
   const say = (html: string, buttons: ReturnType<typeof btn>[], ms = 9000) => ui.say(html, { html: true, buttons: buttons.length ? buttons : undefined, ms: buttons.length ? 0 : ms });
 
   switch (d.kind) {
@@ -120,8 +127,13 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets) {
     case "image": {
       const src = d.file ? URL.createObjectURL(d.file) : "";
       if (src) b.play("showPhoto", { src, dur: 5 }, { force: true }).then(() => setTimeout(() => URL.revokeObjectURL(src), 500));
-      const ocr = d.path ? [btn("Copy text", () => void ocrFile(b, ui, d.path!))] : [];
-      say(`${pick(["Ooh, nice picture!", "Look what you gave me!", "Framing this one!"])} ${ic("camera")}<br><small>${esc(short(d.name, 34))} · ${fmtBytes(d.size ?? 0)}</small>${more}`, [...fileBtns(d.name), ...ocr]);
+      // pictures: pin it on screen instead of to the launcher
+      const imgBtns = d.path ? [
+        ...lockBtn,
+        btn("Pin to screen", () => { invoke("pin_image", { path: d.path }).catch((e) => ui.say(`${esc(String(e))} 😕`, { html: true, ms: 3500 })); }, !lockBtn.length),
+        btn("Open", () => open(ui, d.path!)), ...convertBtn, btn("Copy text", () => void ocrFile(b, ui, d.path!)),
+      ] : [];
+      say(`${pick(["Ooh, nice picture!", "Look what you gave me!", "Framing this one!"])} ${ic("camera")}<br><small>${esc(short(d.name, 34))} · ${fmtBytes(d.size ?? 0)}</small>${more}`, imgBtns);
       break;
     }
     case "text": {
@@ -166,6 +178,38 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets) {
       break;
     }
   }
+}
+
+// ------------------------------------------------------------------ "who's using this file?"
+
+interface Locker { pid: number; name: string; exe: string }
+
+function showLockers(ui: Overlay, d: Dropped, lockers: Locker[]) {
+  const file = `<b>${esc(short(d.name, 30))}</b>`;
+  const l = lockers[0];
+  const who = lockers.length === 1 ? `<b>${esc(l.name)}</b> has ${file} open.` : `${lockers.map((x) => `<b>${esc(x.name)}</b>`).join(", ")} have ${file} open.`;
+  // File Explorer also runs the desktop and taskbar, so it's never asked to close
+  if (lockers.every((x) => x.exe === "explorer.exe")) {
+    ui.say(`File Explorer has ${file} open.<br><small>Close its preview pane, or the folder window showing it.</small>`, { html: true, ms: 7000 });
+    return;
+  }
+  const closable = lockers.filter((x) => x.exe !== "explorer.exe");
+  ui.say(`${who}<br><small>Closing asks nicely, so it can still offer to save your work.</small>`, {
+    html: true, ms: 0,
+    buttons: [
+      { label: `Switch to ${short(l.name, 18)}`, primary: true, fn: () => { invoke<boolean>("app_focus", { pid: l.pid }).then((ok) => { if (!ok) ui.say("It has no window I can show 😕", { ms: 3000 }); }); } },
+      { label: closable.length > 1 ? "Ask them to close" : `Ask ${short(closable[0].name, 16)} to close`, fn: () => void askClose(ui, d, closable) },
+    ],
+  });
+}
+
+async function askClose(ui: Overlay, d: Dropped, lockers: Locker[]) {
+  const asked = (await Promise.all(lockers.map((l) => invoke<number>("app_close", { pid: l.pid }).catch(() => 0)))).reduce((a, b) => a + b, 0);
+  if (!asked) { ui.say("It has no window to close. It may be a background app 😕", { ms: 4000 }); return; }
+  ui.say("Asked it to close… ⏳", { ms: 3000 });
+  await new Promise((r) => setTimeout(r, 2500));
+  const still = await invoke<Locker[]>("file_lockers", { paths: d.paths.slice(0, 50) }).catch(() => [] as Locker[]);
+  ui.say(still.length ? `Still open. ${esc(still[0].name)} may be asking you to save ✋` : `${ic("check")} <b>${esc(short(d.name, 30))}</b> is free now`, { html: true, ms: 4500 });
 }
 
 // ------------------------------------------------------------------ convert

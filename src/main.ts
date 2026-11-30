@@ -15,6 +15,7 @@ import { setupClaude, countLabel, fmtDur, type ClaudeWatcher } from "./services/
 import { menuShows, type MenuItemId } from "./shared/menu";
 import { flushBeforeQuit, loadSession, onBeforeQuit, saveSession } from "./services/session";
 import { ocrSnip } from "./ui/ocr";
+import { forgetHistory } from "./services/activity";
 import { Brain, type Presence, type SysStats, type Fg, type Media } from "./buddy/brain";
 import { Voice } from "./buddy/voice";
 import { Remember } from "./buddy/memory";
@@ -265,6 +266,7 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")) }],
     ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")) }],
     ["copytext", { label: "Copy text", icon: "copy", fn: () => void ocrSnip(buddy, ui) }],
+    ["pinsnip", { label: "Pin a screenshot", icon: "camera", fn: pinSnip }],
     [null, copiedVideo ? { label: "Download copied link", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo) } : null],
     ["clipboard", { label: "Clipboard", icon: "clipboard", fn: panel("clipboard") }],
     ["reminders", { label: "Reminders", icon: "clock", fn: panel("reminders") }],
@@ -275,6 +277,24 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ["lab", { label: "Animation lab", icon: "film", fn: panel("lab") }],
   ];
   return all.filter(([id, it]) => it && (id === null || menuShows(settings.menu, id))).map(([, it]) => it!);
+}
+
+/** Snip an area of the screen; it opens as a small window floating above everything. */
+function pinSnip() {
+  ui.say("Snip what you want to keep in view ✂️", { ms: 5000 }); // Esc in the overlay just times out quietly
+  invoke("pin_snip").then(() => ui.hideBubble()).catch((e) => {
+    if (!/No snip taken/.test(String(e))) ui.say(`${String(e)} 😕`, { ms: 3500 });
+  });
+}
+
+/** Ctrl+Alt+T (Rust): the window you're in now stays on top, or goes back to normal. */
+function onPinWindow(p: { on?: boolean; title?: string; error?: string }) {
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+  const t = p.title ?? "";
+  const name = `<b>${esc(t.length > 36 ? t.slice(0, 35) + "…" : t)}</b>`;
+  if (p.error === "none") ui.say("Click the window you want on top, then press Ctrl+Alt+T 📌", { ms: 3500 });
+  else if (p.error) ui.say(`Windows won't let me pin ${name}. It's probably running as administrator 😕`, { html: true, ms: 4500 });
+  else ui.say(p.on ? `📌 ${name} stays on top<br><small>Ctrl+Alt+T again to let it go</small>` : `${name} is back to normal`, { html: true, ms: p.on ? 3200 : 2200 });
 }
 
 /** Which Claude Code sessions are working or waiting, and for how long. */
@@ -339,6 +359,7 @@ async function boot() {
   invoke("set_capture_hidden", { hidden: settings.hideFromCapture }).catch(() => {});
   invoke("set_plain_paste", { on: settings.plainPaste }).catch((e) => console.warn("plain paste hotkey:", e));
   invoke("set_mic_hotkey", { on: settings.micHotkey }).catch((e) => console.warn("mic hotkey:", e));
+  invoke("set_pin_hotkey", { on: settings.pinHotkey }).catch((e) => console.warn("pin hotkey:", e));
   applyLook(settings);
   await buddy.world.init();
   await mem.load();
@@ -355,7 +376,10 @@ async function boot() {
   await brain.activity.load();
   // the panel asks for fresh numbers / to forget a day; the diary lives here, so we do the writing
   await listen("activity-flush", () => brain.activity.flush().then(() => emit("activity-flushed")));
-  await listen<string | null>("activity-forget", (e) => { brain.activity.forget(e.payload ?? undefined); brain.activity.flush().then(() => emit("activity-flushed")); });
+  await listen<string | null>("activity-forget", (e) => {
+    brain.activity.forget(e.payload ?? undefined);
+    Promise.all([brain.activity.flush(), forgetHistory(e.payload ?? null).catch(() => {})]).then(() => emit("activity-flushed"));
+  });
   brain.setSettings(settings);
   pushKeepalive(settings);
 
@@ -371,6 +395,7 @@ async function boot() {
   await setupDrop(buddy, ui, () => brain.onPoke(0.04));
   startUpdateChecks(buddy, ui);
   // Microphone: Ctrl+Alt+M (Rust) or the menu switch toggles it; a poll catches changes made elsewhere.
+  await listen<{ on?: boolean; title?: string; error?: string }>("pin-window", (e) => onPinWindow(e.payload));
   await listen<{ muted?: boolean; error?: string }>("mic-mute", (e) => {
     if (e.payload.error) { ui.say(`Couldn't mute: ${e.payload.error} 😕`, { ms: 3000 }); return; }
     showMic(!!e.payload.muted, true);
@@ -451,6 +476,7 @@ async function boot() {
     invoke("set_capture_hidden", { hidden: s.hideFromCapture }).catch(() => {});
     invoke("set_plain_paste", { on: s.plainPaste }).catch((e) => console.warn("plain paste hotkey:", e));
     invoke("set_mic_hotkey", { on: s.micHotkey }).catch((e) => console.warn("mic hotkey:", e));
+    invoke("set_pin_hotkey", { on: s.pinHotkey }).catch((e) => console.warn("pin hotkey:", e));
     ui.refreshMenu(); // a switch in the menu flipped: show its new state
   });
 

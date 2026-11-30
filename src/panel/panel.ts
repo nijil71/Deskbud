@@ -10,7 +10,8 @@ import {
 } from "../shared/settings";
 import { geocode } from "../services/weather";
 import { fetchNews, matches, hnThread, ago, type Feed, type Story } from "../services/news";
-import { loadActivity, standup, topThings, fmtDur, fmtMin } from "../services/activity";
+import { loadActivity, loadHistory, standup, topThings, fmtDur, fmtMin } from "../services/activity";
+import { summarizeWeek, weeksWithData, weekStart, weekDays, addDays, timesheet, timesheetCsv, timesheetMarkdown, type History } from "../services/report";
 import { comicSvg, comicPng } from "../comic/comic";
 import { icon } from "../shared/icons";
 import { MENU_ITEMS, menuShows } from "../shared/menu";
@@ -57,7 +58,8 @@ function renderTabs() {
   tabsEl.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = () => show(b.dataset.tab as Tab)));
 }
 
-function show(tab: Tab) {
+function show(tab: Tab | "week") {
+  if (tab === "week") { dayMode = "week"; weekIdx = 0; tab = "day"; } // the buddy's weekly recap opens this
   current = TABS.some((t) => t[0] === tab) ? tab : "focus";
   cleanup.forEach((f) => f()); cleanup = [];
   renderTabs();
@@ -277,6 +279,16 @@ async function clipboard() {
 // ------------------------------------------------------------------ My day: comic + standup + diary
 
 let dayIdx = 0; // 0 = most recent day
+let weekIdx = 0; // 0 = this week
+let dayMode: "day" | "week" = "day";
+
+const modeSwitch = () => `
+    <div class="day-mode"><div class="seg">
+      <button class="segb ${dayMode === "day" ? "on" : ""}" data-mode="day">Day</button><button class="segb ${dayMode === "week" ? "on" : ""}" data-mode="week">Week</button>
+    </div></div>`;
+function bindModeSwitch() {
+  $$("[data-mode]").forEach((b) => (b.onclick = () => { if (dayMode !== b.dataset.mode) { dayMode = b.dataset.mode as typeof dayMode; day(); } }));
+}
 
 async function day() {
   // ask the buddy window to write out the latest numbers first (it owns the diary)
@@ -286,8 +298,11 @@ async function day() {
     emit("activity-flush");
     setTimeout(() => { if (!done) { done = true; res(); } }, 600);
   });
-  const all = await loadActivity();
+  const H = await loadHistory();
+  if (current !== "day") return; // switched tabs while loading
+  const all = H.days;
   const days = Object.keys(all).sort().reverse();
+  if (days.length && dayMode === "week") return week(H);
   const A = S.activity;
   if (!days.length) {
     view.innerHTML = `
@@ -304,7 +319,7 @@ async function day() {
   const label = isToday ? "Today" : dayIdx === 0 || days[dayIdx - 1] === today() ? "Yesterday" : new Date(d.day + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
   const things = topThings(d, 7, 3 * 60);
   const max = Math.max(1, ...things.map(([, t]) => t.s));
-  view.innerHTML = `
+  view.innerHTML = modeSwitch() + `
     <div class="day-nav">
       <button class="mini" id="dprev" ${dayIdx >= days.length - 1 ? "disabled" : ""} title="Earlier">${icon("chevL")}</button>
       <b>${label}</b>
@@ -329,13 +344,14 @@ async function day() {
     </section>
     <section class="card">
       <h3>${icon("note")} Standup notes</h3>
-      <textarea id="sup" rows="8" spellcheck="false">${esc(standup(d, isToday ? "Today so far" : label))}</textarea>
+      <textarea id="sup" rows="8" spellcheck="false">${esc(standup(d, isToday ? "Today so far" : label === "Yesterday" ? label : "Worked on"))}</textarea>
       <div class="row-btns"><button class="btn primary" id="scopy">${icon("copy")} Copy</button></div>
     </section>
     ${privacyCard(A, d.day)}`;
 
   const svg = comicSvg(d, { name: S.userName, isToday, shift: { start: S.keep.startMin, end: S.keep.endMin } });
   $("#comic").innerHTML = svg;
+  bindModeSwitch();
   $("#dprev").onclick = () => { dayIdx++; day(); };
   $("#dnext").onclick = () => { dayIdx--; day(); };
   $("#csave").onclick = async () => {
@@ -352,11 +368,96 @@ async function day() {
 }
 let lastSaved = "";
 
+const shortDate = (k: string) => new Date(k + "T12:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
+
+function week(H: History) {
+  const now = today(), thisMon = weekStart(now);
+  const weeks = weeksWithData(H.days, H.weeks, now);
+  weekIdx = Math.min(weekIdx, weeks.length - 1);
+  const mon = weeks[weekIdx];
+  const w = summarizeWeek(mon, H.days, H.weeks[mon]);
+  const prevMon = addDays(mon, -7);
+  const pw = summarizeWeek(prevMon, H.days, H.weeks[prevMon]);
+  const label = mon === thisMon ? "This week" : mon === addDays(thisMon, -7) ? "Last week" : `${shortDate(mon)} – ${shortDate(addDays(mon, 6))}`;
+  const keys = weekDays(mon);
+  const detailed = keys.some((k) => H.days[k]);
+  const A = S.activity;
+
+  // vs the week before (only for finished weeks, and only when there's a real week to compare with)
+  const delta = pw.active >= 4 * 3600 && w.active > 0 ? Math.round(((w.active - pw.active) / pw.active) * 100) : null;
+  const deltaEl = delta === null || mon === thisMon ? "" : ` <em title="Compared with the week before">${delta > 0 ? "+" : ""}${delta}%</em>`;
+  const maxDay = Math.max(3600, ...w.perDay);
+  const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const things = Object.entries(w.things).filter(([, t]) => t.s >= 10 * 60).sort((a, b) => b[1].s - a[1].s).slice(0, 8);
+  const maxThing = Math.max(1, ...things.map(([, t]) => t.s));
+  const tasks = Object.entries(w.tasks).sort((a, b) => b[1].s - a[1].s).slice(0, 6);
+
+  view.innerHTML = modeSwitch() + `
+    <div class="day-nav">
+      <button class="mini" id="wprev" ${weekIdx >= weeks.length - 1 ? "disabled" : ""} title="Earlier">${icon("chevL")}</button>
+      <b>${label}</b>
+      <button class="mini" id="wnext" ${weekIdx === 0 ? "disabled" : ""} title="Later">${icon("chevR")}</button>
+    </div>
+    <section class="card">
+      <h3>${icon("clock")} At a glance</h3>
+      <div class="stats four">
+        <div><b>${fmtDur(w.active)}${deltaEl}</b><small>at the desk</small></div>
+        <div><b>${w.days ? fmtDur(w.active / w.days) : "–"}</b><small>per workday</small></div>
+        <div><b>${w.calls}${w.callSec ? ` <em>${fmtDur(w.callSec)}</em>` : ""}</b><small>calls</small></div>
+        <div><b>${w.focus} / ${w.breaks}</b><small>focus / breaks</small></div>
+      </div>
+      <div class="wk-chart" role="img" aria-label="Time at the desk each day">
+        ${keys.map((k, i) => {
+          const s = w.perDay[i], future = k > now;
+          return `<button class="wk-col${k === now ? " today" : ""}" ${H.days[k] ? `data-day="${k}"` : "disabled"} title="${names[i]} ${shortDate(k)}: ${future ? "still to come" : fmtDur(s)}">
+            <b>${s >= 180 ? fmtDur(s) : ""}</b><span class="wk-bar">${s >= 60 ? `<i style="--h:${Math.round((s / maxDay) * 100)}%"></i>` : ""}</span><small>${names[i]}</small></button>`;
+        }).join("")}
+      </div>
+    </section>
+    <section class="card">
+      <h3>${icon("rocket")} What you worked on</h3>
+      ${things.length ? `<div class="bars">${things.map(([n, t]) => `
+        <div class="bar"><span class="grow">${esc(n)} <small>${esc(t.app)}</small></span><i style="--w:${Math.round((t.s / maxThing) * 100)}%"></i><b>${fmtDur(t.s)}</b></div>`).join("")}</div>`
+        : `<p class="muted">No named projects, documents or sites this week.</p>`}
+      ${tasks.length ? `<h4 class="wk-h">Focus sessions</h4><ul class="wk-tasks">${tasks.map(([t, v]) => `<li><span class="grow">${esc(t)}</span><small>${v.n}× · ${fmtDur(v.s)}</small></li>`).join("")}</ul>` : ""}
+    </section>
+    <section class="card">
+      <h3>${icon("note")} Timesheet</h3>
+      ${detailed ? `<p class="muted">Hours per day for each project, document and site. The rest of your desk time is "Other".</p>
+      <div class="row-btns">
+        <button class="btn primary" id="tcopy">${icon("copy")} Copy as table</button>
+        <button class="btn" id="tcsv">${icon("download")} Save CSV</button>
+      </div>` : `<p class="muted">Daily detail is kept for 90 days, so only this week's totals are left.</p>`}
+    </section>
+    ${privacyCard(A)}`;
+
+  bindModeSwitch();
+  $("#wprev").onclick = () => { weekIdx++; day(); };
+  $("#wnext").onclick = () => { weekIdx--; day(); };
+  // a day's column opens that day
+  $$(".wk-col[data-day]").forEach((b) => (b.onclick = () => {
+    dayIdx = Math.max(0, Object.keys(H.days).sort().reverse().indexOf(b.dataset.day!));
+    dayMode = "day"; day();
+  }));
+  if (detailed) {
+    const ts = timesheet(mon, H.days);
+    $("#tcopy").onclick = () => invoke("clip_set", { text: timesheetMarkdown(ts) }).then(() => toast("Copied. Paste it into Teams, Word or a ticket"));
+    $("#tcsv").onclick = async () => {
+      try {
+        const path = await invoke<string>("save_text", { name: `deskbud-timesheet-${mon}`, ext: "csv", text: timesheetCsv(ts) });
+        toast("Saved to Documents › Deskbud");
+        invoke("reveal_file", { path });
+      } catch (e) { console.error(e); toast("Couldn't save the timesheet"); }
+    };
+  }
+  bindPrivacy();
+}
+
 function privacyCard(A: Settings["activity"], dayKey?: string) {
   return `
     <section class="card">
       <h3>${icon("eyeOff")} Privacy</h3>
-      <div class="setting"><span class="grow">Activity diary<small>Stays on this PC. Keeps only project, document and site names plus time spent — never window contents. Private/incognito windows are skipped.</small></span><label class="switch"><input type="checkbox" id="aon" ${A.on ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Activity diary<small>Stays on this PC. Keeps only project, document and site names plus time spent — never window contents. Private/incognito windows are skipped. Days are kept for 90 days, then only weekly totals.</small></span><label class="switch"><input type="checkbox" id="aon" ${A.on ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Never log windows containing<small>Comma separated, e.g. a client name or "salary"</small></span></div>
       <input id="aig" class="full" placeholder="optional" value="${esc(A.ignore.join(", "))}">
       <div class="row-btns">
@@ -620,6 +721,7 @@ async function settings() {
       <h3>${icon("monitor")} App</h3>
       <div class="setting"><span class="grow">Start with Windows</span><label class="switch"><input type="checkbox" id="as" ${auto ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd> mutes your microphone<small>Mutes it in Windows, so every app hears silence (Teams, Zoom, the browser). A red tag shows next to your buddy while it's muted.</small></span><label class="switch"><input type="checkbox" id="mich" ${S.micHotkey ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> keeps a window on top<small>The window you're in stays above all others, handy for a call, a calculator or notes. Press it again to let go.</small></span><label class="switch"><input type="checkbox" id="pinh" ${S.pinHotkey ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Check for updates<small>About twice a day, asks GitHub whether a newer version exists. Nothing is downloaded until you click Download.</small></span><label class="switch"><input type="checkbox" id="upd" ${S.updates.check ? "checked" : ""}><i></i></label></div>
       <div class="row gap"><button class="btn" id="summon">Bring buddy here</button><button class="btn" id="openlab">${icon("film")} Animation lab</button><span class="grow"></span><button class="btn danger" id="quit">Quit Deskbud</button></div>
     </section>`;
@@ -680,6 +782,7 @@ async function settings() {
   };
   chk("#upd", (v) => (S.updates.check = v));
   chk("#mich", (v) => (S.micHotkey = v));
+  chk("#pinh", (v) => (S.pinHotkey = v));
   $("#summon").onclick = () => emit("tray", "summon");
   $("#quit").onclick = () => invoke("quit");
 }

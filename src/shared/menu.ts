@@ -8,6 +8,7 @@ export const MENU_ITEMS = [
   { id: "weather", label: "Weather", icon: "cloud", on: true },
   { id: "news", label: "News", icon: "news", on: true },
   { id: "copytext", label: "Copy text", icon: "copy", on: true },
+  { id: "pinsnip", label: "Pin a screenshot", icon: "camera", on: true, hint: "Snip an area and keep it floating on top" },
   { id: "clipboard", label: "Clipboard", icon: "clipboard", on: false },
   { id: "reminders", label: "Reminders", icon: "clock", on: false },
   { id: "day", label: "My day", icon: "comic", on: true },

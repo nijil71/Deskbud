@@ -1,0 +1,13 @@
+:root { --ink: #1d1a1a; --card: #fffdf8; --soft: rgba(29, 26, 26, .55); }
+@media (prefers-color-scheme: dark) { :root { --ink: #f1ede6; --card: #26252b; } }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #1d1a1a; user-select: none; font: 600 12px "Segoe UI", system-ui, sans-serif; }
+#img { display: block; width: 100%; height: 100%; object-fit: contain; cursor: grab; }
+#img:active { cursor: grabbing; }
+#bar { position: fixed; top: 6px; right: 6px; display: flex; gap: 4px; opacity: 0; transform: translateY(-3px); transition: opacity .15s, transform .15s; }
+body:hover #bar, #bar:focus-within { opacity: 1; transform: none; }
+#bar button { width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 2px solid var(--ink); border-radius: 8px; background: var(--card); color: var(--ink); cursor: pointer; box-shadow: 2px 2px 0 rgba(0,0,0,.2); }
+#bar button:hover { transform: translateY(-1px); }
+#bar .i { width: 14px; height: 14px; }
+#hint { position: fixed; left: 50%; bottom: 8px; transform: translateX(-50%); padding: 4px 9px; border-radius: 8px; background: var(--soft); color: #fff; opacity: 0; transition: opacity .2s; pointer-events: none; white-space: nowrap; }
+#hint.show { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { #bar, #hint { transition: none; } }

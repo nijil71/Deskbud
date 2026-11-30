@@ -2,6 +2,8 @@
 // Only *derived* names are kept (project / document / site), never raw window titles, and
 // nothing ever leaves this PC. Private-browsing windows and your ignore-words are skipped.
 import { store, today } from "../shared/settings.ts";
+import { load, type Store } from "@tauri-apps/plugin-store";
+import { archive, type History } from "./report.ts";
 
 export interface Thing { s: number; app: string; kind: "project" | "doc" | "site" | "meeting" }
 export interface DayLog {
@@ -25,17 +27,50 @@ export const newDay = (day = today()): DayLog => ({
 });
 
 export type Activity = Record<string, DayLog>;
-const KEEP_DAYS = 21;
+/** Recent days live in deskbud.json, which is rewritten every few seconds, so it only holds these.
+ *  Older days move to history.json (written about once a day): 90 days in full, then weekly totals. */
+const HOT_DAYS = 21;
 
 export async function loadActivity(): Promise<Activity> {
   return ((await (await store()).get<Activity>("activity")) ?? {}) as Activity;
 }
 export async function saveActivity(a: Activity) {
   const keys = Object.keys(a).sort();
-  for (const k of keys.slice(0, Math.max(0, keys.length - KEEP_DAYS))) delete a[k];
+  const old = keys.slice(0, Math.max(0, keys.length - HOT_DAYS));
+  // archive first: if we stop in between, the day is in both files (harmless), never in neither
+  if (old.length) await saveHistory(archive(await readHistory(), old.map((k) => a[k]), today()));
+  for (const k of old) delete a[k];
   const s = await store();
   await s.set("activity", a);
   await s.save();
+}
+
+let histP: Promise<Store> | null = null;
+const historyStore = () => (histP ??= load("history.json", { autoSave: false, defaults: {} }));
+
+async function readHistory(): Promise<History> {
+  const s = await historyStore();
+  await s.reload().catch(() => {}); // the panel and the buddy window each hold their own copy
+  return { days: (await s.get<History["days"]>("days")) ?? {}, weeks: (await s.get<History["weeks"]>("weeks")) ?? {} };
+}
+async function saveHistory(h: History) {
+  const s = await historyStore();
+  await s.set("days", h.days);
+  await s.set("weeks", h.weeks);
+  await s.save();
+}
+
+/** Everything the diary knows: up to 90 days in full (recent days win) plus older weekly totals. */
+export async function loadHistory(): Promise<History> {
+  const [h, hot] = await Promise.all([readHistory().catch((): History => ({ days: {}, weeks: {} })), loadActivity()]);
+  return { days: { ...h.days, ...hot }, weeks: h.weeks };
+}
+
+/** Forget one archived day, or the whole archive (null). Recent days are forgotten by ActivityLog. */
+export async function forgetHistory(day: string | null) {
+  const h = await readHistory();
+  if (day) delete h.days[day]; else { h.days = {}; h.weeks = {}; }
+  await saveHistory(h);
 }
 
 // ------------------------------------------------------------------ naming

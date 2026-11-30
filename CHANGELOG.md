@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Weekly time reports: My day now has a **Day | Week** switch. The week view shows your hours each day, the time per workday, calls, focus rounds, what you worked on and your focus sessions, compared with the week before. Click a day to open it.
+- Timesheets: **Copy as table** (Markdown, ready for Teams, Word or a ticket) or **Save CSV** (Documents › Deskbud). Each project, document and site gets its hours per day, and the rest of your desk time is "Other", so each day adds up.
+- A weekly recap on the last working day of your week ("This week: 32h at the desk, mostly Deskbud. 9 focus rounds."), with a button to open the week.
+- **Ctrl + Alt + T** keeps the window you're in on top of all others; press it again to let go (can be turned off in Settings → App).
+- **Pin a screenshot** (right-click menu): snip an area and it floats above everything as a reference. Drag it, scroll to resize, Ctrl+scroll to make it see-through, double-click or Esc to close, or save it to Pictures › Deskbud. Dropped pictures get **Pin to screen** too.
+- Who's using this file: drop a file that another program has open and the buddy says which program. He can switch to it or ask it to close the normal way, so it can still offer to save your work.
+
+### Changed
+- The diary keeps 90 days instead of 21, then keeps weekly totals for older weeks. Older days live in a separate `history.json`, so the main settings file stays small.
+- Dropped pictures offer **Pin to screen** instead of **Pin to launcher**.
+- Standup notes for older days no longer repeat the date in their heading.
+
 ## 1.0.9 - 2026-11-30
 
 ### Fixed

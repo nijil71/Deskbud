@@ -13,6 +13,7 @@ import { fetchWeather, weatherText, type Weather } from "../services/weather";
 import { fetchNews, pickStory, randomStory, matches, hnThread, ago, type Story } from "../services/news";
 import { icon } from "../shared/icons";
 import { ActivityLog, standup, thingOf } from "../services/activity";
+import { summarizeWeek, weekRecap, weekStart, addDays, lastWorkday } from "../services/report";
 import { WorkStateTracker, isHelp, type StateOut } from "./state";
 import type { Session } from "../services/session";
 import { route, sameMon, type Mon } from "./screens";
@@ -587,7 +588,22 @@ export class Brain {
       if (this.voice.allow("comic")) this.offerComic();
       return;
     }
-    if (d.getDay() === 5 && ph === "late" && this.mem.once("friday")) { this.voice.auto("friday", "Almost weekend! 🎉"); return; }
+    // last working day of your week: a recap of the week (or the old cheer when there's little to say)
+    if (d.getDay() === lastWorkday(this.s.keep.days) && ph === "late" && this.mem.once("friday")) {
+      const mon = weekStart(today());
+      const recap = this.s.activity.on ? weekRecap(summarizeWeek(mon, this.activity.all), summarizeWeek(addDays(mon, -7), this.activity.all)) : null;
+      if (!recap) { this.voice.auto("friday", d.getDay() === 5 ? "Almost weekend! 🎉" : "Last day of your week! 🎉"); return; }
+      if (this.voice.allow("friday")) {
+        this.b.play("holdNote", { text: "Your week ✓" }, { force: true });
+        setTimeout(() => this.voice.say("friday", recap, {
+          buttons: [
+            { label: "Show week", primary: true, fn: () => { this.voice.engaged("friday"); invoke("open_panel", { tab: "week" }); } },
+            { label: "Nice", fn: () => {} },
+          ],
+        }), 1200);
+      }
+      return;
+    }
     if (ph === "wrap" && this.mem.once("evening")) { this.voice.auto("evening", "Wrapping up soon? 🌇"); return; }
     if (since >= L + 1 && since < L + 6 && this.mem.once("late")) { this.voice.auto("late", "Your shift ended a while ago… time to rest? 🌙"); return; }
 

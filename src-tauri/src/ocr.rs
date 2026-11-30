@@ -108,6 +108,13 @@ pub fn ocr_clipboard() -> Result<Reading, String> {
 
 /// Open the snipping overlay, wait (up to 90 s) for a new image on the clipboard, OCR it.
 pub fn ocr_snip() -> Result<Reading, String> {
+    wait_for_snip()?;
+    ocr_clipboard().map_err(|_| "That wasn't a snip — cancelled".to_string())
+}
+
+/// Open the snipping overlay and wait (up to 90 s) until the snip is on the clipboard.
+/// The Snipping Tool also auto-saves every snip as a file; we only wanted the clipboard copy.
+pub fn wait_for_snip() -> Result<(), String> {
     let seq = crate::win::clipboard_seq();
     let began = std::time::SystemTime::now();
     if !crate::win::shell_open("ms-screenclip:") {
@@ -117,10 +124,9 @@ pub fn ocr_snip() -> Result<Reading, String> {
     while start.elapsed() < Duration::from_secs(90) {
         std::thread::sleep(Duration::from_millis(250));
         if crate::win::clipboard_seq() != seq {
-            // The Snipping Tool also auto-saves the snip as a file; we only wanted the text.
             std::thread::spawn(move || remove_saved_snip(&crate::win::screenshots_dir(), began, Duration::from_secs(6)));
             std::thread::sleep(Duration::from_millis(200)); // let the snipping tool finish writing
-            return ocr_clipboard().map_err(|_| "That wasn't a snip — cancelled".to_string());
+            return Ok(());
         }
     }
     Err("No snip taken".into())

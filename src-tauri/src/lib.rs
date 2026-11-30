@@ -4,7 +4,9 @@ mod clip;
 mod convert;
 mod dl;
 mod input;
+mod locks;
 mod ocr;
+mod pin;
 mod update;
 mod win;
 
@@ -127,6 +129,21 @@ fn save_png(name: String, bytes: Vec<u8>) -> Result<String, String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(60).collect();
     let path = dir.join(format!("{}.png", if safe.is_empty() { "deskbud-comic".to_string() } else { safe }));
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// A text export (e.g. a timesheet CSV) into Documents\Deskbud. Returns the full path.
+#[tauri::command]
+fn save_text(name: String, ext: String, text: String) -> Result<String, String> {
+    let dir = win::documents_dir().join("Deskbud");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(60).collect();
+    let ext: String = ext.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect();
+    let path = dir.join(format!("{}.{}", if safe.is_empty() { "deskbud".to_string() } else { safe }, if ext.is_empty() { "txt".to_string() } else { ext }));
+    // a UTF-8 BOM so Excel reads accented names correctly
+    let mut bytes = vec![0xEF, 0xBB, 0xBF];
+    bytes.extend_from_slice(text.as_bytes());
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
 }
@@ -337,6 +354,93 @@ pub fn cc_hook(event: &str) {
 #[tauri::command]
 fn reveal_file(path: String) -> bool {
     convert::reveal(&path)
+}
+
+// ---------------------------------------------------------------- quick wins: locks, pins, on top
+
+/// Which programs have these files open (empty: nobody).
+#[tauri::command]
+async fn file_lockers(paths: Vec<String>) -> Result<Vec<locks::Locker>, String> {
+    tauri::async_runtime::spawn_blocking(move || locks::lockers(&paths)).await.map_err(|e| e.to_string())?
+}
+
+/// Bring a program's window to the front.
+#[tauri::command]
+fn app_focus(pid: u32) -> bool {
+    locks::focus(pid)
+}
+
+/// Ask a program to close its windows (it can still offer to save). Returns how many were asked.
+#[tauri::command]
+fn app_close(pid: u32) -> usize {
+    locks::ask_close(pid)
+}
+
+/// Snip an area of the screen and pin it on top of everything.
+#[tauri::command]
+async fn pin_snip(app: AppHandle) -> Result<(), String> {
+    let path = tauri::async_runtime::spawn_blocking(pin::snip_to_file).await.map_err(|e| e.to_string())??;
+    pin::open(&app, path, true)
+}
+
+/// Pin a picture file (e.g. one dropped on the buddy) on top of everything.
+#[tauri::command]
+fn pin_image(app: AppHandle, path: String) -> Result<(), String> {
+    let p = std::path::PathBuf::from(&path);
+    if !pin::is_image(&p) || !p.is_file() {
+        return Err("I can only pin pictures (PNG, JPG, GIF, WebP or BMP)".into());
+    }
+    pin::open(&app, p, false)
+}
+
+/// The image bytes for the pin window asking (only files opened as pins can be read).
+#[tauri::command]
+fn pin_data(app: AppHandle, window: tauri::WebviewWindow) -> Result<tauri::ipc::Response, String> {
+    let path = pin::file_of(&app, window.label()).ok_or("Not a pin window")?;
+    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
+/// Save a pinned image to Pictures\Deskbud. Returns the new file's path.
+#[tauri::command]
+fn pin_save(app: AppHandle, window: tauri::WebviewWindow) -> Result<String, String> {
+    let path = pin::file_of(&app, window.label()).ok_or("Not a pin window")?;
+    let dir = win::pictures_dir().join("Deskbud");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_ascii_lowercase();
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let out = dir.join(format!("pinned-{ms}.{ext}"));
+    std::fs::copy(&path, &out).map_err(|e| e.to_string())?;
+    Ok(out.to_string_lossy().into_owned())
+}
+
+fn pin_shortcut() -> tauri_plugin_global_shortcut::Shortcut {
+    use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyT)
+}
+
+/// Turn the Ctrl+Alt+T "keep this window on top" hotkey on or off (Settings).
+#[tauri::command]
+fn set_pin_hotkey(app: AppHandle, on: bool) -> Result<(), String> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let gs = app.global_shortcut();
+    let sc = pin_shortcut();
+    match (on, gs.is_registered(sc)) {
+        (true, false) => gs.register(sc).map_err(|e| format!("Ctrl+Alt+T is taken by another app ({e})")),
+        (false, true) => gs.unregister(sc).map_err(|e| e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// Ctrl+Alt+T: the window you're in stays on top (or goes back to normal). The buddy says which.
+fn toggle_pin_foreground(app: &AppHandle) {
+    let v = match win::foreground() {
+        None => serde_json::json!({ "error": "none" }),
+        Some(w) => match pin::toggle_topmost(w.id) {
+            Some(on) => serde_json::json!({ "on": on, "title": w.title, "exe": win::process_name(w.pid) }),
+            None => serde_json::json!({ "error": "denied", "title": w.title }),
+        },
+    };
+    let _ = app.emit_to("main", "pin-window", v);
 }
 
 // Must be async: creating a window from a sync command deadlocks WebView2 on Windows.
@@ -767,7 +871,16 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(shared.clone())
+        .manage(pin::Pins::default())
         .invoke_handler(tauri::generate_handler![
+            file_lockers,
+            app_focus,
+            app_close,
+            pin_snip,
+            pin_image,
+            pin_data,
+            pin_save,
+            set_pin_hotkey,
             set_hitbox,
             set_keepalive,
             get_keepalive,
@@ -775,6 +888,7 @@ pub fn run() {
             get_monitors,
             get_taskbars,
             save_png,
+            save_text,
             get_windows,
             get_foreground,
             get_cursor,
@@ -837,6 +951,8 @@ pub fn run() {
                             } else if *sc == plain_paste_shortcut() {
                                 let st = app.state::<Arc<Shared>>().inner().clone();
                                 std::thread::spawn(move || paste_plain(&st));
+                            } else if *sc == pin_shortcut() {
+                                toggle_pin_foreground(app);
                             } else {
                                 open_panel_inner(app, "launcher");
                             }
@@ -850,6 +966,7 @@ pub fn run() {
             }
 
             build_tray(&handle, &shared)?;
+            std::thread::spawn(pin::clean_temp);
             presence_worker(handle.clone(), shared.clone());
             cursor_worker(handle.clone(), shared.clone());
             sysmon_worker(handle.clone());
