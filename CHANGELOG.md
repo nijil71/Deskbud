@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+- Clipboard history no longer keeps passwords and keys. Anything a password manager marks as private (1Password, Bitwarden, KeePass and others) is skipped, as is text that looks like an API key, token, private key or a URL with a password in it.
+
 ## 1.0.5 - 2026-11-30
 
 ### Added

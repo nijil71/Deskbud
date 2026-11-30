@@ -10,7 +10,8 @@ use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
+    OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -438,7 +439,38 @@ pub fn clipboard_seq() -> u32 {
 
 const CF_UNICODETEXT: u32 = 13;
 
-pub fn clipboard_text() -> Option<String> {
+fn clip_format(name: &str) -> u32 {
+    let w: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    unsafe { RegisterClipboardFormatW(PCWSTR(w.as_ptr())) }
+}
+
+/// The opt-out formats password managers set (read while the clipboard is open).
+/// https://learn.microsoft.com/windows/win32/dataxchg/clipboard-formats#cloud-clipboard-and-clipboard-history-formats
+unsafe fn clipboard_flags() -> crate::clip::Flags {
+    let has = |f: u32| f != 0 && IsClipboardFormatAvailable(f).is_ok();
+    let exclude = has(clip_format("ExcludeClipboardContentFromMonitorProcessing")) || has(clip_format("Clipboard Viewer Ignore"));
+    let hist = clip_format("CanIncludeInClipboardHistory");
+    let no_history = has(hist)
+        && (|| {
+            let h = GetClipboardData(hist).ok()?;
+            let g = HGLOBAL(h.0);
+            if GlobalSize(g) < 4 {
+                return None;
+            }
+            let p = GlobalLock(g) as *const u32;
+            if p.is_null() {
+                return None;
+            }
+            let v = p.read_unaligned();
+            let _ = GlobalUnlock(g);
+            Some(v == 0)
+        })()
+        .unwrap_or(false);
+    crate::clip::Flags { exclude, no_history }
+}
+
+/// The clipboard text plus whether the copying app asked monitors to ignore it.
+pub fn clipboard_text() -> Option<(String, crate::clip::Flags)> {
     unsafe {
         let mut opened = false;
         for _ in 0..5 {
@@ -452,6 +484,7 @@ pub fn clipboard_text() -> Option<String> {
             return None;
         }
         let out = (|| {
+            let flags = clipboard_flags();
             let h = GetClipboardData(CF_UNICODETEXT).ok()?;
             let g = HGLOBAL(h.0);
             let p = GlobalLock(g) as *const u16;
@@ -464,7 +497,7 @@ pub fn clipboard_text() -> Option<String> {
             }
             let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
             let _ = GlobalUnlock(g);
-            Some(s)
+            Some((s, flags))
         })();
         let _ = CloseClipboard();
         out

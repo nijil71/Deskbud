@@ -1,5 +1,6 @@
 mod backup;
 mod cc;
+mod clip;
 mod convert;
 mod dl;
 mod input;
@@ -550,8 +551,12 @@ fn clipboard_worker(app: AppHandle, st: Arc<Shared>) {
             if st.clip_skip_seq.load(Ordering::Relaxed) == seq {
                 continue;
             }
-            let Some(text) = win::clipboard_text() else { continue };
+            let Some((text, flags)) = win::clipboard_text() else { continue };
             if text.trim().is_empty() {
+                continue;
+            }
+            // Passwords and keys: not in history, no reaction, no download offer. Don't log it either.
+            if clip::is_private(&text, flags) {
                 continue;
             }
             {
