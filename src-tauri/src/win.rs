@@ -25,7 +25,7 @@ use windows::Win32::System::Threading::GetSystemTimes;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP, MOUSEEVENTF_MOVE,
-    MOUSEINPUT, VK_F15,
+    MOUSEINPUT, VIRTUAL_KEY, VK_F15,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::Shell::{
@@ -679,6 +679,75 @@ pub fn now_playing() -> Option<NowPlaying> {
         playing,
         app: s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default(),
     })
+}
+
+// ---------------------------------------------------------------- DPAPI
+
+/// Encrypt for the current Windows user (DPAPI): only this account on this PC can read it back.
+pub fn dpapi_protect(data: &[u8]) -> Option<Vec<u8>> {
+    dpapi(data, true)
+}
+
+pub fn dpapi_unprotect(data: &[u8]) -> Option<Vec<u8>> {
+    dpapi(data, false)
+}
+
+fn dpapi(data: &[u8], protect: bool) -> Option<Vec<u8>> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Cryptography::{
+        CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    unsafe {
+        let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+        let mut out = CRYPT_INTEGER_BLOB::default();
+        let ok = if protect {
+            CryptProtectData(&input, PCWSTR::null(), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+        } else {
+            CryptUnprotectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)
+        };
+        ok.ok()?;
+        let v = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(out.pbData as *mut c_void)));
+        Some(v)
+    }
+}
+
+// ---------------------------------------------------------------- paste as plain text
+
+fn vk_input(vk: u16, up: bool) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: 0,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+/// Wait (up to `max`) until none of these keys is held: the hotkey's own keys would otherwise
+/// turn our Ctrl+V into Ctrl+Alt+V.
+pub fn wait_keys_released(vks: &[u16], max: std::time::Duration) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    let t0 = std::time::Instant::now();
+    while t0.elapsed() < max {
+        if vks.iter().all(|&k| unsafe { GetAsyncKeyState(k as i32) } as u16 & 0x8000 == 0) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+}
+
+/// Ctrl+V into whatever window has focus.
+pub fn send_ctrl_v() {
+    const VK_CONTROL: u16 = 0x11;
+    const VK_V: u16 = 0x56;
+    let seq = [vk_input(VK_CONTROL, false), vk_input(VK_V, false), vk_input(VK_V, true), vk_input(VK_CONTROL, true)];
+    unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) };
 }
 
 // ---------------------------------------------------------------- keep awake

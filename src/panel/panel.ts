@@ -234,25 +234,39 @@ async function notes() {
 
 async function clipboard() {
   let q = "";
-  const draw = async () => {
-    const items = await invoke<string[]>("clip_history");
-    const f = items.filter((t) => t.toLowerCase().includes(q.toLowerCase()));
-    $("#cl").innerHTML = f.length ? f.map((t, i) => `
-      <li class="clip" data-i="${i}" title="Click to copy">
+  const row = (t: string, i: number, pinned: boolean) => `
+      <li class="clip${pinned ? " pinned" : ""}" data-i="${i}" title="Click to copy">
         <pre>${esc(t.length > 400 ? t.slice(0, 400) + "…" : t)}</pre>
-        <button class="mini" data-del="${i}" title="Remove">${icon("x")}</button>
-      </li>`).join("") : `<li class="empty">${items.length ? "Nothing matches." : "Copy some text and it'll show up here (last 30, kept in memory only)."}</li>`;
+        <button class="mini pin" data-pin="${i}" title="${pinned ? "Unpin" : "Pin: keep it, even after a restart"}" aria-pressed="${pinned}">${icon("star")}</button>
+        ${pinned ? "" : `<button class="mini" data-del="${i}" title="Remove">${icon("x")}</button>`}
+      </li>`;
+  const draw = async () => {
+    const [items, pins] = await Promise.all([invoke<string[]>("clip_history"), invoke<string[]>("clip_pins")]);
+    const has = (t: string) => t.toLowerCase().includes(q.toLowerCase());
+    const p = pins.filter(has), f = items.filter((t) => has(t) && !pins.includes(t));
+    const all = [...p, ...f];
+    $("#cl").innerHTML = (p.length ? `<li class="clip-h">${icon("star")} Pinned</li>` + p.map((t, i) => row(t, i, true)).join("") + (f.length ? `<li class="clip-h">Recent</li>` : "") : "")
+      + (f.length ? f.map((t, i) => row(t, p.length + i, false)).join("")
+        : p.length ? "" : `<li class="empty">${items.length ? "Nothing matches." : "Copy some text and it'll show up here (last 30, kept in memory only). Star one to keep it."}</li>`);
     $$("#cl .clip").forEach((li) => {
-      const t = f[+li.dataset.i!];
+      const t = all[+li.dataset.i!];
       li.onclick = async (e) => {
-        if ((e.target as HTMLElement).closest("[data-del]")) { await invoke("clip_remove", { text: t }); draw(); return; }
+        const el = e.target as HTMLElement;
+        if (el.closest("[data-del]")) { await invoke("clip_remove", { text: t }); draw(); return; }
+        if (el.closest("[data-pin]")) {
+          const on = !pins.includes(t);
+          try { await invoke("clip_pin", { text: t, on }); toast(on ? "Pinned. It's kept, encrypted, on this PC" : "Unpinned"); } catch (err) { toast(String(err)); }
+          draw(); return;
+        }
         await invoke("clip_set", { text: t }); toast("Copied to clipboard"); draw();
       };
     });
   };
   view.innerHTML = `
-    <div class="row gap"><input id="cq" class="grow" placeholder="Search clipboard history…"><button class="btn" id="cc">Clear all</button></div>
-    <ul class="list clips" id="cl"></ul>`;
+    <div class="row gap"><input id="cq" class="grow" placeholder="Search clipboard history…"><button class="btn" id="cc" title="Clears recent copies; pinned clips stay">Clear recent</button></div>
+    <ul class="list clips" id="cl"></ul>
+    <div class="setting"><span class="grow"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>V</kbd> pastes as plain text<small>Pastes what you copied without its fonts, colours or links. Turn off if AltGr+V types a character on your keyboard.</small></span><label class="switch"><input type="checkbox" id="pp" ${S.plainPaste ? "checked" : ""}><i></i></label></div>`;
+  $<HTMLInputElement>("#pp").onchange = (e) => { S.plainPaste = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#cq").oninput = (e) => { q = (e.target as HTMLInputElement).value; draw(); };
   $("#cc").onclick = async () => { await invoke("clip_remove", { text: null }); draw(); };
   $<HTMLInputElement>("#cq").focus();

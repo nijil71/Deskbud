@@ -54,6 +54,8 @@ export interface Settings {
   updates: { check: boolean };
   /** right-click menu entries switched on or off, by id (see shared/menu.ts) */
   menu: Record<string, boolean>;
+  /** Ctrl+Alt+V pastes the clipboard as plain text (off for layouts where AltGr+V types a character) */
+  plainPaste: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -99,6 +101,7 @@ export const DEFAULTS: Settings = {
   firstRun: true,
   updates: { check: true },
   menu: { ...MENU_DEFAULTS },
+  plainPaste: true,
 };
 
 let storeP: Promise<Store> | null = null;

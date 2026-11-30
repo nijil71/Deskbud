@@ -97,7 +97,7 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 
 **Stored only on your PC**, in `%APPDATA%\com.deskbud.app\`: settings, notes, meetings, mood, and the optional activity diary (app and site names plus time spent, never window contents). Backups of the last 7 days sit next to it in `backups\`.
 
-**Never stored:** clipboard history lives in memory and is gone when Deskbud quits. Passwords copied from a password manager, and text that looks like an API key or token, are never added to it. "Type along" counts keystrokes but never records which keys.
+**Never stored:** clipboard history lives in memory and is gone when Deskbud quits, except clips you pin, which are saved encrypted (Windows DPAPI) so only your account on this PC can read them. Passwords copied from a password manager, and text that looks like an API key or token, are never added to it. "Type along" counts keystrokes but never records which keys.
 
 ## FAQ
 

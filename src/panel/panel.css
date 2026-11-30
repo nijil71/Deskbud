@@ -136,6 +136,14 @@ kbd { font: inherit; font-size: 10.5px; border: 1.5px solid var(--muted); border
 .clips li, .launch li { cursor: pointer; }
 .clips li:hover, .launch li:hover, .launch li.sel { border-color: var(--line); }
 .launch li.sel { box-shadow: 2px 2px 0 rgba(0,0,0,.15); }
+.clips li.clip-h { cursor: default; background: none; border: 0; padding: 4px 2px 0; font-size: 11px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; gap: 5px; }
+.clips li.clip-h:hover { border: 0; }
+.clips li.clip-h .i { width: 12px; height: 12px; }
+.clips .pin { opacity: .35; }
+.clips li:hover .pin { opacity: .8; }
+.clips .pin[aria-pressed="true"] { opacity: 1; color: var(--accent); }
+.clips li.pinned { border-color: color-mix(in srgb, var(--accent) 35%, var(--soft)); }
+#cl + .setting { margin-top: 12px; }
 .clips pre { margin: 0; flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; font: 12px/1.4 "Cascadia Mono", Consolas, monospace; max-height: 74px; overflow: hidden; }
 .search { width: 100%; font-size: 15px; padding: 10px 12px; margin-top: 6px; }
 .launch .ico { font-size: 18px; width: 24px; text-align: center; }

@@ -311,6 +311,7 @@ buddy.world.onFall = () => buddy.play("airborne", undefined, { force: true });
 async function boot() {
   settings = await loadSettings();
   invoke("set_capture_hidden", { hidden: settings.hideFromCapture }).catch(() => {});
+  invoke("set_plain_paste", { on: settings.plainPaste }).catch((e) => console.warn("plain paste hotkey:", e));
   applyLook(settings);
   await buddy.world.init();
   await mem.load();
@@ -413,6 +414,7 @@ async function boot() {
     invoke("set_typing", { on: s.play.typing }).catch(() => {});
     invoke("set_dnd", { on: s.dnd });
     invoke("set_capture_hidden", { hidden: s.hideFromCapture }).catch(() => {});
+    invoke("set_plain_paste", { on: s.plainPaste }).catch((e) => console.warn("plain paste hotkey:", e));
     ui.refreshMenu(); // a switch in the menu flipped: show its new state
   });
 

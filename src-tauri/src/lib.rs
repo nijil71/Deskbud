@@ -70,6 +70,7 @@ pub struct Shared {
     nudge_pending: Mutex<Option<Instant>>,
     clip: Mutex<VecDeque<String>>,
     clip_skip_seq: AtomicU32,
+    pins: Mutex<Vec<String>>,
     visible: AtomicBool,
     typing: AtomicBool, // count keystrokes for the type-along (setting)
     tray_keep: Mutex<Option<CheckMenuItem<Wry>>>,
@@ -159,6 +160,52 @@ fn clip_set(st: St, text: String) -> bool {
         c.push_front(text);
     }
     ok
+}
+
+#[tauri::command]
+fn clip_pins(st: St) -> Vec<String> {
+    st.pins.lock().unwrap().clone()
+}
+
+/// Pin or unpin a clip; pins are saved (encrypted) right away.
+#[tauri::command]
+fn clip_pin(st: St, text: String, on: bool) -> Result<Vec<String>, String> {
+    let mut p = st.pins.lock().unwrap();
+    if !clip::toggle_pin(&mut p, &text, on) {
+        return Err(if text.chars().count() > clip::MAX_PIN_CHARS { "That clip is too long to pin".into() } else { format!("You can pin up to {} clips", clip::MAX_PINS) });
+    }
+    clip::save_pins(&p)?;
+    Ok(p.clone())
+}
+
+/// Ctrl+Alt+V: put the clipboard's text back without its formatting, then paste it.
+fn paste_plain(st: &Shared) {
+    let Some((text, _)) = win::clipboard_text() else { return };
+    if !win::set_clipboard_text(&text) {
+        return;
+    }
+    st.clip_skip_seq.store(win::clipboard_seq(), Ordering::Relaxed);
+    // VK_CONTROL, VK_MENU (Alt), V
+    win::wait_keys_released(&[0x11, 0x12, 0x56], Duration::from_millis(1500));
+    win::send_ctrl_v();
+}
+
+/// Turn the Ctrl+Alt+V hotkey on or off (Settings; AltGr+V types a character on some layouts).
+#[tauri::command]
+fn set_plain_paste(app: AppHandle, on: bool) -> Result<(), String> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let gs = app.global_shortcut();
+    let sc = plain_paste_shortcut();
+    match (on, gs.is_registered(sc)) {
+        (true, false) => gs.register(sc).map_err(|e| format!("Ctrl+Alt+V is taken by another app ({e})")),
+        (false, true) => gs.unregister(sc).map_err(|e| e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+fn plain_paste_shortcut() -> tauri_plugin_global_shortcut::Shortcut {
+    use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyV)
 }
 
 #[tauri::command]
@@ -669,6 +716,7 @@ pub fn run() {
         nudge_pending: Mutex::new(None),
         clip: Mutex::new(VecDeque::new()),
         clip_skip_seq: AtomicU32::new(0),
+        pins: Mutex::new(clip::load_pins()),
         visible: AtomicBool::new(true),
         typing: AtomicBool::new(false),
         tray_keep: Mutex::new(None),
@@ -695,6 +743,9 @@ pub fn run() {
             get_foreground,
             get_cursor,
             clip_history,
+            clip_pins,
+            clip_pin,
+            set_plain_paste,
             clip_set,
             clip_remove,
             shell_open,
@@ -730,8 +781,14 @@ pub fn run() {
                 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
                 handle.plugin(
                     tauri_plugin_global_shortcut::Builder::new()
-                        .with_handler(|app, _sc, ev| {
-                            if ev.state() == ShortcutState::Pressed {
+                        .with_handler(|app, sc, ev| {
+                            if ev.state() != ShortcutState::Pressed {
+                                return;
+                            }
+                            if *sc == plain_paste_shortcut() {
+                                let st = app.state::<Arc<Shared>>().inner().clone();
+                                std::thread::spawn(move || paste_plain(&st));
+                            } else {
                                 open_panel_inner(app, "launcher");
                             }
                         })

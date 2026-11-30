@@ -8,6 +8,54 @@
 //!      deliberately conservative heuristic, since a miss leaks and a false hit only means
 //!      one item isn't in the history.
 
+// ---------------------------------------------------------------- pinned clips
+
+/// Pins live in `pins.dat`, DPAPI-encrypted JSON: only your Windows account on this PC can read it.
+pub const MAX_PINS: usize = 50;
+pub const MAX_PIN_CHARS: usize = 20_000;
+
+fn pins_file() -> std::path::PathBuf {
+    let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    base.join("com.deskbud.app").join("pins.dat")
+}
+
+pub fn load_pins() -> Vec<String> {
+    std::fs::read(pins_file())
+        .ok()
+        .and_then(|b| crate::win::dpapi_unprotect(&b))
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_pins(pins: &[String]) -> Result<(), String> {
+    let p = pins_file();
+    if pins.is_empty() {
+        let _ = std::fs::remove_file(&p);
+        return Ok(());
+    }
+    let json = serde_json::to_vec(pins).map_err(|e| e.to_string())?;
+    let enc = crate::win::dpapi_protect(&json).ok_or("Couldn't encrypt your pinned clips")?;
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    let tmp = p.with_extension("tmp");
+    std::fs::write(&tmp, enc).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+/// Pin (newest first) or unpin. Returns false when a pin was refused (too many or too long).
+pub fn toggle_pin(pins: &mut Vec<String>, text: &str, on: bool) -> bool {
+    pins.retain(|p| p != text);
+    if !on {
+        return true;
+    }
+    if pins.len() >= MAX_PINS || text.chars().count() > MAX_PIN_CHARS || text.trim().is_empty() {
+        return false;
+    }
+    pins.insert(0, text.to_string());
+    true
+}
+
 /// Opt-out formats found on the clipboard alongside the text.
 #[derive(Default, Clone, Copy, Debug)]
 pub struct Flags {
@@ -131,6 +179,28 @@ mod tests {
         ] {
             assert!(!looks_secret(s), "should be kept: {s}");
         }
+    }
+
+    #[test]
+    fn pins_toggle_and_limits() {
+        let mut p = vec![];
+        assert!(toggle_pin(&mut p, "a", true));
+        assert!(toggle_pin(&mut p, "b", true));
+        assert!(toggle_pin(&mut p, "a", true), "re-pinning moves it to the top, no duplicate");
+        assert_eq!(p, ["a", "b"]);
+        assert!(toggle_pin(&mut p, "b", false));
+        assert_eq!(p, ["a"]);
+        assert!(!toggle_pin(&mut p, "   ", true));
+        assert!(!toggle_pin(&mut p, &"x".repeat(MAX_PIN_CHARS + 1), true));
+        let mut full: Vec<String> = (0..MAX_PINS).map(|i| i.to_string()).collect();
+        assert!(!toggle_pin(&mut full, "one more", true));
+    }
+
+    #[test]
+    fn dpapi_round_trip() {
+        let enc = crate::win::dpapi_protect(b"pinned secret").unwrap();
+        assert!(!enc.windows(13).any(|w| w == b"pinned secret"), "not stored in the clear");
+        assert_eq!(crate::win::dpapi_unprotect(&enc).unwrap(), b"pinned secret");
     }
 
     /// Manual: reads the live clipboard. `cargo test --lib clip::tests::live -- --ignored --nocapture`

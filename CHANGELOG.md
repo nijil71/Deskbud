@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Pin clips: star a clip in Clipboard history and it's kept across restarts, encrypted so only your Windows account can read it (up to 50).
+- **Ctrl + Alt + V** pastes what you copied as plain text, without fonts, colours or links. Turn it off in the Clipboard tab if AltGr+V types a character on your keyboard.
 - Your PC stays awake while a conversion, video download or tool install is running, so it finishes even if you walk away. The screen can still turn off.
 - Name your focus sessions: "What are you working on?" in the Focus tab (recent tasks are one click away). The buddy mentions it when you start, and your standup notes list each task with its sessions and time.
 
