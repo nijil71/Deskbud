@@ -188,6 +188,12 @@ async fn convert_file(path: String, to: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || convert::convert(&path, &to)).await.map_err(|e| e.to_string())?
 }
 
+/// Install an optional helper tool (FFmpeg, yt-dlp, pandoc, LibreOffice) with winget.
+#[tauri::command]
+async fn install_tool(tool: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || convert::install_tool(&tool)).await.map_err(|e| e.to_string())?
+}
+
 /// A newer installer built locally by `npm run release`, if there is one.
 #[tauri::command]
 fn local_update(app: AppHandle) -> Option<update::LocalUpdate> {
@@ -694,6 +700,7 @@ pub fn run() {
             shell_open,
             convert_targets,
             convert_file,
+            install_tool,
             reveal_file,
             ocr_file,
             ocr_snip,

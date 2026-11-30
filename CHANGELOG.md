@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- One-click install of the free helper tools (FFmpeg, yt-dlp, pandoc, LibreOffice): when a conversion or video download needs one, the buddy offers to install it for you.
+
 ### Security
 - Clipboard history no longer keeps passwords and keys. Anything a password manager marks as private (1Password, Bitwarden, KeePass and others) is skipped, as is text that looks like an API key, token, private key or a URL with a password in it.
 

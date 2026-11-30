@@ -183,15 +183,40 @@ const INSTALL: Record<string, string> = {
   "yt-dlp": "winget install yt-dlp.yt-dlp",
 };
 
+/** Free helper tools, installed once with winget. LibreOffice is big and asks for admin rights. */
+const BIG: Record<string, string> = { LibreOffice: " (about 350 MB, Windows will ask for permission)" };
+
 function explainMissing(ui: Overlay, name: string, tool: string) {
   const cmd = INSTALL[tool] ?? "";
-  ui.say(`To convert <b>${esc(short(name, 28))}</b> I need <b>${esc(tool)}</b>.<br><small>Install it once, then drop the file again:<br><code>${esc(cmd)}</code></small>`, {
+  const verb = tool === "yt-dlp" ? "save videos" : `convert <b>${esc(short(name, 28))}</b>`;
+  ui.say(`To ${verb} I need a free tool called <b>${esc(tool)}</b>.<br><small>I can install it for you${BIG[tool] ?? ""}.</small>`, {
     html: true, ms: 0,
     buttons: [
-      { label: "Copy command", primary: true, fn: () => { invoke("clip_set", { text: cmd }).catch(() => {}); ui.say("Copied! Paste it in a terminal 📋", { ms: 2500 }); } },
+      { label: "Install it", primary: true, fn: () => void installTool(ui, tool) },
+      { label: "Copy command", fn: () => { invoke("clip_set", { text: cmd }).catch(() => {}); ui.say("Copied! Paste it in a terminal 📋", { ms: 2500 }); } },
       { label: "Later", fn: () => {} },
     ],
   });
+}
+
+let installing = false;
+async function installTool(ui: Overlay, tool: string) {
+  if (installing) { ui.say("Hang on, I'm still installing ⏳", { ms: 2500 }); return; }
+  installing = true;
+  ui.say(`Installing <b>${esc(tool)}</b>… ⏳<br><small>This can take a minute. I'll tell you when it's ready.</small>`, { html: true, ms: 0 });
+  try {
+    await invoke("install_tool", { tool });
+    ui.say(`${ic("faceSmile")} <b>${esc(tool)}</b> is ready! Try that again.`, { html: true, ms: 6000 });
+  } catch (e) {
+    const cmd = INSTALL[tool] ?? "";
+    ui.say(`Couldn't install ${esc(tool)} 😕<br><small>${esc(short(String(e), 140))}</small>`, {
+      html: true, ms: 0,
+      buttons: [
+        { label: "Copy command", primary: true, fn: () => { invoke("clip_set", { text: cmd }).catch(() => {}); ui.say("Copied! Paste it in a terminal 📋", { ms: 2500 }); } },
+        { label: "OK", fn: () => {} },
+      ],
+    });
+  } finally { installing = false; }
 }
 
 function offerConvert(b: Buddy, ui: Overlay, d: Dropped, formats: string[]) {

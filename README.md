@@ -76,7 +76,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 
 ### Optional extras
 
-Some features use free tools you can install with one command. The buddy tells you when one is needed and shows the command.
+Some features use free tools. When one is needed, the buddy offers to install it for you with one click (through winget), or you can install it yourself:
 
 | For | Install |
 |---|---|

@@ -111,6 +111,64 @@ fn soffice() -> Option<PathBuf> {
     })
 }
 
+// ------------------------------------------------------------------ one-click install (winget)
+
+/// The winget package for each optional tool. Only these can be installed from the UI.
+fn winget_id(tool: &str) -> Option<&'static str> {
+    Some(match tool {
+        "FFmpeg" => "Gyan.FFmpeg",
+        "yt-dlp" => "yt-dlp.yt-dlp",
+        "pandoc" => "JohnMacFarlane.Pandoc",
+        "LibreOffice" => "TheDocumentFoundation.LibreOffice",
+        _ => return None,
+    })
+}
+
+pub fn tool_present(tool: &str) -> bool {
+    match tool {
+        "FFmpeg" => ffmpeg().is_some(),
+        "yt-dlp" => find_tool("yt-dlp.exe", "yt-dlp").is_some(),
+        "pandoc" => pandoc().is_some(),
+        "LibreOffice" => soffice().is_some(),
+        _ => false,
+    }
+}
+
+/// Install an optional tool with winget, silently and without a console window. Blocks until done
+/// (FFmpeg and yt-dlp take under a minute; LibreOffice is ~350 MB and asks for admin rights).
+pub fn install_tool(tool: &str) -> Result<(), String> {
+    let id = winget_id(tool).ok_or_else(|| format!("Unknown tool: {tool}"))?;
+    if tool_present(tool) {
+        return Ok(());
+    }
+    let winget = find_on_path("winget.exe")
+        .or_else(|| {
+            let p = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Microsoft\\WindowsApps\\winget.exe");
+            p.exists().then_some(p)
+        })
+        .ok_or("winget isn't available on this PC. Install \"App Installer\" from the Microsoft Store.")?;
+    let out = Command::new(winget)
+        .creation_flags(CREATE_NO_WINDOW)
+        .args(["install", "--id", id, "--exact", "--silent", "--source", "winget"])
+        .args(["--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("Couldn't start winget: {e}"))?;
+    // The tool being findable is what matters (winget also "fails" when it's already installed).
+    if tool_present(tool) {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let last = text.lines().map(str::trim).filter(|l| l.len() > 3).last().unwrap_or("");
+    Err(if out.status.success() {
+        format!("{tool} installed, but I can't find it yet. Try again after restarting me.")
+    } else {
+        format!("winget couldn't install {tool}. {last}")
+    })
+}
+
 // ------------------------------------------------------------------ what can this file become?
 
 #[derive(Serialize)]
