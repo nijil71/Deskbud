@@ -27,6 +27,7 @@ serde_json = "1"
 winreg = "0.56"
 webview2-com = "0.39"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tga", "qoi", "pnm"] }
+rqrr = { version = "0.11.0", default-features = false }
 
 [dependencies.windows]
 version = "0.62"
@@ -73,3 +74,6 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+[dev-dependencies]
+qrcode = { version = "0.15.0", default-features = false }

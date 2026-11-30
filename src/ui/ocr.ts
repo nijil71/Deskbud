@@ -1,5 +1,6 @@
 // "Copy text" from a snip or an image: Windows' built-in OCR (src-tauri/src/ocr.rs) reads it, the
 // text goes on the clipboard (and into clipboard history), and the buddy shows what he read.
+// A QR code in the picture is decoded instead, and a link in it can be opened right away.
 import { invoke } from "@tauri-apps/api/core";
 import type { Buddy } from "../buddy/buddy";
 import type { Overlay } from "./overlay";
@@ -8,14 +9,27 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 
 let busy = false;
 
-async function run(b: Buddy, ui: Overlay, read: () => Promise<string>, waitMsg: string, waitMs: number) {
+interface Reading { text: string; kind: "text" | "qr" }
+
+async function run(b: Buddy, ui: Overlay, read: () => Promise<Reading>, waitMsg: string, waitMs: number) {
   if (busy) return;
   busy = true;
   ui.say(waitMsg, { ms: waitMs });
   try {
-    const text = (await read()).trim();
+    const r = await read();
+    const text = r.text.trim();
     if (!text) { ui.say("I couldn't find any text in that 🔍", { ms: 3500 }); return; }
     await invoke("clip_set", { text });
+    if (r.kind === "qr") {
+      b.play("holdUp", { prop: "paper", dur: 2.5, read: true }, { force: true });
+      const link = /^https?:\/\/\S+$/i.test(text);
+      const shown = esc(text.length > 120 ? text.slice(0, 119) + "…" : text);
+      ui.say(`🔳 QR code${link ? " link" : ""} copied<br><small>${shown}</small>`, {
+        html: true, ms: link ? 0 : 6000,
+        buttons: link ? [{ label: "Open", primary: true, fn: () => { invoke("shell_open", { target: text }).catch(() => {}); } }, { label: "OK", fn: () => {} }] : undefined,
+      });
+      return;
+    }
     const words = text.split(/\s+/).filter(Boolean).length;
     const preview = text.replace(/\s+/g, " ");
     b.play("holdUp", { prop: "paper", dur: 2.5, read: true }, { force: true });
@@ -27,8 +41,8 @@ async function run(b: Buddy, ui: Overlay, read: () => Promise<string>, waitMsg: 
 
 /** Menu: open the snipping overlay, read the snipped area. */
 export const ocrSnip = (b: Buddy, ui: Overlay) =>
-  run(b, ui, () => invoke<string>("ocr_snip"), "Snip the area with the text ✂️", 6000); // Esc in the overlay just times out quietly
+  run(b, ui, () => invoke<Reading>("ocr_snip"), "Snip the text or QR code ✂️", 6000); // Esc in the overlay just times out quietly
 
 /** A dropped image file. */
 export const ocrFile = (b: Buddy, ui: Overlay, path: string) =>
-  run(b, ui, () => invoke<string>("ocr_file", { path }), "Reading it… 🔍", 0);
+  run(b, ui, () => invoke<Reading>("ocr_file", { path }), "Reading it… 🔍", 0);

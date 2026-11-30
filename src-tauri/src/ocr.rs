@@ -2,6 +2,7 @@
 // nothing to download, uses your Windows display languages. Same idea as pot-desktop's OCR.
 //   ocr_file(path)  — any image file the buddy is handed
 //   ocr_snip()      — opens the snipping overlay, waits for the snip on the clipboard, reads it
+// A QR code in the picture wins over its text: you get what the code says (usually a link).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -61,25 +62,52 @@ pub fn ocr_file(path: &str) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
+/// What the buddy read: `kind` is "qr" when it decoded a QR code, "text" for OCR.
+#[derive(serde::Serialize)]
+pub struct Reading {
+    pub text: String,
+    pub kind: &'static str,
+}
+
+/// The first QR code in the image, if any.
+pub fn qr_in(img: &image::DynamicImage) -> Option<String> {
+    let g = img.to_luma8();
+    let (w, h) = g.dimensions();
+    let mut p = rqrr::PreparedImage::prepare_from_greyscale(w as usize, h as usize, |x, y| g.get_pixel(x as u32, y as u32).0[0]);
+    p.detect_grids().into_iter().find_map(|grid| grid.decode().ok().map(|(_, s)| s)).filter(|s| !s.trim().is_empty())
+}
+
+/// An image file: its QR code if it has one, otherwise its text.
+pub fn read_file(path: &str) -> Result<Reading, String> {
+    if let Some(q) = image::open(path).ok().and_then(|img| qr_in(&img)) {
+        return Ok(Reading { text: q, kind: "qr" });
+    }
+    ocr_file(path).map(|text| Reading { text, kind: "text" })
+}
+
 fn temp_png() -> PathBuf {
     std::env::temp_dir().join(format!("deskbud-ocr-{}.png", std::process::id()))
 }
 
-/// OCR whatever image is on the clipboard right now.
-pub fn ocr_clipboard() -> Result<String, String> {
+/// Read whatever image is on the clipboard right now: a QR code, or else its text.
+pub fn ocr_clipboard() -> Result<Reading, String> {
     let bmp = crate::win::clipboard_bmp().ok_or("There's no image on the clipboard")?;
     // Re-encode through the image crate: snips are 32-bit DIBs whose alpha is often 0, which
     // would read as fully transparent. RGB PNG sidesteps that.
     let img = image::load_from_memory_with_format(&bmp, image::ImageFormat::Bmp).map_err(|e| format!("Couldn't read the snip: {e}"))?;
+    let rgb = image::DynamicImage::ImageRgb8(img.to_rgb8());
+    if let Some(q) = qr_in(&rgb) {
+        return Ok(Reading { text: q, kind: "qr" });
+    }
     let tmp = temp_png();
-    image::DynamicImage::ImageRgb8(img.to_rgb8()).save(&tmp).map_err(|e| e.to_string())?;
+    rgb.save(&tmp).map_err(|e| e.to_string())?;
     let r = ocr_file(&tmp.to_string_lossy());
     let _ = std::fs::remove_file(&tmp);
-    r
+    r.map(|text| Reading { text, kind: "text" })
 }
 
 /// Open the snipping overlay, wait (up to 90 s) for a new image on the clipboard, OCR it.
-pub fn ocr_snip() -> Result<String, String> {
+pub fn ocr_snip() -> Result<Reading, String> {
     let seq = crate::win::clipboard_seq();
     let began = std::time::SystemTime::now();
     if !crate::win::shell_open("ms-screenclip:") {
@@ -142,6 +170,26 @@ mod tests {
         assert!(ok && out.is_file());
         let text = ocr_file(&out.to_string_lossy()).unwrap();
         assert!(text.contains("Hello") && text.contains("Deskbud") && text.contains("42"), "got {text:?}");
+    }
+
+    /// A QR code drawn into a bigger white image (like a snip with a margin) is decoded.
+    #[test]
+    fn reads_qr_codes() {
+        let code = qrcode::QrCode::new(b"https://example.com/deskbud?x=1").unwrap();
+        let n = code.width();
+        let colors = code.to_colors();
+        let (scale, pad) = (6u32, 40u32);
+        let side = n as u32 * scale + pad * 2;
+        let img = image::GrayImage::from_fn(side + 30, side, |x, y| {
+            let (cx, cy) = (x.wrapping_sub(pad) / scale, y.wrapping_sub(pad) / scale);
+            let inside = x >= pad && y >= pad && (cx as usize) < n && (cy as usize) < n;
+            let dark = inside && colors[cy as usize * n + cx as usize] == qrcode::Color::Dark;
+            image::Luma([if dark { 0 } else { 255 }])
+        });
+        let dynimg = image::DynamicImage::ImageLuma8(img);
+        assert_eq!(qr_in(&dynimg).as_deref(), Some("https://example.com/deskbud?x=1"));
+        let blank = image::DynamicImage::ImageLuma8(image::GrayImage::from_pixel(200, 200, image::Luma([255])));
+        assert_eq!(qr_in(&blank), None);
     }
 
     #[test]

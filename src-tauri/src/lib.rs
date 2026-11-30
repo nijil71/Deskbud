@@ -289,13 +289,13 @@ async fn install_local_update(app: AppHandle, path: String) -> Result<(), String
 
 /// Read the text in an image file (Windows' built-in OCR).
 #[tauri::command]
-async fn ocr_file(path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || ocr::ocr_file(&path)).await.map_err(|e| e.to_string())?
+async fn ocr_file(path: String) -> Result<ocr::Reading, String> {
+    tauri::async_runtime::spawn_blocking(move || ocr::read_file(&path)).await.map_err(|e| e.to_string())?
 }
 
 /// Open the snipping overlay, wait for the snip, return the text in it.
 #[tauri::command]
-async fn ocr_snip() -> Result<String, String> {
+async fn ocr_snip() -> Result<ocr::Reading, String> {
     tauri::async_runtime::spawn_blocking(ocr::ocr_snip).await.map_err(|e| e.to_string())?
 }
 
