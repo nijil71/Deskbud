@@ -5,7 +5,7 @@
 // Headless Chromium paces requestAnimationFrame at ~60 Hz like WebView2, but it's still a proxy:
 // use it to compare before/after, not as absolute numbers for your PC.
 import { createServer } from "vite";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +27,16 @@ const edge = spawn(EDGE, [
   "--no-first-run", "--window-size=400,500", url,
 ], { stdio: "ignore" });
 
-const cleanup = async () => { try { edge.kill(); } catch {} await server.close(); setTimeout(() => { try { rmSync(profile, { recursive: true, force: true }); } catch {} }, 1500); };
+// Edge spawns renderer/GPU child processes; kill the whole tree or they linger and load the CPU.
+const cleanup = async () => {
+  try { execFileSync("taskkill", ["/PID", String(edge.pid), "/T", "/F"], { stdio: "ignore" }); } catch {}
+  // Edge re-parents some children to a broker, so also end every process using our throwaway profile.
+  const ps = `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like '*${profile.replace(/'/g, "''")}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
+  try { execFileSync("powershell", ["-NoProfile", "-Command", ps], { stdio: "ignore" }); } catch {}
+  await server.close();
+  await new Promise((r) => setTimeout(r, 1500));
+  try { rmSync(profile, { recursive: true, force: true }); } catch {}
+};
 
 try {
   // find the page's DevTools socket

@@ -8,7 +8,7 @@ import { registerLife } from "../buddy/anims/life";
 import { registerWork } from "../buddy/anims/work";
 import { registerPlay } from "../buddy/anims/play";
 
-interface Frame { interval: number; cost: number; target: number }
+interface Frame { interval: number; cost: number; target: number; at?: number; act?: string }
 
 const q = (xs: number[], p: number) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : 0; };
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
@@ -32,6 +32,7 @@ function summarize(frames: Frame[]) {
     // frames whose spacing is more than 20 % off the tier's ideal spacing: visible unevenness
     unevenPct: r2((100 * off.length) / Math.max(1, iv.length)),
     costMean: r2(mean(cost)), costP95: r2(q(cost, 0.95)), costMax: r2(Math.max(0, ...cost)),
+    worst: fr.filter((f) => f.interval > 2.5 * (1000 / f.target)).map((f) => `${Math.round(f.interval)}ms@${f.at}ms(${f.act},${f.target})`).slice(0, 6).join(" "),
   };
 }
 
@@ -45,7 +46,7 @@ function moves(since: number) {
 
 async function scenario(b: Buddy, name: string, ms: number, start: () => void) {
   const frames: Frame[] = [];
-  b.probe = (interval, cost, target) => frames.push({ interval, cost, target });
+  b.probe = (interval, cost, target) => frames.push({ interval, cost, target, at: Math.round(performance.now() - t0), act: b.actionName });
   const t0 = performance.now();
   start();
   await sleep(ms);
@@ -69,7 +70,11 @@ async function run() {
   await b.world.init();
   b.onFrame = () => { b.world.applyPosition(); };
   b.start();
-  await sleep(500);
+  // warm-up (unmeasured): first-run code loading and GC otherwise land in the first scenario
+  void b.play("wave", undefined, { force: true });
+  await sleep(1200);
+  void b.play("idle", undefined, { force: true });
+  await sleep(1200);
 
   const res = [];
   res.push(await scenario(b, "idle", 6000, () => void b.play("idle", undefined, { force: true })));
