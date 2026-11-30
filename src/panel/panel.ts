@@ -67,14 +67,23 @@ function show(tab: Tab) {
 
 // ------------------------------------------------------------------ Focus
 
-function focus() {
+async function focus() {
   const C = 2 * Math.PI * 70;
+  // recent task names from the diary (last 7 days, most focused first) for one-click reuse
+  const recent = await loadActivity().then((all) => {
+    const t: Record<string, number> = {};
+    for (const d of Object.keys(all).sort().slice(-7)) for (const [k, v] of Object.entries(all[d].tasks ?? {})) t[k] = (t[k] ?? 0) + v.s;
+    return Object.entries(t).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k]) => k);
+  }).catch(() => [] as string[]);
+  if (current !== "focus") return; // switched tabs while loading
   view.innerHTML = `
     <section class="center">
       <div class="big-ring">
         <svg viewBox="0 0 160 160"><circle cx="80" cy="80" r="70" class="bg"/><circle cx="80" cy="80" r="70" class="fg" style="stroke-dasharray:${C};stroke-dashoffset:${C}"/></svg>
         <div class="ring-label"><b id="ft">${S.focus.work}:00</b><small id="fp">Ready</small></div>
       </div>
+      <input id="ftask" class="task-in" maxlength="80" placeholder="What are you working on? (optional)">
+      ${recent.length ? `<div class="chips" id="frecent">${recent.map((t) => `<button class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div>` : ""}
       <div class="row gap" id="fbtns"></div>
       <div class="chips" id="presets">
         ${[15, 25, 45, 60].map((m) => `<button class="chip" data-m="${m}">${m} min</button>`).join("")}
@@ -99,16 +108,24 @@ function focus() {
     const s = Math.ceil(rem / 1000);
     $("#ft").textContent = st.phase === "idle" ? `${S.focus.work}:00` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
     $("#fp").textContent = st.phase === "idle" ? "Ready" : st.paused ? "Paused" : st.phase === "work" ? `Focus · round ${st.round}` : st.phase === "long" ? "Long break" : "Short break";
+    // naming happens before you start; while a session runs the box shows its task
+    const ti = $<HTMLInputElement>("#ftask");
+    const running = st.phase !== "idle";
+    ti.disabled = running;
+    if (running) ti.value = st.task ?? "";
+    $("#frecent")?.classList.toggle("dim", running);
     const btn = (a: string, l: string, cls = "") => `<button class="btn ${cls}" data-a="${a}">${l}</button>`;
     $("#fbtns").innerHTML = st.phase === "idle"
       ? btn("start", `${icon("play")} Start focus`, "primary") + btn("break", `${icon("coffee")} Take a break`)
       : (st.paused ? btn("resume", `${icon("play")} Resume`, "primary") : btn("pause", `${icon("pause")} Pause`, "primary")) + btn("skip", `${icon("skip")} Skip`) + btn("stop", `${icon("stop")} Stop`);
-    $$("#fbtns button").forEach((b) => (b.onclick = () => emit("focus-cmd", { action: b.dataset.a })));
+    $$("#fbtns button").forEach((b) => (b.onclick = () => emit("focus-cmd", { action: b.dataset.a, ...(b.dataset.a === "start" ? { task: ti.value } : {}) })));
   };
   render({ phase: "idle", endsAt: 0, remaining: S.focus.work * 60000, total: 1, round: 1, rounds: 4, paused: false });
   listen<FocusState>("focus-state", (e) => render(e.payload)).then((u) => cleanup.push(u));
   emit("focus-query");
-  $$("#presets .chip").forEach((b) => (b.onclick = () => emit("focus-cmd", { action: "start", minutes: +b.dataset.m! })));
+  $$("#presets .chip").forEach((b) => (b.onclick = () => emit("focus-cmd", { action: "start", minutes: +b.dataset.m!, task: $<HTMLInputElement>("#ftask").value })));
+  $$("#frecent .chip").forEach((b) => (b.onclick = () => { $<HTMLInputElement>("#ftask").value = b.dataset.t!; }));
+  $<HTMLInputElement>("#ftask").onkeydown = (e) => { if (e.key === "Enter") emit("focus-cmd", { action: "start", task: (e.target as HTMLInputElement).value }); };
   const bind = (id: string, key: keyof Settings["focus"]) => {
     const i = $<HTMLInputElement>(id);
     i.onchange = () => { S.focus[key] = Math.max(+i.min, Math.min(+i.max, +i.value || S.focus[key])); i.value = String(S.focus[key]); save(); };

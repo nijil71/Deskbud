@@ -1,6 +1,6 @@
 // Settings shared by the buddy window and the panel window (tauri-plugin-store).
 import type { NewsCfg } from "../services/news";
-import { MENU_DEFAULTS } from "./menu";
+import { MENU_DEFAULTS } from "./menu.ts";
 import { load, type Store } from "@tauri-apps/plugin-store";
 import { emit, listen } from "@tauri-apps/api/event";
 

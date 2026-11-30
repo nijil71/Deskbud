@@ -92,6 +92,10 @@ kbd { font: inherit; font-size: 10.5px; border: 1.5px solid var(--muted); border
 .ring-label b { font-size: 38px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -1px; }
 .ring-label small { color: var(--muted); font-weight: 700; }
 #fbtns { justify-content: center; margin-bottom: 12px; }
+.task-in { display: block; width: min(320px, 100%); box-sizing: border-box; margin: 0 auto 8px; text-align: center; }
+.task-in:disabled { opacity: 1; border-style: dashed; font-weight: 700; }
+#frecent { margin-bottom: 10px; }
+#frecent.dim { opacity: .4; pointer-events: none; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
 .grid2 label { display: flex; flex-direction: column; gap: 3px; font-weight: 600; font-size: 12px; }
 .grid2 label span { display: flex; align-items: center; gap: 6px; color: var(--muted); }

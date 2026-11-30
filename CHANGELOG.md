@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Name your focus sessions: "What are you working on?" in the Focus tab (recent tasks are one click away). The buddy mentions it when you start, and your standup notes list each task with its sessions and time.
+
 ## 1.0.6 - 2026-11-30
 
 ### Added

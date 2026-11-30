@@ -11,7 +11,7 @@ Most features can be turned on or off in **Settings** (right-click the buddy →
 | **Calls** | Detects calls through microphone use. | "Shh…", then sits quietly |
 | **Screen sharing** | Hidden from screen shares, recordings and screenshots, while staying visible on your own screen (Windows 10 version 2004 or newer). On by default; turn it off in Settings to record or screenshot him. | — |
 | **Fullscreen** | Hides during fullscreen video, games and presentations. | Ducks down, pops back up |
-| **Focus timer** | Pomodoro with configurable rounds; reminders wait until the break. | Laptop and headphones, typing, ring timer above its head |
+| **Focus timer** | Pomodoro with configurable rounds; reminders wait until the break. Optionally name what you're working on (recent tasks are one click away): the task stays across rounds, and your standup notes list time per task. | Laptop and headphones, typing, ring timer above its head |
 | **Reminders** | Water, stretch, eyes (20-20-20) and posture. Each has its own interval, with Done/Snooze, and they only show while you're at the desk. | Drinks from a bottle, demonstrates stretches, binoculars with a countdown, slouch-then-sit-tall |
 | **Meetings** | Quick-add "14:30 Standup". Warns you at T-5 and T-1 and offers to open Teams. | Holds up a sign |
 | **System** | CPU > 88%, RAM > 92%, battery ≤ 20%, charger plugged in. | Fans itself and sweats, carries a heavy RAM box, droops holding a plug, happy bounce |

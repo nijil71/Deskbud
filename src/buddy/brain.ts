@@ -672,15 +672,22 @@ export class Brain {
 
   // ------------------------------------------------------------------ focus
 
+  /** length of the focus round now running (the state's `total` becomes the break's when it ends) */
+  private focusLen = 0;
+
   private onFocusPhase(next: string, prev: string) {
     if (next === "work") {
+      this.focusLen = this.focus.s.total;
       chime("up");
       this.b.play("focus", undefined, { force: true });
-      this.ui.say(`Focus mode: ${this.s.focus.work} min. I'll keep quiet 🎧`, { ms: 3000 });
+      const task = this.focus.s.task;
+      const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+      if (task) this.ui.say(`Focus: ${Math.round(this.focus.s.total / 60_000)} min on <b>${esc(task)}</b>. I'll keep quiet 🎧`, { html: true, ms: 3500 });
+      else this.ui.say(`Focus mode: ${Math.round(this.focus.s.total / 60_000)} min. I'll keep quiet 🎧`, { ms: 3000 });
     } else if (next === "short" || next === "long") {
       chime("down");
       this.work.focusBreak(Date.now());
-      if (prev === "work") this.activity.count("focus");
+      if (prev === "work") { this.activity.count("focus"); this.activity.task(this.focus.s.task ?? "", (this.focusLen || this.s.focus.work * 60_000) / 1000); }
       this.b.mood.nudge(0.1);
       this.ui.setRing(true, 0, "", "break");
       const brk = () => this.b.play("breakTime", { text: next === "long" ? "Long break! Go for a walk 🚶" : "Break time! Stretch with me 🙆" }, { force: true });

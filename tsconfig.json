@@ -8,6 +8,7 @@
     "noUnusedLocals": false,
     "skipLibCheck": true,
     "isolatedModules": true,
+    "allowImportingTsExtensions": true,
     "noEmit": true
   },
   "include": ["src"]

@@ -138,3 +138,18 @@ test("update check: version comparison", async () => {
   assert.ok(!isNewer("1.0.2", "1.0.3"));
   assert.ok(!isNewer("garbage", "1.0.0"));
 });
+
+import { standup, newDay } from "../src/services/activity.ts";
+
+test("standup: named focus tasks get their own lines; unnamed sessions are still counted", () => {
+  const d = newDay("2026-11-30");
+  d.focus = 4;
+  d.tasks = { "Fix login bug": { n: 2, s: 3000 }, "Write docs": { n: 1, s: 1500 } };
+  const s = standup(d);
+  assert.match(s, /• Fix login bug — 2 focus sessions \(50m\)/);
+  assert.match(s, /• Write docs — 1 focus session \(25m\)/);
+  assert.match(s, /• 1 other focus session\n/);
+  assert.ok(s.indexOf("Fix login bug") < s.indexOf("Write docs"), "most focused first");
+  const old = newDay("2026-11-29"); delete old.tasks; old.focus = 2; // a log from before 1.0.7
+  assert.match(standup(old), /• 2 focus sessions/);
+});

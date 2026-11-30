@@ -2,7 +2,8 @@
 import { emit, listen } from "@tauri-apps/api/event";
 
 export type Phase = "idle" | "work" | "short" | "long";
-export interface FocusState { phase: Phase; endsAt: number; remaining: number; total: number; round: number; rounds: number; paused: boolean; }
+/** `task`: what this session is for ("" = not named). It carries over from round to round until you stop. */
+export interface FocusState { phase: Phase; endsAt: number; remaining: number; total: number; round: number; rounds: number; paused: boolean; task?: string; }
 export interface FocusCfg { work: number; short: number; long: number; rounds: number; }
 
 export class Focus {
@@ -12,18 +13,22 @@ export class Focus {
   onTick?: (s: FocusState) => void;
 
   constructor(public cfg: FocusCfg) {
-    listen<{ action: string; minutes?: number }>("focus-cmd", (e) => this.cmd(e.payload.action, e.payload.minutes));
+    listen<{ action: string; minutes?: number; task?: string }>("focus-cmd", (e) => this.cmd(e.payload.action, e.payload.minutes, e.payload.task));
     listen("focus-query", () => this.broadcast());
   }
 
-  cmd(action: string, minutes?: number) {
-    if (action === "start") this.begin("work", minutes ?? this.cfg.work);
+  /** `task` on start names the session; leave it out to keep the current one (e.g. "another round"). */
+  cmd(action: string, minutes?: number, task?: string) {
+    if (action === "start") {
+      if (task !== undefined) this.s.task = task.trim().slice(0, 80);
+      this.begin("work", minutes ?? this.cfg.work);
+    }
     else if (action === "break") this.begin("short", minutes ?? this.cfg.short);
     else if (action === "pause" && this.s.phase !== "idle" && !this.s.paused) {
       this.s.remaining = Math.max(0, this.s.endsAt - Date.now()); this.s.paused = true; this.broadcast();
     } else if (action === "resume" && this.s.paused) {
       this.s.endsAt = Date.now() + this.s.remaining; this.s.paused = false; this.broadcast();
-    } else if (action === "stop") this.set("idle", 0);
+    } else if (action === "stop") { this.s.task = ""; this.set("idle", 0); }
     else if (action === "skip") this.finish();
   }
 

@@ -1,7 +1,7 @@
 // A private, on-device diary of your working day. It powers the standup notes and the daily comic.
 // Only *derived* names are kept (project / document / site), never raw window titles, and
 // nothing ever leaves this PC. Private-browsing windows and your ignore-words are skipped.
-import { store, today } from "../shared/settings";
+import { store, today } from "../shared/settings.ts";
 
 export interface Thing { s: number; app: string; kind: "project" | "doc" | "site" | "meeting" }
 export interface DayLog {
@@ -15,11 +15,13 @@ export interface DayLog {
   focus: number; breaks: number; nudges: number; pets: number; news: number;
   lunch: number | null;                 // minutes after midnight
   songs: Record<string, number>;
+  /** named focus sessions: task -> finished rounds and focused seconds (missing in logs before 1.0.7) */
+  tasks?: Record<string, { n: number; s: number }>;
 }
 
 export const newDay = (day = today()): DayLog => ({
   day, first: -1, last: -1, active: 0, apps: {}, things: {}, cats: {}, calls: 0, callSec: 0,
-  focus: 0, breaks: 0, nudges: 0, pets: 0, news: 0, lunch: null, songs: {},
+  focus: 0, breaks: 0, nudges: 0, pets: 0, news: 0, lunch: null, songs: {}, tasks: {},
 });
 
 export type Activity = Record<string, DayLog>;
@@ -120,7 +122,10 @@ export function standup(d: DayLog, label = "Yesterday") {
   for (const [name, v] of things) lines.push(`• ${name}${v.kind === "project" || v.kind === "doc" ? ` (${v.app})` : ""} — ${fmtDur(v.s)}`);
   if (!things.length) for (const [a, s] of topApps(d)) if (s >= 10 * 60) lines.push(`• ${a} — ${fmtDur(s)}`);
   if (d.callSec >= 5 * 60) lines.push(`• Calls & meetings — ${fmtDur(d.callSec)}${d.calls > 1 ? ` (${d.calls} calls)` : ""}`);
-  if (d.focus) lines.push(`• ${d.focus} focus session${d.focus > 1 ? "s" : ""}`);
+  const tasks = Object.entries(d.tasks ?? {}).sort((a, b) => b[1].s - a[1].s);
+  for (const [t, v] of tasks.slice(0, 5)) lines.push(`• ${t} — ${v.n} focus session${v.n > 1 ? "s" : ""} (${fmtDur(v.s)})`);
+  const unnamed = d.focus - tasks.reduce((n, [, v]) => n + v.n, 0);
+  if (unnamed > 0) lines.push(`• ${unnamed} ${tasks.length ? "other " : ""}focus session${unnamed > 1 ? "s" : ""}`);
   lines.push("", "Today:", "• ", "", "Blockers: none");
   return lines.join("\n");
 }
@@ -180,6 +185,13 @@ export class ActivityLog {
   }
 
   count(k: "focus" | "breaks" | "nudges" | "pets" | "news") { if (this.on) { this.day[k]++; this.dirty = true; } }
+  /** A finished focus round on a named task. */
+  task(name: string, sec: number) {
+    if (!this.on || !name) return;
+    const t = (this.day.tasks ??= {});
+    const v = (t[name] ??= { n: 0, s: 0 });
+    v.n++; v.s += Math.round(sec); this.dirty = true;
+  }
   song(title: string) { if (this.on && title) { const s = this.day.songs; s[title] = (s[title] ?? 0) + 1; this.dirty = true; } }
   lunchAt(min: number) { if (this.on) { this.day.lunch = min; this.dirty = true; } }
 
