@@ -265,7 +265,6 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")) }],
     ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")) }],
     ["copytext", { label: "Copy text", icon: "copy", fn: () => void ocrSnip(buddy, ui) }],
-    [null, buddy.world.monitors.length > 1 ? { label: "Go to other screen", icon: "monitor", fn: () => void brain.visitScreen() } : null],
     [null, copiedVideo ? { label: "Download copied link", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo) } : null],
     ["clipboard", { label: "Clipboard", icon: "clipboard", fn: panel("clipboard") }],
     ["reminders", { label: "Reminders", icon: "clock", fn: panel("reminders") }],

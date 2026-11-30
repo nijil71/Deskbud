@@ -1,7 +1,7 @@
 // The right-click menu's list section: which entries exist and which are on by default.
 // Settings → "Right-click menu" lets you switch each one on or off (settings.menu[id]).
 // The big tiles (Focus, Note, Snip), the header buttons, the mode picker and the switches are always there;
-// "Go to other screen" and "Download copied link" still appear on their own when they apply.
+// "Download copied link" still appears on its own when there is one.
 
 export const MENU_ITEMS = [
   { id: "claude", label: "Claude sessions", icon: "laptop", on: true, hint: "Only while a Claude Code session is working or needs you" },

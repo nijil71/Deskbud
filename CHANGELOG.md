@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Changed
+- Removed "Go to other screen" from the right-click menu. He still goes on his own (following you, or wandering in Chill mode), and you can drag him over.
 - Walking to your other screen: he now walks off one screen and onto the next from its edge, at that screen's own size and floor, instead of getting stuck halfway looking cut in half (screens with different scaling or heights).
 - Smooth movement: walking, climbing and being thrown are much smoother. He now moves inside a see-through window that covers his screen, instead of the whole window being moved a pixel at a time (Settings → Look & personality → Smooth movement, on by default).
 - Planted feet: when he walks or runs, the foot on the ground stays put instead of sliding along the taskbar (it slid about 8 px every step), and his hips dip as each foot lands. Jumps no longer pop at take-off or at the top of the arc, and his hair tips trail a moment behind when he moves.
