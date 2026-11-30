@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## 1.0.10 - 2026-11-30
+
 ### Added
 - Weekly time reports: My day now has a **Day | Week** switch. The week view shows your hours each day, the time per workday, calls, focus rounds, what you worked on and your focus sessions, compared with the week before. Click a day to open it.
 - Timesheets: **Copy as table** (Markdown, ready for Teams, Word or a ticket) or **Save CSV** (Documents › Deskbud). Each project, document and site gets its hours per day, and the rest of your desk time is "Other", so each day adds up.
