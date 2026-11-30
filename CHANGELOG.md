@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## 1.0.7 - 2026-11-30
+
 ### Added
 - QR codes: snip one with **Copy text** (or drop an image with one) and its contents go to your clipboard, with an **Open** button for links.
 - **Ctrl + Alt + M** mutes your microphone for every app (Teams, Zoom, the browser). A red tag sits next to your buddy while it's muted, he goes "shh", and during calls the right-click menu has a Mute microphone switch. Turn the hotkey off in Settings → App.
