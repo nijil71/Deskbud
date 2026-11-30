@@ -21,7 +21,7 @@ import { Remember } from "./buddy/memory";
 import { Overlay, type MenuModel, type MenuAct } from "./ui/overlay";
 import { W, H, CX, GROUND } from "./buddy/rig";
 import { greetWord } from "./shared/shift";
-import { repairPlan } from "./buddy/repair";
+import { repairPlan, movingOnPurpose } from "./buddy/repair";
 import { loadSettings, onSettings, patchSettings, SKINS, type Settings } from "./shared/settings";
 
 const win = getCurrentWindow();
@@ -486,7 +486,7 @@ async function boot() {
         actualPos: { x: pos.x, y: pos.y },
         wantPos: Number.isFinite(w.winRect.x) ? { x: w.winRect.x, y: w.winRect.y } : { x: Math.round(o.x), y: Math.round(o.y) },
         feet: { x: w.fx, y: w.fy }, monitors: w.monitors.map((m) => m.bounds),
-        busy: buddy.dragging || w.surface.kind === "air" || ["jumpTo", "airborne", "dragged"].includes(buddy.actionName),
+        busy: movingOnPurpose({ dragging: buddy.dragging, surface: w.surface.kind, pinned: w.pin !== null, action: buddy.actionName }),
       });
       if (plan.rehome) {
         const m = w.monitors.find((x) => x.primary) ?? w.monitors[0];

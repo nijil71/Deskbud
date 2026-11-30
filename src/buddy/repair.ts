@@ -17,6 +17,13 @@ export interface RepairPlan { resize: boolean; reposition: boolean; rehome: bool
 
 const off = (a: number, b: number, tol: number) => Math.abs(a - b) > tol;
 
+/** Is he somewhere odd on purpose right now? Dragged, mid-air, or crossing screens (pinned: his
+ *  feet are briefly past one screen's edge and below the next one's). Not "lost", so no rehoming:
+ *  treating a crossing as lost is what sent him back to screen 1. */
+export function movingOnPurpose(s: { dragging: boolean; surface: string; pinned: boolean; action: string }) {
+  return s.dragging || s.surface === "air" || s.pinned || ["jumpTo", "airborne", "dragged"].includes(s.action);
+}
+
 export function repairPlan(i: RepairInput): RepairPlan {
   const resize = off(i.actualSize.w, i.wantSize.w, 3) || off(i.actualSize.h, i.wantSize.h, 3);
   // feet must be on some monitor (a little slack at the bottom edge: he stands *on* it)

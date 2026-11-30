@@ -2,6 +2,7 @@
 // browser and measures frame pacing, per-frame cost and window moves. Driven by scripts/bench.mjs.
 import { calls, setMonitors } from "./tauri-stub";
 import { walkAcross } from "../buddy/cross";
+import { repairPlan, movingOnPurpose } from "../buddy/repair";
 import "../style.css";
 import { Buddy } from "../buddy/buddy";
 import { registerCore } from "../buddy/anims/core";
@@ -100,7 +101,20 @@ async function crossing(b: Buddy) {
   w.applyPosition(true);
   await sleep(300);
   const t0 = performance.now();
+  // the app's window-repair check runs every 2 s; run it every frame here: it must never decide
+  // he's lost mid-crossing (it did once, and sent him back to screen 1)
+  let rehomes = 0;
+  const check = setInterval(() => {
+    const plan = repairPlan({
+      actualSize: { w: w.winRect.w, h: w.winRect.h }, wantSize: { w: w.winRect.w, h: w.winRect.h },
+      actualPos: { x: w.winRect.x, y: w.winRect.y }, wantPos: { x: w.winRect.x, y: w.winRect.y },
+      feet: { x: w.fx, y: w.fy }, monitors: w.monitors.map((m) => m.bounds),
+      busy: movingOnPurpose({ dragging: b.dragging, surface: w.surface.kind, pinned: w.pin !== null, action: b.actionName }),
+    });
+    if (plan.rehome) rehomes++;
+  }, 16);
   const ok = await walkAcross(b, w.monitors[0], w.monitors[1], 1);
+  clearInterval(check);
   const rects = calls.filter((c) => c.t >= t0 && c.cmd === "set_window_rect").map((c) => c.args);
   const isScreen = (r: any) => [A, B].some((m) => r.x === m.bounds.x && r.y === m.bounds.y && r.w === m.bounds.w && r.h === m.bounds.h - 1);
   const straddled = rects.filter((r) => !isScreen(r)).length + calls.filter((c) => c.t >= t0 && c.cmd === "plugin:window|set_position").length;
@@ -111,8 +125,8 @@ async function crossing(b: Buddy) {
   await w.refreshMonitors();
   return {
     name: "cross-screens",
-    pass: ok && straddled === 0 && onB && Math.abs(w.fy - 900) < 1,
-    arrived: ok, windowRects: rects.length, straddlingMoves: straddled, endsFullyOnScreen2: onB, floor: Math.round(w.fy),
+    pass: ok && straddled === 0 && onB && Math.abs(w.fy - 900) < 1 && rehomes === 0,
+    arrived: ok, wouldBeSentBack: rehomes, windowRects: rects.length, straddlingMoves: straddled, endsFullyOnScreen2: onB, floor: Math.round(w.fy),
   };
 }
 
