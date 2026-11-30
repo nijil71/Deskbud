@@ -131,6 +131,7 @@ export class Rig {
   private cur = { eye: "", mouth: "", hat: "", scene: "", sceneText: "", param: true };
   // secondary motion
   private tuftSpr = [new Spring(0, 90, 7), new Spring(0, 110, 8), new Spring(0, 95, 7)];
+  private tuftTip = [new Spring(0, 55, 5), new Spring(0, 65, 5.5), new Spring(0, 58, 5)]; // looser: the tips lag
   private earSpr = new Spring(0, 140, 9);
   private glassSpr = new Spring(0, 160, 14);
   private jelly = new Spring(0, 380, 11);     // head squash (+) / stretch (−)
@@ -511,12 +512,15 @@ export class Rig {
     // tufts: bend along their length (tip moves most), ride the hair lag and the squash
     this.tuftSpr.forEach((spr, i) => {
       const bend = clamp(spr.step(drive * (0.8 + i * 0.2) + dY * 0.02 * (i - 1), dt) + hx * 1.6, -32, 32);
+      // follow-through: the outer half trails the base on a looser spring, so a quick move
+      // whips the tip after the root instead of the whole tuft swinging as one stiff piece
+      const whip = clamp(this.tuftTip[i].step(bend, dt) - bend, -20, 20);
       const t = TUFTS[i];
       const [bx, by] = this.warp(t.at[0], t.at[1], 1);
-      const rad = (bend * Math.PI) / 180;
+      const rad = (bend * Math.PI) / 180, wrad = (whip * Math.PI) / 180;
       const pts = this.tuftV[i][this.boilI].map((q) => {
         const len = Math.min(1, Math.max(0, -q[1]) / 40); // tip (most negative y) bends most
-        const a = rad * len, c = Math.cos(a), sn = Math.sin(a);
+        const a = rad * len + wrad * Math.max(0, len - 0.45) / 0.55, c = Math.cos(a), sn = Math.sin(a);
         const x = q[0] * (1 + sq * 0.15), y = q[1] * (1 - sq * 0.13);
         return [x * c - y * sn, x * sn + y * c, q[2]] as Pt;
       });

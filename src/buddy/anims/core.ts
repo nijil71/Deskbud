@@ -1,7 +1,7 @@
 // Core locomotion & physical reactions.
 import type { Buddy, Action } from "../buddy";
 import { bump, clamp, easeInOut, easeOut, rand, seg, Spring, type Pose } from "../pose";
-import { gait, sit, armsCrossed } from "./util";
+import { gait, gaitPlanted, sit, armsCrossed } from "./util";
 import { CX } from "../rig";
 
 export function registerCore(b: Buddy) {
@@ -65,7 +65,7 @@ export function registerCore(b: Buddy) {
         const step = Math.min(Math.abs(d), speed * b.mood.pace * w.scale * dt * accel);
         w.fx += Math.sign(d) * step;
         phase += (step / w.scale / (a.run ? 26 : 18)) * Math.PI;
-        gait(p, phase, a.run ? 1.6 : 1);
+        gaitPlanted(p, phase, a.run ? 26 : 18, a.run);
         if (a.run) { p.torso = 9; p.mouth = "open"; p.aL2 += 50; p.aR2 += 50; }
         // little dust puffs when running
         if (a.run && Math.random() < dt * 8) b.fx.emit("dust", CX + p.x - b.facing * 14, 352, { vx: -b.facing * 30, vy: -14, life: 0.5, s: 0.6, s1: 1.2 });
@@ -94,10 +94,14 @@ export function registerCore(b: Buddy) {
         const apex = Math.max(90 * w.scale, (sy - a.y) * 0.35 + 60 * w.scale);
         w.fx = sx + (a.x - sx) * k;
         w.fy = sy + (a.y - sy) * k - apex * 4 * k * (1 - k);
-        const up = k < 0.5;
-        p.sy = up ? 1.14 : 1.04; p.sx = up ? 0.9 : 0.97;
-        p.lL1 = 18; p.lR1 = -10; p.lL2 = 30; p.lR2 = 50;
-        p.aL1 = 150; p.aR1 = 150; p.aL2 = 20; p.aR2 = 20;
+        // stretch with vertical speed (fastest at take-off and landing, round at the top), keeping
+        // his volume (sx = 1/√sy); it used to switch 14 % → 4 % in one frame at the apex
+        const sp = Math.abs(1 - 2 * k);
+        p.sy = 1 + 0.15 * sp; p.sx = 1 / Math.sqrt(p.sy);
+        // spring out of the crouch into the air pose over 0.12 s instead of in a single frame
+        const go = easeOut(Math.min(1, (t - crouch) / 0.12)), from = (a: number, b: number) => a + (b - a) * go;
+        p.lL1 = from(-20, 18); p.lR1 = from(-20, -10); p.lL2 = from(40, 30); p.lR2 = from(40, 50);
+        p.aL1 = from(-22, 150); p.aR1 = from(-22, 150); p.aL2 = 20; p.aR2 = 20;
         p.mouth = "open"; p.eyeMode = "wide";
         p.torso = 6;
         if (k >= 1) { a.onLand?.(); return true; }

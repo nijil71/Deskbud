@@ -1,6 +1,7 @@
 // Reusable body-language building blocks for actions.
 import type { Pose } from "../pose";
 import { SIT_Y } from "../rig";
+import { LEG, legIK, footAt, hipBob } from "../legs";
 
 /** Walk/run cycle. phase in radians; amp 1 = walk, ~1.5 = run. */
 export function gait(p: Pose, phase: number, amp = 1) {
@@ -17,6 +18,20 @@ export function gait(p: Pose, phase: number, amp = 1) {
   p.y += -Math.abs(c) * 2.5 * (amp - 0.7);
   p.torso = 3 * amp;
   p.head = -Math.sin(phase * 2) * 1.5;
+}
+
+/** Walk/run with planted feet (see legs.ts). `stride` = how far the body travels per π of phase,
+ *  in rig px: callers advance phase by distance (18 walking, 26 running), so feet don't slide.
+ *  Arms, torso and head swing as in gait(); legs and hip bob come from where the feet must be. */
+export function gaitPlanted(p: Pose, phase: number, stride: number, run = false) {
+  const y0 = p.y;
+  gait(p, phase, run ? 1.6 : 1);
+  p.y = y0; // no whole-body hop: it lifted the planted foot off the floor
+  p.hipY = hipBob(phase, stride);
+  const lift = run ? 9 : 6;
+  const [lx, ly] = footAt(phase, stride, 0, lift), [rx, ry] = footAt(phase, stride, 1, lift);
+  [p.lL1, p.lL2] = legIK(lx, 2 * LEG - p.hipY + ly);
+  [p.lR1, p.lR2] = legIK(rx, 2 * LEG - p.hipY + ry);
 }
 
 /** Sitting on an edge: hips on the ground line, legs dangling & swinging. */

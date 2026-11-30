@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Buddy, Action } from "../buddy";
 import { bump, clamp, easeInOut, easeOutBack, rand, seg } from "../pose";
-import { armsUp, gait, handToMouth, holdFront, holdSign, sit, typing } from "./util";
+import { armsUp, gait, gaitPlanted, handToMouth, holdFront, holdSign, sit, typing } from "./util";
 import { CX, GROUND } from "../rig";
 import { typeTaps } from "./play";
 
@@ -39,7 +39,7 @@ export function registerWork(b: Buddy) {
           const step = Math.min(Math.abs(d), (run ? 210 : 90) * w.scale * dt);
           w.fx += Math.sign(d) * step;
           phase += (step / w.scale / (run ? 26 : 18)) * Math.PI;
-          gait(p, phase, run ? 1.6 : 1);
+          gaitPlanted(p, phase, run ? 26 : 18, run);
           p.mouth = "open"; p.eyeMode = "normal";
           return;
         }

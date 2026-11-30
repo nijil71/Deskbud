@@ -225,3 +225,43 @@ test("inertialization: same result at 60 and 10 fps", () => {
   };
   assert.ok(Math.abs(run(1 / 60, 6) - run(0.1, 1)) < 1e-9);
 });
+
+import { legIK, legFK, footAt, hipBob, HIP_Y0 } from "../src/buddy/legs.ts";
+
+test("legs: IK lands the foot where asked (FK of the solved angles)", () => {
+  for (const [dx, dy] of [[0, 30], [9, 28.5], [-9, 28], [5, 24], [-13, 26], [0, 20]]) {
+    const [x, y] = legFK(...legIK(dx, dy));
+    assert.ok(Math.hypot(x - dx, y - dy) < 0.05, `(${dx},${dy}) → (${x.toFixed(2)},${y.toFixed(2)})`);
+  }
+  const [a1, a2] = legIK(4, 25);
+  assert.ok(a2 > 0 && a1 > 0, "knee bends forward, like the rig's walk always did");
+});
+
+test("legs: the planted foot doesn't slide, and it reaches the floor", () => {
+  for (const stride of [18, 26]) { // walk, run: body travel per half cycle (rig px)
+    for (const side of [0, 1] as const) {
+      let minX = Infinity, maxX = -Infinity, worstGap = 0;
+      for (let i = 0; i <= 400; i++) {
+        const phase = (i / 400) * 4 * Math.PI;
+        const [fx, fy] = footAt(phase, stride, side, 6);
+        if (fy !== 0) continue; // swinging
+        const bob = hipBob(phase, stride);
+        // floor in hip coords: straight leg reaches 2·15 below the hip; the body dips by `bob`
+        const [a1, a2] = legIK(fx, 30 - bob);
+        const [x, y] = legFK(a1, a2);
+        const bodyX = (phase / Math.PI) * stride; // distance-driven: `stride` per π
+        minX = Math.min(minX, bodyX + x); maxX = Math.max(maxX, bodyX + x);
+        worstGap = Math.max(worstGap, Math.abs(y - (30 - bob)));
+      }
+      // the foot is planted once per cycle at the same world spot, so within one stance it barely moves
+      assert.ok(worstGap < 0.05, `stride ${stride} side ${side}: foot lifts ${worstGap.toFixed(2)} px off the floor while planted`);
+      assert.ok(Number.isFinite(minX) && Number.isFinite(maxX) && HIP_Y0 === -2);
+    }
+    // per-stance slide: world x of the foot at stance start vs end
+    for (let start = Math.PI / 2; start < 4 * Math.PI; start += 2 * Math.PI) {
+      const w = (ph: number) => { const [fx] = footAt(ph, stride, 0, 6); const [x] = legFK(...legIK(fx, 30 - hipBob(ph, stride))); return (ph / Math.PI) * stride + x; };
+      const slide = Math.abs(w(start + Math.PI * 0.999) - w(start));
+      assert.ok(slide < 0.2, `stride ${stride}: planted foot slides ${slide.toFixed(2)} px (old gait: ~8)`);
+    }
+  }
+});

@@ -3,6 +3,10 @@
 import { calls, setMonitors } from "./tauri-stub";
 import { walkAcross } from "../buddy/cross";
 import { repairPlan, movingOnPurpose } from "../buddy/repair";
+import { legFK } from "../buddy/legs";
+
+/** each foot's position in world rig px per frame: x along the floor, y height (bigger = lower) */
+const feet: { x: number[]; y: number[] }[] = [];
 import "../style.css";
 import { Buddy } from "../buddy/buddy";
 import { registerCore } from "../buddy/anims/core";
@@ -12,7 +16,7 @@ import { registerPlay } from "../buddy/anims/play";
 
 const shown: number[] = [];
 /** limb angles + action each frame, to see what happens to motion when one action interrupts another */
-const limbs: { act: string; v: number[]; t: number }[] = [];
+const limbs: { act: string; v: number[]; t: number; sy: number }[] = [];
 const LIMBS = ["aL1", "aL2", "aR1", "aR2", "head", "torso"] as const;
 let stageX = 0;
 
@@ -75,7 +79,32 @@ async function scenario(b: Buddy, name: string, ms: number, start: () => void) {
     if (speed > 40) { jumps.push(before.reduce((n, v, k) => n + Math.abs(after[k] - v), 0) / speed); (out.detail ??= []).push(`${limbs[i - 1].act}→${limbs[i].act} before=${before.map(Math.round)} after=${after.map(Math.round)}`); }
   }
   if (jumps.length) { out.velocityJumpPct = r2(100 * mean(jumps)); out.switches = jumps.length; }
+  // foot slide while planted: for each run of frames where a foot is the lower one (on the floor),
+  // how far it moves along the floor. 0 = truly planted.
+  const slides: number[] = [];
+  for (let i = 0, start = -1, side = -1; i <= feet.length; i++) {
+    const low = i < feet.length ? (feet[i].y[0] >= feet[i].y[1] ? 0 : 1) : -1;
+    if (low !== side) {
+      if (side >= 0 && i - start >= 4) {
+        const xs = feet.slice(start + 1, i - 1).map((f) => f.x[side]); // skip the hand-over frames
+        if (xs.length >= 2) slides.push(Math.max(...xs) - Math.min(...xs));
+      }
+      side = low; start = i;
+    }
+  }
+  if (slides.length > 3) out.footSlidePx = r2(mean(slides));
+  // pops inside an action: the biggest single-frame change of body stretch and of an upper arm
+  const inJump = limbs.filter((l) => l.act === "jumpTo");
+  if (inJump.length > 5) {
+    let dsy = 0, darm = 0;
+    for (let i = 1; i < inJump.length; i++) {
+      dsy = Math.max(dsy, Math.abs(inJump[i].sy - inJump[i - 1].sy));
+      darm = Math.max(darm, Math.abs(inJump[i].v[0] - inJump[i - 1].v[0]));
+    }
+    out.maxStretchStep = r2(dsy); out.maxArmStepDeg = r2(darm);
+  }
   limbs.length = 0;
+  feet.length = 0;
   const mv = moves(t0);
   if (mv.length) {
     const dx = mv.slice(1).map((m, i) => Math.abs(m.x - mv[i].x));
@@ -139,7 +168,12 @@ async function run() {
     b.world.applyPosition();
     const w = b.world, dpr = window.devicePixelRatio || 1;
     shown.push(w.winRect.x + stageX * dpr);
-    limbs.push({ act: b.actionName, v: LIMBS.map((k) => b.pose[k]), t: performance.now() });
+    limbs.push({ act: b.actionName, v: LIMBS.map((k) => b.pose[k]), t: performance.now(), sy: b.pose.sy });
+    if (b.actionName === "walk" || b.actionName === "run") {
+      const P = b.pose, f = b.facing || 1, bx = w.fx / w.scale + f * P.x;
+      const [lx, ly] = legFK(P.lL1, P.lL2), [rx, ry] = legFK(P.lR1, P.lR2);
+      feet.push({ x: [bx + f * (-9 + lx), bx + f * (9 + rx)], y: [P.hipY + ly, P.hipY + ry] });
+    }
   };
   b.world.onStageOffset = (x) => { stageX = x; };
   b.start();
@@ -162,6 +196,7 @@ async function run() {
   res.push(await scenario(b, "walk-smooth", 6000, () => void b.play("walk", { x: 0 }, { force: true })));
   b.world.stageMode = false;
   res.push(await crossing(b));
+  res.push(await scenario(b, "jump", 2500, () => void b.play("jumpTo", { x: b.world.fx - 300, y: b.world.fy }, { force: true })));
   res.push(await scenario(b, "actions", 6000, () => {
     const seq = ["wave", "celebrate", "hop", "poke", "think", "wave"];
     seq.forEach((a, i) => setTimeout(() => void b.play(a, undefined, { force: true }), i * 900));
