@@ -10,6 +10,9 @@ import { registerWork } from "../buddy/anims/work";
 import { registerPlay } from "../buddy/anims/play";
 
 const shown: number[] = [];
+/** limb angles + action each frame, to see what happens to motion when one action interrupts another */
+const limbs: { act: string; v: number[]; t: number }[] = [];
+const LIMBS = ["aL1", "aL2", "aR1", "aR2", "head", "torso"] as const;
 let stageX = 0;
 
 interface Frame { interval: number; cost: number; target: number; at?: number; act?: string }
@@ -60,6 +63,18 @@ async function scenario(b: Buddy, name: string, ms: number, start: () => void) {
   const steps = shown.slice(1).map((x, i) => Math.abs(x - shown[i])).filter((d) => d > 0.01);
   if (steps.length > 10) out.motionJitterPct = r2((100 * sd(steps)) / mean(steps));
   shown.length = 0;
+  // velocity jump at action switches: how much each limb's velocity changes on the first frame of
+  // the new action, relative to how fast the limbs were moving. ~100 % = motion stops dead.
+  const jumps: number[] = [];
+  for (let i = 2; i < limbs.length; i++) {
+    if (limbs[i].act === limbs[i - 1].act) continue;
+    const vel = (a: number, c: number) => LIMBS.map((_, k) => (limbs[c].v[k] - limbs[a].v[k]) / Math.max(1e-3, (limbs[c].t - limbs[a].t) / 1000));
+    const before = vel(i - 2, i - 1), after = vel(i - 1, i);
+    const speed = before.reduce((n, v) => n + Math.abs(v), 0);
+    if (speed > 40) { jumps.push(before.reduce((n, v, k) => n + Math.abs(after[k] - v), 0) / speed); (out.detail ??= []).push(`${limbs[i - 1].act}→${limbs[i].act} before=${before.map(Math.round)} after=${after.map(Math.round)}`); }
+  }
+  if (jumps.length) { out.velocityJumpPct = r2(100 * mean(jumps)); out.switches = jumps.length; }
+  limbs.length = 0;
   const mv = moves(t0);
   if (mv.length) {
     const dx = mv.slice(1).map((m, i) => Math.abs(m.x - mv[i].x));
@@ -110,6 +125,7 @@ async function run() {
     b.world.applyPosition();
     const w = b.world, dpr = window.devicePixelRatio || 1;
     shown.push(w.winRect.x + stageX * dpr);
+    limbs.push({ act: b.actionName, v: LIMBS.map((k) => b.pose[k]), t: performance.now() });
   };
   b.world.onStageOffset = (x) => { stageX = x; };
   b.start();

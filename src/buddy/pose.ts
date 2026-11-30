@@ -52,6 +52,59 @@ export function copyPose(dst: Pose, src: Pose) {
   dst.propL = src.propL; dst.propR = src.propR; dst.hat = src.hat;
 }
 
+/** Channels carried through transitions by inertialization. Facing is animated on its own, and
+ *  eye openness / blush would look wrong pushed past their limits by momentum. */
+export const INERT_KEYS = NUMERIC_KEYS.filter((k) => k !== "face" && k !== "eyes" && k !== "blush");
+
+/** Momentum-preserving transitions ("inertialization", Bollo GDC 2018; Holden's write-ups).
+ *  When an action takes over, the new action's pose is shown plus an offset: how far the visible
+ *  pose was from it, moving at the speed the visible pose was moving. The offset then decays to 0
+ *  through a critically damped spring. Unlike cross-fading to a frozen snapshot, an arm mid-swing
+ *  keeps swinging into the new action instead of stopping dead. */
+export class Inertializer {
+  private off = new Float64Array(INERT_KEYS.length);
+  private offV = new Float64Array(INERT_KEYS.length);
+  private prev = new Float64Array(INERT_KEYS.length);
+  private vel = new Float64Array(INERT_KEYS.length);
+  private tracked = false;
+  private y = 0; // spring decay rate (from the half-life)
+  active = false;
+
+  /** A new action took over: `shown` is what was on screen last frame, `next` the new action's pose. */
+  start(shown: Pose, next: Pose, halflife: number) {
+    this.y = (2 * Math.LN2) / Math.max(0.01, halflife); // critically damped: damping/2 = 2·ln2 / half-life
+    INERT_KEYS.forEach((k, i) => {
+      this.off[i] = shown[k] - next[k];
+      this.offV[i] = this.tracked ? this.vel[i] : 0;
+    });
+    this.active = true;
+  }
+
+  /** Add the decaying offset to `out` (the new action's pose this frame). */
+  apply(out: Pose, dt: number) {
+    if (!this.active) return;
+    const y = this.y, e = Math.exp(-y * dt);
+    let left = 0;
+    INERT_KEYS.forEach((k, i) => {
+      const x = this.off[i], v = this.offV[i], j1 = v + x * y;
+      this.off[i] = e * (x + j1 * dt);
+      this.offV[i] = e * (v - j1 * y * dt);
+      (out as any)[k] += this.off[i];
+      left = Math.max(left, Math.abs(this.off[i]));
+    });
+    if (left < 1e-3) this.active = false;
+  }
+
+  /** Call once per frame with the pose that was shown, to know how fast it's moving. */
+  track(shown: Pose, dt: number) {
+    INERT_KEYS.forEach((k, i) => {
+      if (this.tracked && dt > 0) this.vel[i] = (shown[k] - this.prev[i]) / dt;
+      this.prev[i] = shown[k];
+    });
+    this.tracked = true;
+  }
+}
+
 /** Blend numeric channels; discrete channels switch at the halfway point. */
 export function blendPose(out: Pose, a: Pose, b: Pose, t: number) {
   for (const k of NUMERIC_KEYS) (out as any)[k] = a[k as NumKey] + (b[k as NumKey] - a[k as NumKey]) * t;

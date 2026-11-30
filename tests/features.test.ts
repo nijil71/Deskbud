@@ -195,3 +195,33 @@ test("spring: frame-rate independent and stable at the 10 fps idle rate", () => 
   }
   const s = new Spring(0, 120, 12); s.step(Number.NaN, 0.1); assert.ok(Number.isFinite(s.x));
 });
+
+import { Inertializer, basePose, copyPose } from "../src/buddy/pose.ts";
+
+test("inertialization: no jump at the switch, momentum carries over, then settles on the new pose", () => {
+  // an arm swinging up at 300°/s when a new action (arm down at 0°) takes over
+  const inert = new Inertializer();
+  const shown = basePose();
+  shown.aR1 = 60; inert.track(shown, 1 / 60);
+  shown.aR1 = 65; inert.track(shown, 1 / 60); // moving +5 per frame = 300°/s
+  const next = basePose(); next.aR1 = 0;
+  inert.start(shown, next, 0.22 / 3);
+  const out = basePose(); copyPose(out, next);
+  inert.apply(out, 1 / 60);
+  assert.ok(Math.abs(out.aR1 - 65) < 6, `continuous: first frame ${out.aR1} is near the last shown 65, not 0`);
+  assert.ok(out.aR1 > 65, `momentum: the arm keeps rising for a moment (${out.aR1})`);
+  for (let i = 0; i < 60; i++) { copyPose(out, next); inert.apply(out, 1 / 60); }
+  assert.ok(Math.abs(out.aR1) < 0.01 && !inert.active, `settles on the new pose (${out.aR1})`);
+});
+
+test("inertialization: same result at 60 and 10 fps", () => {
+  const run = (dt: number, n: number) => {
+    const inert = new Inertializer(), s = basePose();
+    s.head = 10; inert.track(s, 0.1); s.head = 12; inert.track(s, 0.1);
+    const next = basePose(), out = basePose();
+    inert.start(s, next, 0.08);
+    for (let i = 0; i < n; i++) { copyPose(out, next); inert.apply(out, dt); }
+    return out.head;
+  };
+  assert.ok(Math.abs(run(1 / 60, 6) - run(0.1, 1)) < 1e-9);
+});

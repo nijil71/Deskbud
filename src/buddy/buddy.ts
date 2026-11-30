@@ -5,7 +5,7 @@ import { Rig, CX, GROUND } from "./rig";
 import { Fx } from "./fx";
 import { World } from "./world";
 import { Mood } from "./mood";
-import { basePose, blendPose, copyPose, easeInOut, rand, Spring, clamp, type Pose } from "./pose";
+import { basePose, blendPose, copyPose, easeInOut, rand, Spring, clamp, Inertializer, INERT_KEYS as INERT_CHANNELS, type Pose } from "./pose";
 
 export type Fps = "high" | "mid" | "idle" | "low";
 
@@ -49,6 +49,8 @@ export class Buddy {
   private from = basePose();
   private blendT = 1;
   private blendDur = 0.22;
+  private inert = new Inertializer();
+  private inertStart = false;
   private cur: Running | null = null;
   private registry: Record<string, ActionFactory> = {};
   private lastFrame = 0;
@@ -124,6 +126,7 @@ export class Buddy {
         old.resolve(false);
       }
       copyPose(this.from, this.pose);
+      this.inertStart = true;
       this.blendT = 0;
       this.blendDur = a.blend ?? 0.22;
       this.rig.setScene(a.scene ?? "");
@@ -149,6 +152,16 @@ export class Buddy {
     this.cur = null;
     c.a.exit?.(this);
     c.resolve(false);
+    if (!this.cur) this.easeOut(); // nothing took over in exit/resolve: ease back to standing
+  }
+
+  /** An action ended with nothing new after it: ease into the plain standing pose the same way a
+   *  new action eases in (it used to snap there in a single frame). */
+  private easeOut() {
+    copyPose(this.from, this.pose);
+    this.blendT = 0;
+    this.blendDur = 0.3;
+    this.inertStart = true;
   }
 
   setCursor(x: number, y: number) {
@@ -268,6 +281,10 @@ export class Buddy {
         this.cur = null;
         c.a.exit?.(this);
         c.resolve(true);
+        // Ease out from what was on screen last frame: an action that's done often returns before
+        // posing this frame (walk does), so this frame's pose can't be trusted. Whatever plays next
+        // (the awaiting code runs before the next frame) takes over the transition from here.
+        this.easeOut();
       }
     }
     const a = c?.a;
@@ -356,11 +373,19 @@ export class Buddy {
     // eyelids follow vertical gaze: lids drop when looking down, open a touch when looking up
     if (p.eyeMode === "normal") p.eyes *= clamp(1 - Math.max(0, p.pupilY) * 0.28 + Math.max(0, -p.pupilY) * 0.06, 0.6, 1.06);
 
-    // blend into new action
+    // into a new action: limbs carry their momentum (inertialization); the few channels it skips
+    // (eye openness, blush) and the on/off ones (eye mode, mouth, props) cross-fade as before
+    if (this.inertStart) {
+      this.inertStart = false;
+      this.inert.start(this.pose, p, this.blendDur / 3);
+    }
     if (this.blendT < 1) {
       this.blendT = Math.min(1, this.blendT + dt / this.blendDur);
       blendPose(this.pose, this.from, p, easeInOut(this.blendT));
+      for (const k of INERT_CHANNELS) (this.pose as any)[k] = p[k];
     } else copyPose(this.pose, p);
+    this.inert.apply(this.pose, dt);
+    this.inert.track(this.pose, dt);
 
     this.rig.talking = this.time < this.talkUntil;
     this.rig.render(this.pose, dt);
