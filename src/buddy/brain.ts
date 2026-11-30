@@ -16,6 +16,8 @@ import { ActivityLog, standup, thingOf } from "../services/activity";
 import { WorkStateTracker, isHelp, type StateOut } from "./state";
 import type { Session } from "../services/session";
 import { route, sameMon, type Mon } from "./screens";
+import { walkAcross } from "./cross";
+import type { Monitor } from "./world";
 import { phase, sinceStart, shiftLen, mealGuess, mealWord, greetWord, type Shift } from "../shared/shift";
 import { patchSettings, today, type Settings } from "../shared/settings";
 import { Playtime } from "./playtime";
@@ -268,20 +270,9 @@ export class Brain {
     this.screenTrip = true;
     this.last.screen = Date.now();
     const s = w.scale;
-    const inAir = () => ["jumpTo", "airborne", "land"].includes(b.actionName);
     try {
       if (r.kind === "walk") {
-        const d = r.dest.work;
-        const destX = r.dir > 0 ? d.x + rand(180, 420) * s : d.x + d.w - rand(180, 420) * s;
-        w.crossTo = r.dest;
-        // At the edge the floor can step up or down (different screen sizes, no taskbar there):
-        // the hop/drop interrupts the walk, so wait for the landing and carry on.
-        for (let i = 0; i < 5; i++) {
-          for (let k = 0; k < 40 && inAir(); k++) await sleep(100);
-          if (Math.abs(w.fx - destX) < 6 * s || w.surface.kind !== "floor") break;
-          if (i > 0 && b.priority >= 2) break; // something important came up
-          if (await b.play("walk", { x: destX, maxT: 40 }, { force: i === 0 })) break;
-        }
+        if (!(await walkAcross(b, w.monitorAt(w.fx), r.dest as Monitor, r.dir))) return false;
       } else {
         await b.play("hideDuck", undefined, { force: true });
         const d = r.dest.work;
@@ -296,6 +287,7 @@ export class Brain {
       return arrived;
     } finally {
       w.crossTo = null;
+      w.pin = null;
       this.screenTrip = false;
     }
   }

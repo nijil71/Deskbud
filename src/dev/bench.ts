@@ -1,6 +1,7 @@
 // Dev-only animation benchmark: runs the real buddy (rig, actions, frame scheduler) in a headless
 // browser and measures frame pacing, per-frame cost and window moves. Driven by scripts/bench.mjs.
-import { calls } from "./tauri-stub";
+import { calls, setMonitors } from "./tauri-stub";
+import { walkAcross } from "../buddy/cross";
 import "../style.css";
 import { Buddy } from "../buddy/buddy";
 import { registerCore } from "../buddy/anims/core";
@@ -70,6 +71,36 @@ async function scenario(b: Buddy, name: string, ms: number, start: () => void) {
   return out;
 }
 
+/** Walk from a 125 % 1920×1080 screen to a 100 % 1600×900 one on its right (the layout where he
+ *  used to get stuck "cut in half"). Passes when the window always covers exactly one screen,
+ *  never both, and he ends fully on the second screen, standing on its floor. */
+async function crossing(b: Buddy) {
+  const A = { bounds: { x: 0, y: 0, w: 1920, h: 1080 }, work: { x: 0, y: 0, w: 1920, h: 1080 }, scale: 1.25, primary: true };
+  const B = { bounds: { x: 1920, y: 0, w: 1600, h: 900 }, work: { x: 1920, y: 0, w: 1600, h: 900 }, scale: 1, primary: false };
+  setMonitors([A, B]);
+  const w = b.world;
+  await w.refreshMonitors();
+  w.stageMode = true;
+  w.fx = 1500; w.fy = 1080; w.surface = { kind: "floor" };
+  w.applyPosition(true);
+  await sleep(300);
+  const t0 = performance.now();
+  const ok = await walkAcross(b, w.monitors[0], w.monitors[1], 1);
+  const rects = calls.filter((c) => c.t >= t0 && c.cmd === "set_window_rect").map((c) => c.args);
+  const isScreen = (r: any) => [A, B].some((m) => r.x === m.bounds.x && r.y === m.bounds.y && r.w === m.bounds.w && r.h === m.bounds.h - 1);
+  const straddled = rects.filter((r) => !isScreen(r)).length + calls.filter((c) => c.t >= t0 && c.cmd === "plugin:window|set_position").length;
+  const s = B.scale * w.size, boxL = w.fx - 140 * s, boxR = w.fx + 140 * s;
+  const onB = boxL >= B.bounds.x && boxR <= B.bounds.x + B.bounds.w;
+  w.stageMode = false;
+  setMonitors([{ bounds: { x: 0, y: 0, w: 1920, h: 1080 }, work: { x: 0, y: 0, w: 1920, h: 1040 }, scale: 1, primary: true }]);
+  await w.refreshMonitors();
+  return {
+    name: "cross-screens",
+    pass: ok && straddled === 0 && onB && Math.abs(w.fy - 900) < 1,
+    arrived: ok, windowRects: rects.length, straddlingMoves: straddled, endsFullyOnScreen2: onB, floor: Math.round(w.fy),
+  };
+}
+
 async function run() {
   const stage = document.getElementById("stage")!;
   const b = new Buddy(stage);
@@ -100,6 +131,7 @@ async function run() {
   await sleep(300);
   res.push(await scenario(b, "walk-smooth", 6000, () => void b.play("walk", { x: 0 }, { force: true })));
   b.world.stageMode = false;
+  res.push(await crossing(b));
   res.push(await scenario(b, "actions", 6000, () => {
     const seq = ["wave", "celebrate", "hop", "poke", "think", "wave"];
     seq.forEach((a, i) => setTimeout(() => void b.play(a, undefined, { force: true }), i * 900));

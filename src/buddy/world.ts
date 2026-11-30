@@ -26,7 +26,12 @@ export class World {
   surface: Surface = { kind: "floor" };
   /** buddy size multiplier from settings */
   size = 1;
-  get scale() { return (window.devicePixelRatio || 1) * this.size; }
+  /** Pinned to one monitor (crossing screens): the window covers it, his floor and walking room
+   *  are its own, and he's drawn at its scaling, even with his feet past its edge. That's how he
+   *  walks *off* one screen and *onto* the next without ever straddling the two (mismatched
+   *  scaling and floor heights made him look cut in half). */
+  pin: Monitor | null = null;
+  get scale() { return (this.pin?.scale || window.devicePixelRatio || 1) * this.size; }
   onLand?: (impact: number, surface: Surface) => void;
   onFall?: () => void;
   /** Floor moved under our feet (auto-hide taskbar slid in/out). Return true if handled with an animation. */
@@ -70,7 +75,7 @@ export class World {
   crossTo: Monitor | null = null;
 
   floorY(x = this.fx) {
-    const m = this.monitorAt(x);
+    const m = this.pin ?? this.monitorAt(x);
     let f = m.work.y + m.work.h;
     // An auto-hide taskbar isn't part of the work area; while it's slid up, stand on it.
     const bottom = m.bounds.y + m.bounds.h;
@@ -85,6 +90,7 @@ export class World {
   range(): [number, number] {
     const pad = 70 * this.scale;
     if (this.surface.kind === "window") return [this.surface.x0 + 30 * this.scale, this.surface.x1 - 30 * this.scale];
+    if (this.pin) { const b = this.pin.bounds; return [b.x - W * this.scale, b.x + b.w + W * this.scale]; } // may walk off its edges
     const w = this.monitorAt(this.fx).work;
     if (this.crossTo) {
       const d = this.crossTo.work;
@@ -102,7 +108,7 @@ export class World {
   applyPosition(force = false) {
     const s = this.scale, dpr = window.devicePixelRatio || 1;
     const bx = this.fx - CX * s, by = this.fy - GROUND * s, bw = W * s, bh = H * s;
-    const m = this.stageMode ? this.stageMonitor(bx, bw) : null;
+    const m = this.pin ?? (this.stageMode ? this.stageMonitor(bx, bw) : null);
     // 1 px short of the full monitor height: Windows mustn't mistake us for a fullscreen app
     const rect = m
       ? { x: m.bounds.x, y: m.bounds.y, w: m.bounds.w, h: m.bounds.h - 1 }
