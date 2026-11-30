@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isVideoLink } from "../src/shared/links.ts";
-import { ClaudeWatcher, fmtDur, type ClaudeEvent } from "../src/services/claude.ts";
+import { ClaudeWatcher, fmtDur, countLabel, type ClaudeEvent } from "../src/services/claude.ts";
+import { MENU_ITEMS, MENU_DEFAULTS, menuShows } from "../src/shared/menu.ts";
 
 test("video links: single videos yes, channels/home pages/other sites no", () => {
   for (const u of ["https://www.youtube.com/watch?v=abc", "https://youtu.be/abc", "https://www.youtube.com/shorts/abc",
@@ -33,6 +34,44 @@ test("claude: permission prompts alert; the idle reminder after a stop doesn't",
   w.handle(ev("stop", 60_000));
   assert.equal(w.handle(ev("notify", 120_000, "Claude is waiting for your input")), null);
   assert.deepEqual(w.handle(ev("notify", 120_000, "Claude is waiting for your input", "s2")), { kind: "needs" });
+});
+
+test("claude counter: working, needs you, back to work after approval, gone when done or closed", () => {
+  const w = new ClaudeWatcher();
+  const now = 1_000;
+  w.handle(ev("prompt", 0, "", "a"));
+  w.handle(ev("prompt", 0, "", "b"));
+  assert.deepEqual(w.counts(now), { working: 2, waiting: 0 });
+  w.handle(ev("notify", 500, "Claude needs your permission to use Bash", "b"));
+  assert.deepEqual(w.counts(now), { working: 1, waiting: 1 });
+  assert.equal(w.sessions(now)[0].key, "b", "the one waiting for you is listed first");
+  assert.equal(countLabel(w.counts(now)), "1 working · 1 needs you");
+  w.handle(ev("tool", 800, "", "b")); // you approved: it ran the tool
+  assert.deepEqual(w.counts(now), { working: 2, waiting: 0 });
+  w.handle(ev("stop", 900, "", "a"));
+  w.handle(ev("end", 950, "", "b"));
+  assert.deepEqual(w.counts(now), { working: 0, waiting: 0 });
+  assert.equal(countLabel(w.counts(now)), "");
+});
+
+test("claude counter: the idle reminder isn't a live session; silent sessions expire", () => {
+  const w = new ClaudeWatcher();
+  w.handle(ev("notify", 0, "Claude is waiting for your input", "idle"));
+  assert.deepEqual(w.counts(0), { working: 0, waiting: 0 });
+  w.handle(ev("prompt", 0, "", "killed"));
+  assert.deepEqual(w.counts(60_000), { working: 1, waiting: 0 });
+  assert.deepEqual(w.counts(4 * 3600_000), { working: 0, waiting: 0 }, "no word for 3 h: dropped");
+  assert.equal(countLabel({ working: 0, waiting: 2 }), "2 need you");
+});
+
+test("menu: defaults keep today's menu; saved choices win; new entries use their default", () => {
+  const ids = MENU_ITEMS.map((m) => m.id);
+  assert.equal(new Set(ids).size, ids.length, "unique ids");
+  assert.equal(menuShows(undefined, "weather"), true);
+  assert.equal(menuShows(undefined, "clipboard"), false);
+  assert.equal(menuShows({ clipboard: true, weather: false }, "clipboard"), true);
+  assert.equal(menuShows({ clipboard: true, weather: false }, "weather"), false);
+  assert.equal(menuShows({ weather: false }, "lab"), MENU_DEFAULTS.lab, "saved before 'lab' existed");
 });
 
 test("durations read nicely", () => {

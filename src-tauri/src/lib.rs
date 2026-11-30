@@ -751,6 +751,7 @@ pub fn run() {
             awareness_worker(handle.clone(), shared.clone());
             input::typing_worker(handle.clone(), shared.clone());
             input::hook_drop_paths(&handle);
+            cc::upgrade_hooks();
             cc::worker(handle.clone());
             Ok(())
         })

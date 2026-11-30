@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - One-click install of the free helper tools (FFmpeg, yt-dlp, pandoc, LibreOffice): when a conversion or video download needs one, the buddy offers to install it for you.
+- Claude Code session counter: right-click shows "Claude · 2 working · 1 needs you" while sessions are live; click it to see each project and how long it has been going. Uses two new hooks (PostToolUse, SessionEnd), added automatically if you'd already connected Claude Code.
+- Choose what's in the right-click menu (Settings → Right-click menu). Clipboard, Reminders and Animation lab can now be added; every existing entry can be hidden.
 
 ### Security
 - Clipboard history no longer keeps passwords and keys. Anything a password manager marks as private (1Password, Bitwarden, KeePass and others) is skipped, as is text that looks like an API key, token, private key or a URL with a password in it.

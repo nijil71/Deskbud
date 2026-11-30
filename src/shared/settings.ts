@@ -1,5 +1,6 @@
 // Settings shared by the buddy window and the panel window (tauri-plugin-store).
 import type { NewsCfg } from "../services/news";
+import { MENU_DEFAULTS } from "./menu";
 import { load, type Store } from "@tauri-apps/plugin-store";
 import { emit, listen } from "@tauri-apps/api/event";
 
@@ -51,6 +52,8 @@ export interface Settings {
   firstRun: boolean;
   /** look for new releases on GitHub (one small request about twice a day) */
   updates: { check: boolean };
+  /** right-click menu entries switched on or off, by id (see shared/menu.ts) */
+  menu: Record<string, boolean>;
 }
 
 export const DEFAULTS: Settings = {
@@ -95,6 +98,7 @@ export const DEFAULTS: Settings = {
   autostart: true,
   firstRun: true,
   updates: { check: true },
+  menu: { ...MENU_DEFAULTS },
 };
 
 let storeP: Promise<Store> | null = null;

@@ -12,7 +12,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
-const EVENTS: &[(&str, &str)] = &[("UserPromptSubmit", "prompt"), ("Stop", "stop"), ("Notification", "notify")];
+// PostToolUse ("tool") tells the buddy a session moved on after asking you for permission;
+// SessionEnd ("end") drops a closed session from the "working / needs you" count.
+const EVENTS: &[(&str, &str)] = &[
+    ("UserPromptSubmit", "prompt"),
+    ("Stop", "stop"),
+    ("Notification", "notify"),
+    ("PostToolUse", "tool"),
+    ("SessionEnd", "end"),
+];
 
 fn events_file() -> PathBuf {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -74,6 +82,14 @@ pub fn worker(app: AppHandle) {
                 pos = 0; // truncated
             }
             if len == pos {
+                // Everything read and the file is big (PostToolUse fires a lot): start it over.
+                if len > 1024 * 1024 {
+                    if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&path) {
+                        if f.metadata().map(|m| m.len()).ok() == Some(len) && f.set_len(0).is_ok() {
+                            pos = 0;
+                        }
+                    }
+                }
                 continue;
             }
             let Ok(mut f) = std::fs::File::open(&path) else { continue };
@@ -160,11 +176,31 @@ fn set_hooks_at(path: &Path, install: bool) -> Result<(), String> {
     std::fs::write(path, text + "\n").map_err(|e| format!("Couldn't save Claude Code settings: {e}"))
 }
 
-/// Are our hooks installed (all three events)?
+fn read_settings(path: &Path) -> Value {
+    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).unwrap_or(Value::Null)
+}
+
+fn ours_for(root: &Value) -> usize {
+    EVENTS.iter().filter(|(name, _)| root["hooks"][*name].as_array().is_some_and(|l| l.iter().any(is_ours))).count()
+}
+
+/// Are our hooks installed (every event)?
 pub fn hooks_installed() -> bool {
-    let Ok(path) = settings_path() else { return false };
-    let Ok(root) = std::fs::read_to_string(path).map(|s| serde_json::from_str::<Value>(&s).unwrap_or(Value::Null)) else { return false };
-    EVENTS.iter().all(|(name, _)| root["hooks"][*name].as_array().is_some_and(|l| l.iter().any(is_ours)))
+    settings_path().is_ok_and(|p| ours_for(&read_settings(&p)) == EVENTS.len())
+}
+
+/// Connected by an older version with fewer hooks: add the new ones. Never connects on its own.
+pub fn upgrade_hooks() {
+    if let Ok(p) = settings_path() {
+        upgrade_hooks_at(&p);
+    }
+}
+
+fn upgrade_hooks_at(path: &Path) {
+    let n = ours_for(&read_settings(path));
+    if n > 0 && n < EVENTS.len() {
+        let _ = set_hooks_at(path, true);
+    }
 }
 
 #[cfg(test)]
@@ -213,6 +249,16 @@ mod tests {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(v["hooks"]["Stop"], json!([mine]));
         assert!(v["hooks"].get("Notification").is_none());
+
+        // An older version installed only some hooks: upgrading adds the rest; nothing installed stays so.
+        std::fs::write(&p, json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "\"C:/x/deskbud.exe\" --cc stop" }] }] } }).to_string()).unwrap();
+        upgrade_hooks_at(&p);
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(ours_for(&v), EVENTS.len());
+        assert_eq!(v["hooks"]["Stop"].as_array().unwrap().len(), 1, "old hook replaced, not duplicated");
+        std::fs::write(&p, json!({ "model": "opus" }).to_string()).unwrap();
+        upgrade_hooks_at(&p);
+        assert!(read_settings(&p)["hooks"].is_null());
 
         std::fs::write(&p, "{ broken").unwrap();
         assert!(set_hooks_at(&p, true).is_err(), "never overwrite a file we can't parse");

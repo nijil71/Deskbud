@@ -11,13 +11,14 @@ import { registerPlay } from "./buddy/anims/play";
 import { offerDownload, setupDrop } from "./ui/drop";
 import { isVideoLink } from "./shared/links";
 import { checkForUpdate, startUpdateChecks } from "./services/update";
-import { setupClaude } from "./services/claude";
+import { setupClaude, countLabel, fmtDur, type ClaudeWatcher } from "./services/claude";
+import { menuShows, type MenuItemId } from "./shared/menu";
 import { flushBeforeQuit, loadSession, onBeforeQuit, saveSession } from "./services/session";
 import { ocrSnip } from "./ui/ocr";
 import { Brain, type Presence, type SysStats, type Fg, type Media } from "./buddy/brain";
 import { Voice } from "./buddy/voice";
 import { Remember } from "./buddy/memory";
-import { Overlay, type MenuModel } from "./ui/overlay";
+import { Overlay, type MenuModel, type MenuAct } from "./ui/overlay";
 import { W, H, CX, GROUND } from "./buddy/rig";
 import { greetWord } from "./shared/shift";
 import { repairPlan } from "./buddy/repair";
@@ -43,6 +44,7 @@ let copiedVideo = "";
 const offeredLinks = new Set<string>();
 let brain: Brain;
 let voice: Voice;
+let claude: ClaudeWatcher | null = null;
 const mem = new Remember();
 
 // ------------------------------------------------------------------ appearance
@@ -216,17 +218,7 @@ function menuModel(): MenuModel {
           { label: "Note", icon: "note", fn: panel("notes") },
           { label: "Snip", icon: "camera", fn: snip },
         ],
-    items: [
-      { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")) },
-      { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")) },
-      { label: "Copy text", icon: "copy", fn: () => void ocrSnip(buddy, ui) },
-      ...(buddy.world.monitors.length > 1 ? [{ label: "Go to other screen", icon: "monitor", fn: () => void brain.visitScreen() }] : []),
-      ...(copiedVideo ? [{ label: "Download copied link", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo) }] : []),
-      { label: "My day", icon: "comic", fn: panel("day") },
-      { label: "Launcher", icon: "rocket", fn: panel("launcher") },
-      { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }) },
-      { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }) },
-    ],
+    items: menuItems(panel, oops, asleep),
     seg: {
       value: settings.mode,
       options: [
@@ -247,6 +239,38 @@ function menuModel(): MenuModel {
       },
     ],
   };
+}
+
+/** The list section: the entries you switched on in Settings → Right-click menu, plus the contextual ones. */
+function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (e: unknown) => void, asleep: boolean): MenuAct[] {
+  const cc = claude ? countLabel(claude.counts()) : "";
+  const all: [MenuItemId | null, MenuAct | null][] = [
+    ["claude", cc ? { label: `Claude · ${cc}`, icon: "laptop", fn: showClaudeSessions } : null],
+    ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")) }],
+    ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")) }],
+    ["copytext", { label: "Copy text", icon: "copy", fn: () => void ocrSnip(buddy, ui) }],
+    [null, buddy.world.monitors.length > 1 ? { label: "Go to other screen", icon: "monitor", fn: () => void brain.visitScreen() } : null],
+    [null, copiedVideo ? { label: "Download copied link", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo) } : null],
+    ["clipboard", { label: "Clipboard", icon: "clipboard", fn: panel("clipboard") }],
+    ["reminders", { label: "Reminders", icon: "clock", fn: panel("reminders") }],
+    ["day", { label: "My day", icon: "comic", fn: panel("day") }],
+    ["launcher", { label: "Launcher", icon: "rocket", fn: panel("launcher") }],
+    ["nap", { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }) }],
+    ["surprise", { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }) }],
+    ["lab", { label: "Animation lab", icon: "film", fn: panel("lab") }],
+  ];
+  return all.filter(([id, it]) => it && (id === null || menuShows(settings.menu, id))).map(([, it]) => it!);
+}
+
+/** Which Claude Code sessions are working or waiting, and for how long. */
+function showClaudeSessions() {
+  const list = claude?.sessions() ?? [];
+  if (!list.length) { ui.say("No Claude sessions running right now", { ms: 2500 }); return; }
+  const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+  const rows = list.slice(0, 6).map((s) =>
+    `${s.state === "waiting" ? "🔔" : "⏳"} <b>${esc(s.project || "Claude")}</b> <small>${s.state === "waiting" ? "needs you" : "working"} · ${fmtDur(Date.now() - s.since)}</small>`);
+  if (list.length > 6) rows.push(`<small>and ${list.length - 6} more</small>`);
+  ui.say(rows.join("<br>"), { html: true, ms: 10_000 });
 }
 
 // ------------------------------------------------------------------ per-frame glue
@@ -318,9 +342,10 @@ async function boot() {
   }, 1000);
   await setupDrop(buddy, ui, () => brain.onPoke(0.04));
   startUpdateChecks(buddy, ui);
-  await setupClaude({
+  claude = await setupClaude({
     b: buddy, ui,
     dnd: () => settings.dnd,
+    changed: () => ui.refreshMenu(),
   });
   invoke("set_typing", { on: settings.play.typing }).catch(() => {});
   await listen<Presence>("presence", (e) => brain.onPresence(e.payload));

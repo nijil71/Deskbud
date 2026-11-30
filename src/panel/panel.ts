@@ -13,6 +13,7 @@ import { fetchNews, matches, hnThread, ago, type Feed, type Story } from "../ser
 import { loadActivity, standup, topThings, fmtDur, fmtMin } from "../services/activity";
 import { comicSvg, comicPng } from "../comic/comic";
 import { icon } from "../shared/icons";
+import { MENU_ITEMS, menuShows } from "../shared/menu";
 import type { FocusState } from "../services/focus";
 
 const win = getCurrentWindow();
@@ -559,8 +560,14 @@ async function settings() {
     </section>
 
     <section class="card">
+      <h3>${icon("pointer")} Right-click menu</h3>
+      <p class="muted">Choose what's in the list when you right-click your buddy. Focus, Note, Snip, the mode picker and the switches are always there.</p>
+      ${MENU_ITEMS.map((m) => `<div class="setting"><span class="grow">${icon(m.icon)} ${m.label}${"hint" in m ? `<small>${m.hint}</small>` : ""}</span><label class="switch"><input type="checkbox" class="menu-it" data-id="${m.id}" ${menuShows(S.menu, m.id) ? "checked" : ""}><i></i></label></div>`).join("")}
+    </section>
+
+    <section class="card">
       <h3>${icon("laptop")} Claude Code</h3>
-      <div class="setting"><span class="grow">Tell me when Claude finishes or needs me<small>Only for tasks longer than about 25 s, and not while you're already in your terminal or editor. This adds three small hooks to ~/.claude/settings.json (a backup is kept).</small></span><label class="switch"><input type="checkbox" id="cch" ${ccOn ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Tell me when Claude finishes or needs me<small>Only for tasks longer than about 25 s, or when Claude is waiting for you. Right-click your buddy to see which sessions are working. This adds five small hooks to ~/.claude/settings.json (a backup is kept).</small></span><label class="switch"><input type="checkbox" id="cch" ${ccOn ? "checked" : ""}><i></i></label></div>
       <p class="muted" id="cchMsg"></p>
     </section>
 
@@ -615,6 +622,7 @@ async function settings() {
       msg.textContent = el.checked ? "Connected. Takes effect in new Claude Code sessions." : "Disconnected.";
     } catch (err) { el.checked = !el.checked; msg.textContent = String(err); }
   };
+  $$<HTMLInputElement>(".menu-it").forEach((el) => (el.onchange = () => { S.menu = { ...S.menu, [el.dataset.id!]: el.checked }; save(); }));
   chk("#pcur", (v) => (S.play.cursor = v));
   chk("#ptyp", (v) => (S.play.typing = v));
   sel("#wu", (v) => (S.weather.unit = v as "c" | "f"));
