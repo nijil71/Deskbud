@@ -177,6 +177,7 @@ export class Buddy {
   get cursorLocal() { return this.cursor; }
 
   start() {
+    if (this.running) return; // one loop only
     this.running = true;
     this.lastFrame = performance.now();
     this.schedule();
@@ -193,9 +194,14 @@ export class Buddy {
   private queued = false; // a timer or rAF frame is on its way
   wake() {
     if (!this.running || this.hidden) return;
+    // Inside a frame (an action starting another, e.g. a jump's end starting the landing): that
+    // frame schedules the next one itself, at the right speed. Scheduling here too started a
+    // second animation loop that never stopped: frames ran twice per refresh from then on.
+    if (this.inFrame) return;
     if (this.timer) { clearTimeout(this.timer); this.timer = 0; this.queued = false; }
     if (!this.queued) { this.lastFrame = performance.now(); this.schedule(true); }
   }
+  private inFrame = false;
 
   private fpsNow(): Fps {
     if (this.forceFps) return this.forceFps;
@@ -237,7 +243,8 @@ export class Buddy {
     this.lastFrame = now;
     this.time += dt;
     const t0 = this.probe ? performance.now() : 0;
-    this.tick(dt);
+    this.inFrame = true;
+    try { this.tick(dt); } finally { this.inFrame = false; }
     this.probe?.(interval, performance.now() - t0, FPS[this.fpsNow()]);
     this.schedule();
   };
