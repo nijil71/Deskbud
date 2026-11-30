@@ -70,7 +70,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 - 🙈 Invisible when you share your screen: people in the call (and recordings and screenshots) don't see him, but you still do.
 - 🌦️ Reacts to the weather, your CPU and battery, the time of day, and your birthday.
 - 🎨 Hobbies, moods and outfits. Blinks, breathes and watches your cursor.
-- 🪶 Light on your PC: he slows to 24 frames per second when idle, 10 while asleep, and stops completely when hidden.
+- 🪶 Light on your PC: he slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden.
 
 👉 **[See every feature in detail](docs/FEATURES.md)**
 

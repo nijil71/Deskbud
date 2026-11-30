@@ -78,21 +78,46 @@ export const seg = (t: number, a: number, b: number) => clamp((t - a) / (b - a),
 export const rand = (a: number, b: number) => a + Math.random() * (b - a);
 export const pick = <T,>(arr: T[]): T => arr[(Math.random() * arr.length) | 0];
 
-/** Critically-damped-ish spring for secondary motion. */
+/** Damped spring for secondary motion: x'' = k·(target − x) − d·x'.
+ *  Stepped with the exact closed-form solution (target held over the step), so one call costs the
+ *  same at any dt and the motion is identical at 60, 20 or 10 fps: six 1/60 s steps land exactly
+ *  where one 0.1 s step does. (It used to sub-step at 240 Hz, which was stable but only approximate,
+ *  and did up to 24 iterations per spring per frame at the 10 fps idle rate.) */
 export class Spring {
   v = 0;
-  constructor(public x = 0, public k = 120, public d = 12) {}
+  x: number; k: number; d: number;
+  constructor(x = 0, k = 120, d = 12) { this.x = x; this.k = k; this.d = d; }
   step(target: number, dt: number) {
-    // Integrate in small sub-steps: a stiff spring stepped with a big dt (the idle loop runs at
-    // 10 fps → dt 0.1 s) is numerically unstable and explodes. ≤ 1/240 s per sub-step is stable
-    // for every spring in the rig, at any frame rate.
     if (!Number.isFinite(target)) target = 0;
-    const n = Math.min(60, Math.max(1, Math.ceil(dt * 240)));
-    const h = dt / n;
-    for (let i = 0; i < n; i++) {
-      const a = (target - this.x) * this.k - this.v * this.d;
-      this.v += a * h;
-      this.x += this.v * h;
+    if (dt <= 0) return this.x;
+    const k = this.k, y0 = this.x - target, v0 = this.v;
+    if (!(k > 1e-9)) {
+      // no stiffness: velocity just decays with damping
+      const e = Math.exp(-this.d * dt);
+      this.x += this.d > 1e-9 ? (v0 * (1 - e)) / this.d : v0 * dt;
+      this.v = v0 * e;
+    } else {
+      const w0 = Math.sqrt(k), zeta = this.d / (2 * w0), a = zeta * w0;
+      let y: number, v: number;
+      if (Math.abs(zeta - 1) < 1e-4) {
+        // critically damped
+        const e = Math.exp(-a * dt), c = v0 + a * y0;
+        y = e * (y0 + c * dt);
+        v = e * (v0 - a * c * dt);
+      } else if (zeta < 1) {
+        // underdamped: overshoots and settles
+        const wd = w0 * Math.sqrt(1 - zeta * zeta), e = Math.exp(-a * dt), cs = Math.cos(wd * dt), sn = Math.sin(wd * dt);
+        y = e * (y0 * cs + ((v0 + a * y0) / wd) * sn);
+        v = e * (v0 * cs - ((a * v0 + k * y0) / wd) * sn);
+      } else {
+        // overdamped: creeps in without overshoot
+        const s = w0 * Math.sqrt(zeta * zeta - 1), r1 = -a + s, r2 = -a - s;
+        const c1 = (v0 - r2 * y0) / (r1 - r2), c2 = y0 - c1, e1 = Math.exp(r1 * dt), e2 = Math.exp(r2 * dt);
+        y = c1 * e1 + c2 * e2;
+        v = c1 * r1 * e1 + c2 * r2 * e2;
+      }
+      this.x = target + y;
+      this.v = v;
     }
     if (!Number.isFinite(this.x) || !Number.isFinite(this.v)) { this.x = target; this.v = 0; } // never poison the drawing
     return this.x;

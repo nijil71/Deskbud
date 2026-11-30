@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Smoother animation: frames are now evenly spaced at every speed. Idle runs at 20 fps (was an uneven 24), and the springs behind hair, head and mouth give the same motion at any frame rate. His breathing pace varies a little from breath to breath, and he blinks when his gaze jumps.
+
 ## 1.0.7 - 2026-11-30
 
 ### Added

@@ -153,3 +153,38 @@ test("standup: named focus tasks get their own lines; unnamed sessions are still
   const old = newDay("2026-11-29"); delete old.tasks; old.focus = 2; // a log from before 1.0.7
   assert.match(standup(old), /• 2 focus sessions/);
 });
+
+import { Spring } from "../src/buddy/pose.ts";
+
+/** Reference: the old integrator with a tiny step (very close to the true solution). */
+function refSpring(x: number, v: number, k: number, d: number, target: number, dt: number) {
+  const n = Math.ceil(dt * 200_000), h = dt / n;
+  for (let i = 0; i < n; i++) { const a = (target - x) * k - v * d; v += a * h; x += v * h; }
+  return { x, v };
+}
+
+test("spring: exact step matches a fine integration for every spring in the rig, at 60 and 10 fps", () => {
+  // (k, d) pairs used in the rig: underdamped, near-critical, overdamped, plus pure critical
+  for (const [k, d] of [[60, 11], [220, 18], [520, 40], [95, 7], [50, 3.5], [400, 40], [100, 20]]) {
+    for (const dt of [1 / 60, 0.1]) {
+      const s = new Spring(0, k, d); s.v = 30;
+      const x = s.step(10, dt);
+      const r = refSpring(0, 30, k, d, 10, dt);
+      assert.ok(Math.abs(x - r.x) < 1e-3, `k=${k} d=${d} dt=${dt}: x ${x} vs ${r.x}`);
+      assert.ok(Math.abs(s.v - r.v) < 1e-2, `k=${k} d=${d} dt=${dt}: v ${s.v} vs ${r.v}`);
+    }
+  }
+});
+
+test("spring: frame-rate independent and stable at the 10 fps idle rate", () => {
+  for (const [k, d] of [[520, 40], [60, 11], [50, 3.5]]) {
+    const a = new Spring(0, k, d), b = new Spring(0, k, d);
+    for (let i = 0; i < 6; i++) a.step(1, 1 / 60);
+    b.step(1, 0.1);
+    assert.ok(Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.v - b.v) < 1e-7, `k=${k}: 6×(1/60) ${a.x} vs 1×0.1 ${b.x}`);
+    const c = new Spring(0, k, d);
+    for (let i = 0; i < 100; i++) c.step(5, 0.1); // 10 s at 10 fps
+    assert.ok(Math.abs(c.x - 5) < 1e-3 && c.settled, `k=${k}: settles, no blow-up (${c.x})`);
+  }
+  const s = new Spring(0, 120, 12); s.step(Number.NaN, 0.1); assert.ok(Number.isFinite(s.x));
+});

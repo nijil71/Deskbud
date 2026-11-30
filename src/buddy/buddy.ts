@@ -37,7 +37,8 @@ export type ActionFactory = (args?: any) => Action;
 
 interface Running { a: Action; t: number; resolve: (ok: boolean) => void; }
 
-const FPS: Record<Fps, number> = { high: 60, mid: 40, idle: 24, low: 10 };
+// Divisors of 60 Hz, so frames are evenly spaced on a 60 Hz display (40 and 24 weren't).
+const FPS: Record<Fps, number> = { high: 60, mid: 30, idle: 20, low: 10 };
 
 export class Buddy {
   rig: Rig;
@@ -192,17 +193,32 @@ export class Buddy {
     return f;
   }
 
+  /** Display refresh interval (ms), learned from back-to-back frames. 60 Hz until measured. */
+  private vsync = 1000 / 60;
+  private forceNext = false;
+
+  /** Frames always land on a display refresh (rAF). Below 60 fps a timer sleeps until about one
+   *  refresh before the next frame is due, then rAF picks the right refresh. Tiers divide 60 Hz
+   *  evenly (60/30/20/10), so every frame gets the same spacing: no 33-50-33 stutter. */
   private schedule(now = false) {
     if (!this.running || this.hidden) return;
     this.queued = true;
     const fps = FPS[this.fpsNow()];
-    if (fps >= 60 || now) requestAnimationFrame(this.frame);
-    else this.timer = window.setTimeout(() => { this.timer = 0; requestAnimationFrame(this.frame); }, 1000 / fps - 4);
+    if (fps >= 60 || now) { this.forceNext = now; requestAnimationFrame(this.frame); return; }
+    const wait = 1000 / fps - (performance.now() - this.lastFrame) - this.vsync * 0.75;
+    if (wait <= 1) requestAnimationFrame(this.frame);
+    else this.timer = window.setTimeout(() => { this.timer = 0; requestAnimationFrame(this.frame); }, wait);
   }
 
   private frame = (now: number) => {
+    if (!this.running || this.hidden) { this.queued = false; return; }
+    const since = now - this.lastFrame;
+    if (since > 4 && since < 25) this.vsync += (since - this.vsync) * 0.1; // only back-to-back frames teach the rate
+    // Woke a refresh early (timer jitter): wait for the next one rather than tick unevenly.
+    const fps = FPS[this.fpsNow()];
+    if (!this.forceNext && fps < 60 && since < 1000 / fps - this.vsync * 0.5) { requestAnimationFrame(this.frame); return; }
+    this.forceNext = false;
     this.queued = false;
-    if (!this.running || this.hidden) return;
     const dt = clamp((now - this.lastFrame) / 1000, 0.001, 0.1);
     const interval = now - this.lastFrame;
     this.lastFrame = now;
@@ -212,6 +228,12 @@ export class Buddy {
     this.probe?.(interval, performance.now() - t0, FPS[this.fpsNow()]);
     this.schedule();
   };
+
+  private breathPh = 0;
+  private breathRate = 1;
+  private tracking = false;
+  /** Blink on the next frame if one isn't already under way (gaze shifts, mostly). */
+  private blinkSoon() { if (this.blinkT < 0 && Math.random() < 0.7) this.blinkIn = 0; }
 
   /** Dev-only frame probe (scripts/bench.mjs): interval since the last frame, this frame's cost
    *  (ms), and the tier's target fps. Unset in the app, so it costs nothing there. */
@@ -263,12 +285,16 @@ export class Buddy {
       }
     }
 
-    // breathing: visible chest rise that lifts the shoulders/arms; head lags a beat behind
+    // breathing: visible chest rise that lifts the shoulders/arms; head lags a beat behind.
+    // Each breath picks a slightly different pace (±15 %), so it never ticks like a metronome.
     const T = this.time;
-    const br = Math.sin(T * 2.1);
+    const prevPh = this.breathPh;
+    this.breathPh += dt * 2.1 * this.breathRate;
+    if (Math.floor(this.breathPh / (Math.PI * 2)) !== Math.floor(prevPh / (Math.PI * 2))) this.breathRate = rand(0.85, 1.15);
+    const br = Math.sin(this.breathPh);
     p.sy *= 1 + br * 0.014;
     p.sx *= 1 - br * 0.006;
-    p.headY += Math.sin(T * 2.1 - 0.6) * 1.3;
+    p.headY += Math.sin(this.breathPh - 0.6) * 1.3;
     p.aL1 += br * 2; p.aR1 += br * 2;
 
     // organic drift: sums of incommensurate sines never visibly loop, so even a
@@ -301,12 +327,18 @@ export class Buddy {
       const hc = this.rig.headCenter(p);
       let tx: number, ty: number;
       if (this.lookAt) { tx = this.lookAt.x - hc.x; ty = this.lookAt.y - hc.y; }
-      else if (this.time - this.cursor.moved < 5) { tx = this.cursor.x - hc.x; ty = this.cursor.y - hc.y; }
+      else if (this.time - this.cursor.moved < 5) {
+        tx = this.cursor.x - hc.x; ty = this.cursor.y - hc.y;
+        if (!this.tracking) { this.tracking = true; this.blinkSoon(); } // eyes snap to the cursor: blink
+      }
       else {
         if (this.time > this.saccade.next) {
+          const old = this.saccade;
           this.saccade = { x: rand(-160, 160), y: rand(-60, 80), next: this.time + rand(1.2, 4) };
+          if (Math.hypot(this.saccade.x - old.x, this.saccade.y - old.y) > 150) this.blinkSoon();
         }
         tx = this.saccade.x; ty = this.saccade.y;
+        this.tracking = false;
       }
       const fs = Math.sign(this.faceCur || 1);
       const lx = clamp(tx / 360, -1, 1) * 0.7 * fs, ly = clamp(ty / 300, -1, 1) * 0.6;
