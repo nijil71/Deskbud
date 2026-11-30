@@ -159,6 +159,15 @@ html, body {
 #stage:hover .badge { opacity: .9; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(70,167,88,.25); } }
 
+/* ---- microphone muted tag ---- */
+.mic-off {
+  position: absolute; left: 200px; top: 334px; width: 20px; height: 20px; border-radius: 50%;
+  display: grid; place-items: center; background: #e5484d; color: #fff; border: 2px solid var(--ui-line);
+  opacity: 0; transform: scale(.6); transition: opacity .2s, transform .25s cubic-bezier(.34,1.56,.64,1); pointer-events: none;
+}
+.mic-off.show { opacity: 1; transform: scale(1); }
+.mic-off svg { width: 12px; height: 12px; }
+
 /* ---- camera flash ---- */
 #flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; border-radius: 40px; }
 #flash.go { animation: flash .45s ease-out; }

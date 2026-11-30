@@ -750,6 +750,46 @@ pub fn send_ctrl_v() {
     unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) };
 }
 
+// ---------------------------------------------------------------- microphone mute
+
+/// Mute or unmute the default microphone (both the "communications" and the "default" device, which
+/// can differ). `set: None` toggles, following the communications device. Returns the new state.
+/// This is the Windows-level mute: every app (Teams, Zoom, Discord, the browser) hears silence.
+pub fn mic_mute(set: Option<bool>) -> Result<bool, String> {
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{eCapture, eCommunications, eConsole, IMMDeviceEnumerator, MMDeviceEnumerator};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED); // fine if this thread already has COM
+        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
+        let comms = en.GetDefaultAudioEndpoint(eCapture, eCommunications).map_err(|_| "No microphone found".to_string())?;
+        let vol: IAudioEndpointVolume = comms.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())?;
+        let cur = vol.GetMute().map_err(|e| e.to_string())?.as_bool();
+        let target = set.unwrap_or(!cur);
+        vol.SetMute(target, std::ptr::null()).map_err(|e| e.to_string())?;
+        if let Ok(dev) = en.GetDefaultAudioEndpoint(eCapture, eConsole) {
+            if let Ok(v) = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                let _ = v.SetMute(target, std::ptr::null());
+            }
+        }
+        Ok(target)
+    }
+}
+
+/// Is the default (communications) microphone muted? None when there's no microphone.
+pub fn mic_muted() -> Option<bool> {
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{eCapture, eCommunications, IMMDeviceEnumerator, MMDeviceEnumerator};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let dev = en.GetDefaultAudioEndpoint(eCapture, eCommunications).ok()?;
+        let vol: IAudioEndpointVolume = dev.Activate(CLSCTX_ALL, None).ok()?;
+        vol.GetMute().ok().map(|b| b.as_bool())
+    }
+}
+
 // ---------------------------------------------------------------- keep awake
 
 /// While alive, Windows won't go to sleep (the screen may still turn off). Held by long jobs
@@ -780,5 +820,16 @@ mod tests {
         let _a = super::KeepAwake::new();
         let out = std::process::Command::new("powercfg").arg("/requests").output().unwrap();
         println!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+#[cfg(test)]
+mod mic_tests {
+    /// Read-only: reports the default microphone's mute state without changing it.
+    /// `cargo test --lib win::mic_tests -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn reads_mic_state() {
+        println!("MIC muted = {:?}", super::mic_muted());
     }
 }

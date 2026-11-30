@@ -56,6 +56,8 @@ export interface Settings {
   menu: Record<string, boolean>;
   /** Ctrl+Alt+V pastes the clipboard as plain text (off for layouts where AltGr+V types a character) */
   plainPaste: boolean;
+  /** Ctrl+Alt+M mutes / unmutes the microphone for every app */
+  micHotkey: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -102,6 +104,7 @@ export const DEFAULTS: Settings = {
   updates: { check: true },
   menu: { ...MENU_DEFAULTS },
   plainPaste: true,
+  micHotkey: true,
 };
 
 let storeP: Promise<Store> | null = null;

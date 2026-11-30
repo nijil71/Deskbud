@@ -46,7 +46,16 @@ export class Overlay {
     this.badge = div("badge");
     this.badge.title = "Keeping Teams green";
     host.appendChild(this.badge);
+
+    this.mic = div("mic-off");
+    this.mic.innerHTML = icon("micOff");
+    this.mic.title = "Your microphone is muted (Ctrl+Alt+M)";
+    host.appendChild(this.mic);
   }
+
+  private mic: HTMLDivElement;
+  /** The little "mic off" tag next to the buddy while your microphone is muted. */
+  setMicMuted(on: boolean) { this.mic.classList.toggle("show", on); }
 
   /** Show a speech bubble. Important messages (with buttons) aren't replaced by chatter. */
   say = (text: string, opts: SayOpts = {}) => {

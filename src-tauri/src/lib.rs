@@ -203,6 +203,35 @@ fn set_plain_paste(app: AppHandle, on: bool) -> Result<(), String> {
     }
 }
 
+fn mic_shortcut() -> tauri_plugin_global_shortcut::Shortcut {
+    use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyM)
+}
+
+/// Turn the Ctrl+Alt+M mic-mute hotkey on or off (Settings).
+#[tauri::command]
+fn set_mic_hotkey(app: AppHandle, on: bool) -> Result<(), String> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let gs = app.global_shortcut();
+    let sc = mic_shortcut();
+    match (on, gs.is_registered(sc)) {
+        (true, false) => gs.register(sc).map_err(|e| format!("Ctrl+Alt+M is taken by another app ({e})")),
+        (false, true) => gs.unregister(sc).map_err(|e| e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// Mute (true), unmute (false) or toggle (null) the microphone; returns the new state.
+#[tauri::command]
+async fn mic_mute(on: Option<bool>) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || win::mic_mute(on)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn mic_muted() -> Option<bool> {
+    tauri::async_runtime::spawn_blocking(win::mic_muted).await.ok().flatten()
+}
+
 fn plain_paste_shortcut() -> tauri_plugin_global_shortcut::Shortcut {
     use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
     Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyV)
@@ -746,6 +775,9 @@ pub fn run() {
             clip_pins,
             clip_pin,
             set_plain_paste,
+            set_mic_hotkey,
+            mic_mute,
+            mic_muted,
             clip_set,
             clip_remove,
             shell_open,
@@ -785,7 +817,16 @@ pub fn run() {
                             if ev.state() != ShortcutState::Pressed {
                                 return;
                             }
-                            if *sc == plain_paste_shortcut() {
+                            if *sc == mic_shortcut() {
+                                let app = app.clone();
+                                std::thread::spawn(move || {
+                                    let v = match win::mic_mute(None) {
+                                        Ok(m) => serde_json::json!({ "muted": m }),
+                                        Err(e) => serde_json::json!({ "error": e }),
+                                    };
+                                    let _ = app.emit_to("main", "mic-mute", v);
+                                });
+                            } else if *sc == plain_paste_shortcut() {
                                 let st = app.state::<Arc<Shared>>().inner().clone();
                                 std::thread::spawn(move || paste_plain(&st));
                             } else {

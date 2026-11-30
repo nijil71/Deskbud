@@ -237,6 +237,11 @@ function menuModel(): MenuModel {
         label: "Shh for an hour", icon: "mute", on: shushed, hint: shushed ? "Meetings still get through" : undefined,
         fn: () => (shushed ? brain.unshh(true) : brain.shh(60, true)).catch(oops("change shh")),
       },
+      // only when it matters: you're in a call, or the mic is already muted
+      ...(voice.inCall || micMuted ? [{
+        label: "Mute microphone", icon: "micOff", on: micMuted, hint: settings.micHotkey ? "Ctrl + Alt + M" : undefined,
+        fn: () => { invoke<boolean>("mic_mute", { on: !micMuted }).then((m) => showMic(m, true)).catch(oops("mute the microphone")); },
+      }] : []),
     ],
   };
 }
@@ -271,6 +276,17 @@ function showClaudeSessions() {
     `${s.state === "waiting" ? "🔔" : "⏳"} <b>${esc(s.project || "Claude")}</b> <small>${s.state === "waiting" ? "needs you" : "working"} · ${fmtDur(Date.now() - s.since)}</small>`);
   if (list.length > 6) rows.push(`<small>and ${list.length - 6} more</small>`);
   ui.say(rows.join("<br>"), { html: true, ms: 10_000 });
+}
+
+let micMuted = false;
+/** Reflect the mic state; `react` = you just pressed the hotkey, so he reacts. */
+function showMic(muted: boolean, react: boolean) {
+  micMuted = muted;
+  ui.setMicMuted(muted);
+  ui.refreshMenu();
+  if (!react) return;
+  if (muted) buddy.play("shh", undefined, { force: true });
+  ui.say(muted ? "🎙️ Mic muted" : "🎙️ Mic on", { ms: 1600 });
 }
 
 // ------------------------------------------------------------------ per-frame glue
@@ -312,6 +328,7 @@ async function boot() {
   settings = await loadSettings();
   invoke("set_capture_hidden", { hidden: settings.hideFromCapture }).catch(() => {});
   invoke("set_plain_paste", { on: settings.plainPaste }).catch((e) => console.warn("plain paste hotkey:", e));
+  invoke("set_mic_hotkey", { on: settings.micHotkey }).catch((e) => console.warn("mic hotkey:", e));
   applyLook(settings);
   await buddy.world.init();
   await mem.load();
@@ -343,6 +360,14 @@ async function boot() {
   }, 1000);
   await setupDrop(buddy, ui, () => brain.onPoke(0.04));
   startUpdateChecks(buddy, ui);
+  // Microphone: Ctrl+Alt+M (Rust) or the menu switch toggles it; a poll catches changes made elsewhere.
+  await listen<{ muted?: boolean; error?: string }>("mic-mute", (e) => {
+    if (e.payload.error) { ui.say(`Couldn't mute: ${e.payload.error} 😕`, { ms: 3000 }); return; }
+    showMic(!!e.payload.muted, true);
+  });
+  setInterval(() => { invoke<boolean | null>("mic_muted").then((m) => { if (m !== null && m !== micMuted) showMic(m, false); }).catch(() => {}); }, 4000);
+  invoke<boolean | null>("mic_muted").then((m) => showMic(!!m, false)).catch(() => {});
+
   claude = await setupClaude({
     b: buddy, ui,
     dnd: () => settings.dnd,
@@ -415,6 +440,7 @@ async function boot() {
     invoke("set_dnd", { on: s.dnd });
     invoke("set_capture_hidden", { hidden: s.hideFromCapture }).catch(() => {});
     invoke("set_plain_paste", { on: s.plainPaste }).catch((e) => console.warn("plain paste hotkey:", e));
+    invoke("set_mic_hotkey", { on: s.micHotkey }).catch((e) => console.warn("mic hotkey:", e));
     ui.refreshMenu(); // a switch in the menu flipped: show its new state
   });
 

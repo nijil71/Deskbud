@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Ctrl + Alt + M** mutes your microphone for every app (Teams, Zoom, the browser). A red tag sits next to your buddy while it's muted, he goes "shh", and during calls the right-click menu has a Mute microphone switch. Turn the hotkey off in Settings → App.
 - Pin clips: star a clip in Clipboard history and it's kept across restarts, encrypted so only your Windows account can read it (up to 50).
 - **Ctrl + Alt + V** pastes what you copied as plain text, without fonts, colours or links. Turn it off in the Clipboard tab if AltGr+V types a character on your keyboard.
 - Your PC stays awake while a conversion, video download or tool install is running, so it finishes even if you walk away. The screen can still turn off.
