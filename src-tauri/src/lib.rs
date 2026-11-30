@@ -185,13 +185,13 @@ async fn convert_targets(path: String) -> convert::Targets {
 /// Convert a file; the copy is written next to the original. Returns the new file's path.
 #[tauri::command]
 async fn convert_file(path: String, to: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || convert::convert(&path, &to)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || { let _awake = win::KeepAwake::new(); convert::convert(&path, &to) }).await.map_err(|e| e.to_string())?
 }
 
 /// Install an optional helper tool (FFmpeg, yt-dlp, pandoc, LibreOffice) with winget.
 #[tauri::command]
 async fn install_tool(tool: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || convert::install_tool(&tool)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || { let _awake = win::KeepAwake::new(); convert::install_tool(&tool) }).await.map_err(|e| e.to_string())?
 }
 
 /// A newer installer built locally by `npm run release`, if there is one.
@@ -231,7 +231,7 @@ fn ytdlp_available() -> bool {
 /// Download a video (or just its audio) from a link into Downloads. Returns the saved path.
 #[tauri::command]
 async fn download_media(app: AppHandle, url: String, audio: bool) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || dl::download(&app, &url, audio)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || { let _awake = win::KeepAwake::new(); dl::download(&app, &url, audio) }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

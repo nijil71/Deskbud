@@ -14,7 +14,9 @@ use windows::Win32::System::DataExchange::{
     OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::Win32::System::Power::{
+    GetSystemPowerStatus, SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SYSTEM_POWER_STATUS,
+};
 use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, OpenInputDesktop, SwitchDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_SWITCHDESKTOP,
 };
@@ -677,4 +679,37 @@ pub fn now_playing() -> Option<NowPlaying> {
         playing,
         app: s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default(),
     })
+}
+
+// ---------------------------------------------------------------- keep awake
+
+/// While alive, Windows won't go to sleep (the screen may still turn off). Held by long jobs
+/// (conversions, downloads, tool installs) so they finish when you walk away. Per-thread: create
+/// and drop it on the thread doing the work.
+pub struct KeepAwake;
+
+impl KeepAwake {
+    pub fn new() -> Self {
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+        KeepAwake
+    }
+}
+
+impl Drop for KeepAwake {
+    fn drop(&mut self) {
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Manual (powercfg needs an elevated prompt):
+    /// `cargo test --lib win::tests::keep_awake_shows_in_powercfg -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn keep_awake_shows_in_powercfg() {
+        let _a = super::KeepAwake::new();
+        let out = std::process::Command::new("powercfg").arg("/requests").output().unwrap();
+        println!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    }
 }
