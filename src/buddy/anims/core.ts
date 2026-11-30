@@ -6,7 +6,7 @@ import { CX } from "../rig";
 
 export function registerCore(b: Buddy) {
   // ------------------------------------------------------------ idle (standing)
-  b.register("idle", (a?: { dur?: number }): Action => {
+  const idle = (a?: { dur?: number }): Action => {
     let shift = 0, nextShift = rand(3, 7), fidget = "", fidgetT = 0;
     return {
       name: "idle", dur: a?.dur ?? Infinity, fps: "idle", priority: 0,
@@ -32,7 +32,11 @@ export function registerCore(b: Buddy) {
         }
       },
     };
-  });
+  };
+  b.register("idle", idle);
+  // Stands still while the right-click menu is open. The menu lives in his window, so if he
+  // walked off it would slide away from under your cursor. Outranks walks and hobbies, not alerts.
+  b.register("menuHold", (): Action => ({ ...idle(), name: "menuHold", priority: 3 }));
 
   // ------------------------------------------------------------ sit on ledge (taskbar/window)
   b.register("sit", (a?: { dur?: number }): Action => ({

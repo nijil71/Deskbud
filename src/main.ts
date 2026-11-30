@@ -286,6 +286,7 @@ buddy.world.onFall = () => buddy.play("airborne", undefined, { force: true });
 
 async function boot() {
   settings = await loadSettings();
+  invoke("set_capture_hidden", { hidden: settings.hideFromCapture }).catch(() => {});
   applyLook(settings);
   await buddy.world.init();
   await mem.load();
@@ -386,6 +387,7 @@ async function boot() {
     if (keepChanged) pushKeepalive(s);
     invoke("set_typing", { on: s.play.typing }).catch(() => {});
     invoke("set_dnd", { on: s.dnd });
+    invoke("set_capture_hidden", { hidden: s.hideFromCapture }).catch(() => {});
     ui.refreshMenu(); // a switch in the menu flipped: show its new state
   });
 

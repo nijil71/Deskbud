@@ -138,6 +138,7 @@ export class Overlay {
     void this.menu.offsetWidth; // restart pop animation
     this.menu.classList.add("show");
     this.menuOpen = true;
+    void this.b.play("menuHold"); // stay put while the menu is open
     this.menuOpenedAt = performance.now();
     this.menuEntered = false;
     this.menuLeftAt = 0;
@@ -159,6 +160,7 @@ export class Overlay {
     this.menu.classList.remove("show");
     this.menuOpen = false;
     this.build = null;
+    if (this.b.actionName === "menuHold") this.b.stop(); // free to wander again
   }
 
   /** Cursor in screen physical px (from Rust); drives "close when you move away". */

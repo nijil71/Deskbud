@@ -267,6 +267,14 @@ fn set_dnd(st: St, on: bool) {
     }
 }
 
+/// Hide the buddy (and his bubbles and menu) from screen sharing and recordings.
+#[tauri::command]
+fn set_capture_hidden(app: AppHandle, hidden: bool) -> bool {
+    app.get_webview_window("main")
+        .and_then(|w| w.hwnd().ok())
+        .is_some_and(|h| win::set_capture_hidden(h.0 as isize, hidden))
+}
+
 #[tauri::command]
 fn set_typing(st: St, on: bool) {
     st.typing.store(on, Ordering::Relaxed);
@@ -694,6 +702,7 @@ pub fn run() {
             set_buddy_visible,
             set_dnd,
             set_typing,
+            set_capture_hidden,
             quit
         ])
         .setup(move |app| {

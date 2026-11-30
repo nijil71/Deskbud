@@ -582,6 +582,21 @@ pub fn make_noactivate(hwnd: isize) {
     }
 }
 
+/// Hide a window from screen sharing, recordings and screenshots (it stays visible on your own
+/// screen). Needs Windows 10 2004+; returns whether the requested state is now in effect.
+pub fn set_capture_hidden(hwnd: isize, hidden: bool) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowDisplayAffinity, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    };
+    unsafe {
+        let h = HWND(hwnd as *mut c_void);
+        let want = if hidden { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+        let _ = SetWindowDisplayAffinity(h, want);
+        let mut now = 0u32;
+        GetWindowDisplayAffinity(h, &mut now).is_ok() && now == want.0
+    }
+}
+
 // ---------------------------------------------------------------- what the user is doing
 
 /// Executable file name (e.g. "ms-teams.exe") of a process, lower-cased.

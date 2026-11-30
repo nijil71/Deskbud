@@ -554,6 +554,7 @@ async function settings() {
       </select></div>
       <div class="setting"><span class="grow">Roam around & climb windows</span><label class="switch"><input type="checkbox" id="ro" ${S.roam ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Hide during fullscreen & presentations</span><label class="switch"><input type="checkbox" id="hf" ${S.hideFullscreen ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Hide from screen sharing<small>People in your call, recordings and screenshots won't see him. You still will. Turn off to record or screenshot him.</small></span><label class="switch"><input type="checkbox" id="hcap" ${S.hideFromCapture ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Do not disturb<small>No chatter or reminders. Keep-alive still works.</small></span><label class="switch"><input type="checkbox" id="dnd" ${S.dnd ? "checked" : ""}><i></i></label></div>
     </section>
 
@@ -605,6 +606,7 @@ async function settings() {
   sel("#ch", (v) => (S.chatter = v as Settings["chatter"]));
   chk("#ro", (v) => (S.roam = v));
   chk("#hf", (v) => (S.hideFullscreen = v));
+  chk("#hcap", (v) => (S.hideFromCapture = v));
   chk("#dnd", (v) => (S.dnd = v));
   $<HTMLInputElement>("#cch").onchange = async (e) => {
     const el = e.target as HTMLInputElement, msg = $("#cchMsg");

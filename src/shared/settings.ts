@@ -33,6 +33,8 @@ export interface Settings {
   birthday: string;         // "MM-DD" or 
   roam: boolean;            // walk around / climb windows
   hideFullscreen: boolean;
+  /** invisible in screen shares, recordings and screenshots (still visible on your own screen) */
+  hideFromCapture: boolean;
   dnd: boolean;
   reminders: { water: Reminder; stretch: Reminder; eyes: Reminder; posture: Reminder };
   focus: { work: number; short: number; long: number; rounds: number };
@@ -66,6 +68,7 @@ export const DEFAULTS: Settings = {
   birthday: "",
   roam: true,
   hideFullscreen: true,
+  hideFromCapture: true,
   dnd: false,
   reminders: {
     water: { on: true, every: 60 },

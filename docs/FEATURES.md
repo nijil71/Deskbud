@@ -9,6 +9,7 @@ Most features can be turned on or off in **Settings** (right-click the buddy →
 | **Teams keep-alive** | After about 3.5 min idle (work hours only, Mon–Fri 09:00–18:00 by default; change it in Settings), it moves the mouse 1 px and back and taps the invisible **F15** key. That resets the Windows idle timer Teams uses to decide "Away". It pauses while your mic is in use (you're in a call) and when the PC is locked. | Notices, runs to the cursor, shoves it, dusts off its hands: "Still green ✓" |
 | **Presence** | Sleeps once you've been away 5 min. Greets you when you come back. | Zzz, glasses slide down, wakes with a stretch, waves or celebrates |
 | **Calls** | Detects calls through microphone use. | "Shh…", then sits quietly |
+| **Screen sharing** | Hidden from screen shares, recordings and screenshots, while staying visible on your own screen (Windows 10 version 2004 or newer). On by default; turn it off in Settings to record or screenshot him. | — |
 | **Fullscreen** | Hides during fullscreen video, games and presentations. | Ducks down, pops back up |
 | **Focus timer** | Pomodoro with configurable rounds; reminders wait until the break. | Laptop and headphones, typing, ring timer above its head |
 | **Reminders** | Water, stretch, eyes (20-20-20) and posture. Each has its own interval, with Done/Snooze, and they only show while you're at the desk. | Drinks from a bottle, demonstrates stretches, binoculars with a countdown, slouch-then-sit-tall |

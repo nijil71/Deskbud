@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## 1.0.5 - 2026-11-30
+
+### Added
+- Hidden from screen sharing: people in your call, recordings and screenshots don't see the buddy, but you still do. On by default; turn it off in Settings → Look & personality.
+
+### Fixed
+- The buddy no longer walks away while his right-click menu is open.
+
 ## 1.0.4 - 2026-11-25
 
 First public release.
