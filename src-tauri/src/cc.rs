@@ -31,8 +31,77 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// Hook mode: record the event and return. Never prints (Claude Code would show it).
+// ------------------------------------------------------------------ approving from the bubble
+//
+// Optional (Settings → Claude Code). A PermissionRequest hook runs `deskbud.exe --cc perm` when
+// Claude is about to ask you for permission. We show the request in the buddy's bubble and wait up
+// to PERM_WAIT for Allow / Deny. Anything else (no answer, "Answer in terminal", the buddy not
+// running) prints nothing, which Claude Code treats as "ask normally": the terminal prompt.
+// We never answer on our own and never add "always allow" rules.
+
+const PERM_EVENT: &str = "PermissionRequest";
+/// How long the bubble waits; the hook's own timeout is a little longer so we always reply first.
+const PERM_WAIT: Duration = Duration::from_secs(60);
+const PERM_HOOK_TIMEOUT: u64 = 75;
+
+/// What the bubble shows for a permission request: the tool and the one thing that matters about it.
+fn perm_request(input: &str, id: &str, ts: u64) -> Value {
+    let v: Value = serde_json::from_str(input.trim_start_matches('\u{feff}').trim()).unwrap_or(Value::Null);
+    let tool = v["tool_name"].as_str().unwrap_or("a tool").to_string();
+    let ti = &v["tool_input"];
+    let pick = |k: &str| ti[k].as_str().map(str::to_string);
+    let detail = pick("command")
+        .or_else(|| pick("file_path"))
+        .or_else(|| pick("url"))
+        .or_else(|| pick("path"))
+        .or_else(|| pick("pattern"))
+        .or_else(|| pick("query"))
+        .or_else(|| pick("description"))
+        .unwrap_or_default();
+    let detail: String = detail.chars().take(400).collect();
+    let project = v["cwd"].as_str().map(|c| project_name(Path::new(c))).unwrap_or_default();
+    json!({
+        "kind": "perm", "id": id, "tool": tool, "detail": detail, "project": project,
+        "session": v["session_id"].as_str().unwrap_or(""), "ts": ts,
+    })
+}
+
+/// The hook's stdout for an answer, or None to let Claude Code ask in the terminal.
+fn perm_output(answer: Option<&str>) -> Option<Value> {
+    let decision = match answer? {
+        "yes" => json!({ "behavior": "allow" }),
+        "no" => json!({ "behavior": "deny", "message": "The user denied this from Deskbud." }),
+        _ => return None,
+    };
+    Some(json!({ "hookSpecificOutput": { "hookEventName": PERM_EVENT, "decision": decision } }))
+}
+
+fn perm_hook(input: &str) {
+    if !crate::inbox::buddy_running() {
+        return;
+    }
+    let id = format!("p{:x}{:04x}", now_ms(), std::process::id() & 0xffff);
+    if crate::inbox::post(&perm_request(input, &id, now_ms())).is_err() {
+        return;
+    }
+    let got = crate::inbox::wait_answer(&id, PERM_WAIT);
+    if got.is_none() {
+        let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": id, "ts": now_ms() }));
+    }
+    if let Some(out) = perm_output(got.as_deref()) {
+        println!("{out}");
+    }
+}
+
+/// Hook mode: record the event and return. Never prints (Claude Code would show it),
+/// except the permission hook, whose stdout is its answer.
 pub fn hook_main(event: &str) {
+    if event == "perm" {
+        let mut raw = Vec::new();
+        let _ = std::io::stdin().take(1 << 20).read_to_end(&mut raw);
+        perm_hook(&String::from_utf8_lossy(&raw));
+        return;
+    }
     let mut raw = Vec::new();
     let _ = std::io::stdin().take(1 << 20).read_to_end(&mut raw);
     let line = event_line(event, &String::from_utf8_lossy(&raw), now_ms());
@@ -166,6 +235,53 @@ fn set_hooks_at(path: &Path, install: bool) -> Result<(), String> {
             root["hooks"][*name] = Value::Array(list);
         }
     }
+    // disconnecting also removes approvals; connecting leaves them as they were
+    if !install {
+        put_perm_hook(&mut root, None);
+    }
+    write_settings(path, root)
+}
+
+/// Add (Some(command)) or remove (None) our PermissionRequest hook in a settings object.
+fn put_perm_hook(root: &mut Value, command: Option<String>) {
+    if !root["hooks"].is_object() {
+        root["hooks"] = json!({});
+    }
+    let list = root["hooks"][PERM_EVENT].as_array().cloned().unwrap_or_default();
+    let mut list: Vec<Value> = list.into_iter().filter(|e| !is_ours(e)).collect();
+    if let Some(cmd) = command {
+        list.push(json!({ "hooks": [{ "type": "command", "command": cmd, "timeout": PERM_HOOK_TIMEOUT }] }));
+    }
+    if list.is_empty() {
+        root["hooks"].as_object_mut().unwrap().remove(PERM_EVENT);
+    } else {
+        root["hooks"][PERM_EVENT] = Value::Array(list);
+    }
+}
+
+/// Turn "approve Claude Code permission requests from the bubble" on or off.
+pub fn set_approvals(on: bool) -> Result<(), String> {
+    set_approvals_at(&settings_path()?, on)
+}
+
+fn set_approvals_at(path: &Path, on: bool) -> Result<(), String> {
+    let mut root: Value = match std::fs::read_to_string(path) {
+        Ok(s) if !s.trim().is_empty() => serde_json::from_str(&s)
+            .map_err(|e| format!("~/.claude/settings.json isn't valid JSON ({e}); fix it first"))?,
+        _ => json!({}),
+    };
+    if !root.is_object() {
+        return Err("~/.claude/settings.json isn't a JSON object".into());
+    }
+    put_perm_hook(&mut root, if on { Some(command_for("perm")?) } else { None });
+    write_settings(path, root)
+}
+
+pub fn approvals_installed() -> bool {
+    settings_path().is_ok_and(|p| read_settings(&p)["hooks"][PERM_EVENT].as_array().is_some_and(|l| l.iter().any(is_ours)))
+}
+
+fn write_settings(path: &Path, mut root: Value) -> Result<(), String> {
     if root["hooks"].as_object().is_some_and(|o| o.is_empty()) {
         root.as_object_mut().unwrap().remove("hooks");
     }
@@ -213,6 +329,41 @@ mod tests {
         let v = event_line("notify", input, 5);
         assert_eq!(v, json!({"event":"notify","project":"proj-demo","session":"t1","message":"Needs permission","ts":5}));
         assert!(!v.to_string().contains("SECRET"));
+    }
+
+    #[test]
+    fn permission_requests_show_the_command_and_answer_in_claudes_format() {
+        let input = r#"{"session_id":"s9","cwd":"C:\\x\\demo","tool_name":"Bash","tool_input":{"command":"rm -rf node_modules","description":"Remove"},"transcript_path":"SECRET"}"#;
+        let v = perm_request(input, "p1", 7);
+        assert_eq!(v, json!({"kind":"perm","id":"p1","tool":"Bash","detail":"rm -rf node_modules","project":"demo","session":"s9","ts":7}));
+        assert!(!v.to_string().contains("SECRET"));
+        assert_eq!(perm_request(r#"{"tool_name":"Edit","tool_input":{"file_path":"C:/a/b.rs"}}"#, "p2", 0)["detail"], "C:/a/b.rs");
+        assert_eq!(perm_output(Some("yes")).unwrap()["hookSpecificOutput"]["decision"]["behavior"], "allow");
+        let deny = perm_output(Some("no")).unwrap();
+        assert_eq!(deny["hookSpecificOutput"]["hookEventName"], "PermissionRequest");
+        assert_eq!(deny["hookSpecificOutput"]["decision"]["behavior"], "deny");
+        assert!(perm_output(Some("dismiss")).is_none() && perm_output(None).is_none(), "anything else: ask in the terminal");
+    }
+
+    #[test]
+    fn approvals_are_separate_and_disconnect_removes_them() {
+        let dir = std::env::temp_dir().join("deskbud-cc-perm-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("settings.json");
+        let theirs = json!({ "matcher": "Bash", "hooks": [{ "type": "command", "command": "my-guard" }] });
+        std::fs::write(&p, json!({ "hooks": { "PermissionRequest": [theirs.clone()] } }).to_string()).unwrap();
+        set_hooks_at(&p, true).unwrap();
+        assert_eq!(read_settings(&p)["hooks"]["PermissionRequest"].as_array().unwrap().len(), 1, "connecting doesn't add approvals");
+        set_approvals_at(&p, true).unwrap();
+        set_approvals_at(&p, true).unwrap();
+        let v = read_settings(&p);
+        let list = v["hooks"]["PermissionRequest"].as_array().unwrap();
+        assert_eq!(list.len(), 2, "theirs kept, ours once");
+        assert!(list[1]["hooks"][0]["command"].as_str().unwrap().ends_with("--cc perm"));
+        assert_eq!(list[1]["hooks"][0]["timeout"], 75);
+        set_hooks_at(&p, false).unwrap();
+        assert_eq!(read_settings(&p)["hooks"]["PermissionRequest"], json!([theirs]));
     }
 
     #[test]

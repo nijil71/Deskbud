@@ -264,3 +264,8 @@ input.full { width: 100%; box-sizing: border-box; margin-top: 4px; }
 .ws-log li span { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 4px; }
 .ws-log small { color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { .ws-meter i { transition: none; } }
+
+/* "page me from scripts" commands */
+.cmd { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.cmd code { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 8px; background: var(--bg); border: 2px solid var(--soft); font: 11px/1.4 ui-monospace, "Cascadia Code", Consolas, monospace; overflow-x: auto; white-space: nowrap; }
+p.muted code { font: 11px ui-monospace, "Cascadia Code", Consolas, monospace; }

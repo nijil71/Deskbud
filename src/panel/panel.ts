@@ -5,7 +5,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { enable as autoOn, disable as autoOff, isEnabled as autoIs } from "@tauri-apps/plugin-autostart";
 import {
-  loadSettings, saveSettings, loadNotes, saveNotes, uid, today, onSettings, loadMemory, saveMemory,
+  loadSettings, saveSettings, loadNotes, saveNotes, uid, today, onSettings, loadMemory, saveMemory, assignDeep,
   type Settings, type Note,
 } from "../shared/settings";
 import { geocode } from "../services/weather";
@@ -637,6 +637,8 @@ async function settings() {
   let auto = false;
   try { auto = await autoIs(); } catch { /* dev mode */ }
   const ccOn = await invoke<boolean>("claude_hooks_status").catch(() => false);
+  const apOn = await invoke<boolean>("claude_approvals_status").catch(() => false);
+  const exe = await invoke<string>("exe_path").catch(() => "deskbud.exe");
   const mem = await loadMemory();
   const mv = mem.mood.v, me = mem.mood.e;
   const [mIc, mTxt] = me < 0.3 ? ["faceSleep", "Sleepy"] : mv > 0.7 ? ["faceHappy", "Delighted"] : mv > 0.35 ? ["faceSmile", "Happy"] : mv > 0.05 ? ["faceCalm", "Content"] : mv > -0.25 ? ["faceMeh", "A bit bored"] : ["faceSad", "Missing you"];
@@ -701,7 +703,16 @@ async function settings() {
     <section class="card">
       <h3>${icon("laptop")} Claude Code</h3>
       <div class="setting"><span class="grow">Tell me when Claude finishes or needs me<small>Only for tasks longer than about 25 s, or when Claude is waiting for you. Right-click your buddy to see which sessions are working. This adds five small hooks to ~/.claude/settings.json (a backup is kept).</small></span><label class="switch"><input type="checkbox" id="cch" ${ccOn ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Allow or deny Claude's requests from my bubble<small>When Claude asks permission (run a command, edit a file), I show what it wants with Allow, Deny or "In terminal". I never answer on my own. If you're away, or already in your terminal or editor, Claude asks in the terminal as usual.</small></span><label class="switch"><input type="checkbox" id="cap" ${apOn ? "checked" : ""} ${ccOn ? "" : "disabled"}><i></i></label></div>
       <p class="muted" id="cchMsg"></p>
+    </section>
+
+    <section class="card">
+      <h3>${icon("chat")} Page me from scripts</h3>
+      <p class="muted">Any script, build or agent on this PC can tap me on the shoulder. A page shows until you click it. A question waits for your answer and prints it (exit code 0 for yes, 1 for no, 2 for no answer).</p>
+      <div class="cmd"><code id="cmdPage">${esc(`& "${exe}" --page "Build finished" --from CI`)}</code><button class="mini" data-copy="cmdPage" title="Copy">${icon("copy")}</button></div>
+      <div class="cmd"><code id="cmdAsk">${esc(`$a = & "${exe}" --ask "Deploy to prod?" --yes Deploy --no Wait`)}</code><button class="mini" data-copy="cmdAsk" title="Copy">${icon("copy")}</button></div>
+      <p class="muted">PowerShell shown. Capture the output (<code>$a = …</code>, or <code>a=$(…)</code> in bash) so the shell waits for your answer.</p>
     </section>
 
     <section class="card">
@@ -756,8 +767,19 @@ async function settings() {
     try {
       el.checked = await invoke<boolean>("claude_hooks_set", { on: el.checked });
       msg.textContent = el.checked ? "Connected. Takes effect in new Claude Code sessions." : "Disconnected.";
+      const ap = $<HTMLInputElement>("#cap");
+      ap.disabled = !el.checked;
+      if (!el.checked) ap.checked = false;
     } catch (err) { el.checked = !el.checked; msg.textContent = String(err); }
   };
+  $<HTMLInputElement>("#cap").onchange = async (e) => {
+    const el = e.target as HTMLInputElement, msg = $("#cchMsg");
+    try {
+      el.checked = await invoke<boolean>("claude_approvals_set", { on: el.checked });
+      msg.textContent = el.checked ? "On. Takes effect in new Claude Code sessions." : "Off. Claude asks in the terminal.";
+    } catch (err) { el.checked = !el.checked; msg.textContent = String(err); }
+  };
+  $$("[data-copy]").forEach((b) => (b.onclick = () => invoke("clip_set", { text: document.getElementById(b.dataset.copy!)!.textContent }).then(() => toast("Copied"))));
   $$<HTMLInputElement>(".menu-it").forEach((el) => (el.onchange = () => { S.menu = { ...S.menu, [el.dataset.id!]: el.checked }; save(); }));
   chk("#pcur", (v) => (S.play.cursor = v));
   chk("#ptyp", (v) => (S.play.typing = v));
@@ -866,7 +888,8 @@ function watchWork() {
 
 (async () => {
   S = await loadSettings();
-  onSettings((s) => { S = s; });
+  // update in place: open tabs hold references like `const K = S.keep` (see assignDeep)
+  onSettings((s) => { assignDeep(S, s); });
   const hash = location.hash.slice(1) as Tab;
   show(hash || "focus");
   listen<string>("tab", (e) => show(e.payload as Tab));

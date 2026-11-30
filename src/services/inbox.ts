@@ -1,0 +1,124 @@
+// The buddy's inbox (src-tauri/src/inbox.rs): pages and questions from scripts and agents
+// (`deskbud --page/--ask`), and Claude Code permission requests when approvals are on (cc.rs).
+//   page → he holds up a red sign until you click "Got it"
+//   ask  → your two buttons; the answer goes back to the waiting command
+//   perm → Allow / Deny / Answer in terminal; anything but Allow/Deny lets Claude ask in the terminal
+// One at a time; the rest wait their turn. Right-click shows "Answer: …" if a bubble got covered.
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { Buddy } from "../buddy/buddy";
+import type { Overlay } from "../ui/overlay";
+
+export interface InboxItem {
+  kind: "page" | "ask" | "perm" | "cancel";
+  id: string;
+  text?: string; from?: string; yes?: string; no?: string;
+  tool?: string; detail?: string; project?: string; session?: string;
+  ts: number;
+}
+
+/** Waiting items in arrival order; the first one is on screen. */
+export class InboxQueue {
+  items: InboxItem[] = [];
+  /** Add a request (or a cancel). True when what should be on screen changed. */
+  add(it: InboxItem): boolean {
+    if (it.kind === "cancel") return this.done(it.id);
+    if (!it.id || this.items.some((x) => x.id === it.id)) return false;
+    this.items.push(it);
+    return this.items.length === 1;
+  }
+  /** Answered or taken back. True when it was the one on screen. */
+  done(id: string): boolean {
+    const i = this.items.findIndex((x) => x.id === id);
+    if (i < 0) return false;
+    this.items.splice(i, 1);
+    return i === 0;
+  }
+  get head(): InboxItem | undefined { return this.items[0]; }
+  /** Claude sessions with a permission request waiting here (their own "needs you" alert is redundant). */
+  permSessions() { return new Set(this.items.filter((x) => x.kind === "perm" && x.session).map((x) => x.session!)); }
+}
+
+/**
+ * Should a permission request skip the bubble and go straight to the terminal prompt?
+ * Yes when you're away (nobody would click it) or already in a terminal or editor (you'll see
+ * Claude's own prompt; waiting for the bubble would only delay it).
+ */
+export function stepAside(p: { idleMs: number; locked: boolean; category: string }) {
+  if (p.locked || p.idleMs > 2 * 60_000) return true;
+  return (p.category === "terminal" || p.category === "code") && p.idleMs < 15_000;
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+interface Ctx {
+  b: Buddy;
+  ui: Overlay;
+  /** where you are right now (for stepAside) */
+  where: () => { idleMs: number; locked: boolean; category: string };
+  /** the queue changed (refresh the open menu) */
+  changed?: () => void;
+  /** a little sound when something arrives */
+  chime: () => void;
+}
+
+export async function setupInbox(c: Ctx) {
+  const q = new InboxQueue();
+  const answer = (it: InboxItem, a: "yes" | "no" | "dismiss") => {
+    invoke("inbox_answer", { id: it.id, answer: a }).catch(() => {});
+    next(it.id);
+  };
+  const next = (id: string) => { if (q.done(id)) { c.ui.hideBubble(); setTimeout(show, 400); } c.changed?.(); };
+
+  function show() {
+    const it = q.head;
+    if (!it) return;
+    const from = it.from ? `<small>from ${esc(it.from)}</small><br>` : "";
+    if (it.kind === "page") {
+      c.chime();
+      c.b.play("holdSign", { text: short(it.text ?? "", 22), dur: 6 }, { force: true });
+      c.ui.say(`📟 ${from}<b>${esc(it.text ?? "")}</b>`, { html: true, ms: 0, buttons: [{ label: "Got it", primary: true, fn: () => answer(it, "yes") }] });
+    } else if (it.kind === "ask") {
+      c.chime();
+      c.b.play("holdSign", { text: "Question!", dur: 3 }, { force: true });
+      c.ui.say(`❓ ${from}${esc(it.text ?? "")}`, {
+        html: true, ms: 0,
+        buttons: [
+          { label: esc(it.yes || "Yes"), primary: true, fn: () => answer(it, "yes") },
+          { label: esc(it.no || "No"), fn: () => answer(it, "no") },
+        ],
+      });
+    } else if (it.kind === "perm") {
+      // away, or already looking at Claude: let the terminal prompt appear right away
+      if (stepAside(c.where())) { answer(it, "dismiss"); return; }
+      c.chime();
+      c.b.play("holdSign", { text: "Claude asks", dur: 3 }, { force: true });
+      const where = it.project ? ` in <b>${esc(it.project)}</b>` : "";
+      const detail = it.detail ? `<br><code class="perm">${esc(short(it.detail, 160))}</code>` : "";
+      c.ui.say(`🔐 Claude wants to use <b>${esc(it.tool ?? "a tool")}</b>${where}${detail}`, {
+        html: true, ms: 0,
+        buttons: [
+          { label: "Allow", primary: true, fn: () => answer(it, "yes") },
+          { label: "Deny", fn: () => answer(it, "no") },
+          { label: "In terminal", fn: () => answer(it, "dismiss") },
+        ],
+      });
+    }
+  }
+
+  await listen<InboxItem>("inbox", ({ payload }) => {
+    const wasHead = q.head?.id;
+    const headChanged = q.add(payload);
+    if (payload.kind === "cancel" && wasHead === payload.id) { c.ui.hideBubble(); setTimeout(show, 400); }
+    else if (headChanged) show();
+    c.changed?.();
+  });
+
+  return {
+    /** "Answer: …" in the right-click menu when something is waiting */
+    pending: () => q.head ? (q.head.kind === "perm" ? `Claude asks: ${q.head.tool ?? "permission"}` : short(q.head.text ?? "", 28)) : "",
+    reshow: show,
+    permSessions: () => q.permSessions(),
+  };
+}

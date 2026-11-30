@@ -265,3 +265,53 @@ test("legs: the planted foot doesn't slide, and it reaches the floor", () => {
     }
   }
 });
+
+import { InboxQueue, stepAside, type InboxItem } from "../src/services/inbox.ts";
+
+test("inbox: one at a time in order; cancels and answers move to the next", () => {
+  const q = new InboxQueue();
+  const it = (id: string, kind: InboxItem["kind"] = "ask", session = ""): InboxItem => ({ id, kind, ts: 0, text: id, session });
+  assert.equal(q.add(it("a")), true, "first one shows");
+  assert.equal(q.add(it("b", "perm", "s1")), false, "second waits");
+  assert.equal(q.add(it("a")), false, "duplicates ignored");
+  assert.equal(q.add(it("b", "cancel")), false, "cancelling a waiting one doesn't change the screen");
+  assert.deepEqual(q.items.map((x) => x.id), ["a"]);
+  q.add(it("c", "perm", "s2"));
+  assert.deepEqual([...q.permSessions()], ["s2"]);
+  assert.equal(q.done("a"), true, "answering the shown one moves on");
+  assert.equal(q.head?.id, "c");
+  assert.equal(q.add(it("zzz", "cancel")), false, "unknown cancel is harmless");
+});
+
+test("inbox: permission requests step aside when you're away or already at the terminal", () => {
+  assert.equal(stepAside({ idleMs: 3 * 60_000, locked: false, category: "browser" }), true, "away");
+  assert.equal(stepAside({ idleMs: 0, locked: true, category: "browser" }), true, "locked");
+  assert.equal(stepAside({ idleMs: 2_000, locked: false, category: "terminal" }), true, "typing in the terminal");
+  assert.equal(stepAside({ idleMs: 2_000, locked: false, category: "code" }), true, "in the editor");
+  assert.equal(stepAside({ idleMs: 2_000, locked: false, category: "teams" }), false, "busy elsewhere: ask in the bubble");
+  assert.equal(stepAside({ idleMs: 60_000, locked: false, category: "code" }), false, "editor open but not looking at it");
+});
+
+import { assignDeep, DEFAULTS } from "../src/shared/settings.ts";
+
+test("settings: an echo of our own save doesn't orphan the work-hours editor (friend's bug)", () => {
+  // the panel: S loaded, Settings tab open with K = S.keep
+  const S = structuredClone(DEFAULTS);
+  const K = S.keep;
+  K.startMin = 10 * 60;                       // change the start time → save → "settings-changed" echoes back
+  assignDeep(S, structuredClone(S));          // the listener (used to be: S = s)
+  K.endMin = 19 * 60;                         // then the end time
+  K.days[6] = true;                           // and Saturday
+  assert.equal(S.keep.startMin, 600);
+  assert.equal(S.keep.endMin, 1140, "the second edit lands in what gets saved");
+  assert.equal(S.keep.days[6], true);
+  // a change made elsewhere (buddy menu) still arrives
+  const other = structuredClone(S); other.keep.enabled = false; other.launcher = [];
+  assignDeep(S, other);
+  assert.equal(K.enabled, false);
+  assert.deepEqual(S.launcher, []);
+  // map-like entries removed elsewhere are removed here too
+  const S2: any = { menu: { a: true, b: false } };
+  assignDeep(S2, { menu: { a: false } });
+  assert.deepEqual(S2.menu, { a: false });
+});

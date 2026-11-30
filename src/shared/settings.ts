@@ -146,6 +146,22 @@ export async function patchSettings(fn: (s: Settings) => void) {
   return v;
 }
 
+/**
+ * Copy `src` into `target` in place, keeping every nested object the same object. The panel holds
+ * references like `const K = S.keep` while a tab is open; replacing S on "settings-changed" left
+ * those pointing at a stale copy, so later edits were silently dropped (e.g. work hours reverting).
+ */
+export function assignDeep<T extends object>(target: T, src: T): T {
+  const t = target as any, s = src as any;
+  for (const k of Object.keys(t)) if (!(k in s)) delete t[k];
+  for (const [k, v] of Object.entries(s)) {
+    const plain = (x: unknown) => typeof x === "object" && x !== null && !Array.isArray(x);
+    if (plain(v) && plain(t[k])) assignDeep(t[k], v as object);
+    else t[k] = Array.isArray(v) ? [...v] : v;
+  }
+  return target;
+}
+
 export function onSettings(cb: (s: Settings) => void) {
   return listen<Settings>("settings-changed", (e) => cb(merge(DEFAULTS, e.payload)));
 }

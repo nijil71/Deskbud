@@ -8,5 +8,9 @@ fn main() {
         deskbud_lib::cc_hook(args.get(2).map(String::as_str).unwrap_or(""));
         return;
     }
+    // `deskbud --page "…"` / `deskbud --ask "…"`: talk to the running buddy, then exit (see inbox.rs).
+    if args.get(1).is_some_and(|a| a == "--page" || a == "--ask") {
+        std::process::exit(deskbud_lib::inbox_cli(&args[1..]));
+    }
     deskbud_lib::run()
 }

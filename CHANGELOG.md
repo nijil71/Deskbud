@@ -12,11 +12,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Ctrl + Alt + T** keeps the window you're in on top of all others; press it again to let go (can be turned off in Settings → App).
 - **Pin a screenshot** (right-click menu): snip an area and it floats above everything as a reference. Drag it, scroll to resize, Ctrl+scroll to make it see-through, double-click or Esc to close, or save it to Pictures › Deskbud. Dropped pictures get **Pin to screen** too.
 - Who's using this file: drop a file that another program has open and the buddy says which program. He can switch to it or ask it to close the normal way, so it can still offer to save your work.
+- Allow or deny Claude Code's permission requests from the buddy's bubble (Settings → Claude Code, off by default). He shows the tool and the command or file, with **Allow**, **Deny** and **In terminal**. He never answers on his own. If you're away, or already in your terminal or editor, Claude asks in the terminal as usual, and so it does if you don't answer within a minute.
+- Page me from scripts: `deskbud --page "Build finished"` makes him hold up a sign until you click it, and `deskbud --ask "Deploy to prod?" --yes Deploy --no Wait` waits for your answer and prints it (exit code 0 yes, 1 no, 2 no answer, 3 Deskbud isn't running). Settings shows both commands ready to copy. Works for builds, scheduled tasks and AI agents.
+- If a question's bubble gets covered, right-click shows **Answer: …** to bring it back.
 
 ### Changed
 - The diary keeps 90 days instead of 21, then keeps weekly totals for older weeks. Older days live in a separate `history.json`, so the main settings file stays small.
 - Dropped pictures offer **Pin to screen** instead of **Pin to launcher**.
 - Standup notes for older days no longer repeat the date in their heading.
+
+### Fixed
+- Settings: work hours (and other changes made in the same visit, like reminders or news keywords) could jump back after the first change, because the open tab kept editing an outdated copy of your settings.
 
 ## 1.0.9 - 2026-11-30
 

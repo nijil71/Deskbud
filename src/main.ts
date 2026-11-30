@@ -12,6 +12,8 @@ import { offerDownload, setupDrop } from "./ui/drop";
 import { isVideoLink } from "./shared/links";
 import { checkForUpdate, startUpdateChecks } from "./services/update";
 import { setupClaude, countLabel, fmtDur, type ClaudeWatcher } from "./services/claude";
+import { setupInbox } from "./services/inbox";
+import { chime } from "./services/focus";
 import { menuShows, type MenuItemId } from "./shared/menu";
 import { flushBeforeQuit, loadSession, onBeforeQuit, saveSession } from "./services/session";
 import { ocrSnip } from "./ui/ocr";
@@ -46,6 +48,7 @@ const offeredLinks = new Set<string>();
 let brain: Brain;
 let voice: Voice;
 let claude: ClaudeWatcher | null = null;
+let inbox: Awaited<ReturnType<typeof setupInbox>> | null = null;
 const mem = new Remember();
 
 // ------------------------------------------------------------------ appearance
@@ -268,6 +271,7 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ["copytext", { label: "Copy text", icon: "copy", fn: () => void ocrSnip(buddy, ui) }],
     ["pinsnip", { label: "Pin a screenshot", icon: "camera", fn: pinSnip }],
     [null, copiedVideo ? { label: "Download copied link", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo) } : null],
+    [null, inbox?.pending() ? { label: `Answer: ${inbox.pending()}`, icon: "chat", fn: () => inbox!.reshow() } : null],
     ["clipboard", { label: "Clipboard", icon: "clipboard", fn: panel("clipboard") }],
     ["reminders", { label: "Reminders", icon: "clock", fn: panel("reminders") }],
     ["day", { label: "My day", icon: "comic", fn: panel("day") }],
@@ -403,10 +407,17 @@ async function boot() {
   setInterval(() => { invoke<boolean | null>("mic_muted").then((m) => { if (m !== null && m !== micMuted) showMic(m, false); }).catch(() => {}); }, 4000);
   invoke<boolean | null>("mic_muted").then((m) => showMic(!!m, false)).catch(() => {});
 
+  inbox = await setupInbox({
+    b: buddy, ui,
+    where: () => ({ idleMs: brain.presence.idleMs, locked: brain.presence.locked, category: brain.category }),
+    changed: () => ui.refreshMenu(),
+    chime: () => chime("up"),
+  });
   claude = await setupClaude({
     b: buddy, ui,
     dnd: () => settings.dnd,
     changed: () => ui.refreshMenu(),
+    asking: () => inbox?.permSessions() ?? new Set(),
   });
   invoke("set_typing", { on: settings.play.typing }).catch(() => {});
   await listen<Presence>("presence", (e) => brain.onPresence(e.payload));

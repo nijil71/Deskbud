@@ -18,6 +18,8 @@ interface Ctx {
   dnd: () => boolean;
   /** the session count changed (refresh the open menu) */
   changed?: () => void;
+  /** sessions whose permission request is already in the buddy's bubble (inbox.ts): no second alert */
+  asking?: () => Set<string>;
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -106,6 +108,7 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
     const label = countLabel(w.counts());
     if (label !== last) { last = label; c.changed?.(); }
     if (!r || c.dnd()) return;
+    if (r.kind === "needs" && c.asking?.().has(e.session)) return;
     const where = e.project ? ` in <b>${esc(e.project)}</b>` : "";
     if (r.kind === "done") {
       c.b.play("celebrate", undefined, { force: true });

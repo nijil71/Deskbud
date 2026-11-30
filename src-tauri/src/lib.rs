@@ -3,6 +3,7 @@ mod cc;
 mod clip;
 mod convert;
 mod dl;
+mod inbox;
 mod input;
 mod locks;
 mod ocr;
@@ -347,6 +348,38 @@ fn claude_hooks_set(on: bool) -> Result<bool, String> {
 }
 
 /// `deskbud.exe --cc <event>` from a Claude Code hook: record it and exit (see cc.rs).
+/// `deskbud --page/--ask …` (main.rs). Returns the exit code.
+pub fn inbox_cli(args: &[String]) -> i32 {
+    inbox::cli_main(args)
+}
+
+/// The buddy answered a question from his inbox ("yes", "no" or "dismiss").
+#[tauri::command]
+fn inbox_answer(id: String, answer: String) -> Result<(), String> {
+    if !matches!(answer.as_str(), "yes" | "no" | "dismiss") {
+        return Err("bad answer".into());
+    }
+    inbox::answer(&id, &answer)
+}
+
+#[tauri::command]
+fn claude_approvals_status() -> bool {
+    cc::approvals_installed()
+}
+
+/// Approve Claude Code permission requests from the bubble (adds/removes a PermissionRequest hook).
+#[tauri::command]
+fn claude_approvals_set(on: bool) -> Result<bool, String> {
+    cc::set_approvals(on)?;
+    Ok(cc::approvals_installed())
+}
+
+/// The full path of deskbud.exe, for the "page me from a script" command in Settings.
+#[tauri::command]
+fn exe_path() -> String {
+    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 pub fn cc_hook(event: &str) {
     cc::hook_main(event);
 }
@@ -912,6 +945,10 @@ pub fn run() {
             ytdlp_available,
             download_media,
             claude_hooks_status,
+            claude_approvals_status,
+            claude_approvals_set,
+            inbox_answer,
+            exe_path,
             claude_hooks_set,
             local_update,
             install_local_update,
@@ -976,6 +1013,7 @@ pub fn run() {
             input::hook_drop_paths(&handle);
             cc::upgrade_hooks();
             cc::worker(handle.clone());
+            inbox::worker(handle.clone());
             Ok(())
         })
         .run(tauri::generate_context!())
