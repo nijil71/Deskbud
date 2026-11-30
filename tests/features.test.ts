@@ -137,6 +137,13 @@ test("update check: version comparison", async () => {
   assert.ok(!isNewer("1.0.3", "1.0.3"));
   assert.ok(!isNewer("1.0.2", "1.0.3"));
   assert.ok(!isNewer("garbage", "1.0.0"));
+  // local test builds: count up, and the real release outranks them all
+  assert.ok(isNewer("1.0.8-test.2", "1.0.8-test.1"));
+  assert.ok(isNewer("1.0.8", "1.0.8-test.9"));
+  assert.ok(isNewer("1.0.8-test.1", "1.0.7"));
+  assert.ok(!isNewer("1.0.8-test.1", "1.0.8"));
+  assert.ok(!isNewer("1.0.7", "1.0.8-test.1"));
+  assert.ok(isNewer("1.0.8-test.10", "1.0.8-test.9"));
 });
 
 import { standup, newDay } from "../src/services/activity.ts";

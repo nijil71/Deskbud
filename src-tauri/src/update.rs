@@ -20,10 +20,23 @@ pub struct LocalUpdate {
     pub path: String,
 }
 
-/// "1.2.3" → (1, 2, 3); ignores any pre-release suffix.
-fn ver(s: &str) -> Option<(u64, u64, u64)> {
-    let mut it = s.split(['-', '+']).next()?.split('.').map(|p| p.parse::<u64>().ok());
-    Some((it.next()??, it.next().flatten().unwrap_or(0), it.next().flatten().unwrap_or(0)))
+/// "1.2.3" → (1, 2, 3, MAX); "1.2.3-test.4" → (1, 2, 3, 4). The last field ranks pre-releases:
+/// local test builds count up, and the release itself (no suffix) outranks all of them.
+fn ver(s: &str) -> Option<(u64, u64, u64, u64)> {
+    let core = s.split('+').next()?;
+    let (nums, pre) = match core.split_once('-') {
+        Some((n, p)) => (n, Some(p)),
+        None => (core, None),
+    };
+    let mut it = nums.split('.').map(|p| p.parse::<u64>().ok());
+    let rank = match pre {
+        None => u64::MAX,
+        Some(p) => {
+            let digits: String = p.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<Vec<_>>().into_iter().rev().collect();
+            digits.parse().unwrap_or(0)
+        }
+    };
+    Some((it.next()??, it.next().flatten().unwrap_or(0), it.next().flatten().unwrap_or(0), rank))
 }
 
 /// `Deskbud_1.0.3_x64-setup.exe` → "1.0.3"
@@ -44,7 +57,7 @@ pub fn find(current: &str) -> Option<LocalUpdate> {
 
 fn find_in(dir: &Path, current: &str) -> Option<LocalUpdate> {
     let cur = ver(current)?;
-    let mut best: Option<((u64, u64, u64), String, PathBuf)> = None;
+    let mut best: Option<((u64, u64, u64, u64), String, PathBuf)> = None;
     for e in std::fs::read_dir(dir).ok()?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let Some(v) = installer_version(&name) else { continue };
@@ -97,6 +110,11 @@ mod tests {
         assert_eq!(installer_version("Deskbud_1.0.3_x64_en-US.msi"), None);
         assert_eq!(installer_version("random-setup.exe"), None);
         assert!(ver("1.10.0") > ver("1.9.9"));
+        assert_eq!(installer_version("Deskbud_1.0.8-test.2_x64-setup.exe"), Some("1.0.8-test.2"));
+        assert!(ver("1.0.8-test.2") > ver("1.0.8-test.1"));
+        assert!(ver("1.0.8-test.10") > ver("1.0.8-test.9"));
+        assert!(ver("1.0.8") > ver("1.0.8-test.9"));
+        assert!(ver("1.0.8-test.1") > ver("1.0.7"));
     }
 
     #[test]
