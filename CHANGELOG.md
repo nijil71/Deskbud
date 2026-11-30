@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- The installer showed a generic icon instead of Deskbud's. The setup file, installer and uninstaller now use the Deskbud icon, and the installer pages show Deskbud artwork (the MSI too).
+
 ## 1.0.8 - 2026-11-30
 
 ### Changed
