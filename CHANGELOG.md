@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## 1.0.6 - 2026-11-30
+
 ### Added
 - One-click install of the free helper tools (FFmpeg, yt-dlp, pandoc, LibreOffice): when a conversion or video download needs one, the buddy offers to install it for you.
 - Claude Code session counter: right-click shows "Claude · 2 working · 1 needs you" while sessions are live; click it to see each project and how long it has been going. Uses two new hooks (PostToolUse, SessionEnd), added automatically if you'd already connected Claude Code.
