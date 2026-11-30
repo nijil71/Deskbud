@@ -58,6 +58,8 @@ export interface Settings {
   plainPaste: boolean;
   /** Ctrl+Alt+M mutes / unmutes the microphone for every app */
   micHotkey: boolean;
+  /** smooth movement: a see-through window covers his monitor and he moves inside it */
+  smoothMove: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -105,6 +107,7 @@ export const DEFAULTS: Settings = {
   menu: { ...MENU_DEFAULTS },
   plainPaste: true,
   micHotkey: true,
+  smoothMove: true,
 };
 
 let storeP: Promise<Store> | null = null;

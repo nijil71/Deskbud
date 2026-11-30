@@ -617,6 +617,15 @@ pub fn make_noactivate(hwnd: isize) {
     }
 }
 
+/// Move and resize a window in one call (no activation, z-order kept). Used when the buddy's
+/// window switches between covering a monitor and hugging the buddy.
+pub fn set_window_rect(hwnd: isize, x: i32, y: i32, w: i32, h: i32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER};
+    unsafe {
+        SetWindowPos(HWND(hwnd as *mut c_void), None, x, y, w.max(1), h.max(1), SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER).is_ok()
+    }
+}
+
 /// Hide a window from screen sharing, recordings and screenshots (it stays visible on your own
 /// screen). Needs Windows 10 2004+; returns whether the requested state is now in effect.
 pub fn set_capture_hidden(hwnd: isize, hidden: bool) -> bool {

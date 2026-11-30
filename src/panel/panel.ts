@@ -584,6 +584,7 @@ async function settings() {
       <div class="setting"><span class="grow">Chattiness</span><select id="ch">
         ${[["quiet", "Quiet"], ["normal", "Normal"], ["chatty", "Chatty"]].map(([v, l]) => `<option value="${v}" ${S.chatter === v ? "selected" : ""}>${l}</option>`).join("")}
       </select></div>
+      <div class="setting"><span class="grow">Smooth movement<small>He moves inside a see-through window that covers his screen, instead of the window moving with him. Walking and climbing look smoother. Turn off if anything looks odd.</small></span><label class="switch"><input type="checkbox" id="smv" ${S.smoothMove ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Roam around & climb windows</span><label class="switch"><input type="checkbox" id="ro" ${S.roam ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Hide during fullscreen & presentations</span><label class="switch"><input type="checkbox" id="hf" ${S.hideFullscreen ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Hide from screen sharing<small>People in your call, recordings and screenshots won't see him. You still will. Turn off to record or screenshot him.</small></span><label class="switch"><input type="checkbox" id="hcap" ${S.hideFromCapture ? "checked" : ""}><i></i></label></div>
@@ -644,6 +645,7 @@ async function settings() {
   $<HTMLInputElement>("#sz").onchange = (e) => { S.size = +(e.target as HTMLInputElement).value; save(); };
   sel("#ch", (v) => (S.chatter = v as Settings["chatter"]));
   chk("#ro", (v) => (S.roam = v));
+  chk("#smv", (v) => (S.smoothMove = v));
   chk("#hf", (v) => (S.hideFullscreen = v));
   chk("#hcap", (v) => (S.hideFromCapture = v));
   chk("#dnd", (v) => (S.dnd = v));

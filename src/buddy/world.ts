@@ -2,7 +2,7 @@
 // window tops to stand on, gravity, and moving its own window around.
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, PhysicalPosition } from "@tauri-apps/api/window";
-import { CX, GROUND } from "./rig";
+import { CX, GROUND, W, H } from "./rig";
 import { monitorAt as findMonitor } from "./screens";
 
 export interface Rect { x: number; y: number; w: number; h: number; }
@@ -32,7 +32,17 @@ export class World {
   /** Floor moved under our feet (auto-hide taskbar slid in/out). Return true if handled with an animation. */
   onFloorShift?: (from: number, to: number) => boolean;
   taskbars: Rect[] = [];
-  private lastWin = { x: NaN, y: NaN };
+  /** Screen rect (physical px) the OS window covers right now. */
+  winRect = { x: NaN, y: NaN, w: 0, h: 0 };
+  /** Smooth movement: the window covers the buddy's monitor and he moves *inside* it with a
+   *  sub-pixel CSS transform, so walking never moves the OS window (see applyPosition). */
+  stageMode = false;
+  /** Where the buddy's 280×400 box sits inside the window, CSS px. main.ts turns it into a transform. */
+  onStageOffset?: (x: number, y: number) => void;
+  /** true while the window is being resized to a new mode (hide him), false when it's done */
+  onWindowSwitch?: (busy: boolean) => void;
+  private stageOff = { x: NaN, y: NaN };
+  private switching = 0;
   private platforms: WinInfo[] = [];
   private windowPoll = 0;
 
@@ -83,15 +93,52 @@ export class World {
     return [w.x + pad, w.x + w.w - pad];
   }
 
-  /** Move the OS window so that the feet are at (fx, fy). Cheap: only when the integer pos changes. */
+  /** Put the buddy's feet at (fx, fy) on screen.
+   *  - Stage mode, buddy fully on one monitor: the window covers that monitor and stays put; the
+   *    buddy moves inside it (fractional CSS px, drawn in the same frame as his pose). Smooth.
+   *  - Otherwise (stage mode off, or straddling two monitors while crossing): the window hugs the
+   *    buddy and moves with him in whole pixels, as it always did.
+   *  Returns true when the OS window moved or changed size. */
   applyPosition(force = false) {
-    const s = this.scale;
-    const x = Math.round(this.fx - CX * s);
-    const y = Math.round(this.fy - GROUND * s);
-    if (!force && x === this.lastWin.x && y === this.lastWin.y) return false;
-    this.lastWin = { x, y };
-    appWin.setPosition(new PhysicalPosition(x, y)).catch(() => {});
-    return true;
+    const s = this.scale, dpr = window.devicePixelRatio || 1;
+    const bx = this.fx - CX * s, by = this.fy - GROUND * s, bw = W * s, bh = H * s;
+    const m = this.stageMode ? this.stageMonitor(bx, bw) : null;
+    // 1 px short of the full monitor height: Windows mustn't mistake us for a fullscreen app
+    const rect = m
+      ? { x: m.bounds.x, y: m.bounds.y, w: m.bounds.w, h: m.bounds.h - 1 }
+      : { x: Math.round(bx), y: Math.round(by), w: Math.round(bw), h: Math.round(bh) };
+    const resized = rect.w !== this.winRect.w || rect.h !== this.winRect.h;
+    const moved = force || resized || rect.x !== this.winRect.x || rect.y !== this.winRect.y;
+    if (moved) {
+      this.winRect = rect;
+      if (resized) {
+        // Switching between hugging him and covering the monitor: the window and his offset inside
+        // it change together, but the resize lands a frame or two later. Hide him until it has,
+        // or he'd flash in the wrong spot (e.g. the monitor's corner).
+        this.switching++;
+        this.onWindowSwitch?.(true);
+        invoke("set_window_rect", rect).catch(() => {}).finally(() => {
+          this.stageOff = { x: NaN, y: NaN };
+          this.applyPosition();
+          requestAnimationFrame(() => requestAnimationFrame(() => { if (--this.switching === 0) this.onWindowSwitch?.(false); }));
+        });
+      } else if (force) invoke("set_window_rect", rect).catch(() => {}); // re-assert size + place (repair), no hiding
+      else appWin.setPosition(new PhysicalPosition(rect.x, rect.y)).catch(() => {});
+    }
+    const ox = m ? (bx - rect.x) / dpr : 0, oy = m ? (by - rect.y) / dpr : 0;
+    if (force || ox !== this.stageOff.x || oy !== this.stageOff.y) {
+      this.stageOff = { x: ox, y: oy };
+      this.onStageOffset?.(ox, oy);
+    }
+    return moved;
+  }
+
+  /** The monitor that holds the buddy's whole box side to side (null while he straddles two).
+   *  Above/below doesn't matter: the box has empty room under his feet that may hang past the
+   *  bottom edge, and nothing of his is visible above the top edge anyway. */
+  private stageMonitor(bx: number, bw: number): Monitor | null {
+    return this.monitors.find((m) => bx >= m.bounds.x && bx + bw <= m.bounds.x + m.bounds.w
+      && this.fy >= m.bounds.y && this.fy <= m.bounds.y + m.bounds.h + 4) ?? null;
   }
 
   windowOrigin() {

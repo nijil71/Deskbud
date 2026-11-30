@@ -8,6 +8,9 @@ import { registerLife } from "../buddy/anims/life";
 import { registerWork } from "../buddy/anims/work";
 import { registerPlay } from "../buddy/anims/play";
 
+const shown: number[] = [];
+let stageX = 0;
+
 interface Frame { interval: number; cost: number; target: number; at?: number; act?: string }
 
 const q = (xs: number[], p: number) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : 0; };
@@ -52,6 +55,10 @@ async function scenario(b: Buddy, name: string, ms: number, start: () => void) {
   await sleep(ms);
   b.probe = undefined;
   const out: any = { name, ...summarize(frames) };
+  // where he's actually shown each frame (window position + offset inside it): how even are the steps?
+  const steps = shown.slice(1).map((x, i) => Math.abs(x - shown[i])).filter((d) => d > 0.01);
+  if (steps.length > 10) out.motionJitterPct = r2((100 * sd(steps)) / mean(steps));
+  shown.length = 0;
   const mv = moves(t0);
   if (mv.length) {
     const dx = mv.slice(1).map((m, i) => Math.abs(m.x - mv[i].x));
@@ -68,7 +75,12 @@ async function run() {
   const b = new Buddy(stage);
   registerCore(b); registerLife(b); registerWork(b); registerPlay(b);
   await b.world.init();
-  b.onFrame = () => { b.world.applyPosition(); };
+  b.onFrame = () => {
+    b.world.applyPosition();
+    const w = b.world, dpr = window.devicePixelRatio || 1;
+    shown.push(w.winRect.x + stageX * dpr);
+  };
+  b.world.onStageOffset = (x) => { stageX = x; };
   b.start();
   // warm-up (unmeasured): first-run code loading and GC otherwise land in the first scenario
   void b.play("wave", undefined, { force: true });
@@ -81,6 +93,13 @@ async function run() {
   res.push(await scenario(b, "sleep", 6000, () => void b.play("sleep", undefined, { force: true })));
   await b.play("wakeUp", undefined, { force: true });
   res.push(await scenario(b, "walk", 6000, () => void b.play("walk", { x: 0 }, { force: true })));
+  // the same walk with smooth movement: the window covers the monitor, he moves inside it
+  b.world.stageMode = true;
+  b.world.fx = 1700;
+  b.world.applyPosition(true);
+  await sleep(300);
+  res.push(await scenario(b, "walk-smooth", 6000, () => void b.play("walk", { x: 0 }, { force: true })));
+  b.world.stageMode = false;
   res.push(await scenario(b, "actions", 6000, () => {
     const seq = ["wave", "celebrate", "hop", "poke", "think", "wave"];
     seq.forEach((a, i) => setTimeout(() => void b.play(a, undefined, { force: true }), i * 900));

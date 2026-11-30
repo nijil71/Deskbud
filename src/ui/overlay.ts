@@ -195,9 +195,11 @@ export class Overlay {
     const w = this.b.world, s = w.scale, o = w.windowOrigin();
     const k = w.monitorAt(w.fx).work;
     const bottom = Math.min(k.y + k.h, w.floorY());
+    // the window: just the buddy's box, or (smooth movement) the whole monitor
+    const r = Number.isFinite(w.winRect.x) ? w.winRect : { x: o.x, y: o.y, w: W * s, h: H * s };
     const v = {
-      x0: Math.max(0, (k.x - o.x) / s) + 4, y0: Math.max(0, (k.y - o.y) / s) + 4,
-      x1: Math.min(W, (k.x + k.w - o.x) / s) - 4, y1: Math.min(H, (bottom - o.y) / s) - 4,
+      x0: (Math.max(r.x, k.x) - o.x) / s + 4, y0: (Math.max(r.y, k.y) - o.y) / s + 4,
+      x1: (Math.min(r.x + r.w, k.x + k.w) - o.x) / s - 4, y1: (Math.min(r.y + r.h, bottom) - o.y) / s - 4,
     };
     // monitors not known yet / weird geometry: fall back to the whole window
     if (!(v.x1 - v.x0 > 120 && v.y1 - v.y0 > 120)) return { x0: 4, y0: 4, x1: W - 4, y1: H - 4 };
@@ -270,9 +272,10 @@ export class Overlay {
     if (this.menuOpen) rs.push(this.menu.getBoundingClientRect());
     if (this.bubbleVisible && this.sticky) rs.push(this.bubble.getBoundingClientRect());
     if (!rs.length) return null;
-    const scale = this.host.getBoundingClientRect().width / W || 1;
-    const x0 = Math.min(...rs.map((r) => r.left)) / scale, y0 = Math.min(...rs.map((r) => r.top)) / scale;
-    const x1 = Math.max(...rs.map((r) => r.right)) / scale, y1 = Math.max(...rs.map((r) => r.bottom)) / scale;
+    // relative to the buddy's box (it may sit anywhere inside a monitor-sized window)
+    const hr = this.host.getBoundingClientRect(), scale = hr.width / W || 1;
+    const x0 = (Math.min(...rs.map((r) => r.left)) - hr.left) / scale, y0 = (Math.min(...rs.map((r) => r.top)) - hr.top) / scale;
+    const x1 = (Math.max(...rs.map((r) => r.right)) - hr.left) / scale, y1 = (Math.max(...rs.map((r) => r.bottom)) - hr.top) / scale;
     return new DOMRect(x0, y0, x1 - x0, y1 - y0);
   }
 }

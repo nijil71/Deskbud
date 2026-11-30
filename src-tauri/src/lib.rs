@@ -82,6 +82,13 @@ type St<'a> = tauri::State<'a, Arc<Shared>>;
 
 // ------------------------------------------------------------------ commands
 
+/// Place the buddy window (screen physical px) in one SetWindowPos: position and size together.
+#[tauri::command]
+fn set_window_rect(app: AppHandle, x: i32, y: i32, w: i32, h: i32) -> bool {
+    let Some(hwnd) = app.get_webview_window("main").and_then(|win| win.hwnd().ok()) else { return false };
+    win::set_window_rect(hwnd.0 as isize, x, y, w, h)
+}
+
 #[tauri::command]
 fn set_hitbox(st: St, x: f64, y: f64, w: f64, h: f64, lock: bool) {
     *st.hit.lock().unwrap() = HitBox { x, y, w, h, lock };
@@ -775,6 +782,7 @@ pub fn run() {
             clip_pins,
             clip_pin,
             set_plain_paste,
+            set_window_rect,
             set_mic_hotkey,
             mic_mute,
             mic_muted,

@@ -2,7 +2,7 @@
 import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
-import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Buddy } from "./buddy/buddy";
 import { registerCore } from "./buddy/anims/core";
 import { registerLife } from "./buddy/anims/life";
@@ -54,12 +54,23 @@ function applyLook(s: Settings) {
   for (const k in vars) document.documentElement.style.setProperty(k, vars[k]);
   const acc = s.accessory;
   buddy.hat = acc === "auto" || acc === "none" ? "" : acc;
-  if (buddy.world.size !== s.size) {
-    buddy.world.size = s.size;
-    stage.style.transform = `scale(${s.size})`;
-    win.setSize(new LogicalSize(Math.round(W * s.size), Math.round(H * s.size))).then(() => buddy.world.applyPosition(true));
+  const w = buddy.world;
+  if (w.size !== s.size || w.stageMode !== s.smoothMove) {
+    w.size = s.size;
+    w.stageMode = s.smoothMove;
+    placeStage();
+    w.applyPosition(true); // resizes the window to fit (his box, or his monitor)
   }
 }
+
+// The buddy's box inside the window: at 0,0 when the window hugs him, anywhere on the monitor
+// with smooth movement. Fractional px are fine (that's the point): translate3d keeps it on the GPU.
+let stageX = 0, stageY = 0;
+function placeStage() {
+  stage.style.transform = `translate3d(${stageX}px, ${stageY}px, 0) scale(${buddy.world.size})`;
+}
+buddy.world.onStageOffset = (x, y) => { stageX = x; stageY = y; placeStage(); };
+buddy.world.onWindowSwitch = (busy) => { stage.style.visibility = busy ? "hidden" : ""; };
 
 function pushKeepalive(s: Settings) {
   invoke("set_keepalive", { cfg: s.keep }).catch(() => {});
@@ -471,12 +482,12 @@ async function boot() {
       const o = w.windowOrigin();
       const plan = repairPlan({
         actualSize: { w: size.width, h: size.height },
-        wantSize: { w: Math.round(W * settings.size * dpr), h: Math.round(H * settings.size * dpr) },
-        actualPos: { x: pos.x, y: pos.y }, wantPos: { x: Math.round(o.x), y: Math.round(o.y) },
+        wantSize: { w: w.winRect.w || Math.round(W * settings.size * dpr), h: w.winRect.h || Math.round(H * settings.size * dpr) },
+        actualPos: { x: pos.x, y: pos.y },
+        wantPos: Number.isFinite(w.winRect.x) ? { x: w.winRect.x, y: w.winRect.y } : { x: Math.round(o.x), y: Math.round(o.y) },
         feet: { x: w.fx, y: w.fy }, monitors: w.monitors.map((m) => m.bounds),
         busy: buddy.dragging || w.surface.kind === "air" || ["jumpTo", "airborne", "dragged"].includes(buddy.actionName),
       });
-      if (plan.resize) await win.setSize(new LogicalSize(Math.round(W * settings.size), Math.round(H * settings.size)));
       if (plan.rehome) {
         const m = w.monitors.find((x) => x.primary) ?? w.monitors[0];
         w.surface = { kind: "floor" };
