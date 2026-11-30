@@ -18,9 +18,9 @@ runs your focus timer, converts files you drop on him, and has a personality of 
 
 </div>
 
-<!-- A short GIF of the buddy walking, waving and reacting goes here, e.g.:
-<p align="center"><img src="docs/demo.gif" width="600" alt="Deskbud walking along the taskbar and waving"></p>
--->
+<p align="center"><img src="docs/demo.gif" width="600" alt="Deskbud on the taskbar: he waves hello, holds up a 5-minute meeting sign, drinks water, puts on headphones for a focus session, celebrates, holds up a Claude! sign, then naps"></p>
+
+<p align="center"><b>Free and open source.</b> No account, no tracking, no ads, no subscription. Under 2 MB to download.</p>
 
 ---
 
@@ -61,7 +61,11 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 - 📋 **Copy text from anything.** Select an area of the screen and its text goes to your clipboard. Works offline.
 - 🎬 **Save videos.** Copy a YouTube, Vimeo, X, Instagram, TikTok or Reddit link and he offers to save the video or an MP3.
 - 📝 **Sticky notes, clipboard history and a quick launcher.**
-- 🤖 **Claude Code alerts.** Optional: he tells you when a long [Claude Code](https://claude.com/claude-code) task finishes or needs your permission.
+- 📊 **Weekly time reports.** Hours per day, what you worked on, calls and focus rounds, compared with last week. Copy a timesheet as a table or save it as CSV. All from a private diary that never leaves your PC.
+- 📌 **Keep things in view.** Ctrl+Alt+T keeps any window on top, and **Pin a screenshot** floats a snip above everything.
+- 🔒 **"Who's using this file?"** Drop a file that won't delete or save, and he names the program holding it and can ask it to close.
+- 🤖 **Claude Code.** Optional: he tells you when a long [Claude Code](https://claude.com/claude-code) task finishes, and can show its permission requests in his bubble so you can **Allow** or **Deny** without going back to the terminal.
+- 📟 **Page me from scripts.** `deskbud --page "Build finished"` makes him hold up a sign; `deskbud --ask "Deploy?"` waits for your answer. Handy for builds, scheduled tasks and AI agents.
 
 **Companion**
 
@@ -70,7 +74,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 - 🙈 Invisible when you share your screen: people in the call (and recordings and screenshots) don't see him, but you still do.
 - 🌦️ Reacts to the weather, your CPU and battery, the time of day, and your birthday.
 - 🎨 Hobbies, moods and outfits. Blinks, breathes and watches your cursor.
-- 🪶 Light on your PC: he slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden.
+- 🪶 Light on your PC: an installer under 2 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
 
 👉 **[See every feature in detail](docs/FEATURES.md)**
 

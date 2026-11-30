@@ -68,3 +68,23 @@ jobs:
             Already installed? Just run the new installer. Your settings and notes are kept.
 
             See [CHANGELOG.md](https://github.com/nijil71/Deskbuddy/blob/main/CHANGELOG.md) for what's new.
+
+  winget:
+    # Opens a pull request on microsoft/winget-pkgs for the new version, so `winget upgrade` finds it.
+    # Off until set up: needs the first version accepted there (see packaging/winget/README.md) and a
+    # WINGET_TOKEN secret (classic token with public_repo, for an account with a fork of winget-pkgs).
+    name: Update winget
+    needs: release
+    runs-on: windows-latest
+    env:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+    steps:
+      - name: Skip (no WINGET_TOKEN secret yet)
+        if: env.WINGET_TOKEN == ''
+        run: echo "WINGET_TOKEN isn't set, so winget isn't updated automatically. See packaging/winget/README.md."
+      - uses: vedantmgoyal9/winget-releaser@v2
+        if: env.WINGET_TOKEN != ''
+        with:
+          identifier: nijil71.Deskbud
+          installers-regex: '_x64-setup\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}

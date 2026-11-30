@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Deskbud demo</title>
+    <style>
+      html, body { margin: 0; background: #cfdcf3; }
+      /* a plain, generic desktop: wallpaper and a taskbar (no real OS artwork) */
+      /* flat colours: gradients band badly in a GIF's limited palette */
+      #scene { position: relative; width: 640px; height: 360px; overflow: hidden; background: #cfdcf3; }
+      #taskbar { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: #eef2f9;
+        border-top: 1px solid #c3cde0; display: flex; align-items: center; justify-content: center; gap: 8px; }
+      #taskbar i { width: 24px; height: 24px; border-radius: 6px; background: #d3dbea; }
+      #taskbar i:first-child { background: #7aa2e8; }
+      #clock { position: absolute; right: 14px; bottom: 0; height: 40px; display: flex; align-items: center;
+        font: 600 11px "Segoe UI", system-ui, sans-serif; color: #3b4357; }
+      #stage { position: absolute; }
+    </style>
+  </head>
+  <body>
+    <!-- Dev-only: the README demo GIF (npm run demo → docs/demo.gif). Not part of the app build. -->
+    <div id="scene">
+      <div id="stage"><div id="flash"></div></div>
+      <div id="taskbar"><i></i><i></i><i></i><i></i><i></i></div>
+      <div id="clock">09:41</div>
+    </div>
+    <script type="module" src="/src/dev/demo.ts"></script>
+  </body>
+</html>

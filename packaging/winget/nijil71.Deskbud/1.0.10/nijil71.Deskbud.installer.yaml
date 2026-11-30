@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+PackageIdentifier: nijil71.Deskbud
+PackageVersion: 1.0.10
+InstallerLocale: en-US
+MinimumOSVersion: 10.0.17763.0
+InstallerType: nullsoft
+Scope: user
+InstallModes:
+- interactive
+- silent
+UpgradeBehavior: install
+ReleaseDate: 2026-11-30
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/nijil71/Deskbuddy/releases/download/v1.0.10/Deskbud_1.0.10_x64-setup.exe
+  InstallerSha256: A5B4464571A5AB68E26CEC8F4875160C182FEAF725772078DEE28EA44A008E9D
+ManifestType: installer
+ManifestVersion: 1.9.0
