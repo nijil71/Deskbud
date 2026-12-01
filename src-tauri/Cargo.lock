@@ -786,7 +786,7 @@ dependencies = [
 
 [[package]]
 name = "deskbud"
-version = "1.0.10"
+version = "1.0.11"
 dependencies = [
  "image",
  "qrcode",
