@@ -31,6 +31,157 @@ fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+// ------------------------------------------------------------------ plan usage (status line)
+//
+// Optional (Settings → Claude Code → "Show my plan usage"). Claude Code's status line is the one
+// documented place with your Pro / Max limits: it pipes `rate_limits.five_hour` and `.seven_day`
+// ({ used_percentage, resets_at }) to the statusLine command on each response. Ours,
+// `deskbud.exe --cc status`, saves just those numbers to claude-usage.json for the buddy, then
+// prints a status line: yours, if you had one (we keep it and run it, so it keeps working), or a
+// short usage line. Turning it off puts your old statusLine back.
+
+fn usage_file() -> PathBuf {
+    events_file().with_file_name("claude-usage.json")
+}
+fn prev_status_file() -> PathBuf {
+    events_file().with_file_name("statusline-before-deskbud.json")
+}
+
+/// The numbers we keep from one status-line call (None when Claude Code sent no rate limits:
+/// not a subscriber, or no API response yet in that session).
+pub fn usage_from(input: &str, now: u64) -> Option<Value> {
+    let v: Value = serde_json::from_str(input.trim_start_matches('\u{feff}').trim()).ok()?;
+    let rl = v.get("rate_limits")?;
+    let win = |k: &str| {
+        let w = &rl[k];
+        let pct = w["used_percentage"].as_f64()?;
+        Some(json!({ "pct": pct.clamp(0.0, 100.0), "resets_at": w["resets_at"].as_f64().unwrap_or(0.0) }))
+    };
+    let (five, week) = (win("five_hour"), win("seven_day"));
+    if five.is_none() && week.is_none() {
+        return None;
+    }
+    Some(json!({ "at": now, "five_hour": five, "seven_day": week }))
+}
+
+/// What our statusLine command prints when you had no status line of your own.
+fn usage_line(u: &Value) -> String {
+    let pct = |k: &str| u[k]["pct"].as_f64().map(|p| format!("{p:.0}%"));
+    match (pct("five_hour"), pct("seven_day")) {
+        (Some(f), Some(w)) => format!("Claude plan: {f} of 5-hour window · {w} of week"),
+        (Some(f), None) => format!("Claude plan: {f} of 5-hour window"),
+        (None, Some(w)) => format!("Claude plan: {w} of week"),
+        _ => String::new(),
+    }
+}
+
+fn status_hook(input: &str) -> String {
+    let usage = usage_from(input, now_ms());
+    if let Some(u) = &usage {
+        let path = usage_file();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        // write then rename: the buddy never reads half a file
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, u.to_string()).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+    // your own status line, if you had one before
+    let prev: Value = std::fs::read_to_string(prev_status_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+    if let Some(cmd) = prev["command"].as_str() {
+        return run_status_command(cmd, input);
+    }
+    usage.map(|u| usage_line(&u)).unwrap_or_default()
+}
+
+/// Run your previous statusLine command with the same input, the way Claude Code would have
+/// (Git Bash if it's around, as Claude Code prefers on Windows; otherwise cmd).
+fn run_status_command(cmd: &str, input: &str) -> String {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let bash = std::env::var("CLAUDE_CODE_GIT_BASH_PATH").ok().map(PathBuf::from).filter(|p| p.is_file()).or_else(|| {
+        ["C:/Program Files/Git/bin/bash.exe", "C:/Program Files (x86)/Git/bin/bash.exe"].iter().map(PathBuf::from).find(|p| p.is_file())
+    });
+    let mut c = match &bash {
+        Some(b) => {
+            let mut c = Command::new(b);
+            c.args(["-c", cmd]);
+            c
+        }
+        None => {
+            let mut c = Command::new("cmd");
+            c.args(["/C", cmd]);
+            c
+        }
+    };
+    let child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW).spawn();
+    let Ok(mut child) = child else { return String::new() };
+    if let Some(mut si) = child.stdin.take() {
+        let _ = si.write_all(input.as_bytes());
+    }
+    child.wait_with_output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+}
+
+/// The latest plan usage Claude Code reported (None if never, or turned off).
+pub fn usage() -> Option<Value> {
+    std::fs::read_to_string(usage_file()).ok().and_then(|s| serde_json::from_str(&s).ok())
+}
+
+fn is_our_status(root: &Value) -> bool {
+    root["statusLine"]["command"].as_str().is_some_and(|c| c.contains(" --cc status") && c.to_ascii_lowercase().contains("deskbud"))
+}
+
+pub fn usage_installed() -> bool {
+    settings_path().is_ok_and(|p| is_our_status(&read_settings(&p)))
+}
+
+/// Turn plan usage on (our statusLine, keeping yours to run) or off (yours back).
+pub fn set_usage(on: bool) -> Result<(), String> {
+    set_usage_at(&settings_path()?, &prev_status_file(), on)
+}
+
+fn set_usage_at(path: &Path, prev_path: &Path, on: bool) -> Result<(), String> {
+    let mut root: Value = match std::fs::read_to_string(path) {
+        Ok(s) if !s.trim().is_empty() => serde_json::from_str(&s)
+            .map_err(|e| format!("~/.claude/settings.json isn't valid JSON ({e}); fix it first"))?,
+        _ => json!({}),
+    };
+    if !root.is_object() {
+        return Err("~/.claude/settings.json isn't a JSON object".into());
+    }
+    if on {
+        if !is_our_status(&root) {
+            // keep yours (if any) so ours can run it, and so turning off restores it exactly
+            let prev = root.get("statusLine").cloned().unwrap_or(Value::Null);
+            if let Some(dir) = prev_path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(prev_path, prev.to_string()).map_err(|e| e.to_string())?;
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let mut ours = json!({ "type": "command", "command": format!("\"{}\" --cc status", exe.to_string_lossy().replace('\\', "/")) });
+            if let Some(pad) = prev.get("padding") {
+                ours["padding"] = pad.clone();
+            }
+            root["statusLine"] = ours;
+        }
+    } else if is_our_status(&root) {
+        let prev: Value = std::fs::read_to_string(prev_path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+        if prev.is_object() {
+            root["statusLine"] = prev;
+        } else {
+            root.as_object_mut().unwrap().remove("statusLine");
+        }
+        let _ = std::fs::remove_file(prev_path);
+        if prev_path == prev_status_file() {
+            let _ = std::fs::remove_file(usage_file()); // off means off: no stale numbers left behind
+        }
+    }
+    write_settings(path, root)
+}
+
 // ------------------------------------------------------------------ approving from the bubble
 //
 // Optional (Settings → Claude Code). A PermissionRequest hook runs `deskbud.exe --cc perm` when
@@ -96,6 +247,13 @@ fn perm_hook(input: &str) {
 /// Hook mode: record the event and return. Never prints (Claude Code would show it),
 /// except the permission hook, whose stdout is its answer.
 pub fn hook_main(event: &str) {
+    if event == "status" {
+        let mut raw = Vec::new();
+        let _ = std::io::stdin().take(1 << 20).read_to_end(&mut raw);
+        let out = status_hook(&String::from_utf8_lossy(&raw));
+        let _ = std::io::stdout().write_all(out.as_bytes());
+        return;
+    }
     if event == "perm" {
         let mut raw = Vec::new();
         let _ = std::io::stdin().take(1 << 20).read_to_end(&mut raw);
@@ -316,6 +474,57 @@ fn upgrade_hooks_at(path: &Path) {
     let n = ours_for(&read_settings(path));
     if n > 0 && n < EVENTS.len() {
         let _ = set_hooks_at(path, true);
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+
+    #[test]
+    fn keeps_only_the_plan_numbers() {
+        let input = r#"{"session_id":"s","model":{"display_name":"Opus"},"cost":{"total_cost_usd":1.2},
+            "rate_limits":{"five_hour":{"used_percentage":62.4,"resets_at":1764590000},"seven_day":{"used_percentage":41,"resets_at":1765000000}}}"#;
+        let u = usage_from(input, 5).unwrap();
+        assert_eq!(u, json!({ "at": 5, "five_hour": { "pct": 62.4, "resets_at": 1764590000.0 }, "seven_day": { "pct": 41.0, "resets_at": 1765000000.0 } }));
+        assert_eq!(usage_line(&u), "Claude plan: 62% of 5-hour window · 41% of week");
+        // not a subscriber / no response yet: nothing to keep
+        assert_eq!(usage_from(r#"{"session_id":"s","cost":{}}"#, 5), None);
+        // one window missing is fine
+        let u = usage_from(r#"{"rate_limits":{"seven_day":{"used_percentage":12,"resets_at":1}}}"#, 5).unwrap();
+        assert!(u["five_hour"].is_null());
+        assert_eq!(usage_line(&u), "Claude plan: 12% of week");
+    }
+
+    #[test]
+    fn your_status_line_survives_on_and_off() {
+        let dir = std::env::temp_dir().join("deskbud-usage-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (p, prev) = (dir.join("settings.json"), dir.join("prev.json"));
+        let mine = json!({ "type": "command", "command": "npx ccstatusline", "padding": 0 });
+        std::fs::write(&p, json!({ "model": "opus", "statusLine": mine }).to_string()).unwrap();
+        set_usage_at(&p, &prev, true).unwrap();
+        let on = read_settings(&p);
+        assert!(is_our_status(&on), "{on}");
+        assert_eq!(on["statusLine"]["padding"], 0, "your padding kept");
+        assert_eq!(on["model"], "opus", "everything else untouched");
+        set_usage_at(&p, &prev, true).unwrap(); // twice: must not save *ours* as "yours"
+        set_usage_at(&p, &prev, false).unwrap();
+        assert_eq!(read_settings(&p)["statusLine"], mine, "yours is back exactly");
+        // without a status line of your own: off removes ours entirely
+        std::fs::write(&p, json!({ "model": "opus" }).to_string()).unwrap();
+        set_usage_at(&p, &prev, true).unwrap();
+        set_usage_at(&p, &prev, false).unwrap();
+        assert!(read_settings(&p).get("statusLine").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Your own status line keeps working: ours runs it with the same input and prints its output.
+    #[test]
+    fn runs_your_status_line() {
+        let out = run_status_command("echo hello", "{}");
+        assert_eq!(out.trim(), "hello");
     }
 }
 

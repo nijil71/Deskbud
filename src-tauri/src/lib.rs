@@ -8,6 +8,7 @@ mod hush;
 mod inbox;
 mod input;
 mod locks;
+mod loose;
 mod ocr;
 mod pin;
 mod shelf;
@@ -377,6 +378,23 @@ fn claude_approvals_set(on: bool) -> Result<bool, String> {
     Ok(cc::approvals_installed())
 }
 
+/// Claude plan usage from the status line: on/off, and the latest numbers.
+#[tauri::command]
+fn claude_usage_status() -> bool {
+    cc::usage_installed()
+}
+
+#[tauri::command]
+fn claude_usage_set(on: bool) -> Result<bool, String> {
+    cc::set_usage(on)?;
+    Ok(cc::usage_installed())
+}
+
+#[tauri::command]
+fn claude_usage() -> Option<serde_json::Value> {
+    cc::usage()
+}
+
 /// The full path of deskbud.exe, for the "page me from a script" command in Settings.
 #[tauri::command]
 fn exe_path() -> String {
@@ -449,6 +467,13 @@ async fn recent_files() -> Result<Vec<shelf::Recent>, String> {
 #[tauri::command]
 fn beat_listen(app: AppHandle, on: bool) {
     beat::listen(&app, on);
+}
+
+/// End-of-day loose ends: repos with uncommitted or unpushed work (see loose.rs).
+#[tauri::command]
+async fn loose_ends(folders: Vec<String>) -> Result<Vec<loose::Repo>, String> {
+    let home = std::env::var("USERPROFILE").map(std::path::PathBuf::from).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || loose::scan(&home, &folders)).await.map_err(|e| e.to_string())
 }
 
 /// Which of these paths still exist (the shelf forgets files you've moved or deleted).
@@ -967,6 +992,10 @@ pub fn run() {
             paths_exist,
             recent_files,
             beat_listen,
+            loose_ends,
+            claude_usage_status,
+            claude_usage_set,
+            claude_usage,
             hush_apply,
             hush_release,
             app_close,

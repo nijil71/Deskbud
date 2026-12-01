@@ -15,6 +15,7 @@ import { icon } from "../shared/icons";
 import { ActivityLog, appName, standup, thingOf } from "../services/activity";
 import { Guard, distraction } from "../services/guard";
 import { rhythm } from "../services/rhythm";
+import { parseUsage, current, usageNudge, clock, untilText, looseText, type Usage, type Repo, type UsageNudge } from "../services/devtools";
 import { summarizeWeek, weekRecap, weekStart, addDays, lastWorkday } from "../services/report";
 import { WorkStateTracker, isHelp, type StateOut } from "./state";
 import type { Session } from "../services/session";
@@ -97,6 +98,12 @@ export class Brain {
   private guard = new Guard();
   /** the last window that wasn't a distraction: where "Back to work" takes you */
   private guardBack = 0;
+  /** Claude plan usage (from Claude Code's status line), when that's switched on */
+  usage: Usage | null = null;
+  private usageTold = new Set<string>();
+  /** repos with work that only exists on this PC (refreshed every half hour in work hours) */
+  loose: Repo[] = [];
+  private looseAt = 0;
   /** meeting hush: background programs turned down for the call you're in */
   hushed: string[] = [];
   private hushOn = false;
@@ -509,6 +516,7 @@ export class Brain {
 
   tick() {
     const now = Date.now();
+    this.devTick(now);
     const d = new Date();
     const h = hour();
     const active = now - this.lastReal < 90_000;
@@ -622,6 +630,8 @@ export class Brain {
       }
       return;
     }
+    // wrap-up: anything you'd leave stranded on this PC overnight?
+    if (ph === "wrap" && this.s.looseEnds.on && this.mem.once("loose")) { void this.checkLoose(true); return; }
     if (ph === "wrap" && this.mem.once("evening")) { this.voice.auto("evening", "Wrapping up soon? 🌇"); return; }
     if (since >= L + 1 && since < L + 6 && this.mem.once("late")) { this.voice.auto("late", "Your shift ended a while ago… time to rest? 🌙"); return; }
 
@@ -733,6 +743,77 @@ export class Brain {
       this.ui.setRing(false);
       if (this.b.actionName === "focus") this.b.stop();
     }
+  }
+
+  // ------------------------------------------------------------------ Claude plan usage & loose ends
+
+  /** Every scheduler tick: read the latest plan usage (a tiny local file) and the loose ends (every 30 min). */
+  private devTick(now: number) {
+    void invoke("claude_usage").then((raw) => {
+      const u = parseUsage(raw);
+      // older than a week: the status line was switched off or Claude Code isn't used any more
+      this.usage = u && now - u.at < 7 * 24 * 3600_000 ? u : null;
+      const n = usageNudge(this.usage, now, this.usageTold);
+      if (n) this.sayUsage(n);
+    }).catch(() => {});
+    if (this.s.looseEnds.on && this.presence.inHours && now - this.looseAt > 30 * 60_000) void this.checkLoose(false);
+  }
+
+  /** The 5-hour window as it stands now (a window past its reset time counts as fresh). */
+  get usageNow() { const n = Date.now(); return { five: current(this.usage?.five ?? null, n), week: current(this.usage?.week ?? null, n) }; }
+
+  private sayUsage(n: NonNullable<UsageNudge>) {
+    const now = Date.now();
+    if (n.kind === "reset") { this.voice.auto("claude-reset", "Fresh Claude window, full tank again ⚡"); return; }
+    const when = `${clock(n.resetsAt)} (in ${untilText(n.resetsAt, now)})`;
+    if (n.kind === "almost") this.b.play("holdSign", { text: `${Math.round(n.pct)}%`, dur: 4 }, { force: true });
+    this.voice.auto(`claude-${n.kind}`, n.kind === "almost"
+      ? `Claude window almost used up: ${Math.round(n.pct)}%. It resets at ${when}.`
+      : `You've used ${Math.round(n.pct)}% of your Claude window. It resets at ${when}.`);
+  }
+
+  /** Plan usage in a bubble (right-click → Claude plan). */
+  showUsage() {
+    const { five, week } = this.usageNow, now = Date.now();
+    if (!five && !week) {
+      this.ui.say("No plan usage yet. Turn it on in Settings → Claude Code, then send Claude a message.", { ms: 4500 });
+      return;
+    }
+    const line = (label: string, w: typeof five) => !w ? "" :
+      `<div class="usage-row"><span>${label}</span><b>${Math.round(w.pct)}%</b></div><div class="usage-bar"><i style="width:${Math.min(100, w.pct)}%" class="${w.pct >= 95 ? "full" : w.pct >= 80 ? "high" : ""}"></i></div>` +
+      (w.resetsAt ? `<small>resets ${w.resetsAt - now < 20 * 3600_000 ? `at ${clock(w.resetsAt)}, in ${untilText(w.resetsAt, now)}` : new Date(w.resetsAt).toLocaleDateString([], { weekday: "long" })}</small>` : "<small>fresh window</small>");
+    this.ui.say(`<div class="usage">${line("5-hour window", five)}${line("This week", week)}</div>`, { html: true, ms: 9000 });
+  }
+
+  /** Repos with uncommitted or unpushed work. `show`: tell you about them (wrap-up, or you asked). */
+  async checkLoose(show: boolean, asked = false) {
+    this.looseAt = Date.now();
+    this.loose = await invoke<Repo[]>("loose_ends", { folders: this.s.looseEnds.folders }).catch(() => [] as Repo[]);
+    if (show) this.showLoose(asked);
+  }
+
+  showLoose(asked: boolean) {
+    const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+    if (!this.loose.length) {
+      if (asked) this.ui.say("No loose ends: everything's committed and pushed ✨", { ms: 3000 });
+      return;
+    }
+    const rows = this.loose.slice(0, 5).map((r, i) =>
+      `<div class="shelf-row" data-i="${i}" title="${esc(r.path)}">${icon("folder", "i ie ie-folder")}<span>${esc(r.name)}<em>${esc(looseText(r))}</em></span></div>`).join("");
+    const more = this.loose.length > 5 ? `<small>and ${this.loose.length - 5} more</small>` : "";
+    if (!asked) this.b.play("holdSign", { text: "Loose ends?", dur: 4 }, { force: true });
+    this.ui.say(`<div class="shelf"><small>${asked ? "Work that's only on this PC" : "Before you go: work that's only on this PC"} · click to open</small>${rows}${more}</div>`, {
+      html: true, ms: 0, key: "loose",
+      buttons: [
+        { label: "Got it", primary: true, fn: () => {} },
+        ...(asked ? [] : [{ label: "Remind me in 30 min", fn: () => { setTimeout(() => void this.checkLoose(true), 30 * 60_000); } }]),
+      ],
+    });
+    const list = [...this.loose];
+    this.ui.bubble.querySelectorAll<HTMLElement>(".shelf-row").forEach((row) => row.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void invoke<boolean>("shell_open", { target: list[+row.dataset.i!].path });
+    }));
   }
 
   // ------------------------------------------------------------------ dancing to music

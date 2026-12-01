@@ -285,6 +285,8 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ["copytext", { label: "Copy text", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
     ["pinsnip", { label: "Pin a screenshot", icon: "camera", fn: pinSnip, tip: "Snip an area and keep it floating on top. Ctrl+Alt+T keeps any window on top" }],
     [null, copiedVideo ? { label: "Download copied link", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo), tip: "Save the video you copied, as MP4 or MP3" } : null],
+    [null, brain.usageNow.five ? { label: `Claude plan · ${Math.round(brain.usageNow.five.pct)}%`, icon: "zap", fn: () => brain.showUsage(), tip: "How much of your Claude 5-hour window and week is used" } : null],
+    [null, brain.loose.length ? { label: `Loose ends · ${brain.loose.length}`, icon: "folder", fn: () => void brain.checkLoose(true, true), tip: "Repos with uncommitted or unpushed work" } : null],
     [null, shelf.count ? { label: `Shelf · ${shelf.count}`, icon: "box", fn: () => void shelf.show(), tip: "Files you asked me to hold. Drag them out onto any app" } : null],
     [null, inbox?.pending() ? { label: `Answer: ${inbox.pending()}`, icon: "chat", fn: () => inbox!.reshow(), tip: "Bring back the question that's waiting for you" } : null],
     ["clipboard", { label: "Clipboard", icon: "clipboard", fn: panel("clipboard"), tip: "Your last 30 copies. Ctrl+Alt+V pastes as plain text" }],

@@ -1,0 +1,54 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseUsage, current, usageNudge, looseText, untilText, type Usage } from "../src/services/devtools.ts";
+
+const H = 3600_000;
+
+test("plan usage: reads the host file, ignores junk", () => {
+  const u = parseUsage({ at: 5, five_hour: { pct: 62.4, resets_at: 1000 }, seven_day: { pct: 41, resets_at: 2000 } })!;
+  assert.deepEqual(u, { at: 5, five: { pct: 62.4, resetsAt: 1_000_000 }, week: { pct: 41, resetsAt: 2_000_000 } });
+  assert.equal(parseUsage(null), null);
+  assert.equal(parseUsage({ at: 1 }), null, "no windows");
+  assert.deepEqual(parseUsage({ at: 1, five_hour: null, seven_day: { pct: 3, resets_at: 9 } })!.five, null);
+});
+
+test("plan usage: a window past its reset time counts as fresh", () => {
+  assert.deepEqual(current({ pct: 90, resetsAt: 10 }, 11), { pct: 0, resetsAt: 0 });
+  assert.deepEqual(current({ pct: 90, resetsAt: 10 }, 9), { pct: 90, resetsAt: 10 });
+  assert.equal(current(null, 1), null);
+});
+
+test("plan usage: one heads-up at 80 %, one at 95 %, one when a busy window resets", () => {
+  const told = new Set<string>();
+  const at = (pct: number, now: number, resetsAt = 10 * H): [Usage, number] => [{ at: now, five: { pct, resetsAt }, week: null }, now];
+  assert.equal(usageNudge(...at(50, H), told), null);
+  assert.equal(usageNudge(...at(82, 2 * H), told)?.kind, "high");
+  assert.equal(usageNudge(...at(85, 3 * H), told), null, "said once");
+  assert.equal(usageNudge(...at(96, 4 * H), told)?.kind, "almost");
+  assert.equal(usageNudge(...at(99, 5 * H), told), null);
+  assert.equal(usageNudge(...at(99, 10 * H + 60_000), told)?.kind, "reset", "fresh window after a busy one");
+  assert.equal(usageNudge(...at(99, 10 * H + 120_000), told), null);
+  // a new window: the thresholds apply again; jumping straight past 95 is one message, not two
+  assert.equal(usageNudge(...at(97, 11 * H, 15 * H), told)?.kind, "almost");
+  assert.equal(usageNudge(...at(98, 12 * H, 15 * H), told), null);
+  // a quiet window resetting isn't news
+  const t2 = new Set<string>();
+  assert.equal(usageNudge(...at(30, 10 * H + 60_000), t2), null);
+  // long after the reset (you were away): not news either
+  assert.equal(usageNudge(...at(90, 20 * H), new Set()), null);
+});
+
+test("loose ends: plain words per repo", () => {
+  const r = { path: "C:\\x", name: "x", branch: "main", dirty: 3, ahead: 2, unpushed_branch: false, other: [], stashes: 1 };
+  assert.equal(looseText(r), "3 changed · 2 to push · 1 stash");
+  assert.equal(looseText({ ...r, dirty: 0, ahead: 0, stashes: 0, unpushed_branch: true, branch: "idea" }), "idea never pushed");
+  assert.equal(looseText({ ...r, dirty: 0, ahead: 0, stashes: 2, other: ["a", "b"] }), "2 branches not pushed · 2 stashes");
+  assert.equal(looseText({ ...r, dirty: 0, ahead: 0, stashes: 0, other: ["fix"] }), "branch fix not pushed");
+});
+
+test("time left in words", () => {
+  assert.equal(untilText(45 * 60_000, 0), "45 min");
+  assert.equal(untilText(2 * H, 0), "2 h");
+  assert.equal(untilText(2 * H + 5 * 60_000, 0), "2 h 5 min");
+  assert.equal(untilText(-5, 0), "0 min");
+});

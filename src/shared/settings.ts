@@ -40,6 +40,8 @@ export interface Settings {
   dnd: boolean;
   reminders: { water: Reminder; stretch: Reminder; eyes: Reminder; posture: Reminder };
   focus: { work: number; short: number; long: number; rounds: number };
+  /** end-of-day loose ends: repos with uncommitted / unpushed work (recent Claude Code folders + these) */
+  looseEnds: { on: boolean; folders: string[] };
   /** dance to music: while a song plays he listens to the PC's sound output to find the beat (in memory only) */
   dance: boolean;
   /** meeting hush: during calls, these background programs go into Efficiency mode (restored after) */
@@ -109,6 +111,7 @@ export const DEFAULTS: Settings = {
   guard: { on: true, list: [...GUARD_DEFAULTS] },
   hush: { on: true, list: [...HUSH_DEFAULTS] },
   dance: true,
+  looseEnds: { on: true, folders: [] },
   weather: { city: "", lat: null, lon: null, unit: "c" },
   news: { on: true, feed: "top", minScore: 400, keywords: [] },
   activity: { on: true, ignore: [] },

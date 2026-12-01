@@ -223,6 +223,15 @@ html, body {
 .shelf-row em { display: block; font-style: normal; font-weight: 500; font-size: 10.5px; opacity: .65; }
 .shelf-row.fresh { background: rgba(90,169,230,.12); }
 
+/* Claude plan usage bubble */
+.usage { min-width: 180px; display: flex; flex-direction: column; gap: 2px; }
+.usage-row { display: flex; justify-content: space-between; margin-top: 4px; }
+.usage-bar { height: 6px; border-radius: 3px; background: rgba(127,127,127,.18); overflow: hidden; }
+.usage-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent, #5aa9e6); }
+.usage-bar i.high { background: #f2a33a; }
+.usage-bar i.full { background: #e5484d; }
+.usage small { font-weight: 500; opacity: .7; }
+
 /* the box at his feet while the shelf has something: drag it onto any app, or click it */
 .shelf-tag {
   position: absolute; left: 70px; top: 318px; width: 30px; height: 28px; border-radius: 9px;
