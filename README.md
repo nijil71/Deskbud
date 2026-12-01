@@ -18,8 +18,6 @@ runs your focus timer, converts files you drop on him, and has a personality of 
 
 </div>
 
-<p align="center"><img src="docs/demo.gif" width="600" alt="Deskbud on the taskbar: he waves hello, holds up a 5-minute meeting sign, drinks water, puts on headphones for a focus session, celebrates, holds up a Claude! sign, then naps"></p>
-
 <p align="center"><b>Free and open source.</b> No account, no tracking, no ads, no subscription. Under 2 MB to download.</p>
 
 ---
