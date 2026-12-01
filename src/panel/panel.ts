@@ -5,7 +5,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { enable as autoOn, disable as autoOff, isEnabled as autoIs } from "@tauri-apps/plugin-autostart";
 import {
-  loadSettings, saveSettings, loadNotes, saveNotes, uid, today, onSettings, loadMemory, saveMemory, assignDeep,
+  loadSettings, saveSettings, loadNotes, saveNotes, uid, today, onSettings, loadMemory, saveMemory, assignDeep, HUSH_DEFAULTS,
   type Settings, type Note,
 } from "../shared/settings";
 import { geocode } from "../services/weather";
@@ -100,6 +100,12 @@ async function focus() {
         <label>Rounds before long <span><input type="number" id="fr" min="2" max="8" value="${S.focus.rounds}"></span></label>
       </div>
       <p class="muted">During focus your buddy sits with a laptop & headphones, stays quiet and holds reminders until the break.</p>
+    </section>
+    <section class="card">
+      <h3>${icon("eye")} Focus guard</h3>
+      <div class="setting"><span class="grow">Nudge me off distractions<small>During a focus round, switching to one of these gets a gentle "hey" from your buddy, with Back to work, 5 more min or End focus. Nothing is blocked.</small></span><label class="switch"><input type="checkbox" id="gon" ${S.guard.on ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">My distractions<small>Sites by name (they're matched in browser tab titles), programs by file name, e.g. discord.exe. Comma separated.</small></span></div>
+      <input id="glist" class="full" placeholder="e.g. YouTube, Reddit, discord.exe" value="${esc(S.guard.list.join(", "))}">
     </section>`;
   const fg = $(".fg") as unknown as SVGCircleElement;
   const render = (st: FocusState) => {
@@ -133,6 +139,11 @@ async function focus() {
     i.onchange = () => { S.focus[key] = Math.max(+i.min, Math.min(+i.max, +i.value || S.focus[key])); i.value = String(S.focus[key]); save(); };
   };
   bind("#fw", "work"); bind("#fs", "short"); bind("#fl", "long"); bind("#fr", "rounds");
+  $<HTMLInputElement>("#gon").onchange = (e) => { S.guard.on = (e.target as HTMLInputElement).checked; save(); };
+  $<HTMLInputElement>("#glist").onchange = (e) => {
+    S.guard.list = (e.target as HTMLInputElement).value.split(",").map((k) => k.trim()).filter(Boolean).slice(0, 40);
+    save(); toast("Distractions saved");
+  };
 }
 
 // ------------------------------------------------------------------ Reminders & meetings
@@ -676,6 +687,13 @@ async function settings() {
     </section>
 
     <section class="card">
+      <h3>${icon("sparkles")} Meeting hush</h3>
+      <div class="setting"><span class="grow">Turn down background apps during calls<small>While your microphone is in use, these programs go into Windows' Efficiency mode (the green leaf in Task Manager) so your call gets the CPU first. They keep working, just slower, and get their usual speed back when the call ends. Call apps, browsers and Windows itself are never touched.</small></span><label class="switch"><input type="checkbox" id="hon" ${S.hush.on ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Programs to turn down<small>File names, comma separated.</small></span><button class="btn" id="hdef">Reset</button></div>
+      <input id="hlist" class="full" placeholder="e.g. OneDrive.exe, steam.exe" value="${esc(S.hush.list.join(", "))}">
+    </section>
+
+    <section class="card">
       <h3>${icon("palette")} Look & personality</h3>
       <div class="skins">
         ${(["ink", "night", "color"] as const).map((s) => `<button class="skin ${S.skin === s ? "on" : ""}" data-skin="${s}"><i class="sk-${s}"></i>${s === "ink" ? "Ink" : s === "night" ? "Night" : "Color"}</button>`).join("")}
@@ -688,6 +706,7 @@ async function settings() {
         ${[["quiet", "Quiet"], ["normal", "Normal"], ["chatty", "Chatty"]].map(([v, l]) => `<option value="${v}" ${S.chatter === v ? "selected" : ""}>${l}</option>`).join("")}
       </select></div>
       <div class="setting"><span class="grow">Smooth movement<small>He moves inside a see-through window that covers his screen, instead of the window moving with him. Walking and climbing look smoother. Turn off if anything looks odd.</small></span><label class="switch"><input type="checkbox" id="smv" ${S.smoothMove ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Dance to music<small>When a song plays (Spotify, Apple Music, YouTube…), he dances to its beat, in a style that fits the song. To find the beat he listens to your PC's sound output while music plays; it's analysed in memory and never recorded, stored or sent. Never during calls.</small></span><label class="switch"><input type="checkbox" id="dnc" ${S.dance ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Outline<small>A thin light edge around his hair, arms and legs, so he stays visible on dark wallpapers. You won't notice it on light ones.</small></span><label class="switch"><input type="checkbox" id="outl" ${S.outline ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Roam around & climb windows</span><label class="switch"><input type="checkbox" id="ro" ${S.roam ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Hide during fullscreen & presentations</span><label class="switch"><input type="checkbox" id="hf" ${S.hideFullscreen ? "checked" : ""}><i></i></label></div>
@@ -754,6 +773,12 @@ async function settings() {
   $<HTMLInputElement>("#kn").onchange = (e) => { K.endMin = mins((e.target as HTMLInputElement).value); save(); };
   $$(".day").forEach((b) => (b.onclick = () => { const i = +b.dataset.d!; K.days[i] = !K.days[i]; b.classList.toggle("on", K.days[i]); save(); }));
   chk("#kc", (v) => (K.pauseInCall = v));
+  chk("#hon", (v) => (S.hush.on = v));
+  $<HTMLInputElement>("#hlist").onchange = (e) => {
+    S.hush.list = (e.target as HTMLInputElement).value.split(",").map((k) => k.trim()).filter(Boolean).slice(0, 60);
+    save(); toast("Saved");
+  };
+  $("#hdef").onclick = () => { S.hush.list = [...HUSH_DEFAULTS]; $<HTMLInputElement>("#hlist").value = S.hush.list.join(", "); save(); toast("Back to the usual list"); };
   $$(".skin").forEach((b) => (b.onclick = () => { S.skin = b.dataset.skin as Settings["skin"]; $$(".skin").forEach((x) => x.classList.toggle("on", x === b)); save(); }));
   sel("#acc", (v) => (S.accessory = v as Settings["accessory"]));
   $<HTMLInputElement>("#sz").onchange = (e) => { S.size = +(e.target as HTMLInputElement).value; save(); };
@@ -761,6 +786,7 @@ async function settings() {
   chk("#ro", (v) => (S.roam = v));
   chk("#smv", (v) => (S.smoothMove = v));
   chk("#outl", (v) => (S.outline = v));
+  chk("#dnc", (v) => (S.dance = v));
   chk("#hf", (v) => (S.hideFullscreen = v));
   chk("#hcap", (v) => (S.hideFromCapture = v));
   chk("#dnd", (v) => (S.dnd = v));

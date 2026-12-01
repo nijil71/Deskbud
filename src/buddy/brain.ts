@@ -12,7 +12,9 @@ import { Focus, chime, fmt } from "../services/focus";
 import { fetchWeather, weatherText, type Weather } from "../services/weather";
 import { fetchNews, pickStory, randomStory, matches, hnThread, ago, type Story } from "../services/news";
 import { icon } from "../shared/icons";
-import { ActivityLog, standup, thingOf } from "../services/activity";
+import { ActivityLog, appName, standup, thingOf } from "../services/activity";
+import { Guard, distraction } from "../services/guard";
+import { rhythm } from "../services/rhythm";
 import { summarizeWeek, weekRecap, weekStart, addDays, lastWorkday } from "../services/report";
 import { WorkStateTracker, isHelp, type StateOut } from "./state";
 import type { Session } from "../services/session";
@@ -91,6 +93,14 @@ export class Brain {
   /** what you're doing right now + how interruptible you are (observing only, for now) */
   work = new WorkStateTracker();
   workNow: StateOut | null = null;
+  /** focus guard: nudges you off distractions during a focus round */
+  private guard = new Guard();
+  /** the last window that wasn't a distraction: where "Back to work" takes you */
+  private guardBack = 0;
+  /** meeting hush: background programs turned down for the call you're in */
+  hushed: string[] = [];
+  private hushOn = false;
+  private hushTick = 0;
 
   constructor(private b: Buddy, private ui: Overlay, public s: Settings, private mem: Remember, private voice: Voice) {
     this.focus = new Focus(s.focus);
@@ -185,6 +195,7 @@ export class Brain {
     if (this.away) return ["sleep", { sitting: true, cap: late }];
     if (this.focus.working) return ["focus"];
     if (this.presence.inCall || mode === "quiet") return ["quiet"];
+    if (this.mayDance) return ["dance"];
     // you're typing: he types along on his little laptop (silently)
     if (this.play.typingNow) return ["typeAlong"];
 
@@ -389,6 +400,8 @@ export class Brain {
     if (!p.inCall && prev.inCall && this.b.actionName === "quiet") this.b.stop();
     if (this.voice.mode === "quiet" && this.b.priority < 1 && this.b.actionName !== "quiet" && this.b.actionName !== "sleep") this.b.stop();
 
+    this.syncHush(p.inCall);
+    this.syncDance();
     this.ui.setBadge(!p.keepalive ? "off" : p.inHours ? "on" : "off");
     this.voice.flush(); // a presence tick is a chance for a queued line, if you've paused
   }
@@ -416,6 +429,7 @@ export class Brain {
     this.work.fg(cat, thingOf(f.exe, f.title, this.s.activity.ignore)?.name ?? null, isHelp(f.exe, f.title), Date.now());
     const catChanged = cat !== this.category;
     this.category = cat;
+    this.checkGuard();
     const b = this.b, w = b.world;
     if (switched) {
       // glance at the window you just switched to (cheap, wordless, very "alive")
@@ -445,9 +459,11 @@ export class Brain {
     const playing = !!m?.playing && !!m.title;
     const was = this.b.musicOn;
     this.b.musicOn = playing;
+    this.syncDance();
     if (!playing || !m) { this.song = ""; return; }
     if (m.title === this.song) return;
     this.song = m.title;
+    rhythm.feel.reset(); // a new song: judge its feel afresh (the beat clock re-locks by itself)
     const plays = this.mem.playedSong(m.title);
     this.activity.song(m.title);
     if (!was && this.b.priority < 1 && this.voice.mayReact("music")) this.b.stop(); // start bopping
@@ -484,6 +500,8 @@ export class Brain {
   workTick() {
     const d = new Date();
     this.workNow = this.work.tick(Date.now(), d.getHours() * 60 + d.getMinutes(), this.s.keep.endMin ?? null);
+    this.checkGuard();
+    this.syncDance();
     return this.workNow;
   }
 
@@ -685,6 +703,7 @@ export class Brain {
 
   private onFocusPhase(next: string, prev: string) {
     if (next === "work") {
+      if (prev !== "work") this.guard.reset();
       this.focusLen = this.focus.s.total;
       chime("up");
       this.b.play("focus", undefined, { force: true });
@@ -714,6 +733,83 @@ export class Brain {
       this.ui.setRing(false);
       if (this.b.actionName === "focus") this.b.stop();
     }
+  }
+
+  // ------------------------------------------------------------------ dancing to music
+
+  /** Dancing is on, music is playing, and nothing more important is going on. */
+  private get canDance() {
+    return this.s.dance && this.b.musicOn && !this.presence.inCall && !this.presence.locked && !this.away
+      && !this.focus.working && this.voice.mode !== "quiet" && this.userVisible && !this.hiddenByFullscreen;
+  }
+  /** ...and there's a beat to dance to. */
+  get mayDance() { return this.canDance && rhythm.grooving(); }
+
+  /** Listen for the beat only while he could dance (never in a call: that audio is nobody's business),
+   *  and start dancing as soon as the beat's found instead of waiting for the current idle bit to end. */
+  syncDance() {
+    rhythm.listen(this.canDance);
+    if (this.mayDance && this.b.priority < 2 && (this.b.actionName === "music" || this.b.actionName === "idle" || this.b.actionName === "lookAround" || this.b.actionName === "sit")) this.b.stop();
+  }
+
+  // ------------------------------------------------------------------ meeting hush
+
+  /** On each presence tick (~5 s): hush at the start of a call, re-check every ~15 s for apps
+   *  that start mid-call, give everything back when it ends or hush is switched off. Silent: it's a call. */
+  private syncHush(inCall: boolean) {
+    if (inCall && this.s.hush.on) {
+      if (this.hushOn && ++this.hushTick % 3 !== 0) return;
+      this.hushOn = true;
+      invoke<string[]>("hush_apply", { list: this.s.hush.list }).then((n) => { this.hushed = n; }).catch(() => {});
+    } else if (this.hushOn) {
+      this.hushOn = false;
+      this.hushed = [];
+      invoke("hush_release").catch(() => {});
+    }
+  }
+
+  // ------------------------------------------------------------------ focus guard
+
+  /** Called on every app switch and every second (cheap: a few string checks). */
+  private checkGuard(now = Date.now()) {
+    const f = this.fg;
+    const hit = f && this.s.guard.on ? distraction(f.exe, f.title, appName(f.exe), this.s.guard.list) : null;
+    if (f && !hit) {
+      // somewhere to come back to: a real window, not the taskbar or the Alt+Tab switcher passing by
+      if (f.title && !/^(task switching|task view|search|start)$/i.test(f.title)) this.guardBack = f.id;
+      // you went back by yourself: the nudge has done its job
+      if (this.ui.currentKey === "guard" && this.ui.bubbleVisible) this.ui.hideBubble();
+    }
+    const focusing = this.focus.working && !this.away && !this.presence.inCall && !this.presence.locked && this.voice.mode !== "quiet";
+    const what = this.guard.check(hit, now, focusing);
+    if (what) this.nudgeFocus(what);
+  }
+
+  private nudgeFocus(what: string) {
+    const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+    const left = Math.max(1, Math.round((this.focus.s.endsAt - Date.now()) / 60_000));
+    const task = this.focus.s.task;
+    const on = task ? ` on <b>${esc(task)}</b>` : "";
+    this.b.play("holdSign", { text: "Focus!", dur: 4 }, { force: true });
+    this.ui.say(pick([
+      `Psst… <b>${esc(what)}</b>? ${left} min left${on} 🎧`,
+      `<b>${esc(what)}</b> will still be there at the break.<br><small>${left} min to go${on}</small>`,
+      `Hey, focus round! ${left} min left${on}.<br><small>${esc(what)} can wait 🙂</small>`,
+    ]), {
+      html: true, ms: 0, key: "guard",
+      buttons: [
+        { label: "Back to work", primary: true, fn: () => this.backToWork() },
+        { label: "5 more min", fn: () => this.guard.snooze(what, 5 * 60_000, Date.now()) },
+        { label: "End focus", fn: () => this.focus.cmd("stop") },
+      ],
+    });
+  }
+
+  private backToWork() {
+    const id = this.guardBack;
+    const fallback = () => this.ui.say("Switch back whenever you're ready 💪", { ms: 2500 });
+    if (!id) return fallback();
+    invoke<boolean>("window_focus", { id }).then((ok) => { if (!ok) fallback(); }).catch(fallback);
   }
 
   // ------------------------------------------------------------------ weather

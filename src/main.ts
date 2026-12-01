@@ -8,7 +8,10 @@ import { registerCore } from "./buddy/anims/core";
 import { registerLife } from "./buddy/anims/life";
 import { registerWork } from "./buddy/anims/work";
 import { registerPlay } from "./buddy/anims/play";
+import { registerDance } from "./buddy/anims/dance";
+import { rhythm } from "./services/rhythm";
 import { offerDownload, setupDrop } from "./ui/drop";
+import { Shelf } from "./ui/shelf";
 import { isVideoLink } from "./shared/links";
 import { checkForUpdate, startUpdateChecks } from "./services/update";
 import { setupClaude, countLabel, fmtDur, type ClaudeWatcher } from "./services/claude";
@@ -34,6 +37,7 @@ registerCore(buddy);
 registerLife(buddy);
 registerWork(buddy);
 registerPlay(buddy);
+registerDance(buddy);
 const ui = new Overlay(stage, buddy);
 // actions speak through here: reactions may be silenced, and carry their suggestion key
 buddy.say = (text, opts = {}) => {
@@ -44,6 +48,9 @@ buddy.say = (text, opts = {}) => {
 let settings: Settings;
 /** The video link you last copied (cleared when you copy anything else). */
 let copiedVideo = "";
+/** files the buddy is holding for you (drop → "Hold it", then drag them out of his bubble) */
+const shelf = new Shelf(buddy, ui);
+shelf.onChange = () => ui.refreshMenu();
 const offeredLinks = new Set<string>();
 let brain: Brain;
 let voice: Voice;
@@ -253,6 +260,12 @@ function menuModel(): MenuModel {
         label: "Shh for an hour", icon: "mute", on: shushed, hint: shushed ? "Meetings still get through" : undefined,
         fn: () => (shushed ? brain.unshh(true) : brain.shh(60, true)).catch(oops("change shh")),
       },
+      // in a call with background apps turned down: say which, and let you switch it off
+      ...(voice.inCall && brain.hushed.length ? [{
+        label: "Meeting hush", icon: "sparkles", on: true,
+        hint: `${brain.hushed.slice(0, 2).map((e) => e.replace(/\.exe$/i, "")).join(", ")}${brain.hushed.length > 2 ? ` +${brain.hushed.length - 2}` : ""} turned down`,
+        fn: () => patchSettings((s) => { s.hush.on = false; }).catch(oops("change meeting hush")),
+      }] : []),
       // only when it matters: you're in a call, or the mic is already muted
       ...(voice.inCall || micMuted ? [{
         label: "Mute microphone", icon: "micOff", on: micMuted, hint: settings.micHotkey ? "Ctrl + Alt + M" : undefined,
@@ -272,6 +285,7 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ["copytext", { label: "Copy text", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
     ["pinsnip", { label: "Pin a screenshot", icon: "camera", fn: pinSnip, tip: "Snip an area and keep it floating on top. Ctrl+Alt+T keeps any window on top" }],
     [null, copiedVideo ? { label: "Download copied link", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo), tip: "Save the video you copied, as MP4 or MP3" } : null],
+    [null, shelf.count ? { label: `Shelf · ${shelf.count}`, icon: "box", fn: () => void shelf.show(), tip: "Files you asked me to hold. Drag them out onto any app" } : null],
     [null, inbox?.pending() ? { label: `Answer: ${inbox.pending()}`, icon: "chat", fn: () => inbox!.reshow(), tip: "Bring back the question that's waiting for you" } : null],
     ["clipboard", { label: "Clipboard", icon: "clipboard", fn: panel("clipboard"), tip: "Your last 30 copies. Ctrl+Alt+V pastes as plain text" }],
     ["reminders", { label: "Reminders", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns" }],
@@ -397,7 +411,8 @@ async function boot() {
     const w = brain.workTick();
     if (Date.now() < workWatchUntil) emit("workstate", { ...w, log: brain.work.log.slice(-25), totals: brain.work.totals, boundaries: brain.work.boundaries }).catch(() => {});
   }, 1000);
-  await setupDrop(buddy, ui, () => brain.onPoke(0.04));
+  await shelf.load().catch((e) => console.error("shelf", e));
+  await setupDrop(buddy, ui, () => brain.onPoke(0.04), shelf);
   startUpdateChecks(buddy, ui);
   // Microphone: Ctrl+Alt+M (Rust) or the menu switch toggles it; a poll catches changes made elsewhere.
   await listen<{ on?: boolean; title?: string; error?: string }>("pin-window", (e) => onPinWindow(e.payload));
@@ -436,6 +451,7 @@ async function boot() {
     void offerDownload(buddy, ui, url, { notNow: () => voice.dismissed("dl-offer") });
   });
   await listen<Fg>("fg", (e) => brain.onForeground(e.payload));
+  await rhythm.start();
   await listen<Media | null>("media", (e) => brain.onMedia(e.payload));
   await listen<boolean>("visibility", (e) => { brain.userVisible = e.payload; buddy.setHidden(!e.payload); });
   await listen<{ x: number; y: number; w: number; h: number }[]>("taskbars", (e) => { buddy.world.taskbars = e.payload; });

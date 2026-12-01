@@ -1,13 +1,16 @@
 mod backup;
+mod beat;
 mod cc;
 mod clip;
 mod convert;
 mod dl;
+mod hush;
 mod inbox;
 mod input;
 mod locks;
 mod ocr;
 mod pin;
+mod shelf;
 mod update;
 mod win;
 
@@ -401,6 +404,57 @@ async fn file_lockers(paths: Vec<String>) -> Result<Vec<locks::Locker>, String> 
 #[tauri::command]
 fn app_focus(pid: u32) -> bool {
     locks::focus(pid)
+}
+
+/// Bring a window back to the front by its handle (focus guard: "Back to work").
+#[tauri::command]
+fn window_focus(id: isize) -> bool {
+    locks::focus_window(id)
+}
+
+/// Drag files off the shelf into another app. Resolves when you let go: true if they were dropped
+/// somewhere. The drag has to run on the UI thread: that's the thread whose window you pressed
+/// the mouse on, so it's the one Windows sends the mouse moves to while you drag. (On a thread of
+/// its own the drag never hears the mouse and just waits.)
+#[tauri::command]
+async fn shelf_drag(app: AppHandle, paths: Vec<String>) -> Result<bool, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(win::drag_files(&paths));
+    })
+    .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|e| e.to_string())?).await.map_err(|e| e.to_string())?
+}
+
+/// Meeting hush: put the listed background programs into Efficiency mode for the call. Returns
+/// the names of the programs now hushed. Called again every so often during the call.
+#[tauri::command]
+async fn hush_apply(list: Vec<String>) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || hush::apply(&list)).await.map_err(|e| e.to_string())
+}
+
+/// The call is over: give every hushed program its usual priority back.
+#[tauri::command]
+async fn hush_release() -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(hush::release).await.map_err(|e| e.to_string())
+}
+
+/// Your newest screenshot and newest download (the shelf's "just now" row).
+#[tauri::command]
+async fn recent_files() -> Result<Vec<shelf::Recent>, String> {
+    tauri::async_runtime::spawn_blocking(shelf::recent).await.map_err(|e| e.to_string())
+}
+
+/// Dance to music: start / stop listening to the PC's sound output for the beat (see beat.rs).
+#[tauri::command]
+fn beat_listen(app: AppHandle, on: bool) {
+    beat::listen(&app, on);
+}
+
+/// Which of these paths still exist (the shelf forgets files you've moved or deleted).
+#[tauri::command]
+fn paths_exist(paths: Vec<String>) -> Vec<bool> {
+    paths.iter().map(|p| std::path::Path::new(p).exists()).collect()
 }
 
 /// Ask a program to close its windows (it can still offer to save). Returns how many were asked.
@@ -908,6 +962,13 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             file_lockers,
             app_focus,
+            window_focus,
+            shelf_drag,
+            paths_exist,
+            recent_files,
+            beat_listen,
+            hush_apply,
+            hush_release,
             app_close,
             pin_snip,
             pin_image,
@@ -1016,6 +1077,13 @@ pub fn run() {
             inbox::worker(handle.clone());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running deskbud");
+        .build(tauri::generate_context!())
+        .expect("error while building deskbud")
+        .run(|_, event| {
+            // quitting mid-call: don't leave anyone turned down
+            if let tauri::RunEvent::Exit = event {
+                hush::release();
+                beat::listen_stop();
+            }
+        });
 }

@@ -803,6 +803,55 @@ pub fn mic_muted() -> Option<bool> {
     }
 }
 
+// ---------------------------------------------------------------- drag out (the shelf)
+
+/// The shell's own data object for these files (file list, drag image and all, exactly what
+/// File Explorer hands out). Files that no longer exist are skipped.
+fn files_data_object(paths: &[String]) -> Result<windows::Win32::System::Com::IDataObject, String> {
+    use windows::Win32::System::Com::IDataObject;
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::UI::Shell::{BHID_DataObject, ILCreateFromPathW, ILFree, SHCreateShellItemArrayFromIDLists};
+    unsafe {
+        let pidls: Vec<*mut ITEMIDLIST> = paths
+            .iter()
+            .filter(|p| std::path::Path::new(p).exists())
+            .map(|p| ILCreateFromPathW(&windows::core::HSTRING::from(p.as_str())))
+            .filter(|p| !p.is_null())
+            .collect();
+        if pidls.is_empty() {
+            return Err("Those files aren't there any more".into());
+        }
+        let ids: Vec<*const ITEMIDLIST> = pidls.iter().map(|p| *p as *const ITEMIDLIST).collect();
+        let res = SHCreateShellItemArrayFromIDLists(&ids).and_then(|items| items.BindToHandler::<_, IDataObject>(None, &BHID_DataObject));
+        for p in pidls {
+            ILFree(Some(p as *const ITEMIDLIST));
+        }
+        res.map_err(|e| e.message().to_string())
+    }
+}
+
+/// Start a real Windows drag of these files, as if you'd picked them up in File Explorer: drop them
+/// on a folder, an email, a chat or an upload box. Copy (or shortcut) only, never move, so the
+/// originals stay where they are. Blocks until you let go; call it on the UI thread while the
+/// mouse button is down. Returns true if they landed somewhere.
+pub fn drag_files(paths: &[String]) -> Result<bool, String> {
+    use windows::Win32::System::Ole::{IDropSource, OleInitialize, OleUninitialize, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE};
+    use windows::Win32::UI::Shell::SHDoDragDrop;
+    unsafe {
+        // the UI thread is already set up for OLE (WebView2 needs it); this just adds a reference
+        OleInitialize(None).map_err(|e| e.message().to_string())?;
+        let res = files_data_object(paths).and_then(|data| {
+            // no drop source of our own: the shell's default ends the drag when the button comes up.
+            // A cancelled drag (Esc, or let go over nothing) comes back as success with no effect.
+            SHDoDragDrop(None, &data, None::<&IDropSource>, DROPEFFECT_COPY | DROPEFFECT_LINK)
+                .map(|e| e != DROPEFFECT_NONE)
+                .map_err(|e| e.message().to_string())
+        });
+        OleUninitialize();
+        res
+    }
+}
+
 // ---------------------------------------------------------------- keep awake
 
 /// While alive, Windows won't go to sleep (the screen may still turn off). Held by long jobs
@@ -833,6 +882,92 @@ mod tests {
         let _a = super::KeepAwake::new();
         let out = std::process::Command::new("powercfg").arg("/requests").output().unwrap();
         println!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+#[cfg(test)]
+mod drag_tests {
+    /// The shelf's drag carries a real file list (CF_HDROP), so Explorer, Outlook, Teams and
+    /// browser upload boxes all accept it. Needs no mouse: it only builds what a drag would carry.
+    #[test]
+    fn shelf_data_object_offers_a_file_list() {
+        use windows::Win32::System::Com::{CoInitializeEx, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL, COINIT_APARTMENTTHREADED};
+        use windows::Win32::System::Ole::CF_HDROP;
+        let dir = std::env::temp_dir().join("deskbud-shelf-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("one.txt"), dir.join("two.txt"));
+        std::fs::write(&a, b"1").unwrap();
+        std::fs::write(&b, b"2").unwrap();
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let paths = vec![a.to_string_lossy().to_string(), b.to_string_lossy().to_string(), dir.join("gone.txt").to_string_lossy().to_string()];
+            let data = super::files_data_object(&paths).expect("data object");
+            let fmt = FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+            assert!(data.QueryGetData(&fmt).is_ok(), "offers CF_HDROP");
+        }
+        assert!(super::files_data_object(&[dir.join("nope.txt").to_string_lossy().to_string()]).is_err(), "nothing left to drag");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// End to end without touching the mouse: hand what the shelf drags to File Explorer's own drop
+    /// target for a folder (exactly what Explorer calls when you let go over that folder) and check
+    /// the files arrive as copies, originals untouched. Also lists every format the drag offers,
+    /// which decides which apps accept it.
+    /// `cargo test --lib win::drag_tests::drop_into_a_folder -- --nocapture`
+    #[test]
+    fn drop_into_a_folder_copies_the_files() {
+        use windows::core::HSTRING;
+        use windows::Win32::Foundation::POINTL;
+        use windows::Win32::System::Com::{IBindCtx, DATADIR_GET, FORMATETC};
+        use windows::Win32::System::DataExchange::GetClipboardFormatNameW;
+        use windows::Win32::System::Ole::{IDropTarget, OleInitialize, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK};
+        use windows::Win32::System::SystemServices::MK_LBUTTON;
+        use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, BHID_SFUIObject};
+        let root = std::env::temp_dir().join("deskbud-drop-test");
+        let _ = std::fs::remove_dir_all(&root);
+        let (src, dst) = (root.join("from"), root.join("to"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let (a, b) = (src.join("photo.png"), src.join("report.txt"));
+        std::fs::write(&a, b"not really a png").unwrap();
+        std::fs::write(&b, b"hello").unwrap();
+        unsafe {
+            let _ = OleInitialize(None);
+            let data = super::files_data_object(&[a.to_string_lossy().to_string(), b.to_string_lossy().to_string()]).unwrap();
+
+            let mut names = Vec::new();
+            let en = data.EnumFormatEtc(DATADIR_GET.0 as u32).unwrap();
+            let mut f = [FORMATETC::default()];
+            while en.Next(&mut f, None).is_ok() && f[0].cfFormat != 0 {
+                let mut buf = [0u16; 128];
+                let n = GetClipboardFormatNameW(f[0].cfFormat as u32, &mut buf);
+                names.push(if n > 0 { String::from_utf16_lossy(&buf[..n as usize]) } else { format!("#{}", f[0].cfFormat) });
+                f[0].cfFormat = 0;
+            }
+            println!("the drag offers: {}", names.join(", "));
+
+            let folder: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(dst.to_string_lossy().as_ref()), None::<&IBindCtx>).unwrap();
+            let target: IDropTarget = folder.BindToHandler(None::<&IBindCtx>, &BHID_SFUIObject).unwrap();
+            let pt = POINTL { x: 0, y: 0 };
+            let mut eff: DROPEFFECT = DROPEFFECT_COPY | DROPEFFECT_LINK;
+            target.DragEnter(&data, MK_LBUTTON, pt, &mut eff).unwrap();
+            assert!(eff.0 & DROPEFFECT_COPY.0 != 0, "Explorer would copy: {:?}", eff);
+            let mut eff = DROPEFFECT_COPY | DROPEFFECT_LINK;
+            target.DragOver(MK_LBUTTON, pt, &mut eff).unwrap();
+            let mut eff = DROPEFFECT_COPY | DROPEFFECT_LINK;
+            target.Drop(&data, MK_LBUTTON, pt, &mut eff).unwrap();
+        }
+        // the shell may copy on a background thread
+        for _ in 0..50 {
+            if dst.join("photo.png").exists() && dst.join("report.txt").exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert_eq!(std::fs::read(dst.join("report.txt")).unwrap(), b"hello", "copied into the folder");
+        assert!(dst.join("photo.png").exists());
+        assert!(a.exists() && b.exists(), "originals stay put");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

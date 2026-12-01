@@ -22,6 +22,8 @@ export class Overlay {
   menuOpen = false;
   currentKey = "";   // suggestion key of the visible bubble ("" = you asked for it)
   quiet = false; // DND: suppress non-essential bubbles
+  /** other clickable bits beside the buddy (e.g. the shelf's box); counted while they have class "show" */
+  hitExtras: HTMLElement[] = [];
 
   constructor(private host: HTMLElement, private b: Buddy) {
     this.bubble = div("bubble");
@@ -316,6 +318,7 @@ export class Overlay {
     const rs: DOMRect[] = [];
     if (this.menuOpen) rs.push(this.menu.getBoundingClientRect());
     if (this.bubbleVisible && this.sticky) rs.push(this.bubble.getBoundingClientRect());
+    for (const el of this.hitExtras) if (el.classList.contains("show")) rs.push(el.getBoundingClientRect());
     if (!rs.length) return null;
     // relative to the buddy's box (it may sit anywhere inside a monitor-sized window)
     const hr = this.host.getBoundingClientRect(), scale = hr.width / W || 1;

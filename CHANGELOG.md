@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Shelf: for moving files between places that aren't on screen together (Explorer → a browser upload box, three folders → one email). Drop files or folders on him and press **Hold it** (or Shift-drop); your newest screenshot and newest download also show up by themselves for 15 minutes. While there's anything on it, a little box sits at his feet: drag the box onto any app to drop everything, or click it to pick one item. Works wherever you can drop files from File Explorer (folders, the desktop, Outlook, Teams, browser upload boxes, Word…). Dropping makes a copy, so the originals stay put. Files you move or delete drop off by themselves.
+- Dance to music: when a song plays (Spotify, Apple Music, YouTube, anything), he finds its beat and dances on it, in a style that fits the song: sway, chill, groove, bounce, disco or rock, re-picked every 8 bars, with a big jump when the song drops. To find the beat he listens to the PC's sound output while music plays (no microphone); it's analysed in memory and never recorded, stored or sent, and never during calls. Settings → Look & personality → Dance to music.
+- Meeting hush: during calls, background apps that eat CPU (OneDrive, Dropbox, Google Drive, game launchers, builds, video encodes) go into Windows' Efficiency mode so your call gets the CPU first, and get their usual speed back when the call ends (or when Deskbud quits). They keep working, nothing is closed. Call apps, browsers and Windows itself are never touched. Settings → Meeting hush, where you can edit the list; during a call the right-click menu says what's turned down.
+- Focus guard: during a focus round, switching to a distraction (YouTube, Reddit, Instagram… or any program, e.g. discord.exe) gets a gentle nudge with **Back to work**, **5 more min** or **End focus**. Nothing is blocked, a quick alt-tab through is ignored, and he stays quiet in calls and Quiet mode. Edit the list, or turn it off, in Focus → Focus guard.
+
 ## 1.0.11 - 2026-12-01
 
 ### Added

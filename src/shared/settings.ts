@@ -1,5 +1,6 @@
 // Settings shared by the buddy window and the panel window (tauri-plugin-store).
 import type { NewsCfg } from "../services/news";
+import { GUARD_DEFAULTS } from "../services/guard.ts";
 import { MENU_DEFAULTS } from "./menu.ts";
 import { load, type Store } from "@tauri-apps/plugin-store";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -39,6 +40,12 @@ export interface Settings {
   dnd: boolean;
   reminders: { water: Reminder; stretch: Reminder; eyes: Reminder; posture: Reminder };
   focus: { work: number; short: number; long: number; rounds: number };
+  /** dance to music: while a song plays he listens to the PC's sound output to find the beat (in memory only) */
+  dance: boolean;
+  /** meeting hush: during calls, these background programs go into Efficiency mode (restored after) */
+  hush: { on: boolean; list: string[] };
+  /** focus guard: a nudge when you open one of these during a focus round (sites by name, programs by .exe) */
+  guard: { on: boolean; list: string[] };
   weather: { city: string; lat: number | null; lon: number | null; unit: "c" | "f" };
   /** Hacker News: buddy mentions big stories (or ones matching your keywords) */
   news: NewsCfg;
@@ -66,6 +73,15 @@ export interface Settings {
   outline: boolean;
 }
 
+/** Things that eat CPU in the background and can wait until the call is over: sync, launchers, builds, encodes.
+ *  Call apps, browsers and Windows itself are never hushed whatever the list says (src-tauri/src/hush.rs). */
+export const HUSH_DEFAULTS = [
+  "OneDrive.exe", "Dropbox.exe", "GoogleDriveFS.exe", "Box.exe", "MEGAsync.exe",
+  "steam.exe", "EpicGamesLauncher.exe", "Battle.net.exe", "EADesktop.exe", "upc.exe",
+  "cargo.exe", "rustc.exe", "MSBuild.exe", "cl.exe", "link.exe",
+  "ffmpeg.exe", "HandBrake.exe", "yt-dlp.exe",
+];
+
 export const DEFAULTS: Settings = {
   keep: {
     enabled: true, thresholdS: 210, workHoursOnly: true,
@@ -90,6 +106,9 @@ export const DEFAULTS: Settings = {
     posture: { on: false, every: 45 },
   },
   focus: { work: 25, short: 5, long: 15, rounds: 4 },
+  guard: { on: true, list: [...GUARD_DEFAULTS] },
+  hush: { on: true, list: [...HUSH_DEFAULTS] },
+  dance: true,
   weather: { city: "", lat: null, lon: null, unit: "c" },
   news: { on: true, feed: "top", minScore: 400, keywords: [] },
   activity: { on: true, ignore: [] },

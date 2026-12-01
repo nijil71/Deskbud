@@ -23,7 +23,8 @@
     "release": "node scripts/release.mjs",
     "bench": "node scripts/bench.mjs",
     "demo": "node scripts/demo.mjs",
-    "test": "node --experimental-strip-types --no-warnings --test tests/state.test.ts tests/news.test.ts tests/features.test.ts tests/report.test.ts"
+    "dance-preview": "node scripts/dance-preview.mjs",
+    "test": "node --experimental-strip-types --no-warnings --test tests/state.test.ts tests/news.test.ts tests/features.test.ts tests/report.test.ts tests/guard.test.ts tests/dance.test.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.5.0",

@@ -44,6 +44,9 @@ features = [
   "Media_Control",
   "Foundation",
   "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_System_Ole",
+  "Win32_System_Diagnostics_ToolHelp",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_System_DataExchange",
@@ -79,3 +82,5 @@ strip = true
 
 [dev-dependencies]
 qrcode = { version = "0.15.0", default-features = false }
+# tests only: drive a real File Explorer drop target without a mouse (win::drag_tests)
+windows = { version = "0.62", features = ["Win32_System_SystemServices"] }

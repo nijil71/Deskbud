@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Deskbud dance preview</title>
+    <style>
+      html, body { margin: 0; background: #cfdcf3; }
+      #scene { position: relative; width: 320px; height: 300px; overflow: hidden; background: #cfdcf3; }
+      #floor { position: absolute; left: 0; right: 0; bottom: 0; height: 30px; background: #eef2f9; border-top: 1px solid #c3cde0; }
+      #stage { position: absolute; }
+    </style>
+  </head>
+  <body>
+    <!-- Dev-only: renders dance moves at chosen beat positions (npm run dance-preview). Not part of the app build. -->
+    <div id="scene"><div id="floor"></div><div id="stage"><div id="flash"></div></div></div>
+    <script type="module" src="/src/dev/dance-preview.ts"></script>
+  </body>
+</html>

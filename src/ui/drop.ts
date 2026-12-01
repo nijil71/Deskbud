@@ -3,6 +3,7 @@
 //   folder / file → pin to the launcher, open · image → holds it up · text file → reads it (word count)
 //   link → save to the launcher, open · text snippet → save as a sticky note
 //   image → "Copy text" (OCR) · video link → download MP4 / MP3 (yt-dlp)
+//   any file or folder → "Hold it" on the shelf (Shift-drop shelves straight away), see ./shelf.ts
 //   any convertible file → "Convert" to another format (jpg→png, mov→mp4, wav→mp3, docx→pdf…), see src-tauri/src/convert.rs
 // File paths come from WebView2 via postMessageWithAdditionalObjects (see src-tauri/src/input.rs).
 import { invoke } from "@tauri-apps/api/core";
@@ -14,6 +15,7 @@ import { isVideoLink } from "../shared/links";
 import { loadNotes, patchSettings, saveNotes, uid } from "../shared/settings";
 import { icon } from "../shared/icons";
 import { ocrFile } from "./ocr";
+import type { Shelf } from "./shelf";
 
 const ic = (n: string) => icon(n, `i ie ie-${n}`);
 
@@ -34,7 +36,10 @@ function askPaths(files: FileList): Promise<string[]> {
   });
 }
 
-export async function setupDrop(b: Buddy, ui: Overlay, onTouch: () => void) {
+let shelf: Shelf | null = null;
+
+export async function setupDrop(b: Buddy, ui: Overlay, onTouch: () => void, s?: Shelf) {
+  shelf = s ?? null;
   await listen<string[]>("drop-paths", (e) => pathWaiter?.(e.payload));
 
   let hovering = false;
@@ -66,6 +71,8 @@ export async function setupDrop(b: Buddy, ui: Overlay, onTouch: () => void) {
     onTouch();
     const d = await read(dt);
     if (!d) { if (b.actionName === "eager") b.stop(); return; }
+    // Shift-drop: straight onto the shelf, no questions
+    if (e.shiftKey && shelf && d.paths.length) { void shelf.add(holdable(d)); return; }
     const isFile = !!d.path && d.kind !== "folder";
     const [targets, lockers] = await Promise.all([
       isFile ? convertTargets(d.path!) : NO_TARGETS,
@@ -114,7 +121,8 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
   const convertBtn = targets.formats.length
     ? [btn("Convert…", () => offerConvert(b, ui, d, targets.formats))]
     : targets.missing ? [btn("Convert…", () => explainMissing(ui, d.name, targets.missing!))] : [];
-  const fileBtns = (name: string) => d.path ? [...lockBtn, btn("Pin to launcher", () => pin(ui, name, d.path!), !lockBtn.length), btn("Open", () => open(ui, d.path!)), ...convertBtn] : [];
+  const holdBtn = d.paths.length && shelf ? [btn("Hold it", () => void shelf!.add(holdable(d)))] : [];
+  const fileBtns = (name: string) => d.path ? [...lockBtn, btn("Pin to launcher", () => pin(ui, name, d.path!), !lockBtn.length), btn("Open", () => open(ui, d.path!)), ...holdBtn, ...convertBtn] : [];
   const say = (html: string, buttons: ReturnType<typeof btn>[], ms = 9000) => ui.say(html, { html: true, buttons: buttons.length ? buttons : undefined, ms: buttons.length ? 0 : ms });
 
   switch (d.kind) {
@@ -131,7 +139,7 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
       const imgBtns = d.path ? [
         ...lockBtn,
         btn("Pin to screen", () => { invoke("pin_image", { path: d.path }).catch((e) => ui.say(`${esc(String(e))} 😕`, { html: true, ms: 3500 })); }, !lockBtn.length),
-        btn("Open", () => open(ui, d.path!)), ...convertBtn, btn("Copy text", () => void ocrFile(b, ui, d.path!)),
+        btn("Open", () => open(ui, d.path!)), ...holdBtn, ...convertBtn, btn("Copy text", () => void ocrFile(b, ui, d.path!)),
       ] : [];
       say(`${pick(["Ooh, nice picture!", "Look what you gave me!", "Framing this one!"])} ${ic("camera")}<br><small>${esc(short(d.name, 34))} · ${fmtBytes(d.size ?? 0)}</small>${more}`, imgBtns);
       break;
@@ -179,6 +187,9 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
     }
   }
 }
+
+/** What goes on the shelf from a drop: every dropped path (only the first one's folder-ness is known). */
+const holdable = (d: Dropped) => d.paths.map((path, i) => ({ path, dir: i === 0 && d.kind === "folder" }));
 
 // ------------------------------------------------------------------ "who's using this file?"
 

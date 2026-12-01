@@ -301,7 +301,7 @@ export class Buddy {
     const calmAction = !a || (a.priority ?? 1) <= 1;
     if (calmAction && a?.name !== "sleep") {
       this.mood.apply(p, this.time);
-      if (this.musicOn && a?.name !== "music" && a?.name !== "walk") {
+      if (this.musicOn && a?.name !== "music" && a?.name !== "walk" && a?.name !== "dance") {
         const beat = this.time * Math.PI * 2 * 1.9;
         p.head += Math.sin(beat) * 3.2;
         p.headY += Math.abs(Math.sin(beat)) * 1.2;

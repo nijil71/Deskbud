@@ -205,3 +205,38 @@ html, body {
 .nw-m { margin-top: 3px; font-size: 10.5px; font-weight: 600; color: var(--ui-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nw-m .ie { width: 10px; height: 10px; vertical-align: -1px; margin: 0 1px 0 0; }
 .bubble:has(.nw-t) { min-width: 210px; }
+
+/* ---- the shelf: files he's holding, dragged out of his bubble ---- */
+.shelf { display: flex; flex-direction: column; gap: 3px; min-width: 170px; }
+.shelf > small { font-weight: 500; opacity: .7; margin-bottom: 2px; }
+.shelf-row {
+  display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 8px;
+  border: 1.5px dashed transparent; cursor: grab; user-select: none; font-weight: 600;
+}
+.shelf-row:hover { border-color: var(--ui-line); background: rgba(127,127,127,.1); }
+.shelf-row.lifted { opacity: .45; cursor: grabbing; }
+.shelf-row span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shelf-row .ie { flex: none; }
+.shelf-x { flex: none; width: 16px; text-align: center; border-radius: 50%; opacity: .45; cursor: pointer; font-weight: 700; }
+.shelf-x:hover { opacity: 1; background: rgba(127,127,127,.2); }
+.shelf-all { font-weight: 700; border-style: solid; border-color: rgba(127,127,127,.35); }
+.shelf-row em { display: block; font-style: normal; font-weight: 500; font-size: 10.5px; opacity: .65; }
+.shelf-row.fresh { background: rgba(90,169,230,.12); }
+
+/* the box at his feet while the shelf has something: drag it onto any app, or click it */
+.shelf-tag {
+  position: absolute; left: 70px; top: 318px; width: 30px; height: 28px; border-radius: 9px;
+  display: grid; place-items: center; background: var(--ui-bg); color: var(--ui-ink); border: 2px solid var(--ui-line);
+  box-shadow: 1px 2px 0 rgba(0,0,0,.18); cursor: grab; user-select: none;
+  opacity: 0; transform: scale(.6); pointer-events: none; transition: opacity .2s, transform .25s cubic-bezier(.34,1.56,.64,1);
+}
+.shelf-tag.show { opacity: 1; transform: scale(1); pointer-events: auto; }
+.shelf-tag.show:hover { transform: scale(1.08) rotate(-4deg); }
+.shelf-tag.pop { animation: tagpop .5s cubic-bezier(.34,1.56,.64,1); }
+.shelf-tag.lifted { opacity: .45; cursor: grabbing; }
+.shelf-tag svg { width: 16px; height: 16px; }
+.shelf-tag b {
+  position: absolute; right: -7px; top: -7px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px;
+  background: var(--accent, #5aa9e6); color: #fff; font: 700 10px/15px "Segoe UI", system-ui, sans-serif; text-align: center;
+}
+@keyframes tagpop { 0% { transform: scale(.6); } 60% { transform: scale(1.18) rotate(-6deg); } 100% { transform: scale(1); } }

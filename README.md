@@ -53,8 +53,11 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 
 - **Stays Available.** When you've been idle for about 3.5 minutes during work hours, he nudges the mouse by 1 pixel and back so Teams (and similar apps) don't mark you Away. He stops during calls and when your PC is locked.
 - **Focus timer.** Pomodoro rounds with breaks. Reminders wait until the break.
+- **Focus guard.** During a focus round, opening YouTube, Reddit or anything else on your list gets a gentle nudge back to work. Nothing is blocked.
 - **Self-care reminders.** Water, stretching, 20-20-20 eye breaks and posture, each on its own schedule and only while you're at the desk.
+- **Smoother calls.** During a call he turns down OneDrive, game launchers, builds and other background hogs (Windows' Efficiency mode), and gives them their speed back afterwards.
 - **Meeting nudges.** Quick-add "14:30 Standup" and he warns you 5 minutes and 1 minute before.
+- **A shelf for files.** Drop files on him to hold them, then drag them back out onto any folder, email or chat when you need them.
 - **Convert files.** Images, audio, video and documents. The original is never overwritten.
 - **Copy text from anything.** Select an area of the screen and its text goes to your clipboard. Works offline.
 - **Save videos.** Copy a YouTube, Vimeo, X, Instagram, TikTok or Reddit link and he offers to save the video or an MP3.
@@ -70,6 +73,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 - **Gets around.** Walks along the taskbar, climbs on top of your windows and rides along when you move them, and walks over to your other monitor.
 - **Notices you.** Sleeps when you're away, greets you when you're back, ducks out of the way during fullscreen video and presentations.
 - **Private in meetings.** Invisible when you share your screen: people in the call (and recordings and screenshots) don't see him, but you still do.
+- **Dances to your music.** Play a song in Spotify, Apple Music, YouTube or anything else and he dances on its beat, in a style that fits: a sway for ballads, a head-nod groove for hip-hop, a bounce for pop and house, disco points, a headbang for fast rock. A drop gets a big jump.
 - **Reacts to your day.** The weather, your CPU and battery, the time of day, and your birthday.
 - **A personality.** Hobbies, moods and outfits. Blinks, breathes and watches your cursor.
 - **Light on your PC.** An installer under 2 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
@@ -99,7 +103,7 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 
 **Stored only on your PC**, in `%APPDATA%\com.deskbud.app\`: settings, notes, meetings, mood, and the optional activity diary (app and site names plus time spent, never window contents). Backups of the last 7 days sit next to it in `backups\`.
 
-**Never stored:** clipboard history lives in memory and is gone when Deskbud quits, except clips you pin, which are saved encrypted (Windows DPAPI) so only your account on this PC can read them. Passwords copied from a password manager, and text that looks like an API key or token, are never added to it. "Type along" counts keystrokes but never records which keys.
+**Never stored:** clipboard history lives in memory and is gone when Deskbud quits, except clips you pin, which are saved encrypted (Windows DPAPI) so only your account on this PC can read them. Passwords copied from a password manager, and text that looks like an API key or token, are never added to it. "Type along" counts keystrokes but never records which keys. "Dance to music" listens to your PC's sound output only while a song is playing (never during calls) to find the beat: it's analysed in memory a few milliseconds at a time and never recorded, stored or sent.
 
 ## FAQ
 
