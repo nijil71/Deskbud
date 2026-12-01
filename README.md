@@ -53,30 +53,30 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 
 **Work helpers**
 
-- 🟢 **Stays Available.** When you've been idle for about 3.5 minutes during work hours, he nudges the mouse by 1 pixel and back so Teams (and similar apps) don't mark you Away. He stops during calls and when your PC is locked.
-- ⏱️ **Focus timer.** Pomodoro rounds with breaks. Reminders wait until the break.
-- 💧 **Self-care reminders.** Water, stretching, 20-20-20 eye breaks and posture, each on its own schedule and only while you're at the desk.
-- 📅 **Meeting nudges.** Quick-add "14:30 Standup" and he warns you 5 minutes and 1 minute before.
-- 🔁 **Convert files.** Images, audio, video and documents. The original is never overwritten.
-- 📋 **Copy text from anything.** Select an area of the screen and its text goes to your clipboard. Works offline.
-- 🎬 **Save videos.** Copy a YouTube, Vimeo, X, Instagram, TikTok or Reddit link and he offers to save the video or an MP3.
-- 📝 **Sticky notes, clipboard history and a quick launcher.**
-- 📊 **Weekly time reports.** Hours per day, what you worked on, calls and focus rounds, compared with last week. Copy a timesheet as a table or save it as CSV. All from a private diary that never leaves your PC.
-- 📌 **Keep things in view.** Ctrl+Alt+T keeps any window on top, and **Pin a screenshot** floats a snip above everything.
-- 🔒 **"Who's using this file?"** Drop a file that won't delete or save, and he names the program holding it and can ask it to close.
-- 🤖 **Claude Code.** Optional: he tells you when a long [Claude Code](https://claude.com/claude-code) task finishes, and can show its permission requests in his bubble so you can **Allow** or **Deny** without going back to the terminal.
-- 📟 **Page me from scripts.** `deskbud --page "Build finished"` makes him hold up a sign; `deskbud --ask "Deploy?"` waits for your answer. Handy for builds, scheduled tasks and AI agents.
+- **Stays Available.** When you've been idle for about 3.5 minutes during work hours, he nudges the mouse by 1 pixel and back so Teams (and similar apps) don't mark you Away. He stops during calls and when your PC is locked.
+- **Focus timer.** Pomodoro rounds with breaks. Reminders wait until the break.
+- **Self-care reminders.** Water, stretching, 20-20-20 eye breaks and posture, each on its own schedule and only while you're at the desk.
+- **Meeting nudges.** Quick-add "14:30 Standup" and he warns you 5 minutes and 1 minute before.
+- **Convert files.** Images, audio, video and documents. The original is never overwritten.
+- **Copy text from anything.** Select an area of the screen and its text goes to your clipboard. Works offline.
+- **Save videos.** Copy a YouTube, Vimeo, X, Instagram, TikTok or Reddit link and he offers to save the video or an MP3.
+- **Sticky notes, clipboard history and a quick launcher.**
+- **Weekly time reports.** Hours per day, what you worked on, calls and focus rounds, compared with last week. Copy a timesheet as a table or save it as CSV. All from a private diary that never leaves your PC.
+- **Keep things in view.** Ctrl+Alt+T keeps any window on top, and **Pin a screenshot** floats a snip above everything.
+- **"Who's using this file?"** Drop a file that won't delete or save, and he names the program holding it and can ask it to close.
+- **Claude Code.** Optional: he tells you when a long [Claude Code](https://claude.com/claude-code) task finishes, and can show its permission requests in his bubble so you can **Allow** or **Deny** without going back to the terminal.
+- **Page me from scripts.** `deskbud --page "Build finished"` makes him hold up a sign; `deskbud --ask "Deploy?"` waits for your answer. Handy for builds, scheduled tasks and AI agents.
 
 **Companion**
 
-- 🚶 Walks along the taskbar, climbs on top of your windows and rides along when you move them, and walks over to your other monitor.
-- 😴 Sleeps when you're away, greets you when you're back, ducks out of the way during fullscreen video and presentations.
-- 🙈 Invisible when you share your screen: people in the call (and recordings and screenshots) don't see him, but you still do.
-- 🌦️ Reacts to the weather, your CPU and battery, the time of day, and your birthday.
-- 🎨 Hobbies, moods and outfits. Blinks, breathes and watches your cursor.
-- 🪶 Light on your PC: an installer under 2 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
+- **Gets around.** Walks along the taskbar, climbs on top of your windows and rides along when you move them, and walks over to your other monitor.
+- **Notices you.** Sleeps when you're away, greets you when you're back, ducks out of the way during fullscreen video and presentations.
+- **Private in meetings.** Invisible when you share your screen: people in the call (and recordings and screenshots) don't see him, but you still do.
+- **Reacts to your day.** The weather, your CPU and battery, the time of day, and your birthday.
+- **A personality.** Hobbies, moods and outfits. Blinks, breathes and watches your cursor.
+- **Light on your PC.** An installer under 2 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
 
-👉 **[See every feature in detail](docs/FEATURES.md)**
+**[See every feature in detail →](docs/FEATURES.md)**
 
 ### Optional extras
 
@@ -97,7 +97,7 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 | Weather | Only after you set a city | [Open-Meteo](https://open-meteo.com) (the city name or coordinates) | Leave the city empty |
 | Hacker News stories | Every 20–40 minutes | [Hacker News API](https://github.com/HackerNews/API) | Panel → **News** tab |
 | Update check | About twice a day | GitHub (asks for the latest release) | Settings → App → Check for updates |
-| Video downloads | Only when you click Video or MP3 | The video site, through yt-dlp | Don't click it 🙂 |
+| Video downloads | Only when you click Video or MP3 | The video site, through yt-dlp | Don't click it |
 
 **Stored only on your PC**, in `%APPDATA%\com.deskbud.app\`: settings, notes, meetings, mood, and the optional activity diary (app and site names plus time spent, never window contents). Backups of the last 7 days sit next to it in `backups\`.
 
