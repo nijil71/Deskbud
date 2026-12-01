@@ -332,6 +332,11 @@ pub fn windows() -> Vec<WinInfo> {
     v
 }
 
+/// The foreground window's handle (0 if none), ours included.
+pub fn foreground_hwnd() -> isize {
+    unsafe { GetForegroundWindow().0 as isize }
+}
+
 pub fn foreground() -> Option<WinInfo> {
     unsafe {
         let h = GetForegroundWindow();

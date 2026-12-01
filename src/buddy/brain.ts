@@ -15,7 +15,7 @@ import { icon } from "../shared/icons";
 import { ActivityLog, appName, standup, thingOf } from "../services/activity";
 import { Guard, distraction } from "../services/guard";
 import { rhythm } from "../services/rhythm";
-import { parseUsage, current, usageNudge, clock, untilText, looseText, type Usage, type Repo, type UsageNudge } from "../services/devtools";
+import { parseUsage, current, usageNudge, clock, untilText, looseText, liveEstimate, type Usage, type Repo, type UsageNudge, type Estimate } from "../services/devtools";
 import { summarizeWeek, weekRecap, weekStart, addDays, lastWorkday } from "../services/report";
 import { WorkStateTracker, isHelp, type StateOut } from "./state";
 import type { Session } from "../services/session";
@@ -100,6 +100,11 @@ export class Brain {
   private guardBack = 0;
   /** Claude plan usage (from Claude Code's status line), when that's switched on */
   usage: Usage | null = null;
+  /** plan usage is switched on (Deskbud is Claude Code's status line), numbers or not */
+  usageOn = false;
+  /** the fallback when the status line sends nothing (e.g. the VS Code panel): from local logs */
+  usageEst: Estimate | null = null;
+  private estAt = 0;
   private usageTold = new Set<string>();
   /** repos with work that only exists on this PC (refreshed every half hour in work hours) */
   loose: Repo[] = [];
@@ -756,6 +761,12 @@ export class Brain {
       const n = usageNudge(this.usage, now, this.usageTold);
       if (n) this.sayUsage(n);
     }).catch(() => {});
+    void invoke<{ installed: boolean }>("claude_usage_seen").then((d) => { this.usageOn = !!d?.installed; }).catch(() => {});
+    // no real numbers: estimate from Claude Code's logs (once a minute; it only reads what's new)
+    if (this.usageOn && !this.usageNow.five && now - this.estAt > 60_000) {
+      this.estAt = now;
+      void invoke<Estimate>("claude_usage_estimate").then((e) => { this.usageEst = e; }).catch(() => {});
+    }
     if (this.s.looseEnds.on && this.presence.inHours && now - this.looseAt > 30 * 60_000) void this.checkLoose(false);
   }
 
@@ -776,13 +787,41 @@ export class Brain {
   showUsage() {
     const { five, week } = this.usageNow, now = Date.now();
     if (!five && !week) {
-      this.ui.say("No plan usage yet. Turn it on in Settings → Claude Code, then send Claude a message.", { ms: 4500 });
+      const est = liveEstimate(this.usageEst, now);
+      if (est) { this.showEstimate(est, now); return; }
+      void this.explainNoUsage();
       return;
     }
     const line = (label: string, w: typeof five) => !w ? "" :
       `<div class="usage-row"><span>${label}</span><b>${Math.round(w.pct)}%</b></div><div class="usage-bar"><i style="width:${Math.min(100, w.pct)}%" class="${w.pct >= 95 ? "full" : w.pct >= 80 ? "high" : ""}"></i></div>` +
       (w.resetsAt ? `<small>resets ${w.resetsAt - now < 20 * 3600_000 ? `at ${clock(w.resetsAt)}, in ${untilText(w.resetsAt, now)}` : new Date(w.resetsAt).toLocaleDateString([], { weekday: "long" })}</small>` : "<small>fresh window</small>");
     this.ui.say(`<div class="usage">${line("5-hour window", five)}${line("This week", week)}</div>`, { html: true, ms: 9000 });
+  }
+
+  /** The fallback in a bubble: when the window resets for sure, how busy it is compared with your own past. */
+  private showEstimate(e: Estimate, now: number) {
+    const bar = e.pct == null ? "" :
+      `<div class="usage-row"><span>vs your busiest window this week</span><b>${Math.round(e.pct)}%</b></div><div class="usage-bar"><i style="width:${Math.min(100, e.pct)}%" class="${e.pct >= 95 ? "full" : e.pct >= 80 ? "high" : ""}"></i></div>`;
+    this.ui.say(`<div class="usage"><div class="usage-row"><span>5-hour window</span><b>resets ${clock(e.resets_at)}</b></div><small>started ${clock(e.started_at)} · ${untilText(e.resets_at, now)} to go</small>${bar}<small>Estimated from your Claude Code history: your plan's exact limit is only shared with Claude Code in a terminal.</small></div>`, { html: true, ms: 10_000 });
+  }
+
+  /** The window in the menu: real numbers, or the estimate. */
+  get usageLabel(): string | null {
+    const five = this.usageNow.five;
+    if (five) return `Claude plan · ${Math.round(five.pct)}% used`;
+    const est = liveEstimate(this.usageEst, Date.now());
+    if (est) return `Claude window · resets ${clock(est.resets_at)}`;
+    return this.usageOn ? "Claude plan…" : null;
+  }
+
+  /** No numbers yet: say why, from what the status line has (or hasn't) seen. */
+  private async explainNoUsage() {
+    const d = await invoke<{ installed: boolean; seen: { at: number; limits: boolean } | null }>("claude_usage_seen").catch(() => null);
+    const say = (t: string) => this.ui.say(t, { html: true, ms: 7000 });
+    if (!d?.installed) return say("Plan usage is off. Turn it on in Settings → Claude Code.");
+    if (!d.seen) return say("No plan usage yet: Claude Code hasn't shown its status line.<br><small>The status line (where plan usage comes from) shows in Claude Code in a terminal. The VS Code panel doesn't seem to run it.</small>");
+    if (!d.seen.limits) return say("Claude Code ran the status line but sent no plan limits.<br><small>It only sends them on Pro, Max and Ultra plans, after the first reply in a session.</small>");
+    return say("Plan usage will show after your next message to Claude.");
   }
 
   /** Repos with uncommitted or unpushed work. `show`: tell you about them (wrap-up, or you asked). */
@@ -837,8 +876,17 @@ export class Brain {
 
   /** On each presence tick (~5 s): hush at the start of a call, re-check every ~15 s for apps
    *  that start mid-call, give everything back when it ends or hush is switched off. Silent: it's a call. */
+  /** "Not during this call": give everything back now and leave it until the call ends. */
+  hushSkipped = false;
+  skipHush(skip: boolean) {
+    this.hushSkipped = skip;
+    if (skip && this.hushOn) { this.hushOn = false; this.hushed = []; invoke("hush_release").catch(() => {}); }
+    else if (!skip) { this.hushTick = 0; this.syncHush(this.presence.inCall); }
+  }
+
   private syncHush(inCall: boolean) {
-    if (inCall && this.s.hush.on) {
+    if (!inCall) this.hushSkipped = false; // the next call starts fresh
+    if (inCall && this.s.hush.on && !this.hushSkipped) {
       if (this.hushOn && ++this.hushTick % 3 !== 0) return;
       this.hushOn = true;
       invoke<string[]>("hush_apply", { list: this.s.hush.list }).then((n) => { this.hushed = n; }).catch(() => {});

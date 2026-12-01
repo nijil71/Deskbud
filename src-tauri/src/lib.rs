@@ -4,6 +4,7 @@ mod cc;
 mod clip;
 mod convert;
 mod dl;
+mod estimate;
 mod hush;
 mod inbox;
 mod input;
@@ -395,6 +396,19 @@ fn claude_usage() -> Option<serde_json::Value> {
     cc::usage()
 }
 
+#[tauri::command]
+fn claude_usage_seen() -> serde_json::Value {
+    cc::usage_seen()
+}
+
+/// Plan usage estimated from Claude Code's local logs (when the status line isn't available).
+#[tauri::command]
+async fn claude_usage_estimate() -> Result<estimate::Estimate, String> {
+    let home = std::env::var("USERPROFILE").map(std::path::PathBuf::from).map_err(|e| e.to_string())?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis() as i64;
+    tauri::async_runtime::spawn_blocking(move || estimate::current(&home, now)).await.map_err(|e| e.to_string())
+}
+
 /// The full path of deskbud.exe, for the "page me from a script" command in Settings.
 #[tauri::command]
 fn exe_path() -> String {
@@ -422,6 +436,30 @@ async fn file_lockers(paths: Vec<String>) -> Result<Vec<locks::Locker>, String> 
 #[tauri::command]
 fn app_focus(pid: u32) -> bool {
     locks::focus(pid)
+}
+
+/// The window that had the keyboard before the right-click menu took it.
+static MENU_PREV: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// The right-click menu takes the keyboard while it's open (arrow keys, Enter, Esc, typing a
+/// letter), like a Windows context menu, and gives it back to the window you were in when it
+/// closes. The buddy's window otherwise never takes focus. Returns whether it has the keyboard.
+#[tauri::command]
+fn menu_focus(app: AppHandle, take: bool) -> bool {
+    let Some(w) = app.get_webview_window("main") else { return false };
+    let Ok(h) = w.hwnd() else { return false };
+    let ours = h.0 as isize;
+    if take {
+        let prev = win::foreground_hwnd();
+        if prev != ours {
+            MENU_PREV.store(prev, Ordering::SeqCst);
+        }
+        let _ = w.set_focus();
+        win::foreground_hwnd() == ours
+    } else {
+        let prev = MENU_PREV.swap(0, Ordering::SeqCst);
+        prev != 0 && win::foreground_hwnd() == ours && locks::focus_window(prev)
+    }
 }
 
 /// Bring a window back to the front by its handle (focus guard: "Back to work").
@@ -988,6 +1026,7 @@ pub fn run() {
             file_lockers,
             app_focus,
             window_focus,
+            menu_focus,
             shelf_drag,
             paths_exist,
             recent_files,
@@ -996,6 +1035,8 @@ pub fn run() {
             claude_usage_status,
             claude_usage_set,
             claude_usage,
+            claude_usage_seen,
+            claude_usage_estimate,
             hush_apply,
             hush_release,
             app_close,

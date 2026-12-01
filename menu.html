@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Deskbud menu check</title>
+    <style>
+      html, body { margin: 0; background: #cfdcf3; }
+      #scene { position: relative; width: 420px; height: 760px; overflow: hidden; background: #cfdcf3; }
+      #stage { position: absolute; left: 70px; top: 360px; }
+    </style>
+  </head>
+  <body>
+    <!-- Dev-only: the right-click menu with a stand-in model, for scripts/menu-check.mjs. Not part of the app build. -->
+    <div id="scene"><div id="stage"><div id="flash"></div></div></div>
+    <script type="module" src="/src/dev/menu-preview.ts"></script>
+  </body>
+</html>

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseUsage, current, usageNudge, looseText, untilText, type Usage } from "../src/services/devtools.ts";
+import { parseUsage, current, usageNudge, looseText, untilText, liveEstimate, type Usage } from "../src/services/devtools.ts";
 
 const H = 3600_000;
 
@@ -44,6 +44,14 @@ test("loose ends: plain words per repo", () => {
   assert.equal(looseText({ ...r, dirty: 0, ahead: 0, stashes: 0, unpushed_branch: true, branch: "idea" }), "idea never pushed");
   assert.equal(looseText({ ...r, dirty: 0, ahead: 0, stashes: 2, other: ["a", "b"] }), "2 branches not pushed · 2 stashes");
   assert.equal(looseText({ ...r, dirty: 0, ahead: 0, stashes: 0, other: ["fix"] }), "branch fix not pushed");
+});
+
+test("estimate: only a window that's still running counts", () => {
+  const e = { active: true, started_at: 0, resets_at: 5 * H, tokens: 10, busiest: 20, pct: 50 };
+  assert.equal(liveEstimate(e, H), e);
+  assert.equal(liveEstimate(e, 5 * H), null, "ended since it was computed");
+  assert.equal(liveEstimate({ ...e, active: false }, H), null);
+  assert.equal(liveEstimate(null, H), null);
 });
 
 test("time left in words", () => {

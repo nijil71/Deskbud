@@ -1,4 +1,5 @@
 // HTML overlay above the SVG: speech bubbles, right-click menu, focus ring, badge.
+import { invoke } from "@tauri-apps/api/core";
 import type { Buddy, SayOpts } from "../buddy/buddy";
 import { icon, iconize } from "../shared/icons";
 import { CX, HIP_Y, NECK, FACE, W, H } from "../buddy/rig";
@@ -37,17 +38,17 @@ export class Overlay {
     this.tip = div("mtip");
     this.tip.setAttribute("role", "tooltip");
     host.appendChild(this.tip);
-    this.menu.addEventListener("pointerover", (e) => {
-      const row = (e.target as Element).closest<HTMLElement>("[data-tip]");
-      if (row === this.tipFor) return;
-      this.hideTip();
-      if (!row) return;
-      this.tipFor = row;
-      this.tipTimer = window.setTimeout(() => this.showTip(row), 450);
-    });
+    this.menu.addEventListener("pointerover", (e) => this.tipToward((e.target as Element).closest<HTMLElement>("[data-tip]")));
     this.menu.addEventListener("pointerleave", () => this.hideTip());
-    // ways out: Esc, or a click anywhere in the window that isn't the menu
+    // keyboard focus shows the same hint (only when it came from the keyboard)
+    this.menu.addEventListener("focusin", (e) => {
+      const el = e.target as HTMLElement;
+      if (el.matches(":focus-visible")) this.tipToward(el.closest<HTMLElement>("[data-tip]"));
+    });
+    this.menu.addEventListener("keydown", (e) => this.menuKey(e));
+    // ways out: Esc, a click anywhere in the window that isn't the menu, or clicking another app
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.menuOpen) this.closeMenu(); });
+    window.addEventListener("blur", () => { if (this.menuOpen && this.menuFocused) this.closeMenu(false); });
     document.addEventListener("pointerdown", (e) => {
       if (this.menuOpen && !this.menu.contains(e.target as Node)) this.closeMenu();
     }, true);
@@ -142,6 +143,16 @@ export class Overlay {
   }
 
   // ------------------------------------------------------------------ right-click menu
+  //
+  // Follows the usual context-menu conventions (WAI-ARIA menu pattern, Windows / Apple menu
+  // guidance, NN/g's menu checklist):
+  //   · it takes the keyboard while open and gives it back on close: ↑ ↓ ← → Home End move,
+  //     Enter / Space choose (switches flip and stay open), a letter jumps to the next item
+  //     starting with it, Esc or clicking elsewhere closes;
+  //   · things stay where you expect them: always three tiles, the alerts in their own group
+  //     at the top of the list, switch rows that don't change height when flipped;
+  //   · every item is labelled (no icon-only buttons), items that open something more end in "…",
+  //     and "Hide buddy" sits apart from Settings in the footer.
 
   private build: (() => MenuModel) | null = null;
   private anchor = { x: CX, y: 200 };
@@ -150,6 +161,9 @@ export class Overlay {
   private menuEntered = false;
   private menuLeftAt = 0;
   private cursorRig = { x: -1e9, y: -1e9 };
+  /** the menu has the keyboard (so a click in another app closes it, like any menu) */
+  private menuFocused = false;
+  private typed = { s: "", at: 0 };
 
   /** Open the menu at `at` (rig px, usually the click point). `build` is re-run by refreshMenu(). */
   openMenu(build: () => MenuModel, at?: { x: number; y: number }) {
@@ -166,25 +180,41 @@ export class Overlay {
     this.menuOpenedAt = performance.now();
     this.menuEntered = false;
     this.menuLeftAt = 0;
+    this.menuFocused = false;
     clearInterval(this.menuTick);
     this.menuTick = window.setInterval(() => this.checkMenuLeave(), 200);
+    // take the keyboard; if Windows says no, the old "move away to close" keeps working
+    invoke<boolean>("menu_focus", { take: true }).then((ok) => {
+      if (!this.menuOpen) return;
+      this.menuFocused = !!ok;
+      if (ok) this.focusItem(this.items()[0]);
+    }).catch(() => {});
   }
 
   /** Re-render in place (a toggle flipped, settings changed) without moving or re-animating. */
   refreshMenu() {
-    if (this.menuOpen && this.build) this.render();
+    if (!this.menuOpen || !this.build) return;
+    // keep the keyboard on the same item across the re-render
+    const focused = document.activeElement as HTMLElement | null;
+    const key = focused && this.menu.contains(focused) ? focused.dataset.key : undefined;
+    this.render();
+    if (key) this.focusItem(this.menu.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? undefined);
   }
 
   /** When the menu last closed — lets a second right-click close it instead of re-opening. */
   menuClosedAt = 0;
 
-  closeMenu() {
+  /** `restore`: give the keyboard back to the window you were in (not when you clicked another app: it has it). */
+  closeMenu(restore = true) {
     clearInterval(this.menuTick);
     if (this.menuOpen) this.menuClosedAt = performance.now();
     this.menu.classList.remove("show");
     this.hideTip();
+    const hadFocus = this.menuFocused;
     this.menuOpen = false;
+    this.menuFocused = false;
     this.build = null;
+    if (hadFocus && restore) invoke("menu_focus", { take: false }).catch(() => {});
     if (this.b.actionName === "menuHold") this.b.stop(); // free to wander again
   }
 
@@ -194,16 +224,55 @@ export class Overlay {
     this.cursorRig = { x: (sx - o.x) / s, y: (sy - o.y) / s };
   }
 
+  /** Only when the menu couldn't take the keyboard: then a click elsewhere never reaches us, so
+   *  moving away (or never coming in) closes it instead. */
   private checkMenuLeave() {
-    if (!this.menuOpen) return;
+    if (!this.menuOpen || this.menuFocused) return;
     const m = this.menu, c = this.cursorRig, pad = 18;
     const inside = c.x >= m.offsetLeft - pad && c.x <= m.offsetLeft + m.offsetWidth + pad
       && c.y >= m.offsetTop - pad && c.y <= m.offsetTop + m.offsetHeight + pad;
     const now = performance.now();
     if (inside) { this.menuEntered = true; this.menuLeftAt = 0; return; }
-    if (!this.menuEntered) { if (now - this.menuOpenedAt > 6000) this.closeMenu(); return; }
+    if (!this.menuEntered) { if (now - this.menuOpenedAt > 8000) this.closeMenu(); return; }
     if (!this.menuLeftAt) this.menuLeftAt = now;
-    else if (now - this.menuLeftAt > 900) this.closeMenu();
+    else if (now - this.menuLeftAt > 1200) this.closeMenu();
+  }
+
+  /** Every item, in the order the keyboard walks them. */
+  private items() { return [...this.menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')]; }
+
+  private focusItem(el?: HTMLElement) {
+    if (!el) return;
+    for (const it of this.items()) it.tabIndex = it === el ? 0 : -1; // roving tabindex
+    el.focus({ preventScroll: false });
+  }
+
+  private menuKey(e: KeyboardEvent) {
+    const items = this.items();
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    const go = (k: number) => { e.preventDefault(); this.typed.s = ""; this.focusItem(items[(k + items.length) % items.length]); };
+    switch (e.key) {
+      case "ArrowDown": case "ArrowRight": return go(i + 1);
+      case "ArrowUp": case "ArrowLeft": return go(i < 0 ? items.length - 1 : i - 1);
+      case "Home": return go(0);
+      case "End": return go(items.length - 1);
+      case "Tab": return go(e.shiftKey ? i - 1 : i + 1); // stays inside the menu
+      case "Enter": case " ":
+        if (i >= 0) { e.preventDefault(); items[i].click(); }
+        return;
+    }
+    // typeahead: letters jump to the next item starting with them (typing quickly extends the word)
+    if (e.key.length === 1 && /\S/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      const now = performance.now();
+      this.typed = { s: (now - this.typed.at < 700 ? this.typed.s : "") + e.key.toLowerCase(), at: now };
+      const label = (el: HTMLElement) => (el.dataset.label ?? "").toLowerCase();
+      // the same letter again cycles through the items starting with it; different letters spell a word
+      const q = /^(.)\1+$/.test(this.typed.s) ? this.typed.s[0] : this.typed.s; // "ww" = w again
+      const from = q.length > 1 ? i : i + 1; // spelling a word may keep the current item
+      const order = [...items.slice(from), ...items.slice(0, from)];
+      const hit = order.find((el) => label(el).startsWith(q));
+      if (hit) { e.preventDefault(); this.focusItem(hit); }
+    }
   }
 
   /** Part of the window that's actually on screen and not under the taskbar (rig px). */
@@ -227,50 +296,77 @@ export class Overlay {
     const m = this.menu;
     m.innerHTML = "";
     m.setAttribute("role", "menu");
+    m.setAttribute("aria-label", "Deskbud");
     const act = (it: MenuAct) => (ev: Event) => { ev.stopPropagation(); this.closeMenu(); it.fn(); };
+    const item = (cls: string, parent: HTMLElement, html: string, label: string, key: string, role = "menuitem") => {
+      const e = btn(cls, parent, html);
+      e.setAttribute("role", role);
+      e.tabIndex = -1;
+      e.dataset.label = label;
+      e.dataset.key = key;
+      return e;
+    };
+    const group = (cls: string, label: string) => { const g = div(cls, m); g.setAttribute("role", "group"); g.setAttribute("aria-label", label); return g; };
 
-    // header: who/what + icon buttons + close
+    // header: what's going on right now, with its one action (Stop a focus round)
     const head = div("mh", m);
     head.innerHTML = `<div class="mh-t"><b>${M.title}</b><span>${M.status}</span></div>`;
-    for (const it of [...M.head, { label: "Close", icon: "x", fn: () => {} }]) {
-      const e = btn("mh-b", head, `${icon(it.icon)}`);
-      e.title = it.label; e.setAttribute("aria-label", it.label);
-      e.onclick = act(it);
+    if (M.statusAct) {
+      const e = item("mh-a", head, `${icon(M.statusAct.icon)}<span>${M.statusAct.label}</span>`, M.statusAct.label, "status");
+      e.onclick = act(M.statusAct);
     }
 
-    // big tiles: the things you open the menu for
-    const tiles = div("mt", m);
-    for (const it of M.tiles) {
-      const e = btn(`mt-b${it.accent ? " accent" : ""}`, tiles, `${icon(it.icon)}<span>${it.label}</span>${it.hint ? `<small>${it.hint}</small>` : ""}`);
+    // big tiles: always three, always in the same place
+    const tiles = group("mt", "Quick actions");
+    M.tiles.forEach((it, k) => {
+      const e = item(`mt-b${it.accent ? " accent" : ""}`, tiles, `${icon(it.icon)}<span>${it.label}</span>${it.hint ? `<small>${it.hint}</small>` : ""}`, it.label, `tile${k}`);
       e.onclick = act(it);
+    });
+
+    // things that want you right now, in their own group so the list below never shifts
+    if (M.alerts.length) {
+      const g = group("ma", "Needs you");
+      M.alerts.forEach((it, k) => {
+        const e = item("ma-b", g, `${icon(it.icon)}<span>${it.label}</span>`, it.label, `alert${k}`);
+        if (it.tip) { e.dataset.tip = it.tip; e.setAttribute("aria-description", it.tip); }
+        e.onclick = act(it);
+      });
     }
 
     // everything else, compact
-    const list = div("ml", m);
-    for (const it of M.items) {
-      const e = btn("ml-b", list, `${icon(it.icon)}<span>${it.label}</span>`);
+    const list = group("ml", "More");
+    M.items.forEach((it, k) => {
+      const e = item("ml-b", list, `${icon(it.icon)}<span>${it.label}</span>`, it.label, `item${k}`);
       if (it.tip) { e.dataset.tip = it.tip; e.setAttribute("aria-description", it.tip); }
       e.onclick = act(it);
-    }
+    });
 
     div("msep", m);
 
     // mode: pick directly instead of cycling blind
-    const seg = div("mseg", m);
-    seg.setAttribute("role", "radiogroup");
+    const seg = group("mseg", "Mode");
     for (const o of M.seg.options) {
       const on = o.value === M.seg.value;
-      const e = btn(`mseg-b${on ? " on" : ""}`, seg, `${icon(o.icon)}<span>${o.label}</span>`);
-      e.setAttribute("role", "radio"); e.setAttribute("aria-checked", String(on));
+      const e = item(`mseg-b${on ? " on" : ""}`, seg, `${icon(o.icon)}<span>${o.label}</span>`, o.label, `mode-${o.value}`, "menuitemradio");
+      e.setAttribute("aria-checked", String(on));
       e.onclick = (ev) => { ev.stopPropagation(); if (!on) M.seg.pick(o.value); };
     }
 
-    // switches stay open so you see them flip
-    for (const t of M.toggles) {
-      const e = btn(`mrow${t.on ? " on" : ""}`, m, `${icon(t.icon)}<span class="mrow-l">${t.label}${t.hint ? `<small>${t.hint}</small>` : ""}</span><i class="sw"></i>`);
-      e.setAttribute("role", "switch"); e.setAttribute("aria-checked", String(t.on));
+    // switches stay open so you see them flip; the hint is always there, so rows never jump
+    const sw = group("msw", "Switches");
+    M.toggles.forEach((t, k) => {
+      const e = item(`mrow${t.on ? " on" : ""}`, sw, `${icon(t.icon)}<span class="mrow-l">${t.label}<small>${t.hint}</small></span><i class="sw" aria-hidden="true"></i>`, t.label, `toggle-${t.label}`, "menuitemcheckbox");
+      e.setAttribute("aria-checked", String(t.on));
       e.onclick = (ev) => { ev.stopPropagation(); t.fn(); };
-    }
+    });
+
+    // footer: labelled, with Hide set apart from Settings
+    div("msep", m);
+    const foot = group("mf", "Deskbud");
+    M.footer.forEach((it, k) => {
+      const e = item("mf-b", foot, `${icon(it.icon)}<span>${it.label}</span>`, it.label, `foot${k}`);
+      e.onclick = act(it);
+    });
 
     this.placeMenu();
   }
@@ -278,10 +374,22 @@ export class Overlay {
   private tip: HTMLDivElement;
   private tipFor: HTMLElement | null = null;
   private tipTimer = 0;
+  private tipHiddenAt = 0;
+
+  /** Point the hint at another item: the first waits a moment, neighbours follow at once. */
+  private tipToward(row: HTMLElement | null) {
+    if (row === this.tipFor) return;
+    const warm = this.tip.classList.contains("show") || performance.now() - this.tipHiddenAt < 300;
+    this.hideTip();
+    if (!row) return;
+    this.tipFor = row;
+    if (warm) this.showTip(row);
+    else this.tipTimer = window.setTimeout(() => this.showTip(row), 450);
+  }
 
   private showTip(row: HTMLElement) {
     if (!this.menuOpen || !row.isConnected) return;
-    const label = row.querySelector("span")?.textContent ?? "";
+    const label = row.dataset.label ?? row.querySelector("span")?.textContent ?? "";
     this.tip.innerHTML = `<b>${label.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)}</b><span>${row.dataset.tip!.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)}</span>`;
     // host coordinates (the host may be scaled with the buddy's size)
     const h = this.host.getBoundingClientRect(), r = row.getBoundingClientRect();
@@ -298,6 +406,7 @@ export class Overlay {
 
   private hideTip() {
     clearTimeout(this.tipTimer);
+    if (this.tip.classList.contains("show")) this.tipHiddenAt = performance.now();
     this.tipFor = null;
     this.tip.classList.remove("show");
   }
@@ -332,11 +441,17 @@ export interface MenuAct { label: string; icon: string; fn: () => void; hint?: s
 export interface MenuModel {
   title: string;
   status: string;
-  head: MenuAct[];
-  tiles: MenuAct[];
+  /** the one action that belongs to the status line (e.g. Stop a focus round) */
+  statusAct?: MenuAct;
+  /** always exactly three, so nothing moves */
+  tiles: [MenuAct, MenuAct, MenuAct];
+  /** things that want you right now (Claude, a question, the shelf…): their own group, first */
+  alerts: MenuAct[];
   items: MenuAct[];
   seg: { value: string; options: { value: string; label: string; icon: string }[]; pick: (v: string) => void };
-  toggles: { label: string; icon: string; on: boolean; fn: () => void; hint?: string }[];
+  /** `hint` is always shown, in both states, so the row never changes height */
+  toggles: { label: string; icon: string; on: boolean; fn: () => void; hint: string }[];
+  footer: MenuAct[];
 }
 
 function btn(cls: string, parent: HTMLElement, html: string) {

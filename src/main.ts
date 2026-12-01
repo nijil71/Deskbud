@@ -214,33 +214,31 @@ function menuModel(): MenuModel {
       .then((ok) => { if (!ok) oops("open the snipping tool")(null); })
       .catch(oops("open the snipping tool")),
   }, { force: true });
+  const until = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
   const status = f.running
     ? `${f.s.phase === "work" ? "Focus" : "Break"} ${f.s.paused ? "paused" : "on"} · ${mmss(f.s.paused ? f.s.remaining : f.s.endsAt - Date.now())}`
-    : shushed ? `Shh until ${new Date(settings.shhUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+    : shushed ? `Quiet until ${until(settings.shhUntil)}`
     : keepOn ? "Keeping you green" : "Keep-alive is off";
+
+  // meeting hush: only during a call, and only when it's on in Settings
+  const hushRow = voice.inCall && settings.hush.on && (brain.hushed.length > 0 || brain.hushSkipped);
 
   return {
     title: greetWord(),
     status,
-    head: [
-      { label: "Settings", icon: "gear", fn: panel("settings") },
-      { label: "Hide buddy", icon: "eyeOff", fn: () => invoke("set_buddy_visible", { visible: false }).catch(oops("hide")) },
+    statusAct: f.running ? { label: "Stop", icon: "stop", fn: () => f.cmd("stop") } : undefined,
+    // three tiles, always: the first one follows the focus timer
+    tiles: [
+      !f.running
+        ? { label: "Focus", icon: "headphones", hint: `${settings.focus.work} min`, accent: true, fn: () => f.cmd("start") }
+        : f.s.paused
+          ? { label: "Resume", icon: "play", hint: mmss(f.s.remaining), accent: true, fn: () => f.cmd("resume") }
+          : { label: "Pause", icon: "pause", hint: mmss(f.s.endsAt - Date.now()), accent: true, fn: () => f.cmd("pause") },
+      { label: "Note", icon: "note", fn: panel("notes") },
+      { label: "Snip", icon: "camera", fn: snip },
     ],
-    tiles: f.running
-      ? [
-          f.s.paused
-            ? { label: "Resume", icon: "play", hint: mmss(f.s.remaining), accent: true, fn: () => f.cmd("resume") }
-            : { label: "Pause", icon: "pause", hint: mmss(f.s.endsAt - Date.now()), accent: true, fn: () => f.cmd("pause") },
-          { label: "Stop", icon: "stop", fn: () => f.cmd("stop") },
-          { label: "Note", icon: "note", fn: panel("notes") },
-          { label: "Snip", icon: "camera", fn: snip },
-        ]
-      : [
-          { label: "Focus", icon: "headphones", hint: `${settings.focus.work} min`, accent: true, fn: () => f.cmd("start") },
-          { label: "Note", icon: "note", fn: panel("notes") },
-          { label: "Snip", icon: "camera", fn: snip },
-        ],
+    alerts: menuAlerts(),
     items: menuItems(panel, oops, asleep),
     seg: {
       value: settings.mode,
@@ -253,51 +251,64 @@ function menuModel(): MenuModel {
     },
     toggles: [
       {
-        label: "Keep Teams green", icon: "dot", on: keepOn, hint: keepOn ? "Nudges input when you're idle" : undefined,
+        label: "Keep Teams green", icon: "dot", on: keepOn,
+        hint: keepOn ? "Nudges input while you're away" : "Teams may show you as Away",
         fn: () => patchSettings((s) => { s.keep.enabled = !keepOn; }).catch(oops("change keep-alive")),
       },
       {
-        label: "Shh for an hour", icon: "mute", on: shushed, hint: shushed ? "Meetings still get through" : undefined,
-        fn: () => (shushed ? brain.unshh(true) : brain.shh(60, true)).catch(oops("change shh")),
+        label: "Pause chatter for 1 hour", icon: "zzz", on: shushed,
+        hint: shushed ? `Until ${until(settings.shhUntil)}; meetings get through` : "No bubbles; meetings get through",
+        fn: () => (shushed ? brain.unshh(true) : brain.shh(60, true)).catch(oops("change quiet time")),
       },
-      // in a call with background apps turned down: say which, and let you switch it off
-      ...(voice.inCall && brain.hushed.length ? [{
-        label: "Meeting hush", icon: "sparkles", on: true,
-        hint: `${brain.hushed.slice(0, 2).map((e) => e.replace(/\.exe$/i, "")).join(", ")}${brain.hushed.length > 2 ? ` +${brain.hushed.length - 2}` : ""} turned down`,
-        fn: () => patchSettings((s) => { s.hush.on = false; }).catch(oops("change meeting hush")),
+      ...(hushRow ? [{
+        label: "Turn down background apps", icon: "leaf", on: !brain.hushSkipped,
+        hint: brain.hushSkipped ? "Not during this call" : `${brain.hushed.slice(0, 2).map((e) => e.replace(/\.exe$/i, "")).join(", ")}${brain.hushed.length > 2 ? ` +${brain.hushed.length - 2}` : ""} on low power`,
+        fn: () => { brain.skipHush(!brain.hushSkipped); ui.refreshMenu(); },
       }] : []),
       // only when it matters: you're in a call, or the mic is already muted
       ...(voice.inCall || micMuted ? [{
-        label: "Mute microphone", icon: "micOff", on: micMuted, hint: settings.micHotkey ? "Ctrl + Alt + M" : undefined,
+        label: "Mute microphone", icon: "micOff", on: micMuted, hint: settings.micHotkey ? "Ctrl + Alt + M" : "Every app hears silence",
         fn: () => { invoke<boolean>("mic_mute", { on: !micMuted }).then((m) => showMic(m, true)).catch(oops("mute the microphone")); },
       }] : []),
+    ],
+    footer: [
+      { label: "Settings…", icon: "gear", fn: panel("settings") },
+      { label: "Hide buddy", icon: "eyeOff", fn: () => invoke("set_buddy_visible", { visible: false }).catch(oops("hide")) },
     ],
   };
 }
 
-/** The list section: the entries you switched on in Settings → Right-click menu, plus the contextual ones. */
-function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (e: unknown) => void, asleep: boolean): MenuAct[] {
+/** Things that want you right now. Their own group at the top of the list, so the rest never moves. */
+function menuAlerts(): MenuAct[] {
   const cc = claude ? countLabel(claude.counts()) : "";
-  const all: [MenuItemId | null, MenuAct | null][] = [
-    ["claude", cc ? { label: `Claude · ${cc}`, icon: "laptop", fn: showClaudeSessions, tip: "Which Claude Code sessions are working or waiting for you" } : null],
+  const plan = brain.usageLabel;
+  const all: (MenuAct | null)[] = [
+    inbox?.pending() ? { label: `Answer: ${inbox.pending()}`, icon: "chat", fn: () => inbox!.reshow(), tip: "The question that's waiting for you" } : null,
+    cc && menuShows(settings.menu, "claude") ? { label: `Claude · ${cc}`, icon: "laptop", fn: showClaudeSessions, tip: "Which Claude Code sessions are working or waiting for you" } : null,
+    plan ? { label: plan, icon: "zap", fn: () => brain.showUsage(), tip: "Your Claude 5-hour window: when it resets and how much is used" } : null,
+    shelf.count ? { label: `Shelf · ${shelf.count}`, icon: "box", fn: () => void shelf.show(), tip: "Files I'm holding for you. Drag them out onto any app" } : null,
+    brain.loose.length ? { label: `Loose ends · ${brain.loose.length}`, icon: "folder", fn: () => void brain.checkLoose(true, true), tip: "Repos with uncommitted or unpushed work" } : null,
+    copiedVideo ? { label: "Download copied link…", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo), tip: "Save the video you copied, as MP4 or MP3" } : null,
+  ];
+  return all.filter((a): a is MenuAct => !!a);
+}
+
+/** The list section: the entries you switched on in Settings → Right-click menu. "…" = opens more. */
+function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (e: unknown) => void, asleep: boolean): MenuAct[] {
+  const all: [MenuItemId, MenuAct][] = [
+    ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
+    ["pinsnip", { label: "Pin a snip…", icon: "monitor", fn: pinSnip, tip: "Snip an area and keep it floating on top. Ctrl+Alt+T keeps any window on top" }],
+    ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: "Your last 30 copies. Ctrl+Alt+V pastes as plain text" }],
+    ["launcher", { label: "Launcher…", icon: "rocket", fn: panel("launcher"), tip: "Open apps, folders and sites. Ctrl+Alt+Space from anywhere" }],
+    ["reminders", { label: "Reminders…", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns" }],
+    ["day", { label: "My day…", icon: "comic", fn: panel("day"), tip: "Your day as a comic, standup notes and the weekly report" }],
     ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")), tip: "The weather where you are (set your city in Settings)" }],
     ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")), tip: "A story from Hacker News" }],
-    ["copytext", { label: "Copy text", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
-    ["pinsnip", { label: "Pin a screenshot", icon: "camera", fn: pinSnip, tip: "Snip an area and keep it floating on top. Ctrl+Alt+T keeps any window on top" }],
-    [null, copiedVideo ? { label: "Download copied link", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo), tip: "Save the video you copied, as MP4 or MP3" } : null],
-    [null, brain.usageNow.five ? { label: `Claude plan · ${Math.round(brain.usageNow.five.pct)}%`, icon: "zap", fn: () => brain.showUsage(), tip: "How much of your Claude 5-hour window and week is used" } : null],
-    [null, brain.loose.length ? { label: `Loose ends · ${brain.loose.length}`, icon: "folder", fn: () => void brain.checkLoose(true, true), tip: "Repos with uncommitted or unpushed work" } : null],
-    [null, shelf.count ? { label: `Shelf · ${shelf.count}`, icon: "box", fn: () => void shelf.show(), tip: "Files you asked me to hold. Drag them out onto any app" } : null],
-    [null, inbox?.pending() ? { label: `Answer: ${inbox.pending()}`, icon: "chat", fn: () => inbox!.reshow(), tip: "Bring back the question that's waiting for you" } : null],
-    ["clipboard", { label: "Clipboard", icon: "clipboard", fn: panel("clipboard"), tip: "Your last 30 copies. Ctrl+Alt+V pastes as plain text" }],
-    ["reminders", { label: "Reminders", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns" }],
-    ["day", { label: "My day", icon: "comic", fn: panel("day"), tip: "Your day as a comic, standup notes and the weekly report" }],
-    ["launcher", { label: "Launcher", icon: "rocket", fn: panel("launcher"), tip: "Open apps, folders and sites. Ctrl+Alt+Space from anywhere" }],
     ["nap", { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }), tip: asleep ? "Wake him up" : "He naps until you wake him" }],
     ["surprise", { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }), tip: "A random trick" }],
-    ["lab", { label: "Animation lab", icon: "film", fn: panel("lab"), tip: "Play any of his animations" }],
+    ["lab", { label: "Animation lab…", icon: "film", fn: panel("lab"), tip: "Play any of his animations" }],
   ];
-  return all.filter(([id, it]) => it && (id === null || menuShows(settings.menu, id))).map(([, it]) => it!);
+  return all.filter(([id]) => menuShows(settings.menu, id)).map(([, it]) => it);
 }
 
 /** Snip an area of the screen; it opens as a small window floating above everything. */

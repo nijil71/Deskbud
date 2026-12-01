@@ -725,7 +725,7 @@ async function settings() {
       <h3>${icon("laptop")} Claude Code</h3>
       <div class="setting"><span class="grow">Tell me when Claude finishes or needs me<small>Only for tasks longer than about 25 s, or when Claude is waiting for you. Right-click your buddy to see which sessions are working. This adds five small hooks to ~/.claude/settings.json (a backup is kept).</small></span><label class="switch"><input type="checkbox" id="cch" ${ccOn ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Allow or deny Claude's requests from my bubble<small>When Claude asks permission (run a command, edit a file), I show what it wants with Allow, Deny or "In terminal". I never answer on my own. If you're away, or already in your terminal or editor, Claude asks in the terminal as usual.</small></span><label class="switch"><input type="checkbox" id="cap" ${apOn ? "checked" : ""} ${ccOn ? "" : "disabled"}><i></i></label></div>
-      <div class="setting"><span class="grow">Show my plan usage<small>How much of your Claude Pro / Max 5-hour window and week you've used, with a heads-up at 80 % and 95 %. Read from Claude Code's status line (if you have your own status line, it keeps working). Only the two percentages and reset times are saved.</small></span><label class="switch"><input type="checkbox" id="cus" ${usOn ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Show my plan usage<small>Comes on with the switch above. How much of your Claude Pro / Max 5-hour window and week you've used, with a heads-up at 80 % and 95 %. Read from Claude Code's status line (if you have your own status line, it keeps working). Only the two percentages and reset times are saved.</small></span><label class="switch"><input type="checkbox" id="cus" ${usOn ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">End-of-day loose ends<small>At wrap-up time, your buddy lists repos with uncommitted changes, unpushed commits or branches, or stashes, so nothing is left only on this PC. Checks the folders your recent Claude Code sessions used, plus any you add below (a repo, or a folder of repos). Read-only git commands; nothing is changed.</small></span><label class="switch"><input type="checkbox" id="lon" ${S.looseEnds.on ? "checked" : ""}><i></i></label></div>
       <input id="lfold" class="full" placeholder="More folders, comma separated, e.g. C:\\code, D:\\work" value="${esc(S.looseEnds.folders.join(", "))}">
       <p class="muted" id="cchMsg"></p>
@@ -799,6 +799,7 @@ async function settings() {
     try {
       el.checked = await invoke<boolean>("claude_hooks_set", { on: el.checked });
       msg.textContent = el.checked ? "Connected. Takes effect in new Claude Code sessions." : "Disconnected.";
+      $<HTMLInputElement>("#cus").checked = await invoke<boolean>("claude_usage_status").catch(() => false);
       const ap = $<HTMLInputElement>("#cap");
       ap.disabled = !el.checked;
       if (!el.checked) ap.checked = false;

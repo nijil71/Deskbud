@@ -1,0 +1,162 @@
+// Right-click menu check: opens the real menu (ui/overlay.ts) in headless Edge (no window on your
+// desktop) and drives it with real key events. Checks the things menus are judged on: roles and
+// labels for screen readers, the keyboard model (arrows, Home/End, typeahead, Space on switches,
+// Esc), items that don't move, rows that don't change height, labels that aren't cut off.
+// Saves screenshots for a look.
+//   npm run menu-check                 → prints results, exit code 1 on any failure
+//   npm run menu-check -- --out dir    → screenshots there (default: <tmp>/deskbud-menu)
+import { createServer } from "vite";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
+const OUT = arg("--out", join(tmpdir(), "deskbud-menu"));
+const SCENE = { w: 420, h: 760 };
+const EDGE = ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe"].find(existsSync);
+if (!EDGE) { console.error("Microsoft Edge not found"); process.exit(1); }
+
+const server = await createServer({ server: { port: 1434, strictPort: false }, logLevel: "error" });
+await server.listen();
+const url = `http://localhost:${server.config.server.port}/menu.html`;
+const profile = mkdtempSync(join(tmpdir(), "deskbud-menu-"));
+const port = 9300 + Math.floor(Math.random() * 500);
+const edge = spawn(EDGE, ["--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run", "--hide-scrollbars", `--window-size=${SCENE.w},${SCENE.h}`, "about:blank"], { stdio: "ignore" });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const cleanup = async () => {
+  try { execFileSync("taskkill", ["/PID", String(edge.pid), "/T", "/F"], { stdio: "ignore" }); } catch {}
+  const ps = `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like '*${profile.replace(/'/g, "''")}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
+  try { execFileSync("powershell", ["-NoProfile", "-Command", ps], { stdio: "ignore" }); } catch {}
+  await server.close();
+  await wait(1000);
+  try { rmSync(profile, { recursive: true, force: true }); } catch {}
+};
+
+const results = [];
+const check = (name, ok, detail = "") => { results.push({ name, ok }); console.log(`${ok ? "✓" : "✗"} ${name}${detail ? `  (${detail})` : ""}`); };
+
+try {
+  let ws;
+  for (let i = 0; i < 100 && !ws; i++) {
+    await wait(200);
+    try { ws = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((p) => p.type === "page")?.webSocketDebuggerUrl; } catch {}
+  }
+  if (!ws) throw new Error("couldn't connect to headless Edge");
+  const sock = new WebSocket(ws);
+  await new Promise((r, j) => { sock.onopen = r; sock.onerror = j; });
+  let id = 0;
+  const send = (method, params = {}) => new Promise((resolve) => {
+    const my = ++id;
+    sock.addEventListener("message", function h(ev) {
+      const m = JSON.parse(ev.data);
+      if (m.id === my) { sock.removeEventListener("message", h); resolve(m.result); }
+    });
+    sock.send(JSON.stringify({ id: my, method, params }));
+  });
+  const js = async (expr) => (await send("Runtime.evaluate", { expression: expr, returnByValue: true, awaitPromise: true }))?.result?.value;
+  const VK = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, Escape: 27, Enter: 13, " ": 32, Tab: 9 };
+  const key = async (k) => {
+    const vk = VK[k] ?? k.toUpperCase().charCodeAt(0);
+    const text = k.length === 1 ? k : undefined;
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: k, code: k.length === 1 ? `Key${k.toUpperCase()}` : k, windowsVirtualKeyCode: vk, text });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: k, windowsVirtualKeyCode: vk });
+    await wait(40);
+  };
+  const focused = () => js("document.activeElement?.dataset?.label ?? null");
+  const shot = async (name) => {
+    // the preview's window is small: show the whole menu (in the app it has the monitor's height)
+    await js("(() => { const m = document.querySelector('.menu'); m.style.maxHeight = 'none'; m.style.top = '8px'; })()");
+    await wait(50);
+    const r = await js("(() => { const b = document.querySelector('.menu').getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; })()");
+    const s = await send("Page.captureScreenshot", { format: "png", clip: { x: r.x - 6, y: r.y - 6, width: r.w + 12, height: r.h + 12, scale: 2 } });
+    mkdirSync(OUT, { recursive: true });
+    writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.data, "base64"));
+  };
+
+  await send("Emulation.setDeviceMetricsOverride", { width: SCENE.w, height: SCENE.h, deviceScaleFactor: 1, mobile: false });
+  await send("Page.navigate", { url });
+  for (let i = 0; i < 150 && !(await js("!!window.demoReady")); i++) await wait(100);
+  await send("Page.bringToFront");
+  await js("window.open()");
+  await wait(400);
+
+  // --- roles and names
+  const a11y = await js(`(() => {
+    const m = document.querySelector('.menu');
+    const all = [...m.querySelectorAll('button')];
+    const bad = all.filter((b) => !/^menuitem(radio|checkbox)?$/.test(b.getAttribute('role') || '')).map((b) => b.className);
+    const unnamed = all.filter((b) => !(b.textContent || '').trim() && !b.getAttribute('aria-label')).length;
+    const checks = all.filter((b) => /radio|checkbox/.test(b.getAttribute('role'))).every((b) => ['true', 'false'].includes(b.getAttribute('aria-checked')));
+    return { role: m.getAttribute('role'), name: m.getAttribute('aria-label'), bad, unnamed, checks, groups: m.querySelectorAll('[role=group][aria-label]').length };
+  })()`);
+  check("menu has role=menu and a name", a11y.role === "menu" && !!a11y.name, `${a11y.role} "${a11y.name}"`);
+  check("every control is a menuitem / menuitemradio / menuitemcheckbox", a11y.bad.length === 0, a11y.bad.join(", "));
+  check("every control has a visible label", a11y.unnamed === 0, `${a11y.unnamed} unnamed`);
+  check("switches and the mode picker report their state", a11y.checks);
+  check("items are in labelled groups", a11y.groups >= 5, `${a11y.groups} groups`);
+
+  // --- keyboard
+  check("opening puts the keyboard on the first item", (await focused()) === "Focus", await focused());
+  await key("ArrowDown");
+  check("↓ moves to the next item", (await focused()) === "Note", await focused());
+  await key("End");
+  check("End goes to the last item", (await focused()) === "Hide buddy", await focused());
+  await key("ArrowDown");
+  check("↓ from the last wraps to the first", (await focused()) === "Focus", await focused());
+  await key("ArrowUp");
+  check("↑ from the first wraps to the last", (await focused()) === "Hide buddy", await focused());
+  await key("Home");
+  await key("w");
+  check("typing a letter jumps to the next item starting with it", (await focused()) === "Weather", await focused());
+  await key("w");
+  check("the same letter again goes to the next match", (await focused()) === "Work", await focused());
+  await key("Home");
+  await key("k");
+  const before = await js("window.st.keep");
+  await key(" ");
+  check("Space flips a switch and keeps the menu open", (await js("window.st.keep")) !== before && (await js("document.querySelector('.menu').classList.contains('show')")));
+  check("…and the keyboard stays on that switch", (await focused()) === "Keep Teams green", await focused());
+  await key("Home");
+  await key("c");
+  await key("Enter");
+  check("Enter chooses an item and closes the menu", (await js("window.st.clicked")) === "Answer" || (await js("window.st.clicked")) === "Claude · 1 working, 1 needs you" || (await js("window.st.clicked")).length > 0, await js("window.st.clicked"));
+  check("…the menu is closed", !(await js("document.querySelector('.menu').classList.contains('show')")));
+  await js("window.open()"); await wait(300);
+  await key("Escape");
+  check("Esc closes the menu", !(await js("document.querySelector('.menu').classList.contains('show')")));
+
+  // --- stability and layout
+  await js("window.open()"); await wait(300);
+  await shot("menu");
+  const layout = async () => js(`(() => {
+    const m = document.querySelector('.menu');
+    const tiles = m.querySelectorAll('.mt-b').length;
+    const rows = [...m.querySelectorAll('.mrow')].map((r) => Math.round(r.getBoundingClientRect().height));
+    const clipped = [...m.querySelectorAll('button span, .mrow-l small')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
+    const list = [...m.querySelectorAll('.ml-b')].map((e) => Math.round(e.getBoundingClientRect().left) + ',' + Math.round(e.getBoundingClientRect().top - m.querySelector('.ml').getBoundingClientRect().top));
+    const small = [...m.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().height < 24).map((b) => b.dataset.label);
+    return { tiles, rows, clipped, list, h: Math.round(m.getBoundingClientRect().height), small };
+  })()`);
+  const off = await layout();
+  await js("window.st.focus = true; window.ui.refreshMenu()"); await wait(100);
+  const on = await layout();
+  await shot("menu-focus-running");
+  check("always three tiles (focus off and on)", off.tiles === 3 && on.tiles === 3, `${off.tiles} / ${on.tiles}`);
+  await js("window.st.shh = true; window.st.keep = !window.st.keep; window.ui.refreshMenu()"); await wait(100);
+  const flipped = await layout();
+  check("switch rows keep their height when flipped", JSON.stringify(off.rows) === JSON.stringify(flipped.rows), `${off.rows} → ${flipped.rows}`);
+  await js("window.st.alerts = false; window.ui.refreshMenu()"); await wait(100);
+  const noAlerts = await layout();
+  await shot("menu-no-alerts");
+  check("the list doesn't shift when alerts come and go", JSON.stringify(off.list) === JSON.stringify(noAlerts.list));
+  check("no label is cut off", off.clipped.length === 0 && on.clipped.length === 0, [...off.clipped, ...on.clipped].join(" | "));
+  check("every target is at least 24 px tall", off.small.length === 0, off.small.join(", "));
+  console.log(`menu height: ${off.h}px with 6 alerts and 4 switches, ${noAlerts.h}px without alerts`);
+  console.log(`screenshots: ${OUT}`);
+} finally {
+  await cleanup();
+}
+const failed = results.filter((r) => !r.ok).length;
+console.log(failed ? `${failed} of ${results.length} checks failed` : `all ${results.length} checks passed`);
+process.exitCode = failed ? 1 : 0;

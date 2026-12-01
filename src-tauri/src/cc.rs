@@ -75,8 +75,16 @@ fn usage_line(u: &Value) -> String {
     }
 }
 
+/// When our status line last ran, and whether Claude Code sent plan limits with it. Tells "never
+/// ran" (a Claude Code surface without status lines, like the VS Code panel) apart from "ran
+/// without limits" (not a Pro / Max / Ultra plan, or no reply yet in that session).
+fn seen_file() -> PathBuf {
+    events_file().with_file_name("claude-statusline-seen.json")
+}
+
 fn status_hook(input: &str) -> String {
     let usage = usage_from(input, now_ms());
+    let _ = std::fs::write(seen_file(), json!({ "at": now_ms(), "limits": usage.is_some() }).to_string());
     if let Some(u) = &usage {
         let path = usage_file();
         if let Some(dir) = path.parent() {
@@ -130,6 +138,12 @@ pub fn usage() -> Option<Value> {
     std::fs::read_to_string(usage_file()).ok().and_then(|s| serde_json::from_str(&s).ok())
 }
 
+/// Why there may be no usage yet: when the status line last ran, with or without limits.
+pub fn usage_seen() -> Value {
+    let seen: Value = std::fs::read_to_string(seen_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+    json!({ "installed": usage_installed(), "seen": seen })
+}
+
 fn is_our_status(root: &Value) -> bool {
     root["statusLine"]["command"].as_str().is_some_and(|c| c.contains(" --cc status") && c.to_ascii_lowercase().contains("deskbud"))
 }
@@ -138,9 +152,29 @@ pub fn usage_installed() -> bool {
     settings_path().is_ok_and(|p| is_our_status(&read_settings(&p)))
 }
 
-/// Turn plan usage on (our statusLine, keeping yours to run) or off (yours back).
+/// Turn plan usage on (our statusLine, keeping yours to run) or off (yours back). Switching it off
+/// here is remembered, so connecting Claude Code again or an update won't turn it back on.
 pub fn set_usage(on: bool) -> Result<(), String> {
-    set_usage_at(&settings_path()?, &prev_status_file(), on)
+    set_usage_at(&settings_path()?, &prev_status_file(), on)?;
+    let flag = usage_off_file();
+    if on {
+        let _ = std::fs::remove_file(&flag);
+    } else {
+        let _ = std::fs::write(&flag, "you switched plan usage off in Settings");
+    }
+    Ok(())
+}
+
+fn usage_off_file() -> PathBuf {
+    events_file().with_file_name("plan-usage-off")
+}
+
+/// Claude Code is connected: plan usage comes with it, unless you've switched it off.
+fn auto_usage_at(path: &Path, prev: &Path, off_flag: &Path) -> Result<(), String> {
+    if off_flag.exists() || is_our_status(&read_settings(path)) {
+        return Ok(());
+    }
+    set_usage_at(path, prev, true)
 }
 
 fn set_usage_at(path: &Path, prev_path: &Path, on: bool) -> Result<(), String> {
@@ -359,8 +393,16 @@ fn command_for(event: &str) -> Result<String, String> {
 }
 
 /// Add (install = true) or remove our hooks, leaving everything else in the file untouched.
+/// Connecting also turns on plan usage (unless you switched that off yourself); disconnecting
+/// removes it too.
 pub fn set_hooks(install: bool) -> Result<(), String> {
-    set_hooks_at(&settings_path()?, install)
+    let path = settings_path()?;
+    set_hooks_at(&path, install)?;
+    if install {
+        auto_usage_at(&path, &prev_status_file(), &usage_off_file())
+    } else {
+        set_usage_at(&path, &prev_status_file(), false)
+    }
 }
 
 fn set_hooks_at(path: &Path, install: bool) -> Result<(), String> {
@@ -475,6 +517,10 @@ fn upgrade_hooks_at(path: &Path) {
     if n > 0 && n < EVENTS.len() {
         let _ = set_hooks_at(path, true);
     }
+    // connected before plan usage existed: it comes along (once; switching it off sticks)
+    if n > 0 && path == settings_path().unwrap_or_default().as_path() {
+        let _ = auto_usage_at(path, &prev_status_file(), &usage_off_file());
+    }
 }
 
 #[cfg(test)]
@@ -517,6 +563,26 @@ mod usage_tests {
         set_usage_at(&p, &prev, true).unwrap();
         set_usage_at(&p, &prev, false).unwrap();
         assert!(read_settings(&p).get("statusLine").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn comes_with_claude_code_unless_you_said_no() {
+        let dir = std::env::temp_dir().join("deskbud-autousage-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (p, prev, off) = (dir.join("settings.json"), dir.join("prev.json"), dir.join("off"));
+        let mine = json!({ "type": "command", "command": "my-line" });
+        std::fs::write(&p, json!({ "statusLine": mine }).to_string()).unwrap();
+        auto_usage_at(&p, &prev, &off).unwrap();
+        assert!(is_our_status(&read_settings(&p)), "on automatically");
+        auto_usage_at(&p, &prev, &off).unwrap(); // again (every start): no change, yours still saved
+        set_usage_at(&p, &prev, false).unwrap();
+        assert_eq!(read_settings(&p)["statusLine"], mine);
+        // you switched it off: it stays off
+        std::fs::write(&off, "").unwrap();
+        auto_usage_at(&p, &prev, &off).unwrap();
+        assert_eq!(read_settings(&p)["statusLine"], mine, "respects your no");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

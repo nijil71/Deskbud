@@ -49,6 +49,14 @@ export function usageNudge(u: Usage | null, now: number, told: Set<string>): Usa
   return null;
 }
 
+/** The fallback: an estimate from Claude Code's local logs (src-tauri/src/estimate.rs). */
+export interface Estimate { active: boolean; started_at: number; resets_at: number; tokens: number; busiest: number; pct: number | null }
+
+/** A running window, or null (none, or the window ended since it was computed). */
+export function liveEstimate(e: Estimate | null, now: number): Estimate | null {
+  return e && e.active && now < e.resets_at ? e : null;
+}
+
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 export function untilText(ms: number, now: number) {
   const m = Math.max(0, Math.round((ms - now) / 60_000));

@@ -1,0 +1,69 @@
+// Dev-only: opens the real right-click menu (ui/overlay.ts) with a stand-in model, so
+// scripts/menu-check.mjs can drive it with real key events and check roles, layout and labels.
+import "./tauri-stub";
+
+const w = window as any;
+// the menu asks the host for the keyboard; here the page always has it
+const real = w.__TAURI_INTERNALS__.invoke;
+w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => (cmd === "menu_focus" ? true : real(cmd, args));
+
+const { Buddy } = await import("../buddy/buddy");
+const { registerCore } = await import("../buddy/anims/core");
+const { Overlay } = await import("../ui/overlay");
+await import("../style.css");
+
+const b = new Buddy(document.getElementById("stage")!);
+registerCore(b);
+await b.world.init();
+const ui = new Overlay(document.getElementById("stage")!, b);
+b.start();
+
+// a model shaped like main.ts menuModel(), with state the checks can flip
+const st = { focus: false, keep: true, shh: false, mode: "work", alerts: true, clicked: "" };
+const hit = (label: string) => () => { st.clicked = label; };
+w.st = st;
+w.model = () => ({
+  title: "Good morning",
+  status: st.focus ? "Focus on · 18:42" : "Keeping you green",
+  statusAct: st.focus ? { label: "Stop", icon: "stop", fn: hit("Stop") } : undefined,
+  tiles: [
+    st.focus ? { label: "Pause", icon: "pause", hint: "18:42", accent: true, fn: hit("Pause") } : { label: "Focus", icon: "headphones", hint: "25 min", accent: true, fn: hit("Focus") },
+    { label: "Note", icon: "note", fn: hit("Note") },
+    { label: "Snip", icon: "camera", fn: hit("Snip") },
+  ],
+  alerts: st.alerts ? [
+    { label: "Answer: Deploy to production?", icon: "chat", fn: hit("Answer"), tip: "The question that's waiting for you" },
+    { label: "Claude · 1 working, 1 needs you", icon: "laptop", fn: hit("Claude"), tip: "Sessions" },
+    { label: "Claude plan · 62% used", icon: "zap", fn: hit("Plan"), tip: "Your window" },
+    { label: "Shelf · 3", icon: "box", fn: hit("Shelf"), tip: "Files" },
+    { label: "Loose ends · 2", icon: "folder", fn: hit("Loose"), tip: "Repos" },
+    { label: "Download copied link…", icon: "download", fn: hit("Download"), tip: "Save" },
+  ] : [],
+  items: [
+    { label: "Copy text…", icon: "copy", fn: hit("Copy text"), tip: "Snip an area and its text goes to your clipboard" },
+    { label: "Pin a snip…", icon: "monitor", fn: hit("Pin"), tip: "Keep a snip on top" },
+    { label: "Clipboard…", icon: "clipboard", fn: hit("Clipboard"), tip: "Last 30 copies" },
+    { label: "Launcher…", icon: "rocket", fn: hit("Launcher"), tip: "Open anything" },
+    { label: "Reminders…", icon: "clock", fn: hit("Reminders"), tip: "Breaks and meetings" },
+    { label: "My day…", icon: "comic", fn: hit("My day"), tip: "Comic and standup" },
+    { label: "Weather", icon: "cloud", fn: hit("Weather"), tip: "Weather" },
+    { label: "News", icon: "news", fn: hit("News"), tip: "Hacker News" },
+    { label: "Nap", icon: "moon", fn: hit("Nap"), tip: "Nap" },
+    { label: "Surprise me", icon: "dice", fn: hit("Surprise"), tip: "A trick" },
+    { label: "Animation lab…", icon: "film", fn: hit("Lab"), tip: "Animations" },
+  ],
+  seg: { value: st.mode, options: [{ value: "work", label: "Work", icon: "briefcase" }, { value: "chill", label: "Chill", icon: "sparkles" }, { value: "quiet", label: "Quiet", icon: "mute" }], pick: (v: string) => { st.mode = v; ui.refreshMenu(); } },
+  toggles: [
+    { label: "Keep Teams green", icon: "dot", on: st.keep, hint: st.keep ? "Nudges input while you're away" : "Teams may show you as Away", fn: () => { st.keep = !st.keep; ui.refreshMenu(); } },
+    { label: "Pause chatter for 1 hour", icon: "zzz", on: st.shh, hint: st.shh ? "Until 3:30 PM; meetings get through" : "No bubbles; meetings get through", fn: () => { st.shh = !st.shh; ui.refreshMenu(); } },
+    { label: "Turn down background apps", icon: "leaf", on: true, hint: "OneDrive, Steam +1 on low power", fn: () => {} },
+    { label: "Mute microphone", icon: "micOff", on: false, hint: "Ctrl + Alt + M", fn: () => {} },
+  ],
+  footer: [{ label: "Settings…", icon: "gear", fn: hit("Settings") }, { label: "Hide buddy", icon: "eyeOff", fn: hit("Hide") }],
+});
+w.ui = ui;
+// room around the buddy, as with "smooth movement" (the window covers the monitor)
+(b.world as any).winRect = { x: -2000, y: -2000, w: 6000, h: 6000 };
+w.open = () => ui.openMenu(w.model, { x: 140, y: 230 });
+w.demoReady = true;
+export {};
