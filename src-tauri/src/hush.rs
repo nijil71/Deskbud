@@ -133,7 +133,6 @@ pub fn release() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::System::Threading::NORMAL_PRIORITY_CLASS;
 
     #[test]
     fn list_matching_and_the_never_list() {
@@ -156,13 +155,15 @@ mod tests {
             let _ = CloseHandle(h);
             p
         };
-        assert_eq!(prio(), NORMAL_PRIORITY_CLASS.0);
+        // whatever it started at (normal on a PC, below normal on GitHub's CI runners) comes back
+        let before = prio();
+        assert_ne!(before, IDLE_PRIORITY_CLASS.0);
         let names = apply(&["ping.exe".to_string()]);
         assert!(names.contains(&"ping.exe".to_string()), "{names:?}");
         assert_eq!(prio(), IDLE_PRIORITY_CLASS.0, "hushed");
         assert_eq!(apply(&["ping.exe".to_string()]), names, "applying again changes nothing");
         assert!(release() >= 1);
-        assert_eq!(prio(), NORMAL_PRIORITY_CLASS.0, "given back");
+        assert_eq!(prio(), before, "given back");
         assert_eq!(release(), 0, "nothing left to give back");
         let _ = child.kill();
     }
