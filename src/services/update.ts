@@ -13,7 +13,7 @@ import { loadSettings } from "../shared/settings";
 import { isNewer } from "../shared/version";
 
 /** The GitHub repository releases are published to. */
-export const REPO = "nijil71/Deskbuddy";
+export const REPO = "nijil71/Deskbud";
 
 interface LocalUpdate { version: string; current: string; path: string }
 interface RemoteUpdate { version: string; current: string; url: string }

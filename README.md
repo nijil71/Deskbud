@@ -9,12 +9,12 @@
 He keeps you showing as Available while you grab a coffee, reminds you to drink water and rest your eyes,<br>
 runs your focus timer, converts files you drop on him, and has a personality of his own.
 
-[![Latest release](https://img.shields.io/github/v/release/nijil71/Deskbuddy?label=download&color=2ea44f)](https://github.com/nijil71/Deskbuddy/releases/latest)
-[![CI](https://github.com/nijil71/Deskbuddy/actions/workflows/ci.yml/badge.svg)](https://github.com/nijil71/Deskbuddy/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/nijil71/Deskbud?label=download&color=2ea44f)](https://github.com/nijil71/Deskbud/releases/latest)
+[![CI](https://github.com/nijil71/Deskbud/actions/workflows/ci.yml/badge.svg)](https://github.com/nijil71/Deskbud/actions/workflows/ci.yml)
 [![Platform: Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)](#install)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[**Download**](https://github.com/nijil71/Deskbuddy/releases/latest) · [Features](#what-he-does) · [Privacy](#privacy) · [FAQ](#faq) · [Contributing](CONTRIBUTING.md)
+[**Download**](https://github.com/nijil71/Deskbud/releases/latest) · [Features](#what-he-does) · [Privacy](#privacy) · [FAQ](#faq) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -24,7 +24,7 @@ runs your focus timer, converts files you drop on him, and has a personality of 
 
 ## Install
 
-1. **Download** `Deskbud_x.y.z_x64-setup.exe` from the [latest release](https://github.com/nijil71/Deskbuddy/releases/latest).
+1. **Download** `Deskbud_x.y.z_x64-setup.exe` from the [latest release](https://github.com/nijil71/Deskbud/releases/latest).
 2. **Run it.** No admin rights needed. If Windows says *"Windows protected your PC"*, click **More info → Run anyway** ([why?](#windows-protected-your-pc)).
 3. **Say hi.** Your buddy drops onto the taskbar and waves. Right-click him for everything else.
 
@@ -111,7 +111,7 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 
 ### "Windows protected your PC"
 
-Windows shows this for apps that aren't signed with a paid code-signing certificate, and Deskbud isn't signed yet. Click **More info → Run anyway**. If you'd rather check first, every release is built in the open by [GitHub Actions](https://github.com/nijil71/Deskbuddy/actions/workflows/release.yml) from this source code, and each release lists SHA-256 checksums of its files.
+Windows shows this for apps that aren't signed with a paid code-signing certificate, and Deskbud isn't signed yet. Click **More info → Run anyway**. If you'd rather check first, every release is built in the open by [GitHub Actions](https://github.com/nijil71/Deskbud/actions/workflows/release.yml) from this source code, and each release lists SHA-256 checksums of its files.
 
 ### Is the keep-alive feature allowed at my workplace?
 
@@ -137,15 +137,15 @@ Not yet. Deskbud relies on Windows features (taskbar position, idle time, built-
 
 ### Something's wrong
 
-Please [open a bug report](https://github.com/nijil71/Deskbuddy/issues/new?template=bug_report.yml). Your version number is shown in the tray menu, next to "Check for updates".
+Please [open a bug report](https://github.com/nijil71/Deskbud/issues/new?template=bug_report.yml). Your version number is shown in the tray menu, next to "Check for updates".
 
 ## Build from source
 
 You need Windows 10/11, [Node.js](https://nodejs.org) 22.6+, [Rust](https://rustup.rs) and the Visual Studio C++ build tools. [CONTRIBUTING.md](CONTRIBUTING.md#set-up-your-computer) has one-line install commands for each.
 
 ```powershell
-git clone https://github.com/nijil71/Deskbuddy.git
-cd Deskbuddy
+git clone https://github.com/nijil71/Deskbud.git
+cd Deskbud
 npm install
 npm run tauri dev      # run with live reload
 npm run tauri build    # make an installer in src-tauri/target/release/bundle/

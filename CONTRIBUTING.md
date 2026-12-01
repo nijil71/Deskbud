@@ -6,9 +6,9 @@ By taking part you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Ways to help
 
-- **Report a bug.** [Open a bug report](https://github.com/nijil71/Deskbuddy/issues/new?template=bug_report.yml). Steps to reproduce and a screenshot make a huge difference.
-- **Suggest an idea.** [Open a feature idea](https://github.com/nijil71/Deskbuddy/issues/new?template=feature_request.yml).
-- **Fix something.** Issues labelled [`good first issue`](https://github.com/nijil71/Deskbuddy/labels/good%20first%20issue) are a nice place to start.
+- **Report a bug.** [Open a bug report](https://github.com/nijil71/Deskbud/issues/new?template=bug_report.yml). Steps to reproduce and a screenshot make a huge difference.
+- **Suggest an idea.** [Open a feature idea](https://github.com/nijil71/Deskbud/issues/new?template=feature_request.yml).
+- **Fix something.** Issues labelled [`good first issue`](https://github.com/nijil71/Deskbud/labels/good%20first%20issue) are a nice place to start.
 - **Improve the docs.** If something confused you, it will confuse the next person too.
 
 For anything bigger than a small fix, please open an issue first so we can agree on the approach before you spend time on it.
@@ -28,8 +28,8 @@ The last line installs the C++ build tools Rust needs. Close and reopen your ter
 ## Get the code running
 
 ```powershell
-git clone https://github.com/nijil71/Deskbuddy.git
-cd Deskbuddy
+git clone https://github.com/nijil71/Deskbud.git
+cd Deskbud
 npm install
 npm run tauri dev
 ```
@@ -116,7 +116,7 @@ docs: explain how to change work hours
    git tag v1.0.4
    git push origin main v1.0.4
    ```
-4. The [Release workflow](.github/workflows/release.yml) builds the installers and publishes them on the [Releases page](https://github.com/nijil71/Deskbuddy/releases). Installed buddies offer the update within about 12 hours.
+4. The [Release workflow](.github/workflows/release.yml) builds the installers and publishes them on the [Releases page](https://github.com/nijil71/Deskbud/releases). Installed buddies offer the update within about 12 hours.
 
 `npm run release` also copies the installer into `releases/`. A buddy you built yourself on the same PC picks it up within about 2 minutes and offers a one-click update. That local shortcut is turned off in the published builds.
 

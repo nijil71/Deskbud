@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Only the [latest release](https://github.com/nijil71/Deskbuddy/releases/latest) gets security fixes. Please update before reporting.
+Only the [latest release](https://github.com/nijil71/Deskbud/releases/latest) gets security fixes. Please update before reporting.
 
 ## Reporting a vulnerability
 
@@ -10,7 +10,7 @@ Only the [latest release](https://github.com/nijil71/Deskbuddy/releases/latest) 
 
 Report it privately through GitHub instead:
 
-1. Go to the [Security tab](https://github.com/nijil71/Deskbuddy/security) of this repository.
+1. Go to the [Security tab](https://github.com/nijil71/Deskbud/security) of this repository.
 2. Click **Report a vulnerability**.
 3. Describe the problem, how to reproduce it, and what an attacker could do with it.
 

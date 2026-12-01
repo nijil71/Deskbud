@@ -4,8 +4,7 @@ version = "1.0.12"
 description = "A hand-drawn desktop buddy for Windows"
 authors = ["nijil71 and Deskbud contributors"]
 license = "MIT"
-repository = "https://github.com/nijil71/Deskbuddy"
-homepage = "https://github.com/nijil71/Deskbuddy"
+repository = "https://github.com/nijil71/Deskbud"
 edition = "2021"
 publish = false
 

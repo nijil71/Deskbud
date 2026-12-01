@@ -38,7 +38,7 @@
     "targets": ["nsis", "msi"],
     "publisher": "Deskbud contributors",
     "copyright": "Copyright (c) 2026 nijil71 and Deskbud contributors. MIT License.",
-    "homepage": "https://github.com/nijil71/Deskbuddy",
+    "homepage": "https://github.com/nijil71/Deskbud",
     "license": "MIT",
     "category": "Utility",
     "shortDescription": "A hand-drawn desktop buddy for Windows",

@@ -62,12 +62,12 @@ jobs:
             ## Install
 
             1. Download **`Deskbud_x.y.z_x64-setup.exe`** below (the `.msi` is for IT deployment).
-            2. Run it. If Windows shows "Windows protected your PC", click **More info → Run anyway**. Deskbud isn't code-signed yet; see the [README](https://github.com/nijil71/Deskbuddy#windows-protected-your-pc) for why.
+            2. Run it. If Windows shows "Windows protected your PC", click **More info → Run anyway**. Deskbud isn't code-signed yet; see the [README](https://github.com/nijil71/Deskbud#windows-protected-your-pc) for why.
             3. Your buddy appears on the taskbar. Right-click him for the menu.
 
             Already installed? Just run the new installer. Your settings and notes are kept.
 
-            See [CHANGELOG.md](https://github.com/nijil71/Deskbuddy/blob/main/CHANGELOG.md) for what's new.
+            See [CHANGELOG.md](https://github.com/nijil71/Deskbud/blob/main/CHANGELOG.md) for what's new.
 
   winget:
     # Opens a pull request on microsoft/winget-pkgs for the new version, so `winget upgrade` finds it.

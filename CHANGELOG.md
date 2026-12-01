@@ -103,7 +103,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 First public release.
 
 ### Added
-- Ready-made Windows installers published on [GitHub Releases](https://github.com/nijil71/Deskbuddy/releases).
+- Ready-made Windows installers published on [GitHub Releases](https://github.com/nijil71/Deskbud/releases).
 - The buddy tells you when a new release is out (about twice a day it asks GitHub; turn it off in Settings → App).
 - Installer now sets up Microsoft WebView2 automatically if it's missing.
 - Open-source project files: license (MIT), contributing guide, code of conduct, security policy, issue and pull request templates, CI.
@@ -148,4 +148,4 @@ First public release.
 
 - First version: the animated buddy, Teams keep-alive, focus timer, reminders, meetings, notes, clipboard history, launcher and weather.
 
-[Unreleased]: https://github.com/nijil71/Deskbuddy/commits/main
+[Unreleased]: https://github.com/nijil71/Deskbud/commits/main

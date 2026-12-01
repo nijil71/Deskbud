@@ -4,13 +4,13 @@
   "version": "1.0.12",
   "description": "A hand-drawn desktop buddy for Windows that lives on your taskbar, keeps you Available, and reminds you to look after yourself.",
   "license": "MIT",
-  "homepage": "https://github.com/nijil71/Deskbuddy#readme",
+  "homepage": "https://github.com/nijil71/Deskbud#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/nijil71/Deskbuddy.git"
+    "url": "git+https://github.com/nijil71/Deskbud.git"
   },
   "bugs": {
-    "url": "https://github.com/nijil71/Deskbuddy/issues"
+    "url": "https://github.com/nijil71/Deskbud/issues"
   },
   "engines": {
     "node": ">=22.6"
