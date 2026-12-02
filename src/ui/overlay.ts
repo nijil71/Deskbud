@@ -73,6 +73,9 @@ export class Overlay {
   /** The little "mic off" tag next to the buddy while your microphone is muted. */
   setMicMuted(on: boolean) { this.mic.classList.toggle("show", on); }
 
+  /** counts bubbles shown, so a caller can tell whether its bubble was replaced */
+  sayCount = 0;
+
   /** Show a speech bubble. Important messages (with buttons) aren't replaced by chatter. */
   say = (text: string, opts: SayOpts = {}) => {
     if (this.quiet && !opts.buttons) return;
@@ -80,6 +83,7 @@ export class Overlay {
       if (this.queue.length < 3) this.queue.push({ text, opts });
       return;
     }
+    this.sayCount++;
     clearTimeout(this.hideTimer);
     this.currentKey = opts.key ?? "";
     this.bubble.classList.toggle("thought", !!opts.thought);

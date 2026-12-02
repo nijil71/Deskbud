@@ -34,7 +34,8 @@ pub fn wanted(exe: &str, list: &[String]) -> bool {
 /// pid -> (exe, the priority class it had before)
 static HUSHED: Mutex<Option<HashMap<u32, (String, u32)>>> = Mutex::new(None);
 
-fn processes() -> Vec<(u32, String)> {
+/// Every running process: (pid, lower-case exe name).
+pub(crate) fn processes() -> Vec<(u32, String)> {
     let mut out = Vec::new();
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };

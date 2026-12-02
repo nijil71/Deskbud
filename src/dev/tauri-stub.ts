@@ -29,6 +29,9 @@ const store = new Map<string, unknown>();
       return null;
     }
     if (cmd === "get_monitors") return monitors;
+    // classic Outlook, as a scenario sets it (window.__outlook = [rows]); otherwise "not open"
+    if (cmd === "calendar_outlook") return (window as any).__outlook ? { status: "ok", data: JSON.stringify((window as any).__outlook) } : { status: "closed", data: "" };
+    if (cmd === "update_can_install") return false;
     // commands the app reads a list from
     if (["clip_history", "clip_pins", "file_lockers", "hush_apply", "loose_ends", "media_pause_for_call", "recent_files"].includes(cmd)) return [];
     if (cmd === "paths_exist") return (args?.paths ?? []).map(() => true);

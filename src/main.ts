@@ -21,6 +21,8 @@ import { NOISE_KINDS } from "./services/noise";
 import { menuShows, type MenuItemId } from "./shared/menu";
 import { flushBeforeQuit, loadSession, onBeforeQuit, saveSession } from "./services/session";
 import { ocrSnip } from "./ui/ocr";
+import { runTour } from "./ui/tour";
+import { Tips } from "./services/tips";
 import { forgetHistory } from "./services/activity";
 import { Brain, type Presence, type SysStats, type Fg, type Media } from "./buddy/brain";
 import { Voice } from "./buddy/voice";
@@ -57,6 +59,7 @@ let brain: Brain;
 let voice: Voice;
 let claude: ClaudeWatcher | null = null;
 let inbox: Awaited<ReturnType<typeof setupInbox>> | null = null;
+let tips: Tips | null = null;
 const mem = new Remember();
 
 // ------------------------------------------------------------------ appearance
@@ -286,7 +289,8 @@ function menuModel(): MenuModel {
     ],
     footer: [
       { label: "Settings…", icon: "gear", fn: panel("settings") },
-      { label: "Hide buddy", icon: "eyeOff", fn: () => invoke("set_buddy_visible", { visible: false }).catch(oops("hide")) },
+      { label: "Help…", icon: "book", fn: panel("help") },
+      { label: "Hide", icon: "eyeOff", fn: () => invoke("set_buddy_visible", { visible: false }).catch(oops("hide")), tip: "Hide your buddy. The tray icon brings him back" },
     ],
   };
 }
@@ -315,7 +319,13 @@ function focusChips(): MenuModel["chips"] {
 function menuAlerts(): MenuAct[] {
   const cc = claude ? countLabel(claude.counts()) : "";
   const plan = brain.usageLabel;
+  // the next meeting, once it's within the hour (Join from its bubble)
+  const nm = brain.nextMeeting(), nmIn = nm ? Math.round((nm.at - Date.now()) / 60_000) : 0;
   const all: (MenuAct | null)[] = [
+    nm && nmIn <= 60 ? {
+      label: `${nmIn <= 0 ? "Now" : nmIn < 60 ? `In ${nmIn} min` : "In 1 h"}: ${nm.title.length > 22 ? nm.title.slice(0, 21) + "…" : nm.title}`,
+      icon: "clock", fn: () => brain.showNextMeeting(), tip: nm.url ? "Your next meeting. Click for the Join button" : "Your next meeting",
+    } : null,
     inbox?.pending() ? { label: `Answer: ${inbox.pending()}`, icon: "chat", fn: () => inbox!.reshow(), tip: "The question that's waiting for you" } : null,
     cc && menuShows(settings.menu, "claude") ? { label: `Claude · ${cc}`, icon: "laptop", fn: showClaudeSessions, tip: "Which Claude Code sessions are working or waiting for you" } : null,
     plan ? { label: plan, icon: "zap", fn: () => brain.showUsage(), tip: "Your Claude 5-hour window: when it resets and how much is used" } : null,
@@ -421,6 +431,24 @@ buddy.world.onLand = (impact, surface) => {
 };
 buddy.world.onFall = () => buddy.play("airborne", undefined, { force: true });
 
+// ------------------------------------------------------------------ tour and help
+
+const hasCalendar = () => brain.calendar.sources.some((x) => x.ok);
+const openPanel = (tab: string) => void invoke("open_panel", { tab }).catch(() => {});
+function tour(intro: boolean) {
+  return runTour(buddy, ui, { panel: openPanel, hasCalendar }, { intro });
+}
+
+/** Help tab → "Try it": things that happen here, in the buddy window. */
+function helpTry(act: string) {
+  if (act === "tour") return void tour(false);
+  if (act === "copytext") return void ocrSnip(buddy, ui);
+  if (act === "pinsnip") return pinSnip();
+  if (act === "noise") { brain.toggleNoise(); return ui.refreshMenu(); }
+  if (act === "weather") return void brain.showWeather();
+  if (act === "focus") return brain.focus.running ? ui.say("A focus round is already running 🎧", { ms: 2500 }) : brain.focus.cmd("start", 25);
+}
+
 // ------------------------------------------------------------------ boot
 
 async function boot() {
@@ -463,7 +491,10 @@ async function boot() {
   }, 1000);
   await shelf.load().catch((e) => console.error("shelf", e));
   await setupDrop(buddy, ui, () => brain.onPoke(0.04), shelf);
-  startUpdateChecks(buddy, ui);
+  // a downloaded update installs when the PC is locked or you've been away 10+ minutes
+  startUpdateChecks(buddy, ui, () => ({ away: brain.presence.locked || brain.awayMs >= 10 * 60_000, busy: voice.inCall || brain.focus.running }));
+  brain.calendar.onChange = () => ui.refreshMenu();
+  await brain.calendar.start();
   // Microphone: Ctrl+Alt+M (Rust) or the menu switch toggles it; a poll catches changes made elsewhere.
   await listen<{ on?: boolean; title?: string; error?: string }>("pin-window", (e) => onPinWindow(e.payload));
   await listen<{ muted?: boolean; error?: string }>("mic-mute", (e) => {
@@ -489,11 +520,16 @@ async function boot() {
     hush: () => voice.inCall || voice.mode === "quiet" || brain.presence.locked,
   });
   invoke("set_typing", { on: settings.play.typing }).catch(() => {});
-  await listen<Presence>("presence", (e) => brain.onPresence(e.payload));
+  let wasInCall = false;
+  await listen<Presence>("presence", (e) => {
+    brain.onPresence(e.payload);
+    if (wasInCall && !e.payload.inCall) setTimeout(() => tips?.onCallEnd(), 90_000); // once you've settled back in
+    wasInCall = e.payload.inCall;
+  });
   await listen("nudge-request", () => brain.onNudgeRequest());
   await listen("nudge-done", () => brain.onNudgeDone());
   await listen<SysStats>("sysmon", (e) => brain.onSysmon(e.payload));
-  await listen<string>("clipboard", (e) => { copiedVideo = ""; brain.onClipboard(e.payload); });
+  await listen<string>("clipboard", (e) => { copiedVideo = ""; brain.onClipboard(e.payload); tips?.onCopy(); });
   // You copied a video link: offer to download it (once per link; "Not now" twice turns this off).
   await listen<string>("clipboard-link", (e) => {
     const url = e.payload;
@@ -503,7 +539,7 @@ async function boot() {
     offeredLinks.add(url);
     void offerDownload(buddy, ui, url, { notNow: () => voice.dismissed("dl-offer") });
   });
-  await listen<Fg>("fg", (e) => brain.onForeground(e.payload));
+  await listen<Fg>("fg", (e) => { brain.onForeground(e.payload); tips?.onForeground(e.payload.exe, e.payload.title, brain.category); });
   await rhythm.start();
   await listen<Media | null>("media", (e) => brain.onMedia(e.payload));
   await listen<boolean>("visibility", (e) => { brain.userVisible = e.payload; buddy.setHidden(!e.payload); });
@@ -533,7 +569,14 @@ async function boot() {
     if (e.payload === "dnd") patchSettings((s) => { s.dnd = !s.dnd; });
     if (e.payload === "shh") voice.shushed ? brain.unshh() : brain.shh(60);
     if (e.payload === "update") void checkForUpdate(buddy, ui, true);
+    if (e.payload === "tour") void tour(false);
   });
+  await listen<string>("help-try", (e) => helpTry(e.payload));
+  tips = new Tips(voice, mem, {
+    settings: () => settings, panel: openPanel, hasCalendar,
+    claudeOn: () => invoke<boolean>("claude_hooks_status").catch(() => true),
+  });
+  setInterval(() => { if (!brain.isAway && !voice.inCall) tips?.onIdleMoment(mem.m.daysTogether); }, 10 * 60_000);
   await listen<{ action: string; args?: any }>("lab-play", (e) => {
     const { action, args } = e.payload;
     if (action === "__say") return ui.say(args, { ms: 3000 });
@@ -619,18 +662,12 @@ async function boot() {
 
   if (!settings.firstRun) setTimeout(() => brain.greet(gap, false), 900);
   if (settings.firstRun) {
-    setTimeout(() => {
-      buddy.play("wave", { text: "Hi! I'm your desk buddy 👋" }, { force: true }).then(() =>
-        ui.say("I'll keep Teams green when you step away, remind you to rest, and hang out. Right-click me for stuff!", {
-          buttons: [{ label: "Nice!", primary: true, fn: () => {} }, { label: "Settings", fn: () => invoke("open_panel", { tab: "settings" }) }],
-        }),
-      );
-      patchSettings((s) => { s.firstRun = false; });
-    }, 1400);
+    setTimeout(() => void tour(true), 1400);
+    patchSettings((s) => { s.firstRun = false; });
   }
   brain.run();
   // dev builds only (stripped from releases): lets scripts/app-check.mjs drive the real app headlessly
-  if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, get settings() { return settings; } };
+  if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, get settings() { return settings; } };
 }
 
 boot();

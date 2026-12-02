@@ -101,11 +101,11 @@ try {
   await key("ArrowDown");
   check("↓ moves to the next item", (await focused()) === "Note", await focused());
   await key("End");
-  check("End goes to the last item", (await focused()) === "Hide buddy", await focused());
+  check("End goes to the last item", (await focused()) === "Hide", await focused());
   await key("ArrowDown");
   check("↓ from the last wraps to the first", (await focused()) === "Focus", await focused());
   await key("ArrowUp");
-  check("↑ from the first wraps to the last", (await focused()) === "Hide buddy", await focused());
+  check("↑ from the first wraps to the last", (await focused()) === "Hide", await focused());
   await key("Home");
   await key("w");
   check("typing a letter jumps to the next item starting with it", (await focused()) === "Weather", await focused());

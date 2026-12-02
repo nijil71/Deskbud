@@ -64,7 +64,7 @@ w.model = () => ({
     { label: "Background noise", icon: "volume", on: false, hint: "Brown noise", fn: () => {} },
     { label: "Mute microphone", icon: "micOff", on: false, hint: "Ctrl + Alt + M", fn: () => {} },
   ],
-  footer: [{ label: "Settings…", icon: "gear", fn: hit("Settings") }, { label: "Hide buddy", icon: "eyeOff", fn: hit("Hide") }],
+  footer: [{ label: "Settings…", icon: "gear", fn: hit("Settings") }, { label: "Help…", icon: "book", fn: hit("Help") }, { label: "Hide", icon: "eyeOff", fn: hit("Hide") }],
 });
 w.ui = ui;
 // room around the buddy, as with "smooth movement" (the window covers the monitor)

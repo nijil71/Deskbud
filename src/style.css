@@ -174,7 +174,7 @@ html, body {
 
 /* footer: Settings… on the left, Hide buddy set apart on the right */
 .menu .mf { display: flex; justify-content: space-between; gap: 6px; }
-.menu .mf-b { padding: 6px 8px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--ui-muted); min-height: 28px; }
+.menu .mf-b { white-space: nowrap; padding: 6px 8px; border-radius: 8px; font-size: 12px; font-weight: 500; color: var(--ui-muted); min-height: 28px; }
 .menu .mf-b:hover, .menu .mf-b:focus-visible { color: var(--ui-ink); }
 
 /* ---- focus ring ---- */

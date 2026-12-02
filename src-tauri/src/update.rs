@@ -1,6 +1,8 @@
-// Local self-update: `npm run release` builds a new installer and copies it into <project>/releases;
-// the running buddy notices the higher version and offers to install it. No server, no signing —
-// the folder is baked in at compile time (independent of where Cargo keeps its build cache).
+// Updates, two ways:
+//  • Local (developers): `npm run release` builds a new installer and copies it into <project>/releases;
+//    the running buddy notices the higher version and offers to install it. The folder is baked in at
+//    compile time (independent of where Cargo keeps its build cache).
+//  • GitHub releases (everyone): see "updates from GitHub releases" below.
 
 use serde::Serialize;
 use std::os::windows::process::CommandExt;
@@ -99,9 +101,99 @@ pub fn launch_installer(path: &str) -> Result<(), String> {
         .map_err(|e| format!("Couldn't start the installer: {e}"))
 }
 
+// ------------------------------------------------------------------ updates from GitHub releases
+//
+// "Install updates automatically": the new installer is downloaded from the GitHub release in the
+// background, checked against the release's SHA256SUMS.txt, and kept in %LOCALAPPDATA%\Deskbud-updates.
+// It runs (passive, update mode, relaunch after) when you step away, or when you click "Update now".
+// Only for per-user installs made with the setup .exe; MSI installs (IT) keep the "Download" button.
+
+const RELEASES: &str = "https://github.com/nijil71/Deskbud/releases/download/";
+
+fn updates_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Deskbud-updates"))
+}
+
+/// Installed per-user by the setup .exe (it lives under %LOCALAPPDATA%), so its installer can update it.
+pub fn can_self_update() -> bool {
+    let (Ok(exe), Some(local)) = (std::env::current_exe(), std::env::var_os("LOCALAPPDATA")) else { return false };
+    exe.starts_with(PathBuf::from(local))
+}
+
+/// The line for `name` in a sha256sum file ("<hash>  <name>" or "<hash> *<name>").
+fn sum_for(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|l| {
+        let (hash, file) = l.trim().split_once(char::is_whitespace)?;
+        let file = file.trim().trim_start_matches('*');
+        (file == name && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hash.to_ascii_lowercase())
+    })
+}
+
+/// Download (or reuse) the installer for `version` and return its path once its checksum matches.
+pub fn fetch_release(version: &str) -> Result<String, String> {
+    if ver(version).is_none() || !version.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+        return Err("Odd version number".into());
+    }
+    if !can_self_update() {
+        return Err("This copy wasn't installed with the setup program, so it can't update itself".into());
+    }
+    let dir = updates_dir().ok_or("No local app data folder")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let name = format!("Deskbud_{version}_x64-setup.exe");
+    let base = format!("{RELEASES}v{version}/");
+    let sums = crate::net::get(&format!("{base}SHA256SUMS.txt"), 64 * 1024, Duration::from_secs(30))?;
+    let want = sum_for(&String::from_utf8_lossy(&sums), &name).ok_or("The release has no checksum for its installer")?;
+    let path = dir.join(&name);
+    // already downloaded (an earlier check, or before a restart)
+    if std::fs::read(&path).is_ok_and(|b| crate::net::sha256(&b) == want) {
+        return Ok(path.to_string_lossy().into_owned());
+    }
+    let bytes = crate::net::get(&format!("{base}{name}"), 80 * 1024 * 1024, Duration::from_secs(300))?;
+    if crate::net::sha256(&bytes) != want {
+        return Err("The download didn't match the release's checksum, so I threw it away".into());
+    }
+    let part = dir.join(format!("{name}.part"));
+    std::fs::write(&part, &bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
+    // only the newest installer is kept
+    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy() != name {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Run a downloaded installer (checked again first), like `launch_installer`. The caller quits right after.
+pub fn launch_fetched(path: &str, version: &str) -> Result<(), String> {
+    let dir = updates_dir().ok_or("No local app data folder")?;
+    let p = Path::new(path);
+    let name = format!("Deskbud_{version}_x64-setup.exe");
+    if p.parent() != Some(dir.as_path()) || p.file_name().is_none_or(|n| n.to_string_lossy() != name) || !p.is_file() {
+        return Err("That installer is gone. I'll download it again".into());
+    }
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    std::process::Command::new(p)
+        .args(["/P", "/UPDATE", "/R"])
+        .creation_flags(DETACHED_PROCESS)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Couldn't start the installer: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_checksum_files() {
+        let h = "a".repeat(64);
+        let sums = format!("{h}  Deskbud_1.0.14_x64-setup.exe\n{}  Deskbud_1.0.14_x64_en-US.msi\n", "b".repeat(64));
+        assert_eq!(sum_for(&sums, "Deskbud_1.0.14_x64-setup.exe"), Some(h.clone()));
+        assert_eq!(sum_for(&format!("{h} *Deskbud_1.0.14_x64-setup.exe"), "Deskbud_1.0.14_x64-setup.exe"), Some(h.clone()));
+        assert_eq!(sum_for(&sums, "Deskbud_1.0.13_x64-setup.exe"), None);
+        assert_eq!(sum_for("xyz  Deskbud_1.0.14_x64-setup.exe", "Deskbud_1.0.14_x64-setup.exe"), None);
+    }
 
     #[test]
     fn parses_installer_names() {

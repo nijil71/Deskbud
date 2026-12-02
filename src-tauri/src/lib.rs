@@ -1,5 +1,6 @@
 mod backup;
 mod beat;
+mod calendar;
 mod cc;
 mod clip;
 mod convert;
@@ -11,6 +12,7 @@ mod input;
 mod locks;
 mod loose;
 mod media;
+mod net;
 mod ocr;
 mod pin;
 mod shelf;
@@ -401,6 +403,42 @@ fn claude_usage() -> Option<serde_json::Value> {
 #[tauri::command]
 fn claude_usage_seen() -> serde_json::Value {
     cc::usage_seen()
+}
+
+/// Can this copy update itself from GitHub (a per-user install made by the setup .exe)?
+#[tauri::command]
+fn update_can_install() -> bool {
+    update::can_self_update()
+}
+
+/// Download the installer for a GitHub release and check its checksum. Returns where it is.
+#[tauri::command]
+async fn update_fetch(version: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || update::fetch_release(&version)).await.map_err(|e| e.to_string())?
+}
+
+/// Run a downloaded installer, then quit so it can replace us (it starts the new version after).
+#[tauri::command]
+async fn update_install(app: AppHandle, path: String, version: String) -> Result<(), String> {
+    update::launch_fetched(&path, &version)?;
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        app.exit(0);
+    });
+    Ok(())
+}
+
+/// Appointments from classic Outlook (only if it's already running).
+#[tauri::command]
+async fn calendar_outlook(days: u32) -> calendar::OutlookRead {
+    tauri::async_runtime::spawn_blocking(move || calendar::outlook(days)).await
+        .unwrap_or(calendar::OutlookRead { status: "error".into(), data: "Couldn't read Outlook".into() })
+}
+
+/// A published calendar (.ics link), as text.
+#[tauri::command]
+async fn calendar_fetch(url: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || calendar::fetch_ics(&url)).await.map_err(|e| e.to_string())?
 }
 
 /// Plan usage estimated from Claude Code's local logs (when the status line isn't available).
@@ -966,6 +1004,7 @@ fn build_tray(app: &AppHandle, st: &Arc<Shared>) -> tauri::Result<()> {
             &MenuItem::with_id(app, "shh", "Shh for 1 hour", true, None::<&str>)?,
             &dnd,
             &MenuItem::with_id(app, "settings", "Settings && looks", true, None::<&str>)?,
+            &MenuItem::with_id(app, "help", "Help && tour", true, None::<&str>)?,
             &MenuItem::with_id(app, "lab", "Animation lab", true, None::<&str>)?,
             &MenuItem::with_id(app, "update", &format!("Check for updates (v{})", app.package_info().version), true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
@@ -1001,7 +1040,7 @@ fn build_tray(app: &AppHandle, st: &Arc<Shared>) -> tauri::Result<()> {
                 "dnd" | "shh" | "update" => {
                     let _ = app.emit("tray", id);
                 }
-                "focus" | "reminders" | "notes" | "clipboard" | "launcher" | "settings" | "lab" => {
+                "focus" | "reminders" | "notes" | "clipboard" | "launcher" | "settings" | "help" | "lab" => {
                     open_panel_inner(app, id)
                 }
                 _ => {}
@@ -1112,6 +1151,11 @@ pub fn run() {
             claude_hooks_set,
             local_update,
             install_local_update,
+            update_can_install,
+            update_fetch,
+            update_install,
+            calendar_outlook,
+            calendar_fetch,
             open_panel,
             set_buddy_visible,
             set_dnd,

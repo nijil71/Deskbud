@@ -66,10 +66,13 @@ export interface Settings {
   play: { cursor: boolean; typing: boolean };
   launcher: LaunchItem[];
   meetings: Meeting[];
+  /** meeting warnings from your calendar: classic Outlook on this PC (while it's open) and published .ics links */
+  calendar: { outlook: boolean; links: string[] };
   autostart: boolean;
   firstRun: boolean;
-  /** look for new releases on GitHub (one small request about twice a day) */
-  updates: { check: boolean };
+  /** look for new releases on GitHub (one small request about twice a day); `auto`: download the
+   *  new installer in the background and run it when you step away */
+  updates: { check: boolean; auto: boolean };
   /** right-click menu entries switched on or off, by id (see shared/menu.ts) */
   menu: Record<string, boolean>;
   /** Ctrl+Alt+V pastes the clipboard as plain text (off for layouts where AltGr+V types a character) */
@@ -139,9 +142,10 @@ export const DEFAULTS: Settings = {
     { name: "Snipping Tool", target: "ms-screenclip:" },
   ],
   meetings: [],
+  calendar: { outlook: true, links: [] },
   autostart: true,
   firstRun: true,
-  updates: { check: true },
+  updates: { check: true, auto: true },
   menu: { ...MENU_DEFAULTS },
   plainPaste: true,
   micHotkey: true,

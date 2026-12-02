@@ -32,13 +32,14 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 
 **Requirements:** Windows 10 or 11, 64-bit. Nothing else. The installer adds Microsoft WebView2 if your PC is missing it.
 
-**Updating:** when a new version is out, your buddy holds up a sign. Click **Download**, run the new installer, and you're done. Your settings and notes are kept.
+**Updating:** it's automatic. When a new version is out, your buddy downloads it, checks it against the release's checksums, and installs it the next time you lock your PC or step away (or right away with **Update now**). Your settings and notes are kept. Prefer to do it yourself? Switch off Settings → App → Install updates automatically and he shows a **Download** button instead.
 
 ## Getting started
 
 | To… | Do this |
 |---|---|
 | Open the menu | **Right-click** the buddy |
+| Find any feature | Right-click → **Help…** (search for "mute", "pdf", "meeting"…) |
 | Change settings, notes, reminders | Right-click → **Settings**, or click the tray icon |
 | Pet him | Rub the cursor back and forth over his head |
 | Move him | Drag him. Throw him if you like, he bounces |
@@ -57,7 +58,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 - **Focus guard.** During a focus round, opening YouTube, Reddit or anything else on your list gets a gentle nudge back to work. Nothing is blocked.
 - **Self-care reminders.** Water, stretching, 20-20-20 eye breaks and posture, each on its own schedule and only while you're at the desk. They wait for a natural pause, so they don't land mid-sentence.
 - **Smoother calls.** During a call he turns down OneDrive, game launchers, builds and other background hogs (Windows' Efficiency mode), and gives them their speed back afterwards. Your music pauses when the call starts and plays again when it ends.
-- **Meeting nudges.** Quick-add "14:30 Standup" and he warns you 5 minutes and 1 minute before.
+- **Meeting warnings with a Join button.** He reads your calendar (classic Outlook just works; Google, iCloud and the new Outlook through a calendar link) and holds up a sign 5 minutes and 1 minute before each meeting, with **Join** for Teams, Zoom and Meet links. Or quick-add "14:30 Standup".
 - **A shelf for files.** Drop files on him to hold them, then drag them back out onto any folder, email or chat when you need them.
 - **Convert files.** Images, audio, video and documents. The original is never overwritten.
 - **Copy text from anything.** Select an area of the screen and its text goes to your clipboard. Works offline.
@@ -102,9 +103,13 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 | Weather | Only after you set a city | [Open-Meteo](https://open-meteo.com) (the city name or coordinates) | Leave the city empty |
 | Hacker News stories | Every 20–40 minutes | [Hacker News API](https://github.com/HackerNews/API) | Panel → **News** tab |
 | Update check | About twice a day | GitHub (asks for the latest release) | Settings → App → Check for updates |
+| Update download | When there's a new version | GitHub (the release's installer and checksum file) | Settings → App → Install updates automatically |
+| Calendar link | Every 15 minutes, only if you add one | The calendar service the link is from (Outlook, Google, iCloud) | Reminders → Calendar (remove the link) |
 | Video downloads | Only when you click Video or MP3 | The video site, through yt-dlp | Don't click it |
 
-**Stored only on your PC**, in `%APPDATA%\com.deskbud.app\`: settings, notes, meetings, mood, and the optional activity diary (app and site names plus time spent, never window contents). Backups of the last 7 days sit next to it in `backups\`.
+**Read on your PC only:** with classic Outlook open, today's and tomorrow's meeting times, titles, locations and Teams links (never the body), kept in memory.
+
+**Stored only on your PC**, in `%APPDATA%\com.deskbud.app\`: settings (including any calendar link you add), notes, meetings, mood, and the optional activity diary (app and site names plus time spent, never window contents). Backups of the last 7 days sit next to it in `backups\`.
 
 **Never stored:** clipboard history lives in memory and is gone when Deskbud quits, except clips you pin, which are saved encrypted (Windows DPAPI) so only your account on this PC can read them. Passwords copied from a password manager, and text that looks like an API key or token, are never added to it. "Type along" counts keystrokes but never records which keys. "Dance to music" listens to your PC's sound output only while a song is playing (never during calls) to find the beat: it's analysed in memory a few milliseconds at a time and never recorded, stored or sent.
 

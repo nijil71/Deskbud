@@ -163,6 +163,66 @@ try {
   check("coming back from a break: not a burst of reminders", back.length <= 1, back.map((s) => `${s.k}@${s.min}`).join(", "));
   const extra = day.looks.filter((l) => !/Brain\.remind|remind \(/.test(l.stack));
   check("no reminder-looking animations outside real reminders", extra.length === 0, [...new Set(extra.map((l) => `${l.to} via ${l.stack}`))].slice(0, 4).join(" | "));
+  // ---- calendar: a Teams meeting from Outlook 4½ minutes away gets the T-5 sign with Join, and the menu names it
+  const cal = await js(`(async () => {
+    const A = window.__app, B = A.brain, ui = A.ui;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    await sleep(6000); // the reminder run above leaves follow-up bubbles due ~5 s later
+    for (let i = 0; i < 6 && ui.bubbleVisible; i++) { ui.hideBubble(); await sleep(400); }
+    A.buddy.stop();
+    const at = Date.now() + 4.5 * 60_000, iso = (t) => new Date(t).toISOString().slice(0, 19) + "Z";
+    window.__outlook = [
+      { uid: "x1", title: "Design review", start: iso(at), end: iso(at + 30 * 60_000), allDay: false, busy: 2, resp: 3, status: 1, location: "", url: "https://teams.microsoft.com/l/meetup-join/abc" },
+      { uid: "x2", title: "Declined thing", start: iso(at), end: iso(at + 30 * 60_000), allDay: false, busy: 2, resp: 4, status: 1, location: "", url: "" },
+    ];
+    await B.calendar.refresh(true);
+    const before = window.__changes.length;
+    B.tick();
+    await sleep(300);
+    const text = ui.bubble.textContent, buttons = [...ui.bubble.querySelectorAll("button")].map((b) => b.textContent);
+    const sign = window.__changes.slice(before).some((c) => c.to === "holdSign");
+    ui.hideBubble();
+    const menu = A.menuModel().alerts.map((a) => a.label);
+    const opened = []; const orig = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => { if (cmd === "shell_open") { opened.push(args.target); return true; } return orig(cmd, args); };
+    B.showNextMeeting(); await sleep(100);
+    [...ui.bubble.querySelectorAll("button")].find((b) => b.textContent === "Join")?.click();
+    await sleep(100);
+    window.__TAURI_INTERNALS__.invoke = orig;
+    window.__outlook = null; await B.calendar.refresh(true);
+    return { text, buttons, sign, menu, opened, sources: B.calendar.sources };
+  })()`);
+  check("calendar: T-5 bubble names the meeting, with Join", /Design review/.test(cal.text) && /5 minutes/.test(cal.text) && cal.buttons.includes("Join"), `"${cal.text}" [${cal.buttons.join(", ")}]`);
+  check("calendar: he holds up the sign", cal.sign);
+  check("calendar: declined meetings are left out", !/Declined/.test(cal.menu.join()), cal.menu.join(" | "));
+  check("calendar: the menu shows the next meeting", cal.menu.some((l) => /^In [45] min: Design review/.test(l)), cal.menu.join(" | "));
+  check("calendar: Join opens the Teams app (msteams:)", cal.opened[0]?.startsWith("msteams:/l/meetup-join/"), cal.opened.join(", "));
+  // ---- the tour: every step answers Next, and clicking a bubble away ends it
+  const tr = await js(`(async () => {
+    const A = window.__app, ui = A.ui;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const press = (re) => { const b = [...ui.bubble.querySelectorAll("button")].find((x) => re.test(x.textContent)); b?.click(); return b?.textContent; };
+    ui.hideBubble(); A.buddy.stop();
+    const seen = [];
+    const done = A.tour(true);
+    for (let i = 0; i < 12; i++) {
+      for (let w = 0; w < 40 && !ui.bubbleVisible; w++) await sleep(100);
+      await sleep(200);
+      if (!ui.bubbleVisible) break;
+      seen.push(ui.bubble.textContent.slice(0, 40));
+      if (!press(/^(Show me|Next|Done)/)) break;
+    }
+    await done;
+    const finished = !ui.bubbleVisible;
+    // second run: click the bubble away on step 2
+    const again = A.tour(false);
+    await sleep(900);
+    ui.hideBubble();
+    const ended = await Promise.race([again.then(() => true), sleep(2000).then(() => false)]);
+    return { seen, finished, ended };
+  })()`);
+  check("tour: intro and every step, through to Done", tr.seen.length >= 6 && tr.finished, `${tr.seen.length} bubbles: ${tr.seen.map((s) => s.split(/[.!:]/)[0]).join(" · ")}`);
+  check("tour: clicking a bubble away ends it", tr.ended);
   // ---- Claude waiting sounds: they start, keep playing, and stop cleanly (muted Edge)
   const snd = await js(`(async () => {
     const m = await import(location.origin + "/src/services/waitsound.ts");

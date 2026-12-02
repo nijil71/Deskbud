@@ -17,6 +17,8 @@ import { icon } from "../shared/icons";
 import { MENU_ITEMS, menuShows } from "../shared/menu";
 import type { FocusState } from "../services/focus";
 import { NOISE_KINDS, type NoiseKind } from "../services/noise";
+import { linkName, type CalState } from "../services/calendar";
+import { HELP, searchHelp } from "../shared/help";
 
 const win = getCurrentWindow();
 const view = document.getElementById("view")!;
@@ -24,13 +26,15 @@ const tabsEl = document.getElementById("tabs")!;
 document.getElementById("close")!.innerHTML = icon("x");
 document.getElementById("min")!.innerHTML = icon("minimize");
 document.getElementById("close")!.onclick = () => win.close();
+document.getElementById("helpBtn")!.innerHTML = icon("book");
+document.getElementById("helpBtn")!.onclick = () => show("help");
 document.getElementById("min")!.onclick = () => win.minimize();
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") win.close(); });
 document.addEventListener("contextmenu", (e) => { if (!(e.target as HTMLElement).closest("input,textarea")) e.preventDefault(); });
 
 const TABS = [
   ["focus", "headphones", "Focus"], ["reminders", "clock", "Reminders"], ["notes", "note", "Notes"], ["news", "news", "News"], ["day", "comic", "My day"],
-  ["clipboard", "clipboard", "Clipboard"], ["launcher", "rocket", "Launcher"], ["settings", "gear", "Settings"], ["lab", "film", "Lab"],
+  ["clipboard", "clipboard", "Clipboard"], ["launcher", "rocket", "Launcher"], ["settings", "gear", "Settings"], ["help", "book", "Help"], ["lab", "film", "Lab"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -54,7 +58,8 @@ function toast(msg: string) {
 }
 
 function renderTabs() {
-  tabsEl.innerHTML = TABS.filter(([id]) => id !== "lab" || current === "lab").map(([id, ic, label]) =>
+  // Lab and Help only show as a tab while you're on them (Help opens from the header's button)
+  tabsEl.innerHTML = TABS.filter(([id]) => (id !== "lab" && id !== "help") || current === id).map(([id, ic, label]) =>
     `<button data-tab="${id}" class="${id === current ? "on" : ""}" title="${label}"><span>${icon(ic)}</span><em>${label}</em></button>`).join("");
   tabsEl.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = () => show(b.dataset.tab as Tab)));
 }
@@ -65,7 +70,7 @@ function show(tab: Tab | "week") {
   cleanup.forEach((f) => f()); cleanup = [];
   renderTabs();
   view.classList.remove("enter"); void view.offsetWidth; view.classList.add("enter");
-  ({ focus, reminders, notes, news, day, clipboard, launcher, settings, lab: labTab } as Record<Tab, () => void>)[current]();
+  ({ focus, reminders, notes, news, day, clipboard, launcher, settings, help, lab: labTab } as Record<Tab, () => void>)[current]();
 }
 
 // ------------------------------------------------------------------ Focus
@@ -180,6 +185,21 @@ function reminders() {
         </div>`).join("")}
       <p class="muted">Reminders only appear while you're at the desk, never during calls or focus sessions. When one is due, it waits for a natural pause, like when you stop typing or switch apps, so it doesn't land mid-sentence.</p>
     </section>
+    <section class="card" id="calcard">
+      <h3>${icon("calendar")} Calendar</h3>
+      <div class="setting"><span class="grow">Classic Outlook on this PC<small>While Outlook is open, I read today's meetings from it: times, titles and Teams links. Nothing leaves your PC, and I never open Outlook myself.</small></span><label class="switch"><input type="checkbox" id="cout" ${S.calendar.outlook ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Calendar links<small>For the new Outlook, Outlook on the web, Google Calendar or iCloud: publish your calendar as an ICS link and paste it here. <a href="#" id="calhow">How do I get one?</a></small></span></div>
+      <div class="row gap"><input id="curl" class="grow" placeholder="https://… .ics"><button class="btn" id="cadd">Add</button></div>
+      <p class="muted hidden" id="chow">
+        <b>New Outlook or Outlook on the web:</b> Settings → Calendar → Shared calendars → Publish a calendar → pick your calendar and "Can view all details" → Publish → copy the ICS link.<br>
+        <b>Google Calendar:</b> Settings → your calendar → Integrate calendar → "Secret address in iCal format".<br>
+        <b>iCloud:</b> Calendar → share icon next to the calendar → Public Calendar → copy the link.<br>
+        Keep the link private: anyone with it can see your calendar. It's stored only on this PC. Some companies switch publishing off; then classic Outlook is the way.
+      </p>
+      <ul class="list" id="csrc"></ul>
+      <ul class="list" id="ctoday"><li class="empty">Looking at your calendar…</li></ul>
+      <p class="muted">I hold up a sign 5 min and 1 min before each meeting, with a <b>Join</b> button when it has a Teams, Zoom, Meet or Webex link. Meetings you declined, cancelled ones and "free" time are skipped. Reminders wait until after a meeting that's about to start.</p>
+    </section>
     <section class="card">
       <h3>Meeting countdown</h3>
       <div class="row gap">
@@ -207,6 +227,60 @@ function reminders() {
   };
   $<HTMLInputElement>("#mn").onkeydown = (e) => { if (e.key === "Enter") $("#madd").click(); };
   $$("[data-del]").forEach((b) => (b.onclick = () => { S.meetings = S.meetings.filter((m) => m.id !== b.dataset.del); save().then(reminders); }));
+  bindCalendar();
+}
+
+/** The Calendar card: sources (Outlook, links) with how each is doing, and today's meetings. */
+function bindCalendar() {
+  const C = S.calendar;
+  const hm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const count = (n: number) => `${n} meeting${n === 1 ? "" : "s"} today and tomorrow`;
+  const render = (st: CalState | null) => {
+    const src = $("#csrc"), list = $("#ctoday");
+    if (!src || !list) return;
+    const rows: string[] = [];
+    if (C.outlook) {
+      const o = st?.sources.find((x) => x.name.startsWith("Outlook"));
+      rows.push(`<li><span class="ico">${icon("calendar")}</span><span class="grow">Outlook (classic)<small>${o ? (o.ok ? count(o.count) : esc(o.note)) : "Checking…"}</small></span></li>`);
+    }
+    C.links.forEach((u, i) => {
+      const o = st?.sources[(C.outlook ? 1 : 0) + i];
+      rows.push(`<li><span class="ico">${icon("link")}</span><span class="grow">${esc(linkName(u))}<small>${o ? (o.ok ? count(o.count) : esc(o.note)) : "Checking…"}</small></span><button class="mini" data-cdel="${i}" title="Remove">${icon("x")}</button></li>`);
+    });
+    src.innerHTML = rows.join("");
+    $$("[data-cdel]").forEach((b) => (b.onclick = () => { C.links = C.links.filter((_, i) => i !== +b.dataset.cdel!); void save(); render(null); }));
+    if (!C.outlook && !C.links.length) { list.innerHTML = `<li class="empty">No calendar connected. Turn on Outlook or add a link.</li>`; return; }
+    const d = new Date(); d.setHours(0, 0, 0, 0);
+    const from = d.getTime(), to = from + 86_400_000;
+    const todays = (st?.events ?? []).filter((e) => !e.allDay && e.start < to && e.end > from);
+    list.innerHTML = !st ? `<li class="empty">Looking at your calendar…</li>`
+      : todays.length ? todays.map((e) => `<li class="${e.end < Date.now() ? "past" : ""}"><b>${hm(e.start)}</b><span class="grow">${esc(e.title)}${e.busy ? "" : " <small>free</small>"}</span>${e.url ? `<small>${icon("link")} Join link</small>` : ""}</li>`).join("")
+      : `<li class="empty">No meetings today.</li>`;
+  };
+  render(null);
+  listen<CalState>("calendar-state", (e) => render(e.payload)).then((u) => cleanup.push(u));
+  emit("calendar-query");
+  $<HTMLInputElement>("#cout").onchange = (e) => { C.outlook = (e.target as HTMLInputElement).checked; void save(); render(null); };
+  $("#calhow").onclick = (e) => { e.preventDefault(); $("#chow").classList.toggle("hidden"); };
+  const add = async () => {
+    const i = $<HTMLInputElement>("#curl"), v = i.value.trim();
+    if (!v) return;
+    if (!/^(https|webcal):\/\//i.test(v)) return toast("Paste the https:// or webcal:// link");
+    if (C.links.includes(v)) return toast("Already added");
+    const btn = $<HTMLButtonElement>("#cadd");
+    btn.disabled = true; btn.textContent = "Checking…";
+    try {
+      await invoke<string>("calendar_fetch", { url: v });
+      C.links = [...C.links, v];
+      i.value = "";
+      await save();
+      render(null);
+      toast("Calendar added");
+    } catch (err) { toast(String(err).slice(0, 90)); }
+    finally { btn.disabled = false; btn.textContent = "Add"; }
+  };
+  $("#cadd").onclick = () => void add();
+  $<HTMLInputElement>("#curl").onkeydown = (e) => { if (e.key === "Enter") void add(); };
 }
 
 function nextHalfHour() {
@@ -773,7 +847,8 @@ async function settings() {
       <div class="setting"><span class="grow">Start with Windows</span><label class="switch"><input type="checkbox" id="as" ${auto ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd> mutes your microphone<small>Mutes it in Windows, so every app hears silence (Teams, Zoom, the browser). A red tag shows next to your buddy while it's muted.</small></span><label class="switch"><input type="checkbox" id="mich" ${S.micHotkey ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> keeps a window on top<small>The window you're in stays above all others, handy for a call, a calculator or notes. Press it again to let go.</small></span><label class="switch"><input type="checkbox" id="pinh" ${S.pinHotkey ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Check for updates<small>About twice a day, asks GitHub whether a newer version exists. Nothing is downloaded until you click Download.</small></span><label class="switch"><input type="checkbox" id="upd" ${S.updates.check ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Check for updates<small>About twice a day, asks GitHub whether a newer version exists.</small></span><label class="switch"><input type="checkbox" id="upd" ${S.updates.check ? "checked" : ""}><i></i></label></div>
+      <div class="setting ${S.updates.check ? "" : "dim"}" id="updAutoRow"><span class="grow">Install updates automatically<small>Downloads the new version in the background, checks it against the release's checksum, and installs it next time your PC is locked or you've been away 10 minutes (never during a call or focus round). It takes a few seconds; settings and notes are kept. Off: you get a Download button instead.</small></span><label class="switch"><input type="checkbox" id="updAuto" ${S.updates.auto ? "checked" : ""}><i></i></label></div>
       <div class="row gap"><button class="btn" id="summon">Bring buddy here</button><button class="btn" id="openlab">${icon("film")} Animation lab</button><span class="grow"></span><button class="btn danger" id="quit">Quit Deskbud</button></div>
     </section>`;
 
@@ -865,11 +940,50 @@ async function settings() {
     try { on ? await autoOn() : await autoOff(); S.autostart = on; save(); toast(on ? "Starts with Windows" : "Won't start with Windows"); }
     catch { toast("Couldn't change startup setting"); }
   };
-  chk("#upd", (v) => (S.updates.check = v));
+  chk("#upd", (v) => { S.updates.check = v; $("#updAutoRow").classList.toggle("dim", !v); });
+  chk("#updAuto", (v) => (S.updates.auto = v));
   chk("#mich", (v) => (S.micHotkey = v));
   chk("#pinh", (v) => (S.pinHotkey = v));
   $("#summon").onclick = () => emit("tray", "summon");
   $("#quit").onclick = () => invoke("quit");
+}
+
+// ------------------------------------------------------------------ Help
+
+let helpQuery = "";
+function help() {
+  view.innerHTML = `
+    <section class="card help-top">
+      <div class="row gap"><input id="hq" class="grow" placeholder="What do you want to do? e.g. mute, pdf, meeting" value="${esc(helpQuery)}" autocomplete="off"><button class="btn primary" id="htour">${icon("sparkles")} Take the tour</button></div>
+    </section>
+    <div id="hlist"></div>`;
+  const list = $("#hlist");
+  const render = () => {
+    const found = searchHelp(helpQuery);
+    if (!found.length) { list.innerHTML = `<section class="card"><p class="muted">Nothing about "${esc(helpQuery)}" yet. Try another word, or right-click your buddy and look around.</p></section>`; return; }
+    const groups = [...new Set(found.map((h) => h.group))];
+    list.innerHTML = groups.map((g) => `
+      <section class="card">
+        <h3>${esc(g)}</h3>
+        ${found.filter((h) => h.group === g).map((h) => `
+          <div class="help-it">
+            <span class="ico">${icon(h.icon)}</span>
+            <span class="grow"><b>${esc(h.title)}</b><span class="help-tx">${esc(h.text)}</span><small>${esc(h.how)}</small></span>
+            ${h.try ? `<button class="btn" data-try="${h.id}">${esc(h.try.label ?? "Open")}</button>` : ""}
+          </div>`).join("")}
+      </section>`).join("");
+    $$("[data-try]").forEach((b) => (b.onclick = () => {
+      const t = HELP.find((h) => h.id === b.dataset.try)?.try;
+      if (!t) return;
+      if ("tab" in t) show(t.tab as Tab | "week");
+      else { void emit("help-try", t.act); if (t.act === "copytext" || t.act === "pinsnip") void win.minimize(); }
+    }));
+  };
+  render();
+  const q = $<HTMLInputElement>("#hq");
+  q.oninput = () => { helpQuery = q.value; render(); };
+  q.focus();
+  $("#htour").onclick = () => { void emit("help-try", "tour"); void win.close(); };
 }
 
 // ------------------------------------------------------------------ Animation lab

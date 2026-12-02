@@ -6,8 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Meeting warnings from your calendar: classic Outlook is read on this PC while it's open (no setup, nothing leaves the PC, Outlook is never started for you), and calendar links (.ics) from the new Outlook, Outlook on the web, Google Calendar or iCloud work too (Reminders → Calendar). The 5-minute and 1-minute signs now have a **Join** button for Teams, Zoom, Meet and Webex links (Teams links open straight in the Teams app). Declined and cancelled meetings and "free" time are skipped. Right-click shows the next meeting once it's within the hour; a focus round that runs into a meeting says so when it starts; reminders wait until after a meeting that's about to begin. Hand-added meetings still work.
+- Updates install themselves: when a new version is out, he downloads its installer in the background, checks it against the release's checksums, and installs it the next time your PC is locked or you've been away 10 minutes (never during a call or a focus round), then says what's new. **Update now** does it straight away. Settings → App → Install updates automatically (on by default). MSI installs, and anyone who switches it off, get the Download button as before.
+- A short tour on the first day (six bubbles, each acted out), and again any time from Help or the tray.
+- Help: every feature in one searchable list ("mute", "pdf", "meeting"…) with Try / Open buttons. The **?** in the panel's header, right-click → Help…, or tray → Help & tour.
+- Tips at the moment they'd help, for features you haven't found yet: snipping → Copy text; lots of copying → clipboard history; after a call → Ctrl+Alt+M; Claude Code in a terminal → notifications. At most one a day, each only once, never on the first day; wave them away twice and they stop.
 - "Go to it" for Claude Code: the "Claude finished" and "Claude needs you" bubbles, and the sessions list (right-click → Claude), take you straight to that session's terminal or editor window (Windows Terminal, a console, VS Code, Cursor…). Deskbud works out the window when you send a prompt, from the window you typed in.
 - Sound when Claude is waiting (Settings → Claude Code, off by default): if Claude has finished or needs you and you've been in another window for 2 minutes, a chime plays once, or soft waiting music until you go back (at most 3 minutes). Going to that window, or clicking the bubble, counts as answering. Never during calls, in Quiet mode or when the PC is locked. Made on the fly, no audio files.
+
+### Changed
+- The right-click menu's footer is Settings… · Help… · Hide.
 
 ### Fixed
 - Wellbeing reminders came in bunches: reminders with the same interval came due together, so you'd get water, stretch, eyes and posture within a minute every hour. Now two different reminders are always at least 10 minutes apart, and they stay spread out.

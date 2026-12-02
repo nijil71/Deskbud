@@ -26,6 +26,7 @@ import type { Monitor } from "./world";
 import { phase, sinceStart, shiftLen, mealGuess, mealWord, greetWord, type Shift } from "../shared/shift";
 import { patchSettings, today, type Settings } from "../shared/settings";
 import { Playtime } from "./playtime";
+import { Calendar, upcoming, joinMeeting, type Upcoming } from "../services/calendar";
 
 export interface Presence { idleMs: number; locked: boolean; fullscreen: boolean; inCall: boolean; keepalive: boolean; inHours: boolean; }
 export interface SysStats { cpu: number; mem: number; hasBattery: boolean; battery: number; charging: boolean; }
@@ -36,6 +37,7 @@ type Category = "code" | "office" | "browser" | "video" | "teams" | "mail" | "te
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hour = () => new Date().getHours() + new Date().getMinutes() / 60;
+const escHtml = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 const QUIPS = {
   any: ["You're doing great 💪", "*hums a little tune*", "I like it here.", "Don't forget to blink 👀", "Tiny reminder: you're awesome.", "Is it snack time?"],
@@ -136,9 +138,12 @@ export class Brain {
   private lastSwitchT = 0;
   /** the focus round (its end time) we already gave a "break in a minute" heads-up for */
   private headsUpFor = 0;
+  /** your calendar (classic Outlook, .ics links), for meeting warnings */
+  calendar: Calendar;
 
   constructor(private b: Buddy, private ui: Overlay, public s: Settings, private mem: Remember, private voice: Voice) {
     this.focus = new Focus(s.focus);
+    this.calendar = new Calendar(() => this.s.calendar);
     this.play = new Playtime(b, this);
     const now = Date.now();
     for (const k of Object.keys(s.reminders)) {
@@ -169,6 +174,8 @@ export class Brain {
   }
 
   get isAway() { return this.away; }
+  /** how long since you were last at the desk, while away (0 when you're here) */
+  get awayMs() { return this.away ? Date.now() - this.awayStart : 0; }
   /** the foreground window's handle (0 if none seen yet) */
   get fgId() { return this.fg?.id ?? 0; }
   /** play is a non-verbal reaction: off in quiet mode / calls, like other reactions */
@@ -179,7 +186,9 @@ export class Brain {
 
   setSettings(s: Settings) {
     const wasQuiet = this.voice.mode === "quiet";
+    const calChanged = JSON.stringify(s.calendar) !== JSON.stringify(this.s.calendar);
     this.s = s;
+    if (calChanged) this.calendar.settingsChanged();
     this.voice.s = s;
     this.b.mood.shift = this.shift;
     this.activity.on = s.activity.on; this.activity.ignore = s.activity.ignore;
@@ -573,28 +582,8 @@ export class Brain {
       void this.activity.flush();
     }
 
-    // meetings always get through (T-5, T-1, T-0)
-    for (const m of this.s.meetings) {
-      if (m.date !== today()) continue;
-      const [hh, mm] = m.time.split(":").map(Number);
-      const at = new Date(d.getFullYear(), d.getMonth(), d.getDate(), hh, mm).getTime();
-      const mins = (at - now) / 60_000;
-      const fire = (stage: string, cond: boolean, f: () => void) => {
-        const k = `${m.id}:${stage}`;
-        if (cond && !this.fired.has(k)) { this.fired.add(k); f(); }
-      };
-      fire("5", mins <= 5 && mins > 1.2, () => {
-        chime();
-        this.b.play("holdSign", { text: "5 min!", dur: 7 }, { force: true });
-        this.ui.say(`📅 "${m.title}" starts in 5 minutes`, { buttons: [{ label: "Open Teams", primary: true, fn: () => invoke("shell_open", { target: "msteams:" }) }, { label: "OK", fn: () => {} }] });
-      });
-      fire("1", mins <= 1.2 && mins > 0, () => {
-        chime();
-        this.b.play("holdSign", { text: "1 min!", dur: 6 }, { force: true });
-        this.ui.say(`📅 "${m.title}" in 1 minute!`, { ms: 8000 });
-      });
-      fire("0", mins <= 0 && mins > -2, () => this.b.play("wave", { text: `"${m.title}" is starting now 🎬` }, { force: true }));
-    }
+    // meetings always get through (T-5, T-1, T-0): from your calendar and the ones you added
+    this.meetingTick(now);
 
     // shh timer ran out
     if (this.s.shhUntil && now > this.s.shhUntil && this.mem.once(`unshh:${this.s.shhUntil}`, "ever")) {
@@ -707,6 +696,9 @@ export class Brain {
     if (!R[h.kind].on || this.focus.working || this.voice.mode === "quiet" || this.presence.inCall || this.away) { this.remindHold = null; return; }
     if (this.b.priority >= 2 || this.ui.bubbleVisible || this.ui.menuOpen) return;
     if (!remindMoment(w, now - h.since, now - this.lastSwitchT)) return;
+    // a meeting is about to start: the reminder can wait until after it
+    const next = this.nextMeeting(now);
+    if (next && next.at > now && next.at - now < 4 * 60_000) return;
     this.remindHold = null;
     this.remindAt[h.kind] = now + R[h.kind].every * 60_000;
     this.remindLast[h.kind] = now;
@@ -774,6 +766,61 @@ export class Brain {
     });
   }
 
+  // ------------------------------------------------------------------ meetings
+
+  /** Meetings coming up (calendar + hand-added), soonest first. */
+  meetings(now = Date.now()): Upcoming[] {
+    return upcoming(this.calendar.events, this.s.meetings, now);
+  }
+
+  /** The next meeting that hasn't started yet (or started in the last 5 minutes). */
+  nextMeeting(now = Date.now()): Upcoming | null {
+    return this.meetings(now).find((m) => m.at > now - 5 * 60_000) ?? null;
+  }
+
+  private joinButton(m: Upcoming, primary = true) {
+    return m.url
+      ? { label: "Join", primary, fn: () => void joinMeeting(m.url).then((ok) => { if (!ok) this.ui.say("Couldn't open the meeting link 😕", { ms: 3000 }); }) }
+      : { label: "Open Teams", primary, fn: () => void invoke("shell_open", { target: "msteams:" }) };
+  }
+
+  private meetingTick(now: number) {
+    for (const m of this.meetings(now)) {
+      const mins = (m.at - now) / 60_000;
+      if (mins > 6) break; // sorted: the rest are later
+      const fire = (stage: string, cond: boolean, f: () => void) => {
+        const k = `${m.id}:${stage}`;
+        if (cond && !this.fired.has(k)) { this.fired.add(k); f(); }
+      };
+      fire("5", mins <= 5 && mins > 1.2, () => {
+        chime();
+        this.b.play("holdSign", { text: "5 min!", dur: 7 }, { force: true });
+        this.ui.say(`📅 <b>${escHtml(m.title)}</b> starts in 5 minutes`, { html: true, buttons: [this.joinButton(m), { label: "OK", fn: () => {} }] });
+      });
+      fire("1", mins <= 1.2 && mins > 0, () => {
+        chime();
+        this.b.play("holdSign", { text: "1 min!", dur: 6 }, { force: true });
+        this.ui.say(`📅 <b>${escHtml(m.title)}</b> in 1 minute!`, { html: true, ms: m.url ? 0 : 8000, buttons: m.url ? [this.joinButton(m), { label: "OK", fn: () => {} }] : undefined });
+      });
+      fire("0", mins <= 0 && mins > -2, () => {
+        if (this.presence.inCall) return; // already in it
+        if (!m.url) { this.b.play("wave", { text: `"${m.title}" is starting now 🎬` }, { force: true }); return; }
+        this.b.play("wave", undefined, { force: true });
+        this.ui.say(`🎬 <b>${escHtml(m.title)}</b> is starting now`, { html: true, ms: 60_000, buttons: [this.joinButton(m), { label: "Skip", fn: () => {} }] });
+      });
+    }
+  }
+
+  /** The bubble for the menu's "Next: …" entry: when, and Join. */
+  showNextMeeting() {
+    const m = this.nextMeeting();
+    if (!m) { this.ui.say("No more meetings today 🎉", { ms: 2500 }); return; }
+    const t = new Date(m.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const mins = Math.round((m.at - Date.now()) / 60_000);
+    const when = mins <= 0 ? "started" : mins < 60 ? `in ${mins} min` : `at ${t}`;
+    this.ui.say(`📅 <b>${escHtml(m.title)}</b><br><small>${t} · ${when}</small>`, { html: true, ms: 0, buttons: [this.joinButton(m), { label: "OK", fn: () => {} }] });
+  }
+
   // ------------------------------------------------------------------ focus
 
   /** length of the focus round now running (the state's `total` becomes the break's when it ends) */
@@ -789,8 +836,12 @@ export class Brain {
       this.b.play("focus", undefined, { force: true });
       const task = this.focus.s.task;
       const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-      if (task) this.ui.say(`Focus: ${Math.round(this.focus.s.total / 60_000)} min on <b>${esc(task)}</b>. I'll keep quiet 🎧`, { html: true, ms: 3500 });
-      else this.ui.say(`Focus mode: ${Math.round(this.focus.s.total / 60_000)} min. I'll keep quiet 🎧`, { ms: 3000 });
+      // a meeting starts before this round ends: say so now, rather than at T-5
+      const now = Date.now(), ends = now + this.focus.s.total;
+      const clash = prev !== "work" ? this.meetings(now).find((m) => m.at > now && m.at < ends) : undefined;
+      const note = clash ? `<br><small>📅 ${esc(clash.title)} at ${new Date(clash.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, ${Math.round((clash.at - now) / 60_000)} min in. I'll warn you 5 min before.</small>` : "";
+      if (task) this.ui.say(`Focus: ${Math.round(this.focus.s.total / 60_000)} min on <b>${esc(task)}</b>. I'll keep quiet 🎧${note}`, { html: true, ms: note ? 6000 : 3500 });
+      else this.ui.say(`Focus mode: ${Math.round(this.focus.s.total / 60_000)} min. I'll keep quiet 🎧${note}`, { html: true, ms: note ? 6000 : 3000 });
     } else if (next === "short" || next === "long") {
       chime("down");
       this.work.focusBreak(Date.now());

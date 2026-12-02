@@ -1,0 +1,123 @@
+// Small HTTPS downloads (calendar links, update installers) through Windows' own HTTP stack
+// (Windows.Web.Http): it uses the system proxy settings, so it works on corporate networks, and
+// adds nothing to the download size. Plus SHA-256 through Windows' CNG, for checking installers.
+
+use std::time::{Duration, Instant};
+use windows::core::HSTRING;
+use windows::Foundation::Uri;
+use windows::Storage::Streams::DataReader;
+use windows::Web::Http::Filters::{HttpBaseProtocolFilter, HttpCacheReadBehavior};
+use windows::Web::Http::HttpClient;
+
+fn com() {
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+}
+
+/// Wait for a WinRT operation, cancelling it after `deadline`.
+macro_rules! wait {
+    ($op:expr, $deadline:expr) => {{
+        let op = $op;
+        loop {
+            // AsyncStatus::Started is 0 (the type lives in the windows-future crate)
+            match op.Status().map_err(|e| e.message().to_string())?.0 {
+                0 => {
+                    if Instant::now() > $deadline {
+                        let _ = op.Cancel();
+                        return Err("The server took too long to answer".to_string());
+                    }
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+                _ => break op.GetResults().map_err(|e| e.message().to_string())?,
+            }
+        }
+    }};
+}
+
+/// GET an https:// URL and return the body (at most `max` bytes). Follows redirects; never
+/// answers from a stale cache (the server is always asked whether the copy is current).
+pub fn get(url: &str, max: usize, timeout: Duration) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://") {
+        return Err("Only https:// links are supported".into());
+    }
+    com();
+    let deadline = Instant::now() + timeout;
+    let filter = HttpBaseProtocolFilter::new().map_err(|e| e.message().to_string())?;
+    if let Ok(cc) = filter.CacheControl() {
+        let _ = cc.SetReadBehavior(HttpCacheReadBehavior::MostRecent);
+    }
+    let client = HttpClient::Create(&filter).map_err(|e| e.message().to_string())?;
+    if let Ok(h) = client.DefaultRequestHeaders() {
+        if let Ok(ua) = h.UserAgent() {
+            let _ = ua.TryParseAdd(&HSTRING::from(concat!("Deskbud/", env!("CARGO_PKG_VERSION"))));
+        }
+    }
+    let uri = Uri::CreateUri(&HSTRING::from(url)).map_err(|_| "That doesn't look like a valid link".to_string())?;
+    let resp = wait!(client.GetAsync(&uri).map_err(|e| e.message().to_string())?, deadline);
+    if !resp.IsSuccessStatusCode().unwrap_or(false) {
+        let code = resp.StatusCode().map(|c| c.0).unwrap_or(0);
+        return Err(match code {
+            401 | 403 => format!("The server refused (HTTP {code}). The link may have expired or been turned off"),
+            404 => "Not found (HTTP 404). Check the link".to_string(),
+            _ => format!("The server answered HTTP {code}"),
+        });
+    }
+    let content = resp.Content().map_err(|e| e.message().to_string())?;
+    let buf = wait!(content.ReadAsBufferAsync().map_err(|e| e.message().to_string())?, deadline);
+    let n = buf.Length().map_err(|e| e.message().to_string())? as usize;
+    if n > max {
+        return Err(format!("That's too big ({} MB)", n / 1_000_000));
+    }
+    let mut out = vec![0u8; n];
+    if n > 0 {
+        let r = DataReader::FromBuffer(&buf).map_err(|e| e.message().to_string())?;
+        r.ReadBytes(&mut out).map_err(|e| e.message().to_string())?;
+    }
+    Ok(out)
+}
+
+/// Lower-case hex SHA-256.
+pub fn sha256(data: &[u8]) -> String {
+    use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
+    let mut out = [0u8; 32];
+    let ok = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out) }.is_ok();
+    if !ok {
+        return String::new();
+    }
+    out.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha256_matches_known_values() {
+        assert_eq!(sha256(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn refuses_plain_http() {
+        assert!(get("http://example.com", 10, Duration::from_secs(1)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod live {
+    /// Real network: the published release's checksum file, through GitHub's redirect.
+    #[test]
+    #[ignore = "network; run with --ignored"]
+    fn fetches_a_release_file() {
+        let b = super::get("https://github.com/nijil71/Deskbud/releases/download/v1.0.13/SHA256SUMS.txt", 65536, std::time::Duration::from_secs(30)).unwrap();
+        let s = String::from_utf8_lossy(&b);
+        assert!(s.contains("Deskbud_1.0.13_x64-setup.exe"), "{s}");
+        println!("{s}");
+        let want = s.lines().find(|l| l.ends_with("x64-setup.exe")).unwrap().split_whitespace().next().unwrap().to_string();
+        let exe = super::get("https://github.com/nijil71/Deskbud/releases/download/v1.0.13/Deskbud_1.0.13_x64-setup.exe", 80 << 20, std::time::Duration::from_secs(300)).unwrap();
+        assert_eq!(super::sha256(&exe), want);
+        println!("installer: {} bytes, checksum matches", exe.len());
+    }
+}

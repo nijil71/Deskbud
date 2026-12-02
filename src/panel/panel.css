@@ -269,3 +269,19 @@ input.full { width: 100%; box-sizing: border-box; margin-top: 4px; }
 .cmd { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
 .cmd code { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 8px; background: var(--bg); border: 2px solid var(--soft); font: 11px/1.4 ui-monospace, "Cascadia Code", Consolas, monospace; overflow-x: auto; white-space: nowrap; }
 p.muted code { font: 11px ui-monospace, "Cascadia Code", Consolas, monospace; }
+
+/* calendar card */
+.hidden { display: none !important; }
+#chow { background: var(--soft); border-radius: 10px; padding: 8px 10px; }
+#csrc:empty { display: none; }
+.list li.past { opacity: .5; }
+.list li .ico { display: inline-flex; width: 18px; height: 18px; flex: none; }
+
+/* help */
+.help-it { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; border-top: 1px solid var(--soft); }
+.help-it:first-of-type { border-top: 0; }
+.help-it .ico { display: inline-flex; width: 18px; height: 18px; flex: none; margin-top: 2px; color: var(--muted); }
+.help-it b { display: block; font-size: 13px; }
+.help-it .help-tx { display: block; font-size: 12px; line-height: 1.4; margin-top: 2px; }
+.help-it small { display: block; color: var(--muted); font-size: 11px; margin-top: 3px; }
+.help-it .btn { flex: none; align-self: center; }

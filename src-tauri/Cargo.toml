@@ -63,6 +63,9 @@ features = [
   "Storage",
   "Storage_Streams",
   "Globalization",
+  "Web_Http",
+  "Web_Http_Filters",
+  "Web_Http_Headers",
 ]
 
 # Dev builds: line numbers for our own code, no debug info for dependencies. Builds come out
