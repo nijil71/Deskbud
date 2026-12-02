@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- "Go to it" for Claude Code: the "Claude finished" and "Claude needs you" bubbles, and the sessions list (right-click → Claude), take you straight to that session's terminal or editor window (Windows Terminal, a console, VS Code, Cursor…). Deskbud works out the window when you send a prompt, from the window you typed in.
+- Sound when Claude is waiting (Settings → Claude Code, off by default): if Claude has finished or needs you and you've been in another window for 2 minutes, a chime plays once, or soft waiting music until you go back (at most 3 minutes). Going to that window, or clicking the bubble, counts as answering. Never during calls, in Quiet mode or when the PC is locked. Made on the fly, no audio files.
+
+### Fixed
+- Wellbeing reminders came in bunches: reminders with the same interval came due together, so you'd get water, stretch, eyes and posture within a minute every hour. Now two different reminders are always at least 10 minutes apart, and they stay spread out.
+- Changing a reminder's interval in Settings now applies straight away (it used to wait until that reminder had shown once more).
+
 ## 1.0.13 - 2026-12-02
 
 ### Added

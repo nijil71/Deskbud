@@ -80,7 +80,7 @@ pub fn lockers(paths: &[String]) -> Result<Vec<Locker>, String> {
 }
 
 /// The program's own top-level windows (visible, not tool windows, not owned popups).
-fn app_windows(pid: u32) -> Vec<HWND> {
+pub(crate) fn app_windows(pid: u32) -> Vec<HWND> {
     struct Ctx { pid: u32, out: Vec<HWND> }
     unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
         let c = &mut *(lp.0 as *mut Ctx);

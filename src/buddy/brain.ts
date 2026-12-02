@@ -64,6 +64,9 @@ export function categorize(exe: string, title: string): Category {
 }
 
 type RemindKind = "water" | "stretch" | "eyes" | "posture";
+/** Minimum time between two different wellbeing reminders. Same-interval reminders would otherwise
+ *  all come due together (four bubbles in a minute, every hour); this spreads them out for good. */
+const REMIND_GAP = 10 * 60_000;
 
 export class Brain {
   focus: Focus;
@@ -78,6 +81,11 @@ export class Brain {
   private boredom = 0.3;
   private last: Record<string, number> = {};
   private remindAt: Record<string, number> = {};
+  /** when each reminder last showed (or the app started): an interval change counts from here */
+  private remindLast: Record<string, number> = {};
+  private remindEvery: Record<string, number> = {};
+  /** when any reminder last showed: two different ones never come within REMIND_GAP */
+  private lastRemindT = 0;
   private snoozes: Record<string, number> = {};
   private fired = new Set<string>();
   private newsAt = Date.now() - 25 * 60_000; // first look ~5 min after start
@@ -133,7 +141,11 @@ export class Brain {
     this.focus = new Focus(s.focus);
     this.play = new Playtime(b, this);
     const now = Date.now();
-    for (const k of Object.keys(s.reminders)) this.remindAt[k] = now + (s.reminders as any)[k].every * 60_000;
+    for (const k of Object.keys(s.reminders)) {
+      this.remindAt[k] = now + (s.reminders as any)[k].every * 60_000;
+      this.remindLast[k] = now;
+      this.remindEvery[k] = (s.reminders as any)[k].every;
+    }
     this.focus.onPhase = (n, p) => this.onFocusPhase(n, p);
     this.focus.onTick = (st) => {
       if (st.phase === "idle") return this.ui.setRing(false);
@@ -157,6 +169,8 @@ export class Brain {
   }
 
   get isAway() { return this.away; }
+  /** the foreground window's handle (0 if none seen yet) */
+  get fgId() { return this.fg?.id ?? 0; }
   /** play is a non-verbal reaction: off in quiet mode / calls, like other reactions */
   get mayPlay() { return this.voice.mayReact("play"); }
 
@@ -171,6 +185,12 @@ export class Brain {
     this.activity.on = s.activity.on; this.activity.ignore = s.activity.ignore;
     this.focus.cfg = s.focus;
     this.syncNoise();
+    // a reminder's interval changed in Settings: reschedule it now, from when it last showed
+    for (const [k, r] of Object.entries(s.reminders)) {
+      if (this.remindEvery[k] === r.every) continue;
+      this.remindEvery[k] = r.every;
+      this.remindAt[k] = Math.max(Date.now() + 60_000, (this.remindLast[k] ?? Date.now()) + r.every * 60_000);
+    }
     // leaving quiet mode: let the idle loop pick something livelier straight away
     if (wasQuiet && this.voice.mode !== "quiet" && this.b.actionName === "quiet") this.b.stop();
     if (!wasQuiet && this.voice.mode === "quiet" && this.b.priority < 1) this.b.stop();
@@ -600,8 +620,9 @@ export class Brain {
     else if (this.remindHold) return;
     else if (this.b.priority < 2) {
       const R = this.s.reminders;
-      const due = (Object.keys(R) as (keyof typeof R)[]).find((k) => R[k].on && now >= this.remindAt[k]);
-      if (due) {
+      // the one that's been due longest first; and never two different ones within REMIND_GAP
+      const due = (Object.keys(R) as (keyof typeof R)[]).filter((k) => R[k].on && now >= this.remindAt[k]).sort((a, b) => this.remindAt[a] - this.remindAt[b])[0];
+      if (due && now - this.lastRemindT >= REMIND_GAP) {
         this.remindHold = { kind: due, since: now };
         this.tryRemind(this.workNow);
         return;
@@ -688,6 +709,8 @@ export class Brain {
     if (!remindMoment(w, now - h.since, now - this.lastSwitchT)) return;
     this.remindHold = null;
     this.remindAt[h.kind] = now + R[h.kind].every * 60_000;
+    this.remindLast[h.kind] = now;
+    this.lastRemindT = now;
     this.remind(h.kind);
   }
 

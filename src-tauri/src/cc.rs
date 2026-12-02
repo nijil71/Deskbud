@@ -310,13 +310,104 @@ pub fn hook_main(event: &str) {
 fn event_line(event: &str, input: &str, ts: u64) -> Value {
     let v: Value = serde_json::from_str(input.trim_start_matches('\u{feff}').trim()).unwrap_or(Value::Null);
     let project = v["cwd"].as_str().map(|c| project_name(Path::new(c))).unwrap_or_default();
+    // which window this session lives in, so the buddy can take you there ("Go to it"); not for
+    // "tool" (many per minute) or "end"
+    let win = if matches!(event, "prompt" | "stop" | "notify") { host_window(&project, event == "prompt") } else { 0 };
     json!({
         "event": event,
         "project": project,
         "session": v["session_id"].as_str().unwrap_or(""),
         "message": v["message"].as_str().unwrap_or(""),
         "ts": ts,
+        "win": win,
     })
+}
+
+/// A window one of our parent processes owns: (handle, title, it's the foreground window).
+#[derive(Debug, Clone)]
+pub struct Candidate {
+    pub hwnd: isize,
+    pub title: String,
+    pub fg: bool,
+}
+
+/// Pick the session's window from its host program's windows. Pure (unit-tested).
+/// When you submit a prompt you're typing in that window, so a foreground candidate wins then.
+/// Otherwise the one whose title names the project (VS Code: "file - project - Visual Studio
+/// Code"; one VS Code process owns all its windows), else the host's only / first window.
+pub fn pick_window(c: &[Candidate], project: &str, at_prompt: bool) -> isize {
+    if at_prompt {
+        if let Some(w) = c.iter().find(|w| w.fg) {
+            return w.hwnd;
+        }
+    }
+    let p = project.to_lowercase();
+    if !p.is_empty() {
+        if let Some(w) = c.iter().find(|w| w.title.to_lowercase().contains(&p)) {
+            return w.hwnd;
+        }
+    }
+    c.first().map(|w| w.hwnd).unwrap_or(0)
+}
+
+/// The window Claude Code runs in: walk up from this hook process (hook → shell → claude → shell
+/// → terminal / editor) to the first ancestor that owns visible windows. Falls back to the console
+/// window (a classic console's window belongs to conhost, which isn't an ancestor).
+fn host_window(project: &str, at_prompt: bool) -> isize {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
+    let mut parent = std::collections::HashMap::new();
+    unsafe {
+        if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            let mut ok = Process32FirstW(snap, &mut e).is_ok();
+            while ok {
+                parent.insert(e.th32ProcessID, e.th32ParentProcessID);
+                ok = Process32NextW(snap, &mut e).is_ok();
+            }
+            let _ = windows::Win32::Foundation::CloseHandle(snap);
+        }
+    }
+    let fg = unsafe { GetForegroundWindow() }.0 as isize;
+    let mut pid = std::process::id();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..16 {
+        let Some(&pp) = parent.get(&pid) else { break };
+        if pp == 0 || !seen.insert(pp) {
+            break;
+        }
+        pid = pp;
+        let wins = crate::locks::app_windows(pid);
+        if wins.is_empty() {
+            continue;
+        }
+        let c: Vec<Candidate> = wins
+            .iter()
+            .map(|h| {
+                let mut buf = [0u16; 256];
+                let n = unsafe { GetWindowTextW(*h, &mut buf) } as usize;
+                Candidate { hwnd: h.0 as isize, title: String::from_utf16_lossy(&buf[..n]), fg: h.0 as isize == fg }
+            })
+            .collect();
+        return pick_window(&c, project, at_prompt);
+    }
+    console_window()
+}
+
+/// The console window of the terminal we were started from, if it's a real, visible one.
+fn console_window() -> isize {
+    use windows::Win32::System::Console::{AttachConsole, FreeConsole, GetConsoleWindow, ATTACH_PARENT_PROCESS};
+    use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+    unsafe {
+        if AttachConsole(ATTACH_PARENT_PROCESS).is_err() {
+            return 0;
+        }
+        let h = GetConsoleWindow();
+        let _ = FreeConsole();
+        if !h.0.is_null() && IsWindowVisible(h).as_bool() { h.0 as isize } else { 0 }
+    }
 }
 
 /// The repo's folder name (Claude's cwd moves into subfolders like src-tauri\target\debug);
@@ -601,8 +692,12 @@ mod tests {
     #[test]
     fn event_line_keeps_only_what_we_show() {
         let input = r#"{"session_id":"t1","cwd":"C:\\Users\\x\\proj-demo","message":"Needs permission","prompt":"SECRET"}"#;
-        let v = event_line("notify", input, 5);
+        let mut v = event_line("notify", input, 5);
+        // the host window is whatever this test runs in; it's a number, nothing private
+        assert!(v["win"].is_i64() || v["win"].is_u64(), "window handle recorded");
+        v.as_object_mut().unwrap().remove("win");
         assert_eq!(v, json!({"event":"notify","project":"proj-demo","session":"t1","message":"Needs permission","ts":5}));
+        assert_eq!(event_line("tool", input, 5)["win"], 0, "not looked up for every tool call");
         assert!(!v.to_string().contains("SECRET"));
     }
 
@@ -688,5 +783,26 @@ mod tests {
 
         std::fs::write(&p, "{ broken").unwrap();
         assert!(set_hooks_at(&p, true).is_err(), "never overwrite a file we can't parse");
+    }
+    #[test]
+    fn picks_the_sessions_window() {
+        let c = |h: isize, t: &str, fg: bool| Candidate { hwnd: h, title: t.into(), fg };
+        let vs = [c(1, "notes.md - Website - Visual Studio Code", false), c(2, "lib.rs - Deskbud - Visual Studio Code", true)];
+        assert_eq!(pick_window(&vs, "Deskbud", true), 2, "at the prompt: the window you typed in");
+        assert_eq!(pick_window(&vs, "Website", false), 1, "later: the one named after the project");
+        assert_eq!(pick_window(&vs, "Other", false), 1, "no match: the first");
+        assert_eq!(pick_window(&[c(7, "Windows PowerShell", false)], "Deskbud", false), 7, "a terminal's only window");
+        assert_eq!(pick_window(&[], "Deskbud", true), 0);
+    }
+
+    /// Manual: the window this process's terminal / editor is found as (read-only).
+    /// `cargo test --lib cc::tests::finds_my_host_window -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn finds_my_host_window() {
+        let h = host_window("Deskbud", true);
+        let mut buf = [0u16; 256];
+        let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(windows::Win32::Foundation::HWND(h as *mut _), &mut buf) } as usize;
+        println!("host window: {h:#x} \"{}\"", String::from_utf16_lossy(&buf[..n]));
     }
 }

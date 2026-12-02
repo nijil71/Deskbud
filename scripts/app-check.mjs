@@ -108,6 +108,76 @@ try {
   // and once it closes he's free again
   const after = await js(`(async () => { const A = window.__app; A.ui.openMenu(A.menuModel); await new Promise((r) => setTimeout(r, 300)); A.ui.closeMenu(); await new Promise((r) => setTimeout(r, 200)); const ok = await A.buddy.play("wave", undefined, { force: true }) !== undefined; return { held: A.buddy.held, act: A.buddy.actionName }; })()`);
   check("after the menu closes he moves freely again", !after.held && after.act !== "menuHold", `held=${after.held}, action=${after.act}`);
+
+  // ---- reminders: fast-forward 4 hours of a working day and count what actually shows
+  // Every reminder set to every 60 min. Time is simulated (Date.now is shifted), in 20 s steps,
+  // like the real scheduler; you're at the desk typing a little, with a 30 min break at 2:00.
+  const day = await js(`(async () => {
+    const A = window.__app, B = A.brain, b = A.buddy, ui = A.ui;
+    const realNow = Date.now.bind(Date); let off = 0; Date.now = () => realNow() + off;
+    const R = A.settings.reminders;
+    for (const k of Object.keys(R)) { R[k].on = true; R[k].every = 60; }
+    A.settings.mode = "work"; A.settings.chatter = "quiet";
+    B.setSettings(A.settings);
+    // start the schedule fresh, as at launch
+    for (const k of Object.keys(R)) B.remindAt[k] = Date.now() + 60 * 60_000;
+    const shown = []; const looks = [];
+    const remind = B.remind.bind(B);
+    B.remind = (k) => { shown.push({ k, min: Math.round(off / 60_000) }); return remind(k); };
+    const LOOK = new Set(["drink", "breakTime", "eyeBreak", "posture", "coffee"]);
+    const seen = window.__changes.length;
+    const STEP = 20_000, END = 4 * 3600_000;
+    let lastInput = 0;
+    for (off = 0; off < END; off += STEP) {
+      const min = off / 60_000;
+      const away = min >= 120 && min < 150;
+      if (!away) lastInput = off;
+      B.onPresence({ idleMs: off - lastInput, locked: false, fullscreen: false, inCall: false, keepalive: true, inHours: true });
+      B.tick();
+      for (let s = 0; s < 20; s++) B.workTick(); // the 1 s timer, 20 times per step
+      // you click away bubbles and he finishes what he's doing (as the real minutes would)
+      ui.hideBubble(); if (b.priority >= 2) b.stop();
+    }
+    for (const c of window.__changes.slice(seen)) if (LOOK.has(c.to)) looks.push({ to: c.to, how: c.how, stack: c.stack.split(" ← ").slice(1, 3).join(" ← ") });
+    // change one interval in Settings: it should apply now, counted from when it last showed
+    const lastEyes = Math.max(...shown.filter((x) => x.k === "eyes").map((x) => x.min));
+    const S2 = structuredClone(A.settings); S2.reminders.eyes.every = 90; B.setSettings(S2);
+    const eyesNext = Math.round((B.remindAt.eyes - realNow()) / 60_000);
+    Date.now = realNow;
+    return { shown, looks, lastEyes, eyesNext, now: Math.round(off / 60_000) };
+  })()`);
+  const per = {};
+  for (const s of day.shown) (per[s.k] ??= []).push(s.min);
+  console.log("    reminders shown (minute of the day):", JSON.stringify(per));
+  for (const [k, mins] of Object.entries(per)) {
+    const gaps = mins.slice(1).map((m, i) => m - mins[i]);
+    check(`${k}: no more often than every 60 min`, gaps.every((g) => g >= 58), `at ${mins.join(", ")}`);
+  }
+  const all = day.shown.map((x) => x.min).sort((a, b) => a - b);
+  const close = all.slice(1).filter((m, i) => m - all[i] < 10);
+  check("two different reminders are never within 10 minutes", close.length === 0, `times ${all.join(", ")}`);
+  check("changing an interval in Settings applies right away", Math.abs(day.eyesNext - (day.lastEyes + 90)) <= 1, `eyes last at ${day.lastEyes}, next at ${day.eyesNext} (expected ${day.lastEyes + 90})`);
+  check("4 hours with every reminder at 60 min: at most 4 of each", Object.values(per).every((m) => m.length <= 4), Object.entries(per).map(([k, m]) => `${k} ${m.length}`).join(", "));
+  // after a 30 min break, overdue reminders shouldn't all fire at once on your return
+  const back = day.shown.filter((s) => s.min >= 150 && s.min < 160);
+  check("coming back from a break: not a burst of reminders", back.length <= 1, back.map((s) => `${s.k}@${s.min}`).join(", "));
+  const extra = day.looks.filter((l) => !/Brain\.remind|remind \(/.test(l.stack));
+  check("no reminder-looking animations outside real reminders", extra.length === 0, [...new Set(extra.map((l) => `${l.to} via ${l.stack}`))].slice(0, 4).join(" | "));
+  // ---- Claude waiting sounds: they start, keep playing, and stop cleanly (muted Edge)
+  const snd = await js(`(async () => {
+    const m = await import(location.origin + "/src/services/waitsound.ts");
+    const errs = []; const onErr = (e) => errs.push(String(e.message ?? e)); window.addEventListener("error", onErr);
+    m.waitChime();
+    const music = new m.WaitMusic(); music.start();
+    await new Promise((r) => setTimeout(r, 2500));
+    const ctx = music.ctx, state = ctx?.state, ahead = music.next - (ctx?.currentTime ?? 0);
+    music.stop();
+    await new Promise((r) => setTimeout(r, 1800));
+    window.removeEventListener("error", onErr);
+    return { state, ahead: +ahead.toFixed(1), closed: ctx?.state, playing: music.playing, errs };
+  })()`);
+  check("waiting music plays, with music scheduled ahead", snd.state === "running" && snd.ahead > 1, `state ${snd.state}, ${snd.ahead}s scheduled ahead`);
+  check("waiting music stops and frees the audio device", !snd.playing && snd.closed === "closed" && snd.errs.length === 0, `after stop: ${snd.closed}${snd.errs.length ? ", errors: " + snd.errs.join("; ") : ""}`);
   sock.close();
 } finally {
   await cleanup();

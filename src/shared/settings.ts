@@ -3,6 +3,7 @@ import type { NewsCfg } from "../services/news";
 import { GUARD_DEFAULTS } from "../services/guard.ts";
 import { MENU_DEFAULTS } from "./menu.ts";
 import type { NoiseKind } from "../services/noise.ts";
+import type { WaitSound } from "../services/waitsound.ts";
 import { load, type Store } from "@tauri-apps/plugin-store";
 import { emit, listen } from "@tauri-apps/api/event";
 
@@ -52,6 +53,8 @@ export interface Settings {
   /** background noise, made live (no audio files): which sound, how loud (0..1), and whether it
    *  plays by itself during focus rounds (it can always be switched on from the right-click menu) */
   noise: { sound: NoiseKind; volume: number; inFocus: boolean };
+  /** a sound when Claude Code has waited for you 2+ minutes while you're in another window */
+  claudeWait: WaitSound;
   /** focus guard: a nudge when you open one of these during a focus round (sites by name, programs by .exe) */
   guard: { on: boolean; list: string[] };
   weather: { city: string; lat: number | null; lon: number | null; unit: "c" | "f" };
@@ -118,6 +121,7 @@ export const DEFAULTS: Settings = {
   hush: { on: true, list: [...HUSH_DEFAULTS] },
   callPause: true,
   noise: { sound: "brown", volume: 0.5, inFocus: false },
+  claudeWait: "off",
   dance: true,
   looseEnds: { on: true, folders: [] },
   weather: { city: "", lat: null, lon: null, unit: "c" },

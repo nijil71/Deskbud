@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isVideoLink } from "../src/shared/links.ts";
-import { ClaudeWatcher, fmtDur, countLabel, type ClaudeEvent } from "../src/services/claude.ts";
+import { ClaudeWatcher, WaitAlarm, WAIT_SOUND_AFTER, fmtDur, countLabel, type ClaudeEvent } from "../src/services/claude.ts";
 import { MENU_ITEMS, MENU_DEFAULTS, menuShows } from "../src/shared/menu.ts";
 
 test("video links: single videos yes, channels/home pages/other sites no", () => {
@@ -314,4 +314,54 @@ test("settings: an echo of our own save doesn't orphan the work-hours editor (fr
   const S2: any = { menu: { a: true, b: false } };
   assignDeep(S2, { menu: { a: false } });
   assert.deepEqual(S2.menu, { a: false });
+});
+
+test("claude: a session remembers its window; the one from the prompt wins", () => {
+  const w = new ClaudeWatcher();
+  w.handle({ ...ev("prompt", 0), win: 111 });            // you typed here
+  w.handle({ ...ev("notify", 5_000, "Needs permission"), win: 222 }); // found later, maybe a different VS Code window
+  assert.equal(w.windowOf("s1"), 111);
+  assert.equal(w.sessions(6_000)[0].win, 111);
+  w.handle({ ...ev("prompt", 9_000), win: 333 });        // a new prompt from another window: that's where it is now
+  assert.equal(w.windowOf("s1"), 333);
+  w.handle(ev("end", 10_000));
+  assert.equal(w.windowOf("s1"), 0, "forgotten when the session ends");
+  w.handle({ ...ev("notify", 0, "Needs permission", "s2"), win: 444 });
+  assert.equal(w.windowOf("s2"), 444, "no prompt seen: the first window we hear of");
+});
+
+test("waiting sound: only after 2 min, only while you're elsewhere, stops when you're back", () => {
+  const a = new WaitAlarm();
+  a.wait("s1", 0, 111);
+  assert.equal(a.decide(WAIT_SOUND_AFTER - 1000, 999, "music", false).play, "none", "not yet");
+  assert.equal(a.decide(WAIT_SOUND_AFTER, 999, "music", false).play, "music", "2 min, you're in another window");
+  assert.equal(a.decide(WAIT_SOUND_AFTER + 2000, 111, "music", false).play, "none", "you went to its window: answered");
+  assert.equal(a.decide(WAIT_SOUND_AFTER + 4000, 999, "music", false).play, "none", "and it stays answered");
+});
+
+test("waiting sound: a chime plays once; music gives up after 3 min; off, hushed or busy again = silence", () => {
+  const c = new WaitAlarm();
+  c.wait("s1", 0, 111);
+  assert.equal(c.decide(WAIT_SOUND_AFTER, 0, "chime", false).play, "chime");
+  assert.equal(c.decide(WAIT_SOUND_AFTER + 2000, 0, "chime", false).play, "none", "once");
+
+  const m = new WaitAlarm();
+  m.wait("s1", 0, 111);
+  assert.equal(m.decide(WAIT_SOUND_AFTER, 0, "music", false).play, "music");
+  assert.equal(m.decide(WAIT_SOUND_AFTER + 3 * 60_000 + 1000, 0, "music", false).play, "none", "gave up");
+
+  const h = new WaitAlarm();
+  h.wait("s1", 0, 111);
+  assert.equal(h.decide(WAIT_SOUND_AFTER, 0, "off", false).play, "none", "setting off");
+  assert.equal(h.decide(WAIT_SOUND_AFTER, 0, "music", true).play, "none", "in a call / quiet");
+  h.clear("s1");
+  assert.equal(h.decide(WAIT_SOUND_AFTER * 2, 0, "music", false).play, "none", "Claude is working again");
+
+  const k = new WaitAlarm();
+  k.wait("s1", 0, 0);
+  k.ack("s1");
+  assert.equal(k.decide(WAIT_SOUND_AFTER, 0, "music", false).play, "none", "you clicked the bubble");
+  const u = new WaitAlarm();
+  u.wait("s1", 0, 0);
+  assert.equal(u.decide(WAIT_SOUND_AFTER, 0, "chime", false).play, "chime", "window unknown: still nudges");
 });

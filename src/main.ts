@@ -14,7 +14,7 @@ import { offerDownload, setupDrop } from "./ui/drop";
 import { Shelf } from "./ui/shelf";
 import { isVideoLink } from "./shared/links";
 import { checkForUpdate, startUpdateChecks } from "./services/update";
-import { setupClaude, countLabel, fmtDur, type ClaudeWatcher } from "./services/claude";
+import { setupClaude, countLabel, fmtDur, goToSession, type ClaudeWatcher } from "./services/claude";
 import { setupInbox } from "./services/inbox";
 import { chime } from "./services/focus";
 import { NOISE_KINDS } from "./services/noise";
@@ -370,7 +370,11 @@ function showClaudeSessions() {
   const rows = list.slice(0, 6).map((s) =>
     `${s.state === "waiting" ? "🔔" : "⏳"} <b>${esc(s.project || "Claude")}</b> <small>${s.state === "waiting" ? "needs you" : "working"} · ${fmtDur(Date.now() - s.since)}</small>`);
   if (list.length > 6) rows.push(`<small>and ${list.length - 6} more</small>`);
-  ui.say(rows.join("<br>"), { html: true, ms: 10_000 });
+  // "Go to …": jump to a session's terminal / editor (the ones waiting for you first)
+  const go = list.filter((s) => s.win).slice(0, 3).map((s) => ({
+    label: `Go to ${(s.project || "Claude").slice(0, 16)}`, primary: s.state === "waiting", fn: () => goToSession(ui, s.win!),
+  }));
+  ui.say(rows.join("<br>"), { html: true, ms: go.length ? 15_000 : 10_000, buttons: go.length ? go : undefined });
 }
 
 let micMuted = false;
@@ -480,6 +484,9 @@ async function boot() {
     dnd: () => settings.dnd,
     changed: () => ui.refreshMenu(),
     asking: () => inbox?.permSessions() ?? new Set(),
+    fg: () => brain.fgId,
+    sound: () => settings.claudeWait,
+    hush: () => voice.inCall || voice.mode === "quiet" || brain.presence.locked,
   });
   invoke("set_typing", { on: settings.play.typing }).catch(() => {});
   await listen<Presence>("presence", (e) => brain.onPresence(e.payload));
