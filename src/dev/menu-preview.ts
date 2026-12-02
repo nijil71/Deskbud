@@ -52,11 +52,16 @@ w.model = () => ({
     { label: "Surprise me", icon: "dice", fn: hit("Surprise"), tip: "A trick" },
     { label: "Animation lab…", icon: "film", fn: hit("Lab"), tip: "Animations" },
   ],
+  chips: st.focus
+    ? [{ label: "+5 min", aria: "Make this round 5 minutes longer", fn: hit("+5 min") }, { label: "Break now", aria: "End this round and start the break", fn: hit("Break now") }]
+    : [10, 15, 25, 45, 60].map((m) => ({ label: `${m} min`, aria: `Focus for ${m} minutes`, on: m === 25, fn: hit(`${m} min`) })),
   seg: { value: st.mode, options: [{ value: "work", label: "Work", icon: "briefcase" }, { value: "chill", label: "Chill", icon: "sparkles" }, { value: "quiet", label: "Quiet", icon: "mute" }], pick: (v: string) => { st.mode = v; ui.refreshMenu(); } },
   toggles: [
     { label: "Keep Teams green", icon: "dot", on: st.keep, hint: st.keep ? "Nudges input while you're away" : "Teams may show you as Away", fn: () => { st.keep = !st.keep; ui.refreshMenu(); } },
     { label: "Pause chatter for 1 hour", icon: "zzz", on: st.shh, hint: st.shh ? "Until 3:30 PM; meetings get through" : "No bubbles; meetings get through", fn: () => { st.shh = !st.shh; ui.refreshMenu(); } },
     { label: "Turn down background apps", icon: "leaf", on: true, hint: "OneDrive, Steam +1 on low power", fn: () => {} },
+    { label: "Music paused for the call", icon: "music", on: true, hint: "Spotify · plays again after", fn: () => {} },
+    { label: "Background noise", icon: "volume", on: false, hint: "Brown noise", fn: () => {} },
     { label: "Mute microphone", icon: "micOff", on: false, hint: "Ctrl + Alt + M", fn: () => {} },
   ],
   footer: [{ label: "Settings…", icon: "gear", fn: hit("Settings") }, { label: "Hide buddy", icon: "eyeOff", fn: hit("Hide") }],

@@ -11,6 +11,7 @@ export const MENU_ITEMS = [
   { id: "pinsnip", label: "Pin a screenshot", icon: "camera", on: true, hint: "Snip an area and keep it floating on top" },
   { id: "clipboard", label: "Clipboard", icon: "clipboard", on: false },
   { id: "reminders", label: "Reminders", icon: "clock", on: false },
+  { id: "noise", label: "Background noise", icon: "volume", on: true, hint: "Brown noise, rain or waves, any time" },
   { id: "day", label: "My day", icon: "comic", on: true },
   { id: "launcher", label: "Launcher", icon: "rocket", on: true },
   { id: "nap", label: "Nap / Wake up", icon: "moon", on: true },

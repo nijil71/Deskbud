@@ -16,6 +16,7 @@ import { comicSvg, comicPng } from "../comic/comic";
 import { icon } from "../shared/icons";
 import { MENU_ITEMS, menuShows } from "../shared/menu";
 import type { FocusState } from "../services/focus";
+import { NOISE_KINDS, type NoiseKind } from "../services/noise";
 
 const win = getCurrentWindow();
 const view = document.getElementById("view")!;
@@ -88,7 +89,7 @@ async function focus() {
       ${recent.length ? `<div class="chips" id="frecent">${recent.map((t) => `<button class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div>` : ""}
       <div class="row gap" id="fbtns"></div>
       <div class="chips" id="presets">
-        ${[15, 25, 45, 60].map((m) => `<button class="chip" data-m="${m}">${m} min</button>`).join("")}
+        ${[10, 15, 25, 45, 60].map((m) => `<button class="chip" data-m="${m}">${m} min</button>`).join("")}
       </div>
     </section>
     <section class="card">
@@ -106,6 +107,14 @@ async function focus() {
       <div class="setting"><span class="grow">Nudge me off distractions<small>During a focus round, switching to one of these gets a gentle "hey" from your buddy, with Back to work, 5 more min or End focus. Nothing is blocked.</small></span><label class="switch"><input type="checkbox" id="gon" ${S.guard.on ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">My distractions<small>Sites by name (they're matched in browser tab titles), programs by file name, e.g. discord.exe. Comma separated.</small></span></div>
       <input id="glist" class="full" placeholder="e.g. YouTube, Reddit, discord.exe" value="${esc(S.guard.list.join(", "))}">
+    </section>
+    <section class="card">
+      <h3>${icon("volume")} Background noise</h3>
+      <div class="setting"><span class="grow">Sound<small>Made on the fly, so it never loops or fades out by itself. Pauses for calls.</small></span>
+        <select id="nsnd">${NOISE_KINDS.map((k) => `<option value="${k.id}" ${S.noise.sound === k.id ? "selected" : ""}>${k.label}</option>`).join("")}</select>
+        <button class="mini" id="ntry" title="Play or stop">${icon("play")}</button></div>
+      <div class="setting"><span class="grow">Volume</span><input type="range" id="nvol" min="0.05" max="1" step="0.05" value="${S.noise.volume}"></div>
+      <div class="setting"><span class="grow">Play during focus rounds<small>Starts with each round and stops for the break. Right-click your buddy → Background noise plays it any time.</small></span><label class="switch"><input type="checkbox" id="nfoc" ${S.noise.inFocus ? "checked" : ""}><i></i></label></div>
     </section>`;
   const fg = $(".fg") as unknown as SVGCircleElement;
   const render = (st: FocusState) => {
@@ -140,6 +149,10 @@ async function focus() {
   };
   bind("#fw", "work"); bind("#fs", "short"); bind("#fl", "long"); bind("#fr", "rounds");
   $<HTMLInputElement>("#gon").onchange = (e) => { S.guard.on = (e.target as HTMLInputElement).checked; save(); };
+  $<HTMLSelectElement>("#nsnd").onchange = (e) => { S.noise.sound = (e.target as HTMLSelectElement).value as NoiseKind; save(); };
+  $<HTMLInputElement>("#nvol").oninput = (e) => { S.noise.volume = +(e.target as HTMLInputElement).value; save(); };
+  $<HTMLInputElement>("#nfoc").onchange = (e) => { S.noise.inFocus = (e.target as HTMLInputElement).checked; save(); };
+  $("#ntry").onclick = () => lab("__noise");
   $<HTMLInputElement>("#glist").onchange = (e) => {
     S.guard.list = (e.target as HTMLInputElement).value.split(",").map((k) => k.trim()).filter(Boolean).slice(0, 40);
     save(); toast("Distractions saved");
@@ -165,7 +178,7 @@ function reminders() {
           <button class="mini" data-test="${k}" title="Try it">${icon("play")}</button>
           <label class="switch"><input type="checkbox" data-on="${k}" ${R[k].on ? "checked" : ""}><i></i></label>
         </div>`).join("")}
-      <p class="muted">Reminders only appear while you're at the desk, never during calls or focus sessions.</p>
+      <p class="muted">Reminders only appear while you're at the desk, never during calls or focus sessions. When one is due, it waits for a natural pause, like when you stop typing or switch apps, so it doesn't land mid-sentence.</p>
     </section>
     <section class="card">
       <h3>Meeting countdown</h3>
@@ -692,6 +705,7 @@ async function settings() {
       <div class="setting"><span class="grow">Turn down background apps during calls<small>While your microphone is in use, these programs go into Windows' Efficiency mode (the green leaf in Task Manager) so your call gets the CPU first. They keep working, just slower, and get their usual speed back when the call ends. Call apps, browsers and Windows itself are never touched.</small></span><label class="switch"><input type="checkbox" id="hon" ${S.hush.on ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Programs to turn down<small>File names, comma separated.</small></span><button class="btn" id="hdef">Reset</button></div>
       <input id="hlist" class="full" placeholder="e.g. OneDrive.exe, steam.exe" value="${esc(S.hush.list.join(", "))}">
+      <div class="setting"><span class="grow">Pause music and videos during calls<small>When a call starts, whatever is playing (Spotify, a YouTube tab, any player that shows in Windows' media controls) is paused, and played again when the call ends. Things you paused yourself stay paused.</small></span><label class="switch"><input type="checkbox" id="cpau" ${S.callPause ? "checked" : ""}><i></i></label></div>
     </section>
 
     <section class="card">
@@ -778,6 +792,7 @@ async function settings() {
   $$(".day").forEach((b) => (b.onclick = () => { const i = +b.dataset.d!; K.days[i] = !K.days[i]; b.classList.toggle("on", K.days[i]); save(); }));
   chk("#kc", (v) => (K.pauseInCall = v));
   chk("#hon", (v) => (S.hush.on = v));
+  chk("#cpau", (v) => (S.callPause = v));
   $<HTMLInputElement>("#hlist").onchange = (e) => {
     S.hush.list = (e.target as HTMLInputElement).value.split(",").map((k) => k.trim()).filter(Boolean).slice(0, 60);
     save(); toast("Saved");

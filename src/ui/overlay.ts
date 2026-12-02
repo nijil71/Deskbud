@@ -176,7 +176,9 @@ export class Overlay {
     void this.menu.offsetWidth; // restart pop animation
     this.menu.classList.add("show");
     this.menuOpen = true;
-    void this.b.play("menuHold"); // stay put while the menu is open
+    this.b.held = false;
+    void this.b.play("menuHold", undefined, { force: true }); // stay put while the menu is open…
+    this.b.held = true; // …whatever else asks for his attention meanwhile
     this.menuOpenedAt = performance.now();
     this.menuEntered = false;
     this.menuLeftAt = 0;
@@ -215,6 +217,7 @@ export class Overlay {
     this.menuFocused = false;
     this.build = null;
     if (hadFocus && restore) invoke("menu_focus", { take: false }).catch(() => {});
+    this.b.held = false;
     if (this.b.actionName === "menuHold") this.b.stop(); // free to wander again
   }
 
@@ -322,6 +325,17 @@ export class Overlay {
       const e = item(`mt-b${it.accent ? " accent" : ""}`, tiles, `${icon(it.icon)}<span>${it.label}</span>${it.hint ? `<small>${it.hint}</small>` : ""}`, it.label, `tile${k}`);
       e.onclick = act(it);
     });
+
+    // focus length chips (or +5 min / skip while a round runs): one click, no panel needed
+    if (M.chips.length) {
+      const g = group("mc", "Focus length");
+      M.chips.forEach((c, k) => {
+        const e = item(`mc-b${c.on ? " on" : ""}`, g, `<span>${c.label}</span>`, c.label, `chip${k}`);
+        e.setAttribute("aria-label", c.aria);
+        e.dataset.tip = c.aria;
+        e.onclick = (ev) => { ev.stopPropagation(); this.closeMenu(); c.fn(); };
+      });
+    }
 
     // things that want you right now, in their own group so the list below never shifts
     if (M.alerts.length) {
@@ -445,6 +459,9 @@ export interface MenuModel {
   statusAct?: MenuAct;
   /** always exactly three, so nothing moves */
   tiles: [MenuAct, MenuAct, MenuAct];
+  /** one row of small chips under the tiles: focus lengths, or +5 min / skip while a round runs.
+   *  Same height either way, so nothing below moves. `aria` is the full spoken label. */
+  chips: { label: string; aria: string; fn: () => void; on?: boolean }[];
   /** things that want you right now (Claude, a question, the shelf…): their own group, first */
   alerts: MenuAct[];
   items: MenuAct[];

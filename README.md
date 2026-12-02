@@ -45,6 +45,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 | Search apps, folders, the web | Press **Ctrl + Alt + Space** anywhere |
 | Convert a file | Drop it on him and press **Convert…** |
 | Copy text from the screen | Right-click → **Copy text**, then select an area |
+| Focus for 10, 15, 45… minutes | **Right-click** → pick a length under the Focus tile |
 | Make him quiet | Right-click → **Shh for an hour**, or set Mode to **Quiet** in Settings |
 
 ## What he does
@@ -52,10 +53,10 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 **Work helpers**
 
 - **Stays Available.** When you've been idle for about 3.5 minutes during work hours, he nudges the mouse by 1 pixel and back so Teams (and similar apps) don't mark you Away. He stops during calls and when your PC is locked.
-- **Focus timer.** Pomodoro rounds with breaks. Reminders wait until the break.
+- **Focus timer.** Pomodoro rounds with breaks, a heads-up a minute before each break (+5 min if you need it), and optional brown noise, rain or waves. Reminders wait until the break.
 - **Focus guard.** During a focus round, opening YouTube, Reddit or anything else on your list gets a gentle nudge back to work. Nothing is blocked.
-- **Self-care reminders.** Water, stretching, 20-20-20 eye breaks and posture, each on its own schedule and only while you're at the desk.
-- **Smoother calls.** During a call he turns down OneDrive, game launchers, builds and other background hogs (Windows' Efficiency mode), and gives them their speed back afterwards.
+- **Self-care reminders.** Water, stretching, 20-20-20 eye breaks and posture, each on its own schedule and only while you're at the desk. They wait for a natural pause, so they don't land mid-sentence.
+- **Smoother calls.** During a call he turns down OneDrive, game launchers, builds and other background hogs (Windows' Efficiency mode), and gives them their speed back afterwards. Your music pauses when the call starts and plays again when it ends.
 - **Meeting nudges.** Quick-add "14:30 Standup" and he warns you 5 minutes and 1 minute before.
 - **A shelf for files.** Drop files on him to hold them, then drag them back out onto any folder, email or chat when you need them.
 - **Convert files.** Images, audio, video and documents. The original is never overwritten.

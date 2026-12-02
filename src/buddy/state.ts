@@ -49,6 +49,18 @@ export interface TrackerSnap {
   cur: WorkState; curSince: number; log: Transition[]; totals: Partial<Record<WorkState, number>>; boundaries: number; lastTick: number;
 }
 
+/** Is now a good moment for a wellbeing reminder that has waited `waited` ms? Pure, for tests.
+ *  `sinceSwitch`: ms since you last switched apps. Good: just after you finished something or
+ *  paused (the work tracker's interruptibility score), or right after an app switch unless you're
+ *  deep in something. After 20 minutes of waiting, the next moment you aren't typing. */
+export function remindMoment(w: StateOut | null, waited: number, sinceSwitch: number): boolean {
+  if (!w) return true; // no work tracking yet: behave as before
+  if (w.f.typingNow) return false; // never mid-keystroke
+  if (w.score >= 0.5) return true;
+  if (sinceSwitch < 6000 && w.state !== "deep") return true; // ≥ one tick even when the window is throttled
+  return waited >= 20 * 60_000; // waited long enough: any moment you're not typing
+}
+
 /** Tunables. Exported so tests (and later, per-user tuning) can see them. */
 export const T = {
   awayIdle: 5 * 60_000,

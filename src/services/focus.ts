@@ -28,6 +28,12 @@ export class Focus {
       this.s.remaining = Math.max(0, this.s.endsAt - Date.now()); this.s.paused = true; this.broadcast();
     } else if (action === "resume" && this.s.paused) {
       this.s.endsAt = Date.now() + this.s.remaining; this.s.paused = false; this.broadcast();
+    } else if (action === "extend" && this.s.phase !== "idle") {
+      // "+5 min": a longer round, same phase (no chime, no new round)
+      const ms = (minutes ?? 5) * 60_000;
+      this.s.total += ms;
+      if (this.s.paused) this.s.remaining += ms; else { this.s.endsAt += ms; this.s.remaining = Math.max(0, this.s.endsAt - Date.now()); }
+      this.broadcast();
     } else if (action === "stop") { this.s.task = ""; this.set("idle", 0); }
     else if (action === "skip") this.finish();
   }

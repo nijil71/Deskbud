@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Pause music for calls: when a call starts, whatever is playing (Spotify, a YouTube tab, any player that shows in Windows' media controls) pauses, and plays again about 10 seconds after the call ends. Only what he paused is resumed; call apps are never touched; quitting mid-call doesn't start anything. During the call the right-click menu shows what's paused, and switching it off plays it now. On by default; Settings → Meeting hush → Pause music and videos during calls.
+- Background noise: brown noise, pink noise, rain or waves, made on the fly (no audio files, so the download stays small), so it never loops audibly or fades out by itself. Right-click → Background noise plays it any time; Focus → Background noise picks the sound and volume, and can play it during every focus round (stopping for breaks). It stops for calls, when the PC locks and when you've been away a while, and doesn't make him dance.
+- Focus length from the right-click menu: a row under the tiles starts a 10, 15, 25, 45 or 60 minute round in one click (the length you pick becomes the Focus tile's default). During a round or break the same row offers **+5 min** and **Break now** / **Skip break**.
+- Heads-up before a focus break: in the last 90 seconds of a round he says the break is coming (at a pause in your typing, or with 25 seconds left regardless), with **+5 min** if you're in the middle of something.
+
+### Fixed
+- He no longer moves or acts while the right-click menu is open. A forced animation (Pause chatter's "shh", a reminder, a focus round starting, a Claude notification) used to replace his "hold still" pose, after which he could walk off mid-menu. Now nothing but the menu can move him until it closes; reminders wait for it.
+- Dragging files out of the shelf dropped them back on the buddy (his "Ooh, nice picture!" bubble) instead of in Teams, a chat, Claude Code or a folder, whenever smooth movement was on. His see-through window now lets the drop through to whatever is under the cursor.
+- The right-click menu's header no longer shrinks a few pixels when a focus round starts, so nothing below it moves.
+
+### Changed
+- Reminders wait for a natural pause: a water, stretch, eye or posture reminder that comes due now shows when you've just finished something, stopped typing or switched apps, instead of in the middle of a sentence. If you're deep in work it waits up to 20 minutes, then takes the next moment you aren't typing. The break at the end of a focus round is announced once you stop typing (at most a minute late; the break timer itself starts on time).
+
 ## 1.0.12 - 2026-12-01
 
 ### Changed

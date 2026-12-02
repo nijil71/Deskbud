@@ -6,6 +6,7 @@ let monitors: any[] = [{ bounds: { x: 0, y: 0, w: 1920, h: 1080 }, work: { x: 0,
 /** Swap in a different screen layout (e.g. two monitors) for a scenario. */
 export const setMonitors = (m: any[]) => { monitors = m; };
 let cb = 0;
+const store = new Map<string, unknown>();
 
 (window as any).__TAURI_INTERNALS__ = {
   metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
@@ -14,7 +15,23 @@ let cb = 0;
   convertFileSrc: (p: string) => p,
   invoke: async (cmd: string, args: any) => {
     calls.push({ cmd, args, t: performance.now() });
+    // tauri-plugin-store, in memory (settings, memory, notes): enough to boot the real app
+    if (cmd.startsWith("plugin:store|")) {
+      const op = cmd.slice(13);
+      if (op === "load" || op === "get_store") return 1;
+      if (op === "get") return store.has(args.key) ? [store.get(args.key), true] : [null, false];
+      if (op === "set") { store.set(args.key, args.value); return null; }
+      if (op === "has") return store.has(args.key);
+      if (op === "delete") return store.delete(args.key);
+      if (op === "keys") return [...store.keys()];
+      if (op === "entries") return [...store.entries()];
+      if (op === "length") return store.size;
+      return null;
+    }
     if (cmd === "get_monitors") return monitors;
+    // commands the app reads a list from
+    if (["clip_history", "clip_pins", "file_lockers", "hush_apply", "loose_ends", "media_pause_for_call", "recent_files"].includes(cmd)) return [];
+    if (cmd === "paths_exist") return (args?.paths ?? []).map(() => true);
     if (cmd === "get_foreground") return null;
     if (cmd.startsWith("get_")) return [];
     return null;

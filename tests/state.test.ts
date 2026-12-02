@@ -3,7 +3,7 @@
 // Run: node --experimental-strip-types --test tests/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { WorkStateTracker, isHelp, type StateOut } from "../src/buddy/state.ts";
+import { WorkStateTracker, isHelp, remindMoment, type StateOut } from "../src/buddy/state.ts";
 
 const S = 1000, M = 60 * S;
 
@@ -171,3 +171,73 @@ test("isHelp recognises help sites only in browsers / assistant apps", () => {
   assert.ok(!isHelp("code.exe", "stack overflow notes.md - Deskbud - Visual Studio Code"));
   assert.ok(!isHelp("chrome.exe", "YouTube - Google Chrome"));
 });
+
+// ------------------------------------------------------------------ reminders wait for a natural pause
+
+/** Run `ms` of `seg`, checking every tick (like Brain.tryRemind on its 1 s timer) whether a reminder
+ *  that came due at `due` may show. Returns the time it showed, or null. Fails if it ever would
+ *  have shown mid-keystroke. */
+function waitForMoment(s: Sim, ms: number, seg: Seg, due: number, lastSwitch = -Infinity): number | null {
+  const end = s.t + ms;
+  while (s.t < end) {
+    s.run(s.tickEvery, seg);
+    if (remindMoment(s.out, s.t - due, s.t - lastSwitch)) {
+      assert.ok(!s.out.f.typingNow, "never while typing");
+      return s.t;
+    }
+  }
+  return null;
+}
+
+for (const tick of [S, 5 * S]) {
+  const tag = tick === S ? "1 Hz" : "0.2 Hz";
+
+  test(`[${tag}] a reminder due while you're reading shows straight away`, () => {
+    const s = new Sim(tick);
+    s.fg("browser", "GitHub: org/repo"); s.run(3 * M, { mouse: true });
+    const due = s.t;
+    const at = waitForMoment(s, 30 * S, { mouse: true }, due);
+    assert.ok(at !== null && at - due <= tick, `waited ${(at ?? NaN) - due} ms`);
+  });
+
+  test(`[${tag}] a reminder due mid-flow waits for deep work to end, then takes the next pause`, () => {
+    const s = new Sim(tick);
+    s.fg("code", "Deskbud"); s.run(14 * M, CODE);
+    assert.equal(s.out.state, "deep");
+    const due = s.t;
+    // still coding in bursts: nothing for a while, even in the short gaps between bursts
+    const early = waitForMoment(s, 19 * M, CODE, due);
+    assert.equal(early, null, "held while deep in it");
+    // after 20 minutes it takes the next gap between bursts, not a keystroke
+    const at = waitForMoment(s, 3 * M, CODE, due);
+    assert.ok(at !== null, "shows once it has waited long enough");
+  });
+
+  test(`[${tag}] a reminder held while you type shows once you stop`, () => {
+    const s = new Sim(tick);
+    s.fg("office", "Report.docx"); s.run(6 * M, { kps: 3, mouse: true });
+    const due = s.t;
+    assert.equal(waitForMoment(s, 2 * M, { kps: 3, mouse: true }, due), null, "not while typing");
+    const at = waitForMoment(s, 2 * M, { mouse: true }, due);
+    assert.ok(at !== null && at - due <= 2 * M + 70 * S, `showed ${((at ?? NaN) - due) / S} s after due`);
+  });
+
+  test(`[${tag}] switching apps is a breakpoint, unless you're deep in something`, () => {
+    const s = new Sim(tick);
+    s.fg("code", "Deskbud"); s.run(5 * M, CODE);
+    assert.equal(s.out.state, "working");
+    s.run(5 * S, { mouse: true }); // a beat after the last key
+    const sw = s.t;
+    s.fg("terminal");
+    const due = s.t;
+    assert.ok(waitForMoment(s, 6 * S, { mouse: true }, due, sw) !== null, "shows right after the switch");
+
+    const d = new Sim(tick);
+    d.fg("code", "Deskbud"); d.run(14 * M, CODE);
+    assert.equal(d.out.state, "deep");
+    d.run(5 * S, { mouse: true });
+    const sw2 = d.t;
+    d.fg("terminal");
+    assert.equal(waitForMoment(d, 6 * S, { mouse: true }, d.t, sw2), null, "a hop to the terminal mid-flow isn't a break");
+  });
+}

@@ -17,6 +17,7 @@ import { checkForUpdate, startUpdateChecks } from "./services/update";
 import { setupClaude, countLabel, fmtDur, type ClaudeWatcher } from "./services/claude";
 import { setupInbox } from "./services/inbox";
 import { chime } from "./services/focus";
+import { NOISE_KINDS } from "./services/noise";
 import { menuShows, type MenuItemId } from "./shared/menu";
 import { flushBeforeQuit, loadSession, onBeforeQuit, saveSession } from "./services/session";
 import { ocrSnip } from "./ui/ocr";
@@ -238,6 +239,7 @@ function menuModel(): MenuModel {
       { label: "Note", icon: "note", fn: panel("notes") },
       { label: "Snip", icon: "camera", fn: snip },
     ],
+    chips: focusChips(),
     alerts: menuAlerts(),
     items: menuItems(panel, oops, asleep),
     seg: {
@@ -265,6 +267,17 @@ function menuModel(): MenuModel {
         hint: brain.hushSkipped ? "Not during this call" : `${brain.hushed.slice(0, 2).map((e) => e.replace(/\.exe$/i, "")).join(", ")}${brain.hushed.length > 2 ? ` +${brain.hushed.length - 2}` : ""} on low power`,
         fn: () => { brain.skipHush(!brain.hushSkipped); ui.refreshMenu(); },
       }] : []),
+      // music we paused for this call: switch off to play it now
+      ...(voice.inCall && brain.callPaused.length ? [{
+        label: "Music paused for the call", icon: "music", on: true,
+        hint: `${[...new Set(brain.callPaused)].slice(0, 2).join(", ")} · plays again after`,
+        fn: () => { brain.resumeCallMusic(); ui.refreshMenu(); },
+      }] : []),
+      ...(menuShows(settings.menu, "noise") ? [{
+        label: "Background noise", icon: "volume", on: !!brain.noise.playing,
+        hint: NOISE_KINDS.find((k) => k.id === settings.noise.sound)?.label ?? "Brown noise", // sound and volume: Focus tab
+        fn: () => { brain.toggleNoise(); ui.refreshMenu(); },
+      }] : []),
       // only when it matters: you're in a call, or the mic is already muted
       ...(voice.inCall || micMuted ? [{
         label: "Mute microphone", icon: "micOff", on: micMuted, hint: settings.micHotkey ? "Ctrl + Alt + M" : "Every app hears silence",
@@ -276,6 +289,26 @@ function menuModel(): MenuModel {
       { label: "Hide buddy", icon: "eyeOff", fn: () => invoke("set_buddy_visible", { visible: false }).catch(oops("hide")) },
     ],
   };
+}
+
+/** Under the tiles: start a round of any common length in one click (it becomes the Focus tile's
+ *  length too), or, while a round or break runs, add 5 minutes or move on. */
+function focusChips(): MenuModel["chips"] {
+  const f = brain.focus;
+  if (!f.running) {
+    return [10, 15, 25, 45, 60].map((m) => ({
+      label: `${m} min`, aria: `Focus for ${m} minutes`, on: m === settings.focus.work,
+      fn: () => {
+        f.cmd("start", m);
+        if (settings.focus.work !== m) patchSettings((s) => { s.focus.work = m; }).catch(() => {});
+      },
+    }));
+  }
+  const brk = f.s.phase !== "work";
+  return [
+    { label: "+5 min", aria: brk ? "Make this break 5 minutes longer" : "Make this round 5 minutes longer", fn: () => { f.cmd("extend", 5); ui.say("5 more minutes ⏳", { ms: 1800 }); } },
+    { label: brk ? "Skip break" : "Break now", aria: brk ? "End the break now" : "End this round and start the break", fn: () => f.cmd("skip") },
+  ];
 }
 
 /** Things that want you right now. Their own group at the top of the list, so the rest never moves. */
@@ -500,6 +533,7 @@ async function boot() {
     if (action === "__weather") return brain.showWeather();
     if (action === "__news") return brain.showNews();
     if (action === "__remind") return brain.remind(args);
+    if (action === "__noise") return brain.toggleNoise();
     if (action === "__throw") { buddy.world.launch(-900 * buddy.world.scale, -1400 * buddy.world.scale); buddy.play("airborne", undefined, { force: true }); return; }
     if (action === "__nudge") return brain.onNudgeRequest();
     if (action === "__climb") return (brain as any).climb();
@@ -588,6 +622,8 @@ async function boot() {
     }, 1400);
   }
   brain.run();
+  // dev builds only (stripped from releases): lets scripts/app-check.mjs drive the real app headlessly
+  if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, get settings() { return settings; } };
 }
 
 boot();

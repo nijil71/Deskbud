@@ -77,6 +77,10 @@ export class Buddy {
   hat = "";                  // persistent accessory from settings/context
   mood = new Mood();
   musicOn = false;           // something is playing: bob along while idle
+  /** The menu is open: he holds still ("menuHold") and refuses every other action, forced or not,
+   *  and stop() can't knock him out of it. Set by the overlay; one rule here instead of a check in
+   *  every caller (a forced "shh", a reminder or a focus phase used to start him moving mid-menu). */
+  held = false;
   silent = false;            // play reactions without their speech bubble
   sayKey = "";               // suggestion key attached to bubbles from the current reaction
   dragging = false;
@@ -114,6 +118,7 @@ export class Buddy {
   play(name: string, args?: any, opts: { force?: boolean } = {}): Promise<boolean> {
     const f = this.registry[name];
     if (!f) return Promise.resolve(false);
+    if (this.held && name !== "menuHold") return Promise.resolve(false);
     const a = f(args);
     a.name ||= name;
     const pr = a.priority ?? 1;
@@ -148,6 +153,7 @@ export class Buddy {
 
   stop() {
     if (!this.cur) return;
+    if (this.held && this.cur.a.name === "menuHold") return;
     const c = this.cur;
     this.cur = null;
     c.a.exit?.(this);

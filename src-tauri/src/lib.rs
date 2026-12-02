@@ -10,6 +10,7 @@ mod inbox;
 mod input;
 mod locks;
 mod loose;
+mod media;
 mod ocr;
 mod pin;
 mod shelf;
@@ -81,6 +82,7 @@ pub struct Shared {
     pins: Mutex<Vec<String>>,
     visible: AtomicBool,
     typing: AtomicBool, // count keystrokes for the type-along (setting)
+    shelf_dragging: AtomicBool, // a shelf drag is running: leave the window mouse-through
     tray_keep: Mutex<Option<CheckMenuItem<Wry>>>,
     tray_dnd: Mutex<Option<CheckMenuItem<Wry>>>,
     tray_hide: Mutex<Option<MenuItem<Wry>>>,
@@ -473,10 +475,18 @@ fn window_focus(id: isize) -> bool {
 /// the mouse on, so it's the one Windows sends the mouse moves to while you drag. (On a thread of
 /// its own the drag never hears the mouse and just waits.)
 #[tauri::command]
-async fn shelf_drag(app: AppHandle, paths: Vec<String>) -> Result<bool, String> {
+async fn shelf_drag(app: AppHandle, st: St<'_>, paths: Vec<String>) -> Result<bool, String> {
     let (tx, rx) = std::sync::mpsc::channel();
+    let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize);
+    let shared = st.inner().clone();
     app.run_on_main_thread(move || {
-        let _ = tx.send(win::drag_files(&paths));
+        // the buddy's window must not catch the drop it started (see win::MouseThrough)
+        shared.shelf_dragging.store(true, Ordering::Relaxed);
+        let through = hwnd.map(win::MouseThrough::new);
+        let res = win::drag_files(&paths);
+        drop(through);
+        shared.shelf_dragging.store(false, Ordering::Relaxed);
+        let _ = tx.send(res);
     })
     .map_err(|e| e.to_string())?;
     tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|e| e.to_string())?).await.map_err(|e| e.to_string())?
@@ -493,6 +503,18 @@ async fn hush_apply(list: Vec<String>) -> Result<Vec<String>, String> {
 #[tauri::command]
 async fn hush_release() -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(hush::release).await.map_err(|e| e.to_string())
+}
+
+/// A call started: pause the music and videos that are playing. Returns the apps paused.
+#[tauri::command]
+async fn media_pause_for_call() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(media::pause_for_call).await.map_err(|e| e.to_string())
+}
+
+/// The call ended (or "Resume now" from the menu): play again what we paused.
+#[tauri::command]
+async fn media_resume_after_call() -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(media::resume_after_call).await.map_err(|e| e.to_string())
 }
 
 /// Your newest screenshot and newest download (the shelf's "just now" row).
@@ -773,6 +795,10 @@ fn cursor_worker(app: AppHandle, st: Arc<Shared>) {
                 continue;
             }
             let (x, y) = win::cursor_pos();
+            if st.shelf_dragging.load(Ordering::Relaxed) {
+                ignoring = None; // re-apply the real state once the drag is over
+                continue;
+            }
             let inside = {
                 let h = st.hit.lock().unwrap();
                 h.lock
@@ -1009,6 +1035,7 @@ pub fn run() {
         pins: Mutex::new(clip::load_pins()),
         visible: AtomicBool::new(true),
         typing: AtomicBool::new(false),
+        shelf_dragging: AtomicBool::new(false),
         tray_keep: Mutex::new(None),
         tray_dnd: Mutex::new(None),
         tray_hide: Mutex::new(None),
@@ -1039,6 +1066,8 @@ pub fn run() {
             claude_usage_estimate,
             hush_apply,
             hush_release,
+            media_pause_for_call,
+            media_resume_after_call,
             app_close,
             pin_snip,
             pin_image,
@@ -1153,6 +1182,7 @@ pub fn run() {
             // quitting mid-call: don't leave anyone turned down
             if let tauri::RunEvent::Exit = event {
                 hush::release();
+                media::forget();
                 beat::listen_stop();
             }
         });

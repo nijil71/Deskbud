@@ -8,7 +8,8 @@ import type { Voice } from "./voice";
 import type { Remember } from "./memory";
 import { pick, rand } from "./pose";
 import { CX } from "./rig";
-import { Focus, chime, fmt } from "../services/focus";
+import { Focus, chime, fmt, type FocusState } from "../services/focus";
+import { Noise } from "../services/noise";
 import { fetchWeather, weatherText, type Weather } from "../services/weather";
 import { fetchNews, pickStory, randomStory, matches, hnThread, ago, type Story } from "../services/news";
 import { icon } from "../shared/icons";
@@ -17,7 +18,7 @@ import { Guard, distraction } from "../services/guard";
 import { rhythm } from "../services/rhythm";
 import { parseUsage, current, usageNudge, clock, untilText, looseText, liveEstimate, type Usage, type Repo, type UsageNudge, type Estimate } from "../services/devtools";
 import { summarizeWeek, weekRecap, weekStart, addDays, lastWorkday } from "../services/report";
-import { WorkStateTracker, isHelp, type StateOut } from "./state";
+import { WorkStateTracker, isHelp, remindMoment, type StateOut } from "./state";
 import type { Session } from "../services/session";
 import { route, sameMon, type Mon } from "./screens";
 import { walkAcross } from "./cross";
@@ -61,6 +62,8 @@ export function categorize(exe: string, title: string): Category {
   }
   return "other";
 }
+
+type RemindKind = "water" | "stretch" | "eyes" | "posture";
 
 export class Brain {
   focus: Focus;
@@ -113,6 +116,18 @@ export class Brain {
   hushed: string[] = [];
   private hushOn = false;
   private hushTick = 0;
+  /** music paused for the call you're in (friendly app names), resumed when it ends */
+  callPaused: string[] = [];
+  private callPauseOn = false;
+  private callOverTicks = 0;
+  /** background noise: null = automatic (focus rounds, if that's on), true/false = you chose from the menu */
+  noise = new Noise();
+  private noiseManual: boolean | null = null;
+  /** a reminder that came due, waiting for a natural pause before it shows */
+  private remindHold: { kind: RemindKind; since: number } | null = null;
+  private lastSwitchT = 0;
+  /** the focus round (its end time) we already gave a "break in a minute" heads-up for */
+  private headsUpFor = 0;
 
   constructor(private b: Buddy, private ui: Overlay, public s: Settings, private mem: Remember, private voice: Voice) {
     this.focus = new Focus(s.focus);
@@ -122,6 +137,7 @@ export class Brain {
     this.focus.onPhase = (n, p) => this.onFocusPhase(n, p);
     this.focus.onTick = (st) => {
       if (st.phase === "idle") return this.ui.setRing(false);
+      this.breakHeadsUp(st);
       this.ui.setRing(true, 1 - st.remaining / Math.max(1, st.total), st.paused ? "❚❚" : fmt(st.remaining), st.phase === "work" ? "work" : "break");
     };
     b.mood.v = mem.m.mood.v;
@@ -154,6 +170,7 @@ export class Brain {
     this.b.mood.shift = this.shift;
     this.activity.on = s.activity.on; this.activity.ignore = s.activity.ignore;
     this.focus.cfg = s.focus;
+    this.syncNoise();
     // leaving quiet mode: let the idle loop pick something livelier straight away
     if (wasQuiet && this.voice.mode !== "quiet" && this.b.actionName === "quiet") this.b.stop();
     if (!wasQuiet && this.voice.mode === "quiet" && this.b.priority < 1) this.b.stop();
@@ -413,6 +430,8 @@ export class Brain {
     if (this.voice.mode === "quiet" && this.b.priority < 1 && this.b.actionName !== "quiet" && this.b.actionName !== "sleep") this.b.stop();
 
     this.syncHush(p.inCall);
+    this.syncCallPause(p.inCall);
+    this.syncNoise();
     this.syncDance();
     this.ui.setBadge(!p.keepalive ? "off" : p.inHours ? "on" : "off");
     this.voice.flush(); // a presence tick is a chance for a queued line, if you've paused
@@ -448,6 +467,7 @@ export class Brain {
       if (b.priority < 1 && this.calm && this.voice.mayReact("glance")) this.watch(f, 1400);
       if (catChanged && b.priority < 1 && (cat === "video" || b.actionName === "focus")) b.stop();
       this.voice.flush(); // switching apps is a natural breakpoint
+      this.lastSwitchT = Date.now();
     }
 
     // a window dragged on top of him: startle and scoot out from under it
@@ -514,6 +534,7 @@ export class Brain {
     this.workNow = this.work.tick(Date.now(), d.getHours() * 60 + d.getMinutes(), this.s.keep.endMin ?? null);
     this.checkGuard();
     this.syncDance();
+    this.tryRemind(this.workNow);
     return this.workNow;
   }
 
@@ -563,6 +584,7 @@ export class Brain {
     if (!active || this.voice.mode === "quiet" || this.presence.inCall) {
       // don't nag an empty chair (or while shushed); push reminders back a little
       for (const k in this.remindAt) this.remindAt[k] = Math.max(this.remindAt[k], now + 2 * 60_000);
+      this.remindHold = null;
       return;
     }
 
@@ -572,13 +594,16 @@ export class Brain {
       if (this.b.mood.v < -0.1) this.voice.auto("lonely", pick(["*pokes you* Remember me? 🥺", "Pet me maybe? 👉👈"]));
     }
 
-    // wellbeing reminders (held during focus work — they come in the break)
-    if (!this.focus.working && this.b.priority < 2) {
+    // wellbeing reminders (held during focus work — they come in the break). One that comes due
+    // waits for a natural pause (tryRemind, every second); nothing else starts meanwhile.
+    if (this.focus.working) this.remindHold = null;
+    else if (this.remindHold) return;
+    else if (this.b.priority < 2) {
       const R = this.s.reminders;
       const due = (Object.keys(R) as (keyof typeof R)[]).find((k) => R[k].on && now >= this.remindAt[k]);
       if (due) {
-        this.remindAt[due] = now + R[due].every * 60_000;
-        this.remind(due);
+        this.remindHold = { kind: due, since: now };
+        this.tryRemind(this.workNow);
         return;
       }
     }
@@ -651,7 +676,22 @@ export class Brain {
     }
   }
 
-  remind(kind: "water" | "stretch" | "eyes" | "posture") {
+  /** Every second while a reminder is due: show it at a good moment, not mid-sentence (see
+   *  remindMoment). Dropped if you leave, go quiet, take a call or start focusing; it comes back
+   *  later through the normal schedule. */
+  private tryRemind(w: StateOut | null, now = Date.now()) {
+    const h = this.remindHold;
+    if (!h) return;
+    const R = this.s.reminders;
+    if (!R[h.kind].on || this.focus.working || this.voice.mode === "quiet" || this.presence.inCall || this.away) { this.remindHold = null; return; }
+    if (this.b.priority >= 2 || this.ui.bubbleVisible || this.ui.menuOpen) return;
+    if (!remindMoment(w, now - h.since, now - this.lastSwitchT)) return;
+    this.remindHold = null;
+    this.remindAt[h.kind] = now + R[h.kind].every * 60_000;
+    this.remind(h.kind);
+  }
+
+  remind(kind: RemindKind) {
     chime();
     const key = `remind:${kind}`;
     const snooze = () => {
@@ -717,6 +757,8 @@ export class Brain {
   private focusLen = 0;
 
   private onFocusPhase(next: string, prev: string) {
+    if (next === "work" && this.noiseManual === false) this.noiseManual = null; // "off" lasts until the next round
+    this.syncNoise();
     if (next === "work") {
       if (prev !== "work") this.guard.reset();
       this.focusLen = this.focus.s.total;
@@ -733,8 +775,11 @@ export class Brain {
       this.b.mood.nudge(0.1);
       this.ui.setRing(true, 0, "", "break");
       const brk = () => this.b.play("breakTime", { text: next === "long" ? "Long break! Go for a walk 🚶" : "Break time! Stretch with me 🙆" }, { force: true });
-      // a finished round earns a high five first
-      if (prev === "work") this.play.highFive("Round done! High five ✋").then(brk); else brk();
+      // a finished round earns a high five first, once you've finished your sentence (at most a minute late)
+      this.atPause(() => {
+        if (this.focus.s.phase !== next) return; // skipped or stopped meanwhile
+        if (prev === "work") this.play.highFive("Round done! High five ✋").then(brk); else brk();
+      }, 60_000);
     } else if (next === "idle" && (prev === "short" || prev === "long")) {
       chime("up");
       this.ui.setRing(false);
@@ -895,6 +940,75 @@ export class Brain {
       this.hushed = [];
       invoke("hush_release").catch(() => {});
     }
+  }
+
+  /** Run `fn` once you stop typing for a moment, or after `maxMs` whatever happens. */
+  private atPause(fn: () => void, maxMs: number) {
+    const t0 = Date.now();
+    const check = () => {
+      if (!this.workNow?.f.typingNow || Date.now() - t0 >= maxMs) fn(); else setTimeout(check, 500);
+    };
+    check();
+  }
+
+  /** Focus round ending soon: a heads-up in the last 90 s (at a pause in your typing, or at 25 s
+   *  left regardless), with +5 min in case you're in the middle of something. Once a round. */
+  private breakHeadsUp(st: FocusState) {
+    if (st.phase !== "work" || st.paused || st.total < 10 * 60_000 || st.remaining > 90_000 || st.remaining < 5_000) return;
+    if (this.headsUpFor === st.endsAt || this.voice.mode === "quiet" || this.presence.inCall) return;
+    if (this.workNow?.f.typingNow && st.remaining > 25_000) return;
+    this.headsUpFor = st.endsAt;
+    const left = st.remaining > 50_000 ? "about a minute" : "a few seconds";
+    this.voice.say("focus-heads-up", `Break in ${left}. Finish your thought ✍️`, {
+      ms: 9000,
+      buttons: [
+        { label: "+5 min", primary: true, fn: () => { this.focus.cmd("extend", 5); this.headsUpFor = this.focus.s.endsAt; this.ui.say("5 more minutes ⏳", { ms: 1800 }); } },
+        { label: "OK", fn: () => {} },
+      ],
+    });
+  }
+
+  // ------------------------------------------------------------------ pause music for calls
+
+  /** On each presence tick: pause what's playing when a call starts; play it again once the call
+   *  has been over for two ticks (~10 s), so a call app briefly letting go of the mic doesn't
+   *  start the music mid-call. Silent either way. */
+  private syncCallPause(inCall: boolean) {
+    if (inCall) {
+      this.callOverTicks = 0;
+      if (this.callPauseOn || !this.s.callPause) return;
+      this.callPauseOn = true;
+      invoke<string[]>("media_pause_for_call").then((n) => { this.callPaused = n; }).catch(() => {});
+    } else if (this.callPauseOn && ++this.callOverTicks >= 2) {
+      this.callPauseOn = false;
+      this.callPaused = [];
+      invoke("media_resume_after_call").catch(() => {});
+    }
+  }
+
+  /** "Play it now" from the menu: resume during the call; it won't be paused again this call. */
+  resumeCallMusic() {
+    this.callPaused = [];
+    invoke("media_resume_after_call").catch(() => {});
+  }
+
+  // ------------------------------------------------------------------ background noise
+
+  /** Plays when you switched it on from the menu, or during focus rounds if that's on in Settings.
+   *  Never during calls, while the PC is locked, or once you've been away a while. */
+  syncNoise() {
+    const N = this.s.noise;
+    const want = this.noiseManual ?? (N.inFocus && this.focus.working);
+    const gone = this.presence.inCall || this.presence.locked || (this.away && Date.now() - this.lastReal > 15 * 60_000);
+    if (want && !gone) this.noise.play(N.sound, N.volume);
+    else if (this.noise.playing) this.noise.stop();
+  }
+
+  /** Menu switch: on if it's off, off if it's on (automatic focus noise stays off until the next round). */
+  toggleNoise() {
+    this.noiseManual = !this.noise.playing;
+    this.syncNoise();
+    if (this.noiseManual && !this.noise.playing && (this.presence.inCall || this.presence.locked)) this.ui.say("After your call 🤫", { ms: 2000 });
   }
 
   // ------------------------------------------------------------------ focus guard

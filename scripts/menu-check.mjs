@@ -136,13 +136,20 @@ try {
     const clipped = [...m.querySelectorAll('button span, .mrow-l small')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
     const list = [...m.querySelectorAll('.ml-b')].map((e) => Math.round(e.getBoundingClientRect().left) + ',' + Math.round(e.getBoundingClientRect().top - m.querySelector('.ml').getBoundingClientRect().top));
     const small = [...m.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().height < 24).map((b) => b.dataset.label);
-    return { tiles, rows, clipped, list, h: Math.round(m.getBoundingClientRect().height), small };
+    const listTop = Math.round(m.querySelector('.ml').getBoundingClientRect().top - m.getBoundingClientRect().top);
+    const chips = [...m.querySelectorAll('.mc-b')].map((e) => e.dataset.label);
+    const headH = m.querySelector('.mh').getBoundingClientRect().height, chipH = m.querySelector('.mc')?.getBoundingClientRect().height;
+    return { tiles, rows, clipped, list, listTop, chips, headH, chipH, h: Math.round(m.getBoundingClientRect().height), small };
   })()`);
   const off = await layout();
   await js("window.st.focus = true; window.ui.refreshMenu()"); await wait(100);
   const on = await layout();
   await shot("menu-focus-running");
   check("always three tiles (focus off and on)", off.tiles === 3 && on.tiles === 3, `${off.tiles} / ${on.tiles}`);
+  // common tasks are one click from the menu, not a trip to the panel: any usual focus length, and +5 min mid-round
+  check("focus lengths are one click away (10, 15, 25, 45, 60 min)", ["10 min", "15 min", "25 min", "45 min", "60 min"].every((l) => off.chips.includes(l)), off.chips.join(", "));
+  check("a running round offers +5 min and a way to the break", on.chips.includes("+5 min") && on.chips.some((l) => /break/i.test(l)), on.chips.join(", "));
+  check("the list doesn't move when a round starts", off.listTop === on.listTop, `${off.listTop} → ${on.listTop} (header ${off.headH} → ${on.headH}, chips ${off.chipH} → ${on.chipH})`);
   await js("window.st.shh = true; window.st.keep = !window.st.keep; window.ui.refreshMenu()"); await wait(100);
   const flipped = await layout();
   check("switch rows keep their height when flipped", JSON.stringify(off.rows) === JSON.stringify(flipped.rows), `${off.rows} → ${flipped.rows}`);

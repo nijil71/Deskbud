@@ -857,6 +857,34 @@ pub fn drag_files(paths: &[String]) -> Result<bool, String> {
     }
 }
 
+/// While alive, `hwnd` lets the mouse (and drag-and-drop) fall through to whatever is beneath it,
+/// like the rest of the buddy window normally does; its previous style comes back on drop.
+///
+/// Why the shelf needs this: the drag runs on the UI thread, the thread that would otherwise flip
+/// the window between "clickable" and "see-through" as the cursor moves. So for the whole drag the
+/// window stayed clickable, and with smooth movement it covers the monitor: every drop landed back
+/// on the buddy (his "nice picture!" bubble) instead of in Teams, a chat or a folder.
+pub struct MouseThrough { hwnd: HWND, prev: isize }
+
+impl MouseThrough {
+    pub fn new(hwnd: isize) -> Self {
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_LAYERED, WS_EX_TRANSPARENT};
+        let hwnd = HWND(hwnd as *mut c_void);
+        unsafe {
+            let prev = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, prev | (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize);
+            MouseThrough { hwnd, prev }
+        }
+    }
+}
+
+impl Drop for MouseThrough {
+    fn drop(&mut self) {
+        use windows::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW;
+        unsafe { SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, self.prev) };
+    }
+}
+
 // ---------------------------------------------------------------- keep awake
 
 /// While alive, Windows won't go to sleep (the screen may still turn off). Held by long jobs
@@ -892,6 +920,38 @@ mod tests {
 
 #[cfg(test)]
 mod drag_tests {
+    /// Where a drop lands is decided by WindowFromPoint (OLE asks which window is under the cursor).
+    /// A window the size of the screen spot must catch it normally, and must not while MouseThrough
+    /// is held: then the window beneath gets the drop. No mouse involved, nothing shown on screen
+    /// (the test window is all but fully transparent). A Button, not a Static: statics tell hit
+    /// testing they're see-through, which would make the first check meaningless.
+    #[test]
+    fn mouse_through_lets_drops_reach_the_window_beneath() {
+        use windows::core::w;
+        use windows::Win32::Foundation::POINT;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, SetLayeredWindowAttributes, ShowWindow, WindowFromPoint, LWA_ALPHA, SW_SHOWNOACTIVATE,
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        };
+        unsafe {
+            // alpha 1: hit-testable (alpha 0 layered windows are skipped anyway) but invisible
+            let h = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                w!("Button"), w!("deskbud-drop-test"), WS_POPUP, 40, 40, 120, 120, None, None, None, None,
+            ).expect("test window");
+            SetLayeredWindowAttributes(h, Default::default(), 1, LWA_ALPHA).unwrap();
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            let p = POINT { x: 100, y: 100 };
+            assert_eq!(WindowFromPoint(p), h, "a solid window catches the drop");
+            {
+                let _through = super::MouseThrough::new(h.0 as isize);
+                assert_ne!(WindowFromPoint(p), h, "while dragging from the shelf, the drop goes beneath");
+            }
+            assert_eq!(WindowFromPoint(p), h, "and the window is back to normal afterwards");
+            let _ = DestroyWindow(h);
+        }
+    }
+
     /// The shelf's drag carries a real file list (CF_HDROP), so Explorer, Outlook, Teams and
     /// browser upload boxes all accept it. Needs no mouse: it only builds what a drag would carry.
     #[test]
