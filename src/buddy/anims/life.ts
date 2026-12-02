@@ -10,8 +10,8 @@ const every = (t: number, dt: number, period: number, offset = 0) =>
 
 export function registerLife(b: Buddy) {
   // ------------------------------------------------------------ sleep (until woken)
-  b.register("sleep", (a?: { sitting?: boolean; cap?: boolean }): Action => ({
-    name: "sleep", dur: Infinity, fps: "low", priority: 1, blend: 1.2, noLook: true, noBlink: true,
+  b.register("sleep", (a?: { sitting?: boolean; cap?: boolean; dur?: number }): Action => ({
+    name: "sleep", dur: a?.dur ?? Infinity, fps: "low", priority: 1, blend: 1.2, noLook: true, noBlink: true,
     update(b, t, dt, p) {
       const sitting = a?.sitting ?? true;
       if (sitting) sit(p, t, 0.15);
@@ -252,7 +252,7 @@ export function registerLife(b: Buddy) {
 
   b.register("think", (a?: { text?: string }): Action => ({
     name: "think", dur: 4, fps: "mid", priority: 1, noLook: true,
-    enter(b) { b.say?.(a?.text ?? "Hmm…", { ms: 3600, thought: true }); },
+    enter(b) { if (a?.text !== "") b.say?.(a?.text ?? "Hmm…", { ms: 3600, thought: true }); }, // "": the bubble's shown already
     update(b, t, dt, p) {
       handToMouth(p, "R", 0.85);
       p.aL1 = -50; p.aL2 = -80;

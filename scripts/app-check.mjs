@@ -238,6 +238,139 @@ try {
   })()`);
   check("waiting music plays, with music scheduled ahead", snd.state === "running" && snd.ahead > 1, `state ${snd.state}, ${snd.ahead}s scheduled ahead`);
   check("waiting music stops and frees the audio device", !snd.playing && snd.closed === "closed" && snd.errs.length === 0, `after stop: ${snd.closed}${snd.errs.length ? ", errors: " + snd.errs.join("; ") : ""}`);
+  // ---- daily life: a need runs low, he does something about it as a multi-step routine, and
+  // gives way at once when something more important comes (you go away)
+  const life = await js(`(async () => {
+    const A = window.__app, B = A.brain, b = A.buddy, L = B.life, ui = A.ui;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const errs = []; const onErr = (e) => errs.push(String(e.message ?? e)); window.addEventListener("error", onErr);
+    ui.hideBubble();
+    A.settings.life = true; A.settings.roam = true; A.settings.mode = "chill"; A.settings.dnd = false; A.settings.shhUntil = 0;
+    B.setSettings(A.settings);
+    const ran = (window.__lifeRan = []);
+    const one = L.runOne.bind(L);
+    L.runOne = async () => { if (!ran.length) window.__lifeSeen = window.__changes.length; const p = one(); await sleep(0); ran.push(L.current); return p; };
+    // a long-idle buddy who's dying to know what's over there
+    // (whatever he's in the middle of, he finishes first: wait for the next pick)
+    for (let i = 0; i < 400 && !ran.length; i++) {
+      L.needs.v = { fun: 0.9, social: 0.9, curiosity: 0.02, rest: 0.95 };
+      L.last = {};
+      await sleep(100);
+    }
+    const x0 = b.world.fx, seen = window.__lifeSeen ?? window.__changes.length;
+    let maxDx = 0;
+    const t0 = performance.now();
+    // watch the whole activity, to the start of the next one
+    while (performance.now() - t0 < 75000 && ran.length < 2) { await sleep(100); maxDx = Math.max(maxDx, Math.abs(b.world.fx - x0)); }
+    const steps = window.__changes.slice(seen).map((c) => c.to).filter((a) => a && a !== "(none)");
+    const curiosity = L.needs.v.curiosity, took = Math.round((performance.now() - t0) / 1000);
+    // now you leave: he should drop what he's doing and nap, without finishing the routine first
+    L.needs.v = { fun: 0.9, social: 0.05, curiosity: 0.9, rest: 0.95 }; // wants to come and see you…
+    await sleep(2500);
+    B.away = true; B.awayStart = Date.now();
+    b.stop();
+    const t1 = performance.now();
+    while (performance.now() - t1 < 4000 && b.actionName !== "sleep") await sleep(100);
+    const slept = b.actionName === "sleep", after = Math.round(performance.now() - t1);
+    B.away = false; b.stop();
+    window.removeEventListener("error", onErr);
+    return { ran, steps, took, maxDx: Math.round(maxDx / b.world.scale), curiosity: +curiosity.toFixed(2), slept, after, errs, describe: L.describe() };
+  })()`);
+  console.log(`    activities: ${life.ran.join(" → ")}\n    actions: ${life.steps.join(" → ")}\n    ${life.describe}`);
+  check("daily life: low curiosity sends him exploring (or reading)", ["explore", "read"].includes(life.ran[0]), `first: ${life.ran[0]}`);
+  check("daily life: an activity is several steps, not one animation", life.steps.length >= 3, `${life.steps.length} steps`);
+  check("daily life: exploring actually goes somewhere", life.ran[0] !== "explore" || life.maxDx > 100, `${life.maxDx} px`);
+  check("daily life: curiosity was satisfied", life.curiosity > 0.15,`curiosity ${life.curiosity}`);
+  check("daily life: you leave → he gives way and naps at once", life.slept && life.after < 1500, `${life.slept ? "asleep" : "not asleep"} after ${life.after} ms`);
+  check("daily life: no errors", life.errs.length === 0, life.errs.join("; "));
+  // ---- senses: he gets used to things, and what he notices steers what he wants to do
+  const sen = await js(`(async () => {
+    const A = window.__app, B = A.brain, b = A.buddy, S = B.senses, w = b.world;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const errs = []; const onErr = (e) => errs.push(String(e.message ?? e)); window.addEventListener("error", onErr);
+    A.ui.hideBubble();
+    const settle = async () => { b.stop(); for (let i = 0; i < 80 && b.priority >= 1; i++) await sleep(100); await sleep(200); };
+    // a window dropped on him, three times
+    const head = () => { const o = w.windowOrigin(), s = w.scale, h = b.headPos(); return { x: o.x + h.x * s, y: o.y + h.y * s }; };
+    const covered = [], state = [];
+    for (let i = 0; i < 3; i++) {
+      await settle();
+      w.surface = { kind: "floor" };
+      const hp = head(), seen = window.__changes.length;
+      state.push((b.actionName || "-") + "/p" + b.priority + "/" + w.surface.kind + "/calm " + B.calm + "/react " + B.voice.mayReact("covered") + "/cov " + B.covered);
+      B.onForeground({ id: 900 + i, title: "Notes", exe: "notepad.exe", rect: { x: hp.x - 200, y: hp.y - 150, w: 400, h: 300 } });
+      await sleep(250);
+      covered.push(window.__changes.slice(seen).map((c) => c.to)[0] ?? "(nothing)");
+      B.onForeground({ id: 999, title: "Elsewhere", exe: "notepad.exe", rect: { x: 0, y: 0, w: 300, h: 200 } });
+    }
+    // tossed five times in a row
+    const tossed = [0, 1, 2, 3, 4].map(() => B.onRoughLanding());
+    // you get stuck: he wants to come over (urge), and the routine scores agree
+    await settle();
+    B.senseWork("working"); B.senseWork("stuck");
+    const urge = B.life.ctx().urges?.visit ?? 1;
+    B.life.needs.v = { fun: 0.6, social: 0.85, curiosity: 0.6, rest: 0.8 }; // not lonely, a bit bored, chill mode
+    B.life.last = {};
+    const { scoreAll } = await import(location.origin + "/src/buddy/life.ts");
+    const topStuck = scoreAll(B.life.ctx())[0].id;
+    B.senseWork("working");
+    // a flick past his head
+    await settle();
+    const hp = head(), before = S.count("flick", 60_000);
+    B.lastCur = null;
+    B.onCursorSense(hp.x - 400, hp.y);
+    await sleep(60);
+    B.onCursorSense(hp.x + 400, hp.y + 10);
+    const flicked = S.count("flick", 60_000) > before, facing = b.facing;
+    window.removeEventListener("error", onErr);
+    await settle();
+    return { covered, state, tossed, urge, topStuck, flicked, facing, errs, log: S.log.slice(-12).map((e) => e.type + ":" + e.r) };
+  })()`);
+  console.log(`    window on him ×3: ${sen.covered.join(" → ")}  [${sen.state.join(" | ")}]\n    tossed ×5: ${sen.tossed.join(" → ")}\n    log: ${sen.log.join(" ")}`);
+  check("senses: a window on him startles, then annoys, then he just shuffles off", sen.covered.join() === "poke,grumpy,walk", sen.covered.join(" → "));
+  check("senses: tossed again and again: dizzy → grumpy → enjoying it", sen.tossed.join() === "fresh,again,fedUp,fedUp,ignore", sen.tossed.join(" → "));
+  check("senses: you're stuck → he wants to come and sit with you", sen.urge >= 4.9 && sen.topStuck === "visit", `urge ×${sen.urge.toFixed(1)}, top: ${sen.topStuck}`);
+  check("senses: a cursor flicked past his head makes him turn to follow it", sen.flicked && sen.facing === 1, `flick ${sen.flicked}, facing ${sen.facing}`);
+  check("senses: no errors", sen.errs.length === 0, sen.errs.join("; "));
+  // ---- lines: the real brain provides every fact the lines are tagged with, and he speaks
+  const ln = await js(`(async () => {
+    const A = window.__app, B = A.brain, ui = A.ui;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const { FACT_KEYS } = await import(location.origin + "/src/buddy/lines.data.ts");
+    A.settings.chatter = "chatty"; A.settings.mode = "chill"; B.setSettings(A.settings);
+    const f = B.lineFacts();
+    const missing = FACT_KEYS.filter((k) => k !== "r" && !(k in f));
+    ui.hideBubble(); await sleep(300);
+    // a coffee line, said as part of the routine (retry: each moment only has a chance)
+    let said = "";
+    for (let i = 0; i < 40 && !said; i++) {
+      B.voice.sent = []; ui.hideBubble();
+      if (B.speakLine("coffee")) said = ui.bubble.textContent;
+    }
+    ui.hideBubble();
+    return { missing, said, quip: B.lines.pick("quip", f)?.text ?? "" };
+  })()`);
+  check("lines: the brain provides every fact lines can be tagged with", ln.missing.length === 0, ln.missing.join(", "));
+  check("lines: a routine says something that fits", ln.said.length > 0, `"${ln.said}"`);
+  check("lines: chatter comes from the line database", ln.quip.length > 0, `"${ln.quip}"`);
+  // ---- diary: what happens today is written down, saved with his memory, and recalled
+  const di = await js(`(async () => {
+    const A = window.__app, B = A.brain;
+    const before = B.diary.today().n.pet ?? 0;
+    B.onPresence({ idleMs: 0, locked: false, fullscreen: false, inCall: false, keepalive: true, inHours: true });
+    B.onPet();
+    const rec = B.diary.today(), saved = B.mem.m.diary.days.find((r) => r.d === rec.d);
+    const f = B.lineFacts();
+    // forget today, as Settings → Privacy does
+    const k = rec.d;
+    B.diary.forget(k);
+    const gone = !B.diary.days.some((r) => r.d === k) && !B.mem.m.diary.days.some((r) => r.d === k);
+    return { pets: rec.n.pet - before, sameAsSaved: rec === saved, seen: rec.last >= 0, streak: f.streak, known: f.known, gone };
+  })()`);
+  check("diary: a pet is written into today's record", di.pets === 1 && di.seen, `+${di.pets} pet`);
+  check("diary: it's part of his saved memory", di.sameAsSaved);
+  check("diary: lines can see the look-back facts", di.streak >= 1 && di.known >= 1, `streak ${di.streak}, ${di.known} day(s) known`);
+  check("diary: forgetting a day removes it from his memory too", di.gone);
   sock.close();
 } finally {
   await cleanup();

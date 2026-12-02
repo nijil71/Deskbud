@@ -11,7 +11,7 @@ import type { Memory, Settings } from "../shared/settings";
 
 const BUDGET = { quiet: 0, work: 2, chill: 5 } as const;
 
-interface Pending { key: string; text: string; opts: SayOpts; at: number; }
+interface Pending { key: string; text: string; opts: SayOpts; at: number; onSaid?: () => void; }
 
 export class Voice {
   private sent: number[] = [];
@@ -45,12 +45,13 @@ export class Voice {
   }
 
   /** Queue an unprompted line; it's spoken at the next natural pause (if still allowed). */
-  auto(key: string, text: string, opts: SayOpts = {}) {
-    if (this.mode === "quiet" || this.muted(key)) return;
-    if (this.pending.some((p) => p.key === key)) return;
-    this.pending.push({ key, text, opts, at: Date.now() });
+  auto(key: string, text: string, opts: SayOpts = {}, onSaid?: () => void): boolean {
+    if (this.mode === "quiet" || this.muted(key)) return false;
+    if (this.pending.some((p) => p.key === key)) return false;
+    this.pending.push({ key, text, opts, at: Date.now(), onSaid });
     if (this.pending.length > 3) this.pending.shift();
     this.flush();
+    return true;
   }
 
   /** Called on every presence update (≈5s) and app switch: speak if it's a good moment. */
@@ -67,6 +68,7 @@ export class Voice {
     }
     this.pending.shift();
     this.say(p.key, p.text, p.opts);
+    p.onSaid?.(); // only now does it count as said (lines.ts won't repeat it for a while)
   }
 
   /** Speak now (budget already handled by the caller), remembering which key is showing. */

@@ -798,6 +798,7 @@ async function settings() {
       <div class="setting"><span class="grow">Dance to music<small>When a song plays (Spotify, Apple Music, YouTube…), he dances to its beat, in a style that fits the song. To find the beat he listens to your PC's sound output while music plays; it's analysed in memory and never recorded, stored or sent. Never during calls.</small></span><label class="switch"><input type="checkbox" id="dnc" ${S.dance ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Outline<small>A thin light edge around his hair, arms and legs, so he stays visible on dark wallpapers. You won't notice it on light ones.</small></span><label class="switch"><input type="checkbox" id="outl" ${S.outline ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Roam around & climb windows</span><label class="switch"><input type="checkbox" id="ro" ${S.roam ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Daily life<small>He gets bored, curious, lonely or tired, and does something about it: a coffee by the clock, a book in his favourite spot, a wander, a visit to your window, a nap. His favourite spot is where you pet him most. Off: he just picks little things at random.</small></span><label class="switch"><input type="checkbox" id="life" ${S.life ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Hide during fullscreen & presentations</span><label class="switch"><input type="checkbox" id="hf" ${S.hideFullscreen ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Hide from screen sharing<small>People in your call, recordings and screenshots won't see him. You still will. Turn off to record or screenshot him.</small></span><label class="switch"><input type="checkbox" id="hcap" ${S.hideFromCapture ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Do not disturb<small>No chatter or reminders. Keep-alive still works.</small></span><label class="switch"><input type="checkbox" id="dnd" ${S.dnd ? "checked" : ""}><i></i></label></div>
@@ -881,6 +882,7 @@ async function settings() {
   $<HTMLInputElement>("#sz").onchange = (e) => { S.size = +(e.target as HTMLInputElement).value; save(); };
   sel("#ch", (v) => (S.chatter = v as Settings["chatter"]));
   chk("#ro", (v) => (S.roam = v));
+  chk("#life", (v) => (S.life = v));
   chk("#smv", (v) => (S.smoothMove = v));
   chk("#outl", (v) => (S.outline = v));
   chk("#dnc", (v) => (S.dance = v));

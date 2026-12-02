@@ -26,6 +26,11 @@ import type { Monitor } from "./world";
 import { phase, sinceStart, shiftLen, mealGuess, mealWord, greetWord, type Shift } from "../shared/shift";
 import { patchSettings, today, type Settings } from "../shared/settings";
 import { Playtime } from "./playtime";
+import { Routines } from "./routines";
+import { Senses, SwitchWatch, isFlick, type Pt, type Response } from "./senses";
+import { Lines, type Facts } from "./lines";
+import { LINES, CHANCE } from "./lines.data";
+import { Diary, recall } from "./diary";
 import { Calendar, upcoming, joinMeeting, type Upcoming } from "../services/calendar";
 
 export interface Presence { idleMs: number; locked: boolean; fullscreen: boolean; inCall: boolean; keepalive: boolean; inHours: boolean; }
@@ -39,13 +44,6 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hour = () => new Date().getHours() + new Date().getMinutes() / 60;
 const escHtml = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-const QUIPS = {
-  any: ["You're doing great 💪", "*hums a little tune*", "I like it here.", "Don't forget to blink 👀", "Tiny reminder: you're awesome.", "Is it snack time?"],
-  morning: ["Coffee first, then everything else ☕", "Let's make today a good one."],
-  afternoon: ["Afternoon slump? A short walk helps 🚶", "Halfway there!"],
-  evening: ["Almost done for the day?", "Remember to log off on time 🌇"],
-  night: ["It's getting late… 🌙", "Sleep is a feature, not a bug."],
-};
 
 /** Map the foreground app to a coarse category (exe names, plus titles for browser video). */
 export function categorize(exe: string, title: string): Category {
@@ -140,11 +138,45 @@ export class Brain {
   private headsUpFor = 0;
   /** your calendar (classic Outlook, .ics links), for meeting warnings */
   calendar: Calendar;
+  /** daily life: needs, and the little routines that meet them (settings.life) */
+  life: Routines;
+  /** what he's noticed: habituation, urges for daily life, today's log */
+  senses = new Senses();
+  private switches = new SwitchWatch();
+  private lastCur: Pt | null = null;
+  private prevWork = "";
+  private stuckSince = 0;
+  /** what he says on his own, picked to fit the moment (lines.ts / lines.data.ts) */
+  lines: Lines;
+  /** one small record per day together, and what he makes of them (diary.ts) */
+  diary: Diary;
 
   constructor(private b: Buddy, private ui: Overlay, public s: Settings, private mem: Remember, private voice: Voice) {
     this.focus = new Focus(s.focus);
     this.calendar = new Calendar(() => this.s.calendar);
     this.play = new Playtime(b, this);
+    this.life = new Routines(b, {
+      preempted: () => this.preempted,
+      ctx: () => ({
+        energy: b.mood.e, valence: b.mood.v,
+        mode: this.voice.mode === "chill" ? "chill" : "work",
+        roam: this.s.roam, onWindow: b.world.surface.kind === "window", multiScreen: this.multiScreen,
+        music: b.musicOn, app: this.category, phase: phase(this.shift),
+        urges: this.senses.urges(),
+      }),
+      youX: () => (this.fg ? this.fg.rect.x + this.fg.rect.w / 2 : null),
+      watchYou: (ms) => { if (this.fg) this.watch(this.fg, ms); },
+      climb: () => this.climb(),
+      hopDown: () => this.hopDown(),
+      canVisitScreen: () => Date.now() - (this.last.screen ?? 0) > 20 * 60_000,
+      visitScreen: () => this.visitScreen(),
+      speak: (concept) => this.speakLine(concept),
+    }, mem.m.life, () => { mem.m.life = this.life.save(); mem.save(); });
+    this.lines = new Lines(LINES, mem.m.lines);
+    this.diary = new Diary(mem.m.diary);
+    mem.m.diary = this.diary.save(); // the same array: what he notes is saved with the next memory write
+    this.senses.onFeel = (type, now) => this.diary.note(type, now);
+    if (import.meta.env.DEV) { (window as any).__life = this.life; (window as any).__senses = this.senses; }
     const now = Date.now();
     for (const k of Object.keys(s.reminders)) {
       this.remindAt[k] = now + (s.reminders as any)[k].every * 60_000;
@@ -192,6 +224,7 @@ export class Brain {
     this.voice.s = s;
     this.b.mood.shift = this.shift;
     this.activity.on = s.activity.on; this.activity.ignore = s.activity.ignore;
+    this.diary.on = s.activity.on;
     this.focus.cfg = s.focus;
     this.syncNoise();
     // a reminder's interval changed in Settings: reschedule it now, from when it last showed
@@ -234,12 +267,46 @@ export class Brain {
       const b = this.b;
       if (b.hidden || b.dragging || b.world.surface.kind === "air") { await sleep(400); continue; }
       if (b.actionName && b.priority >= 1) { await b.whenDone(); continue; }
-      const [name, args] = this.choose();
-      await b.play(name, args);
+      const first = this.override();
+      if (first) await b.play(first[0], first[1]);
+      else if (this.s.life) await this.life.runOne();
+      else { const [name, args] = this.choose(); await b.play(name, args); }
       await sleep(30);
     }
   }
 
+  /** Something more important than his own little life owns him right now. The daily-life
+   *  routines check this between steps and give way. */
+  private get preempted() {
+    const b = this.b;
+    return this.away || this.focus.working || this.presence.inCall || this.voice.mode === "quiet" || this.mayDance
+      || this.play.typingNow || !this.s.life || b.hidden || b.dragging || b.world.surface.kind === "air";
+  }
+
+  /** What he must do now, whatever he'd like to: sleep while you're away, focus with you, keep
+   *  quiet in calls, dance, type along, watch your video with you. null = his own time. */
+  private override(): [string, any?] | null {
+    const b = this.b;
+    const ph = phase(this.shift);
+    const late = ph === "over" || ph === "night";
+    if (this.lookTimer) { clearTimeout(this.lookTimer); this.lookTimer = 0; }
+    b.lookAt = null;
+
+    if (this.away) return ["sleep", { sitting: true, cap: late }];
+    if (this.focus.working) return ["focus"];
+    if (this.presence.inCall || this.voice.mode === "quiet") return ["quiet"];
+    if (this.mayDance) return ["dance"];
+    // you're typing: he types along on his little laptop (silently)
+    if (this.play.typingNow) return ["typeAlong"];
+    // watching a video? sit down and watch it with you
+    if (this.category === "video" && this.fg && Math.random() < 0.6) {
+      this.watch(this.fg);
+      return ["sit", { dur: rand(15, 30) }];
+    }
+    return null;
+  }
+
+  /** The older way to fill his own time (settings.life off): one random little thing at a time. */
   private choose(): [string, any?] {
     const b = this.b, w = b.world;
     const ph = phase(this.shift);
@@ -247,27 +314,12 @@ export class Brain {
     const onWin = w.surface.kind === "window";
     const mode = this.voice.mode;
     const { v, e } = b.mood;
-    if (this.lookTimer) { clearTimeout(this.lookTimer); this.lookTimer = 0; }
-    b.lookAt = null;
-
-    if (this.away) return ["sleep", { sitting: true, cap: late }];
-    if (this.focus.working) return ["focus"];
-    if (this.presence.inCall || mode === "quiet") return ["quiet"];
-    if (this.mayDance) return ["dance"];
-    // you're typing: he types along on his little laptop (silently)
-    if (this.play.typingNow) return ["typeAlong"];
 
     this.boredom = Math.min(1, this.boredom + 0.12);
     const chill = mode === "chill";
     const hobby = (chill ? 1.3 : 0.6) * (0.6 + Math.max(0, v)) * (0.5 + e) * this.boredom;
     const glum = v < -0.15;
     const cat = this.category;
-
-    // watching a video? sit down and watch it with you
-    if (cat === "video" && this.fg && Math.random() < 0.6) {
-      this.watch(this.fg);
-      return ["sit", { dur: rand(15, 30) }];
-    }
 
     const [lo, hi] = w.range();
     const roam = this.s.roam;
@@ -395,10 +447,18 @@ export class Brain {
 
   // ------------------------------------------------------------------ you, interacting
 
-  onPet() { this.b.mood.nudge(0.12, 0.03); this.mem.interacted(); this.activity.count("pets"); }
-  onPoke(by = 0.03) { this.b.mood.nudge(by); this.mem.interacted(); }
-  onWave() { this.b.mood.nudge(0.05); this.mem.interacted(); }
-  onRoughLanding() { this.b.mood.nudge(-0.03); this.mem.interacted(); }
+  onPet() { this.b.mood.nudge(0.12, 0.03); this.mem.interacted(); this.activity.count("pets"); this.life.petted(); this.senses.feel("pet"); }
+  onPoke(by = 0.03) { this.b.mood.nudge(by); this.mem.interacted(); this.life.poked(by); }
+  onWave() { this.b.mood.nudge(0.05); this.mem.interacted(); this.life.waved(); }
+  /** Thrown or dropped hard. Dizzy the first times, grumpy when it keeps happening, and if you
+   *  really keep at it he starts to enjoy the ride (main.ts picks the animation from this). */
+  onRoughLanding(): Response {
+    this.b.mood.nudge(-0.03); this.mem.interacted();
+    this.life.needs.add({ rest: -0.05, social: 0.05 });
+    const r = this.senses.feel("tossed");
+    if (r === "fedUp" || r === "ignore") this.autoLine("tossed", "tossed", { r });
+    return r;
+  }
 
   /** `quiet`: the caller shows the change itself (the menu), so skip the bubble. */
   async setMode(m: Settings["mode"], quiet = false) {
@@ -431,6 +491,7 @@ export class Brain {
     const now = Date.now();
     const nudgedRecently = now - this.lastNudge < 9000;
     if (p.idleMs < 6000 && !nudgedRecently && !p.locked) {
+      this.diary.seen(now);
       if (this.away) this.welcomeBack(now - this.lastReal);
       this.lastReal = now - p.idleMs;
       this.away = false;
@@ -497,6 +558,12 @@ export class Brain {
       if (catChanged && b.priority < 1 && (cat === "video" || b.actionName === "focus")) b.stop();
       this.voice.flush(); // switching apps is a natural breakpoint
       this.lastSwitchT = Date.now();
+      // flicking between apps like mad: his head spins trying to keep up
+      if (this.switches.add() && this.calm && b.priority < 2 && this.voice.mayReact("switchStorm")) {
+        const r = this.senses.feel("switchStorm");
+        if (r === "fresh") { b.play("dizzy", undefined, { force: true }); this.autoLine("switchStorm"); }
+        else if (r === "again") void b.play("turn").then((ok) => ok && b.play("lookAround"));
+      }
     }
 
     // a window dragged on top of him: startle and scoot out from under it
@@ -505,12 +572,20 @@ export class Brain {
     const mon = w.monitorAt(hx).work;
     const big = f.rect.w > mon.w * 0.85 || f.rect.h > mon.h * 0.85;
     const over = !big && hx > f.rect.x && hx < f.rect.x + f.rect.w && hy > f.rect.y && hy < f.rect.y + f.rect.h;
-    if (over && !this.covered && w.surface.kind === "floor" && b.priority < 2 && this.calm && this.voice.mayReact("covered") && this.cooldown("covered", 45_000)) {
+    if (over && !this.covered && w.surface.kind === "floor" && b.priority < 2 && this.calm && this.voice.mayReact("covered")) {
       const left = f.rect.x - 90 * s, right = f.rect.x + f.rect.w + 90 * s;
       const [lo, hi] = w.range();
       const x = Math.abs(left - w.fx) < Math.abs(right - w.fx) && left > lo ? left : right < hi ? right : left;
-      b.play("poke", { kind: "startle" }, { force: true }).then(() => b.play("walk", { x, run: true, maxT: 4 }));
-      this.voice.auto("covered", pick(["Hey! I was standing there 😤", "Whoa, watch it! 😅", "Excuse me, coming through!"]));
+      // the first time it startles him; again soon after, he's annoyed; then he just shuffles out
+      // of the way; after that he can't be bothered and stays put under it
+      const r = this.senses.feel("covered");
+      if (r === "fresh") {
+        b.play("poke", { kind: "startle" }, { force: true }).then(() => b.play("walk", { x, run: true, maxT: 4 }));
+        this.autoLine("covered", "covered", { r });
+      } else if (r === "again") {
+        b.play("grumpy", undefined, { force: true }).then((ok) => ok && b.play("walk", { x, maxT: 5 }));
+        this.autoLine("covered", "covered", { r });
+      } else if (r === "fedUp") b.play("walk", { x, maxT: 6 }, { force: true });
     }
     this.covered = over;
   }
@@ -521,11 +596,22 @@ export class Brain {
     const was = this.b.musicOn;
     this.b.musicOn = playing;
     this.syncDance();
-    if (!playing || !m) { this.song = ""; return; }
+    if (!playing || !m) {
+      // the song stopped while he was enjoying it: headphones off, a little deflated
+      if (was && this.b.actionName === "music") {
+        this.senses.feel("musicStopped");
+        this.b.mood.nudge(-0.02);
+        this.b.stop();
+        this.autoLine("musicStopped");
+      }
+      this.song = "";
+      return;
+    }
     if (m.title === this.song) return;
     this.song = m.title;
     rhythm.feel.reset(); // a new song: judge its feel afresh (the beat clock re-locks by itself)
     const plays = this.mem.playedSong(m.title);
+    this.diary.song(m.title);
     this.activity.song(m.title);
     if (!was && this.b.priority < 1 && this.voice.mayReact("music")) this.b.stop(); // start bopping
     if (plays >= 4 && this.mem.once(`repeat:${m.title}`)) {
@@ -557,10 +643,122 @@ export class Brain {
     if (n > 0) this.play.onKeys(n);
   }
 
+  // ------------------------------------------------------------------ what he says
+
+  /** Everything a line can be tagged with, right now. */
+  lineFacts(extra: Facts = {}): Facts {
+    const b = this.b, n = this.life.needs.v, d = new Date(), ph = phase(this.shift);
+    const dayMs = d.getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const t = this.life.todayCounts(), S = this.senses;
+    return {
+      hour: d.getHours() + d.getMinutes() / 60, phase: ph, dow: d.getDay(),
+      mode: this.voice.mode === "chill" ? "chill" : "work", app: this.category, work: this.workNow?.state ?? "",
+      energy: b.mood.e, valence: b.mood.v, fun: n.fun, social: n.social, curiosity: n.curiosity, rest: n.rest, lowest: this.life.needs.lowest,
+      music: b.musicOn, song: this.song, late: ph === "over" || ph === "night",
+      name: this.s.userName, days: this.mem.m.daysTogether,
+      weather: this.weather?.kind ?? "", temp: this.weather?.temp ?? null,
+      coffees: t.coffee ?? 0, naps: t.nap ?? 0, reads: t.read ?? 0, explores: t.explore ?? 0, visits: t.visit ?? 0, plays: t.play ?? 0,
+      pets: S.count("pet", dayMs), tossed: S.count("tossed", dayMs), covered: S.count("covered", dayMs),
+      stuckTimes: S.count("stuck", dayMs), storms: S.count("switchStorm", dayMs),
+      onWindow: b.world.surface.kind === "window", multiScreen: this.multiScreen,
+      ...this.recalled(d.getTime()),
+      ...extra,
+    };
+  }
+
+  /** Looking back over the diary (past days don't change, so it's worked out once a day and only
+   *  today's part is fresh). Plus: is the song playing now your song of the week? */
+  private recallCache: { day: string; f: Facts } | null = null;
+  private recalled(now: number): Facts {
+    const day = new Date(now).toDateString();
+    if (this.recallCache?.day !== day || Math.random() < 0.2) this.recallCache = { day, f: recall(this.diary.days, now, this.shift) };
+    const f = this.recallCache.f;
+    return { ...f, favNow: !!this.song && this.song.slice(0, 80) === f.favSong };
+  }
+
+  /** Pick a line for this moment, if he's in the mood to talk and one fits. Settings → chatter
+   *  sets how likely (quiet: never), and every line still spends the hourly bubble budget. */
+  private lineFor(concept: string, extra?: Facts) {
+    const talk = { quiet: 0, normal: 1, chatty: 1.5 }[this.s.chatter] ?? 1;
+    if (Math.random() >= (CHANCE[concept] ?? 0.5) * talk) return null;
+    return this.lines.pick(concept, this.lineFacts(extra));
+  }
+  private said(line: Parameters<Lines["mark"]>[0]) {
+    this.lines.mark(line);
+    this.mem.m.lines = this.lines.used;
+    this.mem.save();
+  }
+
+  /** Say it now, as part of what he's doing (a routine step). True if a bubble went up. */
+  speakLine(concept: string, extra?: Facts): boolean {
+    const key = `line:${concept}`;
+    if (this.voice.muted(key) || this.ui.bubbleVisible) return false;
+    const p = this.lineFor(concept, extra);
+    if (!p || !this.voice.allow(key)) return false;
+    this.said(p.line);
+    this.voice.say(key, p.text, { ms: p.line.thought ? 3600 : 3200, thought: p.line.thought });
+    return true;
+  }
+
+  /** Say it at the next natural pause (reactions, chatter). */
+  private autoLine(concept: string, key = concept, extra?: Facts): boolean {
+    if (this.voice.muted(key)) return false;
+    const p = this.lineFor(concept, extra);
+    if (!p) return false;
+    return this.voice.auto(key, p.text, p.line.thought ? { thought: true } : {}, () => this.said(p.line));
+  }
+
+  /** What you're doing changes what he wants to do. You're stuck: he'd like to come and sit with
+   *  you (and keeps the juggling down). You got unstuck: a happy little hop. Deep focus: he keeps
+   *  to quiet things near you for as long as it lasts. */
+  private senseWork(st: string, now = Date.now()) {
+    const prev = this.prevWork;
+    if (st === "deep") {
+      const quiet = [["play", 0.3], ["explore", 0.35], ["visit", 0.2], ["stretchLegs", 0.5], ["workAlong", 1.6], ["lounge", 1.2]] as const;
+      for (const [id, k] of quiet) this.senses.urge(id, k, 90_000, now);
+    }
+    if (st === prev) return;
+    this.prevWork = st;
+    if (st === "deep") this.senses.feel("deep", now);
+    if (st === "stuck") {
+      this.stuckSince = now;
+      this.senses.feel("stuck", now);
+      this.senses.urge("visit", 5, 8 * 60_000, now);
+      this.senses.urge("play", 0.4, 8 * 60_000, now);
+      this.senses.urge("explore", 0.5, 8 * 60_000, now);
+      this.b.mood.nudge(-0.03); // he feels it with you
+    } else if (prev === "stuck" && (st === "working" || st === "deep") && now - this.stuckSince > 2 * 60_000) {
+      const r = this.senses.feel("unstuck", now);
+      this.senses.urge("visit", 1, 1, now); // done comforting
+      this.b.mood.nudge(0.05);
+      if ((r === "fresh" || r === "again") && this.calm && this.b.priority < 2) {
+        void this.react("hop", undefined, "unstuck");
+        this.autoLine("unstuck");
+      }
+    }
+  }
+
+  /** Cursor moves (screen px): a fast flick past his head makes him whip round to look. */
+  onCursorSense(x: number, y: number) {
+    const now = Date.now(), prev = this.lastCur;
+    this.lastCur = { x, y, t: now };
+    const b = this.b, w = b.world;
+    if (!prev || !this.calm || b.priority >= 2 || b.actionName === "run" || b.actionName === "pounce") return;
+    const o = w.windowOrigin(), s = w.scale, h = b.headPos();
+    if (!isFlick(prev, this.lastCur, { x: o.x + h.x * s, y: o.y + h.y * s }, s)) return;
+    if (!this.voice.mayReact("flick") || !this.cooldown("flick", 8_000)) return;
+    const r = this.senses.feel("flick", now);
+    if (r === "ignore") return;
+    b.facing = Math.sign(x - prev.x) || b.facing; // turns to follow where it went
+    b.rig.impulse("head", r === "fresh" ? 1 : 0.5);
+    if (r === "fresh" && b.priority < 1) void b.play("lookAround");
+  }
+
   /** ≈1 s: re-evaluate what you're doing. Cheap (a few array scans over ≤15 min of buckets). */
   workTick() {
     const d = new Date();
     this.workNow = this.work.tick(Date.now(), d.getHours() * 60 + d.getMinutes(), this.s.keep.endMin ?? null);
+    this.senseWork(this.workNow.state);
     this.checkGuard();
     this.syncDance();
     this.tryRemind(this.workNow);
@@ -681,8 +879,8 @@ export class Brain {
     // chatter (frequency from settings; budget from mode)
     const every = { quiet: Infinity, normal: 12 * 60_000, chatty: 5 * 60_000 }[this.s.chatter];
     if (Number.isFinite(every) && this.cooldown("quip", every * rand(0.8, 1.4))) {
-      const pool = ph === "start" || ph === "early" || ph === "before" ? QUIPS.morning : ph === "mid" ? QUIPS.afternoon : ph === "late" || ph === "wrap" ? QUIPS.evening : QUIPS.night;
-      this.voice.auto("quip", pick(Math.random() < 0.5 ? pool : QUIPS.any));
+      // half the time, something he remembers (if anything fits), otherwise everyday chatter
+      if (!(Math.random() < 0.5 && this.autoLine("recall"))) this.autoLine("quip");
     }
   }
 

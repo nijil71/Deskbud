@@ -36,6 +36,9 @@ export interface Settings {
   userName: string;
   birthday: string;         // "MM-DD" or 
   roam: boolean;            // walk around / climb windows
+  /** daily life: needs (fun, company, curiosity, rest) drive what he does, as little routines at
+   *  places on your desktop. Off = the older moment-to-moment random picks. */
+  life: boolean;
   hideFullscreen: boolean;
   /** invisible in screen shares, recordings and screenshots (still visible on your own screen) */
   hideFromCapture: boolean;
@@ -110,6 +113,7 @@ export const DEFAULTS: Settings = {
   userName: "",
   birthday: "",
   roam: true,
+  life: true,
   hideFullscreen: true,
   hideFromCapture: true,
   dnd: false,
@@ -246,11 +250,20 @@ export interface Memory {
   done: Record<string, string>;      // once-per-day/once-ever events -> day fired
   lastInteract: number;
   newsSeen: Record<string, number>; // HN story id -> when the buddy told you about it
+  /** daily life (buddy/routines.ts): his needs, favourite spot, when he last did each thing */
+  life: { needs: Record<string, number>; homeFrac: number; last: Record<string, number>; today?: { day: string; n: Record<string, number> }; likes?: Record<string, number> };
+  /** his diary of your days together (buddy/diary.ts): one small record a day, 60 days */
+  diary: { days: import("../buddy/diary").DayRec[] };
+  /** his lines (buddy/lines.ts): line → when he last said it, so he doesn't repeat himself */
+  lines: Record<string, number>;
 }
 
 export const MEMORY_DEFAULTS: Memory = {
   firstMet: 0, lastSeen: 0, lastDay: "", daysTogether: 0, lunchMin: null, lunchN: 0,
   mood: { v: 0.3, e: 0.8 }, dismissed: {}, muted: {}, songs: {}, songsDay: "", done: {}, lastInteract: 0, newsSeen: {},
+  life: { needs: {}, homeFrac: 0.78, last: {} },
+  lines: {},
+  diary: { days: [] },
 };
 
 export async function loadMemory(): Promise<Memory> {

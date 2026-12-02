@@ -1,0 +1,248 @@
+// Everything he says on his own, tagged with when it fits (see lines.ts for how one is picked).
+// Facts available (brain.ts → lineFacts):
+//   hour 0–24 · phase (before/start/early/mid/late/wrap/over/night) · dow 0 Sun … 6 Sat · mode work|chill
+//   app code|office|browser|video|teams|mail|terminal|files|other · work (state.ts: deep, stuck, …)
+//   energy 0–1 · valence −1–1 · fun/social/curiosity/rest 0–1 · lowest (the emptiest need)
+//   music (bool) · song · late (bool) · name · days (days together) · weather rain|snow|sun|cloud|storm · temp
+//   today's counts: coffees naps reads explores visits plays pets tossed covered stuckTimes storms
+//   r (for reactions: fresh/again/fedUp/ignore) · onWindow · multiScreen
+// Tone: warm, short, never guilt-trippy, an emoji at most. {name} lines only show when you've set a name.
+import type { Line } from "./lines";
+
+/** Every fact brain.lineFacts() provides (+ r for reactions). tests/lines.test.ts checks each line only uses these. */
+export const FACT_KEYS = [
+  "hour", "phase", "dow", "mode", "app", "work", "energy", "valence", "fun", "social", "curiosity", "rest", "lowest",
+  "music", "song", "late", "name", "days", "weather", "temp", "coffees", "naps", "reads", "explores", "visits", "plays",
+  "pets", "tossed", "covered", "stuckTimes", "storms", "onWindow", "multiScreen", "r",
+  // from the diary (diary.ts recall): looking back over your days together
+  "streak", "startDiff", "lateWeek", "lateLastWeek", "yLate", "yPets", "yStuck", "stuckWeek", "deepWeek", "petsWeek",
+  "favSong", "favNow", "yTopSong", "gapDays", "known",
+];
+
+/** How likely he is to say anything at all at each moment (then the hourly budget still applies). */
+export const CHANCE: Record<string, number> = {
+  muse: 0.45, quip: 1, recall: 1, coffee: 0.45, "read.doze": 0.7, "nap.wake": 0.5, "explore.arrive": 0.35, visit: 0.5,
+  workAlong: 0.3, "play.done": 0.35, covered: 1, tossed: 0.8, unstuck: 0.8, switchStorm: 0.6, musicStopped: 0.5,
+};
+
+export const LINES: Line[] = [
+  // ------------------------------------------------------------ quip: now-and-then chatter (replaces the old fixed list)
+  { c: "quip", t: "You're doing great 💪" },
+  { c: "quip", t: "*hums a little tune*" },
+  { c: "quip", t: "I like it here." },
+  { c: "quip", t: "Don't forget to blink 👀" },
+  { c: "quip", t: "Tiny reminder: you're awesome." },
+  { c: "quip", t: "Is it snack time?" },
+  { c: "quip", t: "Hydration check! 💧" },
+  { c: "quip", t: "Shoulders down. Jaw unclenched. There you go." },
+  { c: "quip", t: "I believe in you. Also in snacks." },
+  { c: "quip", t: "Fun fact: I've never once closed a tab I meant to keep." },
+  { c: "quip", t: "Is it just me or is this taskbar extra comfy today?" },
+  { c: "quip", t: "Look at us. Getting things done." },
+  { c: "quip", t: "Psst. Good work so far." },
+  { c: "quip", t: "Remember: done is better than perfect." },
+  { c: "quip", t: "Breathe in… and out. Nice." },
+  { c: "quip", t: "I'd high-five you, but… *gestures at size*" },
+  { c: "quip", t: "Every big thing is a lot of small things. You've got this." },
+  { c: "quip", t: "Quick stretch? Arms up! 🙆" },
+  { c: "quip", t: "Small steps still count." },
+  { c: "quip", t: "If you need me, I'll be right here. Being small." },
+  { c: "quip", t: "Fresh air later? Your brain will thank you." },
+  { c: "quip", t: "I counted the pixels on this taskbar. Lost count. Again." },
+  { c: "quip", t: "Plot twist: today goes great." },
+  { c: "quip", t: "Fresh start, {name}. Let's go.", when: { phase: "start" } },
+  { c: "quip", t: "Lunch soon? Proper food, not desk crumbs 🥪", when: { hour: { gte: 11.5, lt: 13.5 } } },
+  { c: "quip", t: "The 3 o'clock wall. Push through or walk it off? 🚶", when: { hour: { gte: 14.5, lt: 16 } } },
+  { c: "quip", t: "Last stretch of the day. Easy does it.", when: { phase: "late" } },
+  { c: "quip", t: "Write down where you're up to, so tomorrow-you knows 📝", when: { phase: "wrap" } },
+  { c: "quip", t: "Lots of switching today. One thing at a time? 🙂", when: { storms: { gte: 2 } } },
+  { c: "quip", t: "Meetings, huh? I'll keep your seat warm.", when: { app: "teams" } },
+  { c: "quip", t: "Files, files, files. Tidy desk, tidy mind 🗂️", when: { app: "files" } },
+  { c: "quip", t: "Debugging is just detective work with more coffee 🔍", when: { app: "code", hour: { gte: 13 } } },
+  { c: "quip", t: "Let's make today a good one.", when: { phase: { in: ["start", "early"] } } },
+  { c: "quip", t: "Morning, {name}. I saved you a spot on the taskbar.", when: { phase: "start" } },
+  { c: "quip", t: "Afternoon slump? A short walk helps 🚶", when: { phase: "mid" } },
+  { c: "quip", t: "Halfway there!", when: { phase: "mid" } },
+  { c: "quip", t: "Almost done for the day?", when: { phase: { in: ["late", "wrap"] } } },
+  { c: "quip", t: "Remember to log off on time 🌇", when: { phase: "wrap" } },
+  { c: "quip", t: "It's getting late… 🌙", when: { late: true } },
+  { c: "quip", t: "Sleep is a feature, not a bug.", when: { late: true } },
+  { c: "quip", t: "Monday. We can do this. Probably.", when: { dow: 1, phase: { in: ["start", "early"] } } },
+  { c: "quip", t: "Monday, {name}. Gentle start?", when: { dow: 1, phase: "start" } },
+  { c: "quip", t: "Wednesday: the top of the hill. It's downhill from here 🏔️", when: { dow: 3 } },
+  { c: "quip", t: "Thursday. Friday's practically waving at us.", when: { dow: 4 } },
+  { c: "quip", t: "Happy Friday 🎉", when: { dow: 5 }, once: "day" },
+  { c: "quip", t: "Friday afternoon. Nothing new gets started, deal? 😄", when: { dow: 5, phase: { in: ["mid", "late", "wrap"] } } },
+  { c: "quip", t: "Working on a weekend? I'll keep you company.", when: { dow: { in: [0, 6] } }, once: "day" },
+  { c: "quip", t: "Rain outside. Good day to be indoors with a buddy ☔", when: { weather: "rain" } },
+  { c: "quip", t: "Snow! Can we go look? No? Okay. ❄️", when: { weather: "snow" } },
+  { c: "quip", t: "Thunder… I'm not scared. You're scared. ⛈️", when: { weather: "storm" } },
+  { c: "quip", t: "Sun's out. Maybe lunch outside today? ☀️", when: { weather: "sun", phase: { in: ["early", "mid"] } } },
+  { c: "quip", t: "Hot one today. Water's your friend 💧", when: { temp: { gte: 30 } } },
+  { c: "quip", t: "Brr. Warm drink weather ☕", when: { temp: { lte: 3 } } },
+  { c: "quip", t: "So many tabs. So little time.", when: { app: "browser" } },
+  { c: "quip", t: "Inbox zero is a myth. I believe in you anyway 📬", when: { app: "mail" } },
+  { c: "quip", t: "Those spreadsheets won't know what hit them.", when: { app: "office" } },
+  { c: "quip", t: "The terminal's quiet. Suspiciously quiet.", when: { app: "terminal" } },
+  { c: "quip", t: "Code looks good from down here 👍", when: { app: "code" } },
+  { c: "quip", t: "Nice tune.", when: { music: true } },
+  { c: "quip", t: "This one's a bop.", when: { music: true, valence: { gt: 0.5 } } },
+  { c: "quip", t: "A week together already. Time flies!", when: { days: { gte: 7, lt: 9 } }, once: "ever" },
+  { c: "quip", t: "A month on your desk. Best taskbar in town.", when: { days: { gte: 30, lt: 33 } }, once: "ever" },
+  { c: "quip", t: "Thanks for all the pets today 🥰", when: { pets: { gte: 5 } }, once: "day" },
+  { c: "quip", t: "That's coffee number {coffees}. I'm counting. For science.", when: { coffees: { gte: 3 } }, once: "day" },
+  { c: "quip", t: "I've been to the end of the taskbar and back {explores} times today. Big world.", when: { explores: { gte: 4 } }, once: "day" },
+  { c: "quip", t: "You've been really focused today. I'm impressed.", when: { work: "deep" } },
+  { c: "quip", t: "Long day, {name}. You've earned a proper break.", when: { phase: { in: ["wrap", "over"] }, energy: { lt: 0.5 } } },
+
+  // ------------------------------------------------------------ recall: things he's noticed over the days (diary.ts)
+  // Each at most once a day. Nothing here fits until he's known you a few days.
+  { c: "recall", t: "Late one again? That's {lateWeek} this week 🌙", when: { late: true, lateWeek: { gte: 3 } }, once: "day" },
+  { c: "recall", t: "Late finish yesterday too. Let's leave on time today? 🌇", when: { phase: { in: ["late", "wrap"] }, yLate: true }, once: "day" },
+  { c: "recall", t: "Fewer late nights than last week. Proud of you 🌱", when: { dow: { in: [4, 5] }, lateWeek: { lte: 1 }, lateLastWeek: { gte: 3 } }, once: "day" },
+  { c: "recall", t: "No late nights all week. Look at that balance ⚖️", when: { dow: 5, lateWeek: 0, known: { gte: 7 } }, once: "day" },
+  { c: "recall", t: "You're in early today! Big plans, or couldn't sleep?", when: { phase: { in: ["start", "early"] }, startDiff: { lte: -45 } }, once: "day" },
+  { c: "recall", t: "Later start than usual. Sometimes that's exactly right ☕", when: { phase: { in: ["start", "early"] }, startDiff: { gte: 60 } }, once: "day" },
+  { c: "recall", t: "Same time as always. Like clockwork ⏰", when: { phase: "start", startDiff: { gte: -10, lte: 10 } }, once: "day", w: 0.5 },
+  { c: "recall", t: "Yesterday was a tough one. Fresh start today 🌱", when: { phase: { in: ["start", "early"] }, yStuck: { gte: 2 } }, once: "day" },
+  { c: "recall", t: "Lots of puzzles this week. You cracked every one 🧩", when: { dow: { in: [4, 5] }, stuckWeek: { gte: 4 } }, once: "day" },
+  { c: "recall", t: "{deepWeek} days of deep focus this week 💪", when: { dow: 5, deepWeek: { gte: 3 } }, once: "day" },
+  { c: "recall", t: "Thanks for all the pets yesterday. Still glowing 🥰", when: { phase: { in: ["start", "early"] }, yPets: { gte: 6 } }, once: "day" },
+  { c: "recall", t: "{petsWeek} pets this week. Not that I'm counting.", when: { dow: { in: [4, 5] }, petsWeek: { gte: 25 } }, once: "day" },
+  { c: "recall", t: "{streak} days in a row together 😊", when: { streak: { in: [5, 10, 15, 20, 30, 50, 75, 100] } }, once: "day" },
+  { c: "recall", t: "\"{favSong}\" again? That's your song this week 🎵", when: { favNow: true }, once: "day" },
+  { c: "recall", t: "Still humming \"{yTopSong}\" from yesterday.", when: { music: false, phase: { in: ["start", "early"] } }, once: "day", w: 0.4 },
+  { c: "recall", t: "Back after {gapDays} days! Did you have a good break?", when: { gapDays: { gte: 4 }, phase: { in: ["start", "early"] } }, once: "day" },
+
+  // ------------------------------------------------------------ muse: a thought bubble while pottering about
+  { c: "muse", t: "Hmm…", thought: true },
+  { c: "muse", t: "Big thoughts…", thought: true },
+  { c: "muse", t: "What was I doing?", thought: true },
+  { c: "muse", t: "🤔", thought: true },
+  { c: "muse", t: "*sigh*", thought: true, when: { valence: { lt: -0.15 } } },
+  { c: "muse", t: "Bored… bored… juggling? Juggling.", thought: true, when: { lowest: "fun", fun: { lt: 0.4 } } },
+  { c: "muse", t: "Need something to do…", thought: true, when: { lowest: "fun", fun: { lt: 0.35 } } },
+  { c: "muse", t: "Wonder what's at the other end of the taskbar…", thought: true, when: { lowest: "curiosity", curiosity: { lt: 0.45 } } },
+  { c: "muse", t: "What's on the other screen right now?", thought: true, when: { lowest: "curiosity", multiScreen: true } },
+  { c: "muse", t: "Wonder what you're working on.", thought: true, when: { lowest: "social", social: { lt: 0.5 } } },
+  { c: "muse", t: "Haven't been petted in ages. Not that I'm counting.", thought: true, when: { social: { lt: 0.3 }, pets: 0 } },
+  { c: "muse", t: "So… sleepy…", thought: true, when: { energy: { lt: 0.35 } } },
+  { c: "muse", t: "My legs are tired. Too much walking.", thought: true, when: { rest: { lt: 0.3 } } },
+  { c: "muse", t: "Is it lunch yet? Not for me. For you.", thought: true, when: { phase: "early", hour: { gte: 11.5, lt: 13 } } },
+  { c: "muse", t: "Shh. You're concentrating.", thought: true, when: { work: "deep" } },
+  { c: "muse", t: "Nice view from up here.", thought: true, when: { onWindow: true } },
+  { c: "muse", t: "Do windows have feelings? Asking for a friend.", thought: true, when: { onWindow: true } },
+  { c: "muse", t: "Friday feeling ✨", thought: true, when: { dow: 5 } },
+  { c: "muse", t: "The rain sounds nice.", thought: true, when: { weather: "rain" } },
+  { c: "muse", t: "Should be in bed. Both of us.", thought: true, when: { late: true } },
+  { c: "muse", t: "Second window today that landed on me. Rude.", thought: true, when: { covered: { gte: 2 } } },
+
+  // ------------------------------------------------------------ coffee (by the clock)
+  { c: "coffee", t: "Coffee break ☕" },
+  { c: "coffee", t: "Ahh. That's the stuff." },
+  { c: "coffee", t: "Coffee first, then everything else ☕", when: { phase: "start" } },
+  { c: "coffee", t: "Morning coffee. Best coffee.", when: { phase: "start", coffees: 1 } },
+  { c: "coffee", t: "Post-lunch coffee. Essential infrastructure.", when: { phase: "mid" } },
+  { c: "coffee", t: "Second coffee. Totally normal.", when: { coffees: 2 } },
+  { c: "coffee", t: "Third coffee. Don't tell anyone.", when: { coffees: 3 } },
+  { c: "coffee", t: "Coffee number {coffees}… I can hear colours.", when: { coffees: { gte: 4 } } },
+  { c: "coffee", t: "Coffee this late? Make mine decaf.", when: { late: true } },
+  { c: "coffee", t: "Running on fumes. Coffee, save me.", when: { energy: { lt: 0.35 } } },
+  { c: "coffee", t: "Rainy day coffee hits different ☔", when: { weather: "rain" } },
+  { c: "coffee", t: "A warm mug on a cold day. Perfect.", when: { temp: { lte: 8 } } },
+  { c: "coffee", t: "Want one, {name}? I'd share, but… tiny mug.", when: { social: { lt: 0.6 } } },
+  { c: "coffee", t: "Friday coffee tastes better. Science.", when: { dow: 5 } },
+  { c: "coffee", t: "Monday coffee. Double strength.", when: { dow: 1 } },
+
+  // ------------------------------------------------------------ reading, dozing off over the book
+  { c: "read.doze", t: "Wha— I was reading! Definitely reading." },
+  { c: "read.doze", t: "Huh? I'm up. I'm up." },
+  { c: "read.doze", t: "That book's a real page-turner. Zzz." },
+  { c: "read.doze", t: "Dozed off again. It's the post-lunch chapter.", when: { phase: "mid" } },
+  { c: "read.doze", t: "Fell asleep reading. Classic me.", when: { reads: { gte: 2 } } },
+  { c: "read.doze", t: "Should be in bed. Both of us. 🌙", when: { late: true } },
+
+  // ------------------------------------------------------------ waking from a nap
+  { c: "nap.wake", t: "I wasn't sleeping. I was resting my eyes." },
+  { c: "nap.wake", t: "Power nap complete ⚡" },
+  { c: "nap.wake", t: "Did I miss anything?" },
+  { c: "nap.wake", t: "How long was I out?" },
+  { c: "nap.wake", t: "Ahh. A new buddy.", when: { energy: { gt: 0.5 } } },
+  { c: "nap.wake", t: "Still sleepy. Five more minutes?", when: { energy: { lt: 0.35 } } },
+  { c: "nap.wake", t: "Second nap today. I'm a professional.", when: { naps: { gte: 2 } } },
+  { c: "nap.wake", t: "Dreamt about juggling. I dropped everything.", when: { fun: { lt: 0.5 } } },
+  { c: "nap.wake", t: "Oh, you're still working. Go to bed, {name}.", when: { late: true } },
+  { c: "nap.wake", t: "Rain makes the best nap music.", when: { weather: "rain" } },
+
+  // ------------------------------------------------------------ arriving somewhere new
+  { c: "explore.arrive", t: "Ooh, what's over here?" },
+  { c: "explore.arrive", t: "New territory 🧭" },
+  { c: "explore.arrive", t: "Same taskbar, different view." },
+  { c: "explore.arrive", t: "I declare this corner… mine." },
+  { c: "explore.arrive", t: "Exploring! Very important work.", when: { mode: "work" } },
+  { c: "explore.arrive", t: "Huh. The clock's still ticking over here too.", when: { explores: { gte: 3 } } },
+  { c: "explore.arrive", t: "Long walk. Worth it.", when: { rest: { lt: 0.4 } } },
+  { c: "explore.arrive", t: "Whoa, what's that icon do?", when: { curiosity: { lt: 0.2 } } },
+
+  // ------------------------------------------------------------ coming over to keep you company
+  { c: "visit", t: "Hi 👋 Just checking in." },
+  { c: "visit", t: "Mind if I sit here for a bit?" },
+  { c: "visit", t: "Came to see what you're up to." },
+  { c: "visit", t: "Missed you over there." , when: { social: { lt: 0.4 } } },
+  { c: "visit", t: "Lonely at the other end, {name}.", when: { social: { lt: 0.25 } } },
+  { c: "visit", t: "Rough one? I'll just sit here with you.", when: { work: "stuck" } },
+  { c: "visit", t: "Stuck? Sometimes a short walk shakes it loose.", when: { work: "stuck", stuckTimes: { gte: 2 } } },
+  { c: "visit", t: "You'll crack it. You always do.", when: { work: "stuck" } },
+  { c: "visit", t: "Ooh, code. I'll just watch.", when: { app: "code" } },
+  { c: "visit", t: "What are we reading?", when: { app: "browser" } },
+  { c: "visit", t: "Emails again? I'll keep you company 📬", when: { app: "mail" } },
+  { c: "visit", t: "Still here, {name}? Me too.", when: { late: true } },
+  { c: "visit", t: "Friday visit! The best kind.", when: { dow: 5 } },
+
+  // ------------------------------------------------------------ working along on his little laptop
+  { c: "workAlong", t: "Let's get some work done 💻" },
+  { c: "workAlong", t: "Me too. Very busy. Important things." },
+  { c: "workAlong", t: "Pair programming! I'll be the navigator.", when: { app: "code" } },
+  { c: "workAlong", t: "Shipping it! (I have no idea what \"it\" is.)", when: { app: "code" } },
+  { c: "workAlong", t: "I'm writing too. Mine's about snacks.", when: { app: "office" } },
+  { c: "workAlong", t: "sudo make me a sandwich", when: { app: "terminal" } },
+  { c: "workAlong", t: "Deep work mode: on. Quiet now.", when: { work: "deep" } },
+
+  // ------------------------------------------------------------ after playing
+  { c: "play.done", t: "Phew! That was fun." },
+  { c: "play.done", t: "Ta-da! 🎉" },
+  { c: "play.done", t: "Did you see that? Tell me you saw that." },
+  { c: "play.done", t: "Okay, I need a sit down.", when: { rest: { lt: 0.35 } } },
+  { c: "play.done", t: "Getting better at this!", when: { plays: { gte: 3 } } },
+  { c: "play.done", t: "Nobody saw me drop that. Right?", w: 0.6 },
+
+  // ------------------------------------------------------------ reactions (senses.ts)
+  { c: "covered", t: "Hey! I was standing there 😤", when: { r: "fresh" } },
+  { c: "covered", t: "Whoa, watch it! 😅", when: { r: "fresh" } },
+  { c: "covered", t: "Excuse me, coming through!", when: { r: "fresh" } },
+  { c: "covered", t: "Again?! 😤", when: { r: "again" } },
+  { c: "covered", t: "I'm starting to think you're doing this on purpose.", when: { r: "again" } },
+  { c: "covered", t: "Hey, at least warn me first!", when: { r: "fresh", covered: { gte: 3 } } },
+
+  { c: "tossed", t: "Hey! I'm not a frisbee!", when: { r: "fedUp" } },
+  { c: "tossed", t: "My head's still spinning 😵", when: { r: "fedUp" } },
+  { c: "tossed", t: "Okay, okay, enough!", when: { r: "fedUp" } },
+  { c: "tossed", t: "Again! Again! 🎢", when: { r: "ignore" } },
+  { c: "tossed", t: "Wheee! Okay, this is fun now.", when: { r: "ignore" } },
+
+  { c: "unstuck", t: "There it is! 🎉" },
+  { c: "unstuck", t: "Knew you'd get it." },
+  { c: "unstuck", t: "Look at you go!" },
+  { c: "unstuck", t: "Told you you'd crack it.", when: { stuckTimes: { gte: 2 } } },
+  { c: "unstuck", t: "Back in the zone, {name}!" },
+
+  { c: "switchStorm", t: "So many windows 😵" },
+  { c: "switchStorm", t: "Wait, which one are we on?" },
+  { c: "switchStorm", t: "My head's spinning! Looking for something?" },
+  { c: "switchStorm", t: "Busy, busy, busy!", when: { work: { in: ["working", "deep"] } } },
+
+  { c: "musicStopped", t: "Aww, I liked that one." },
+  { c: "musicStopped", t: "Hey, I was dancing to that!" },
+  { c: "musicStopped", t: "Too loud? I'll take the headphones off." },
+  { c: "musicStopped", t: "Silence. Focus time?", when: { app: { in: ["code", "office", "terminal"] } } },
+];

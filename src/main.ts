@@ -423,9 +423,10 @@ buddy.onFrame = (dt) => {
 buddy.world.onLand = (impact, surface) => {
   if (buddy.dragging) return;
   const hard = impact > 1900;
-  if (hard) brain?.onRoughLanding();
+  // dizzy the first times; grumpy when you keep doing it; by the fifth toss he's enjoying the ride
+  const felt = hard ? brain?.onRoughLanding() : undefined;
   buddy.play("land", { impact }, { force: true }).then((ok) => {
-    if (ok && hard) buddy.play("dizzy", undefined, { force: true });
+    if (ok && hard) buddy.play(felt === "fedUp" ? "grumpy" : felt === "ignore" ? "hop" : "dizzy", undefined, { force: true });
     else if (ok && surface.kind === "window") buddy.play("sit", { dur: 4 });
   });
 };
@@ -475,12 +476,14 @@ async function boot() {
   await listen("activity-flush", () => brain.activity.flush().then(() => emit("activity-flushed")));
   await listen<string | null>("activity-forget", (e) => {
     brain.activity.forget(e.payload ?? undefined);
+    brain.diary.forget(e.payload ?? undefined); // his memory of those days goes too
+    mem.save();
     Promise.all([brain.activity.flush(), forgetHistory(e.payload ?? null).catch(() => {})]).then(() => emit("activity-flushed"));
   });
   brain.setSettings(settings);
   pushKeepalive(settings);
 
-  await listen<[number, number]>("cursor", (e) => { ui.onCursor(e.payload[0], e.payload[1]); buddy.setCursor(e.payload[0], e.payload[1]); brain.play.onCursor(e.payload[0], e.payload[1]); });
+  await listen<[number, number]>("cursor", (e) => { ui.onCursor(e.payload[0], e.payload[1]); buddy.setCursor(e.payload[0], e.payload[1]); brain.play.onCursor(e.payload[0], e.payload[1]); brain.onCursorSense(e.payload[0], e.payload[1]); });
   await listen<[number, number]>("keys", (e) => brain.onKeys(e.payload[0], e.payload[1]));
   // what you're doing right now; the Lab tab can watch it live (heartbeat, so a closed panel stops the feed)
   let workWatchUntil = 0;

@@ -23,21 +23,22 @@
     "release": "node scripts/release.mjs",
     "bench": "node scripts/bench.mjs",
     "demo": "node scripts/demo.mjs",
+    "gallery": "node scripts/gallery.mjs",
     "dance-preview": "node scripts/dance-preview.mjs",
     "menu-check": "node scripts/menu-check.mjs",
     "app-check": "node scripts/app-check.mjs",
     "noise-check": "node scripts/noise-check.mjs",
-    "test": "node --experimental-strip-types --no-warnings --test tests/state.test.ts tests/news.test.ts tests/features.test.ts tests/report.test.ts tests/guard.test.ts tests/dance.test.ts tests/devtools.test.ts tests/ics.test.ts tests/calendar.test.ts"
+    "test": "node --experimental-strip-types --no-warnings --test tests/state.test.ts tests/news.test.ts tests/features.test.ts tests/report.test.ts tests/guard.test.ts tests/dance.test.ts tests/devtools.test.ts tests/ics.test.ts tests/calendar.test.ts tests/life.test.ts tests/senses.test.ts tests/lines.test.ts tests/diary.test.ts"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.5.0",
+    "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-autostart": "^2.3.0",
     "@tauri-apps/plugin-global-shortcut": "^2.2.0",
     "@tauri-apps/plugin-store": "^2.2.0"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.5.0",
+    "@tauri-apps/cli": "^2.13.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8"
+    "vite": "^8.4.1"
   }
 }
