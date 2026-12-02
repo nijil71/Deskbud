@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## 1.0.13 - 2026-12-02
+
 ### Added
 - Pause music for calls: when a call starts, whatever is playing (Spotify, a YouTube tab, any player that shows in Windows' media controls) pauses, and plays again about 10 seconds after the call ends. Only what he paused is resumed; call apps are never touched; quitting mid-call doesn't start anything. During the call the right-click menu shows what's paused, and switching it off plays it now. On by default; Settings → Meeting hush → Pause music and videos during calls.
 - Background noise: brown noise, pink noise, rain or waves, made on the fly (no audio files, so the download stays small), so it never loops audibly or fades out by itself. Right-click → Background noise plays it any time; Focus → Background noise picks the sound and volume, and can play it during every focus round (stopping for breaks). It stops for calls, when the PC locks and when you've been away a while, and doesn't make him dance.
