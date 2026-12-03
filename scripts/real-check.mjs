@@ -551,20 +551,32 @@ $f.Controls.Add($t); $f.Add_Shown({ $f.Activate(); $t.Focus() }); [void]$f.ShowD
     await settle();
     const mons = await main.js(`__app.buddy.world.monitors.map((m) => ({ x: m.work.x, y: m.work.y, w: m.work.w, h: m.work.h }))`);
     note(`screens (work areas, px): ${mons.map((m) => `${m.x},${m.y} ${m.w}×${m.h}`).join(" · ")}`);
-    for (const [mi, m] of mons.entries()) for (const side of ["left", "right"]) {
-      const fx = side === "left" ? m.x + 25 : m.x + m.w - 25;
-      await main.js(`(() => { __app.ui.closeMenu(); const b = __app.buddy, w = b.world; b.stop(); w.fx = ${fx}; w.applyPosition(true); })()`);
+    const smooth0 = await main.js("__app.buddy.world.stageMode");
+    for (const smooth of [true, false]) for (const [mi, m] of mons.entries()) for (const at of ["left", "middle", "right"]) {
+      const fx = at === "left" ? m.x + 25 : at === "right" ? m.x + m.w - 25 : m.x + Math.round(m.w / 2);
+      const where = `${smooth ? "smooth" : "box"}, screen ${mi + 1} ${at === "middle" ? "middle" : `${at} edge`}`;
+      await main.js(`(() => { __app.ui.closeMenu(); const b = __app.buddy, w = b.world; b.stop(); w.stageMode = ${smooth}; w.fx = ${fx}; w.applyPosition(true); })()`);
       await sleep(1200);
       await main.js(`(() => { __app.buddy.world.fx = ${fx}; __app.buddy.world.applyPosition(true); __app.ui.openMenu(__app.menuModel); })()`);
-      await sleep(600);
+      await sleep(700);
       const w = await win();
-      const r = await main.js(`(() => { const r = document.querySelector(".menu").getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, dpr: devicePixelRatio, mz: document.querySelector(".menu").style.getPropertyValue("--mz"), stage: __app.buddy.world.stageMode && Number.isFinite(__app.buddy.world.winRect.x) ? __app.buddy.world.winRect.w : 0 }; })()`);
-      const s = { l: Math.round(w.x + r.l * r.dpr), r: Math.round(w.x + r.r * r.dpr), t: Math.round(w.y + r.t * r.dpr), b: Math.round(w.y + r.b * r.dpr) };
-      const ok = s.l >= m.x - 1 && s.r <= m.x + m.w + 1 && s.t >= m.y - 1 && s.b <= m.y + m.h + 1;
-      check(`edge: screen ${mi + 1} ${side} edge, the menu stays on the screen`, ok, `menu ${s.l}…${s.r} × ${s.t}…${s.b}, screen ${m.x}…${m.x + m.w}, window ${w.x},${w.y} ${w.w}×${w.h}, mz ${r.mz}`);
-      if (!ok) await main.shot(`edge-${mi + 1}-${side}`, { x: Math.max(0, r.l - 4), y: Math.max(0, r.t - 4), width: r.r - r.l + 8, height: r.b - r.t + 8 });
+      // menu and his body (head centre ± 82 rig px, the hair), in screen px
+      const r = await main.js(`(() => { const r = document.querySelector(".menu").getBoundingClientRect(), h = document.querySelector("#stage").getBoundingClientRect(), k = h.width / 280, bx = h.left + (140 + __app.buddy.pose.x) * k;
+        return { l: r.left, t: r.top, r: r.right, b: r.bottom, bl: bx - 82 * k, br: bx + 82 * k, dpr: devicePixelRatio, side: __app.ui.menuSide, mz: document.querySelector(".menu").style.getPropertyValue("--mz") }; })()`);
+      const X = (v) => Math.round(w.x + v * r.dpr), Y = (v) => Math.round(w.y + v * r.dpr);
+      const s = { l: X(r.l), r: X(r.r), t: Y(r.t), b: Y(r.b) }, body = { l: X(r.bl), r: X(r.br) };
+      const onScreen = s.l >= m.x - 1 && s.r <= m.x + m.w + 1 && s.t >= m.y - 1 && s.b <= m.y + m.h + 1;
+      const info = `menu ${s.l}…${s.r} × ${s.t}…${s.b}, him ${body.l}…${body.r}, screen ${m.x}…${m.x + m.w}, window ${w.x},${w.y} ${w.w}×${w.h}, side ${r.side}, mz ${r.mz}`;
+      check(`menu: ${where}: stays on the screen`, onScreen, info);
+      if (smooth) {
+        // beside him: right unless he's at the right edge; never over him
+        const want = at === "right" ? "left" : "right";
+        const clear = s.r <= body.l || s.l >= body.r;
+        check(`menu: ${where}: opens on his ${want}, not over him`, r.side === want && clear, info);
+      }
+      if (!onScreen || (smooth && r.side === null) || (smooth && at !== "left")) await main.shot(`menu-${smooth ? "s" : "b"}${mi + 1}-${at}`, { x: Math.max(0, Math.min(r.l, r.bl) - 4), y: Math.max(0, r.t - 4), width: Math.max(r.r, r.br) - Math.min(r.l, r.bl) + 8, height: r.b - r.t + 8 });
     }
-    await main.js("__app.ui.closeMenu()");
+    await main.js(`(() => { __app.ui.closeMenu(); const w = __app.buddy.world; w.stageMode = ${smooth0}; w.applyPosition(true); })()`);
   }
 
   check("whole run: no script errors in the buddy", main.errors.length === 0, main.errors.slice(0, 3).join(" | "));

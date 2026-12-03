@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A shorter right-click menu: the switches (Keep Teams green, Pause chatter, Background noise, Mute mic…) are now toggle tiles, two to a row, like Windows' Quick Settings. What each one does shows when you point at it.
 - A smaller download: the installer is 1.9 MB, down from 2.1 MB (the app is now built for size).
 - The menu, its hints and his speech bubbles stay full size when you make your buddy smaller, and still fit when his window is only his own box (at a screen's edge the menu used to run off the side; now he steps in from the edge to make room for it). At 80% the text used to shrink to about 9px.
+- The right-click menu opens beside him instead of over him: on his right, or his left when he's near the right edge of the screen. With Smooth movement off it still opens over him, since his window is only his own box.
 
 ### Fixed
 - After using the right-click menu, your typing went nowhere until you clicked back into your app: the keyboard now goes back to the window you were in.

@@ -258,8 +258,15 @@ export class Overlay {
   private checkMenuLeave() {
     if (!this.menuOpen || this.menuFocused) return;
     const m = this.menu, c = this.cursorRig, pad = 18;
-    const inside = c.x >= m.offsetLeft - pad && c.x <= m.offsetLeft + m.offsetWidth + pad
+    let inside = c.x >= m.offsetLeft - pad && c.x <= m.offsetLeft + m.offsetWidth + pad
       && c.y >= m.offsetTop - pad && c.y <= m.offsetTop + m.offsetHeight + pad;
+    // beside him: on him, or crossing the gap from him to the menu, counts as inside too
+    if (!inside && this.menuSide) {
+      const r = m.getBoundingClientRect(), h = this.host.getBoundingClientRect(), k = h.width / W || 1;
+      const mt = (r.top - h.top) / k, mb = (r.bottom - h.top) / k;
+      const bx = CX + this.b.pose.x, half = Overlay.BODY_HALF + Overlay.MENU_GAP + pad;
+      inside = c.x >= bx - half && c.x <= bx + half && c.y >= Math.min(mt, HIP_Y - 160) - pad && c.y <= Math.max(mb, HIP_Y + 40) + pad;
+    }
     const now = performance.now();
     if (inside) { this.menuEntered = true; this.menuLeftAt = 0; return; }
     if (!this.menuEntered) { if (now - this.menuOpenedAt > 8000) this.closeMenu(); return; }
@@ -504,19 +511,40 @@ export class Overlay {
     return Math.min(this.uiZoom(), Math.max(1, room));
   }
 
+  /** Half his width around his centre (hair and arms), and the gap the menu keeps from him. */
+  private static readonly BODY_HALF = 92;
+  private static readonly MENU_GAP = 10;
+  /** Which side of him the menu opened on (null: over him, there was no room beside him). */
+  menuSide: "right" | "left" | null = null;
+
+  /** Beside him, like a context menu: on his right, or his left when the right side has no room,
+   *  top level with his hair, kept on screen. With no room on either side (his window is only his
+   *  own box: Smooth movement off, or crossing screens) it goes over him as before. */
   private placeMenu() {
     const m = this.menu, v = this.visibleArea(), z = this.fitZoom(m.offsetWidth, 0, v);
     m.style.setProperty("--mz", String(z));
     m.style.maxHeight = `${Math.round((v.y1 - v.y0) / z)}px`;
-    // on screen it's z times its layout size, scaled about the point you clicked
+    // on screen it's z times its layout size, scaled about the point it grows from
     const mw = m.offsetWidth * z, mh = m.offsetHeight * z;
-    const L = Math.min(v.x1 - mw, Math.max(v.x0, this.anchor.x - mw / 2));
-    const T = Math.min(v.y1 - mh, Math.max(v.y0, this.anchor.y - 28));
-    const ox = (this.anchor.x - L) / z, oy = (this.anchor.y - T) / z;
+    const p = this.b.pose, bx = CX + p.x, headY = HIP_Y + p.y + NECK + FACE;
+    const right = bx + Overlay.BODY_HALF + Overlay.MENU_GAP, left = bx - Overlay.BODY_HALF - Overlay.MENU_GAP;
+    this.menuSide = right + mw <= v.x1 ? "right" : left - mw >= v.x0 ? "left" : null;
+    let L: number, T: number, ax: number, ay: number;
+    if (this.menuSide) {
+      L = this.menuSide === "right" ? right : left - mw;
+      T = Math.min(v.y1 - mh, Math.max(v.y0, headY - 100));
+      ax = this.menuSide === "right" ? L : L + mw; // grows out of his side
+      ay = Math.min(T + mh, Math.max(T, headY));
+    } else {
+      L = Math.min(v.x1 - mw, Math.max(v.x0, this.anchor.x - mw / 2));
+      T = Math.min(v.y1 - mh, Math.max(v.y0, this.anchor.y - 28));
+      ax = this.anchor.x; ay = this.anchor.y;
+    }
+    const ox = (ax - L) / z, oy = (ay - T) / z;
     m.style.left = `${Math.round(L - ox * (1 - z))}px`;
     m.style.top = `${Math.round(T - oy * (1 - z))}px`;
     m.style.transformOrigin = `${Math.round(ox)}px ${Math.round(oy)}px`;
-    if (mw > v.x1 - v.x0 + 1) this.stepIn(mw - (v.x1 - v.x0));
+    if (!this.menuSide && mw > v.x1 - v.x0 + 1) this.stepIn(mw - (v.x1 - v.x0));
   }
 
   private stepping = 0;
@@ -529,16 +557,30 @@ export class Overlay {
     const cutLeft = k.x > o.x + 1, cutRight = k.x + k.w < o.x + W * s - 1;
     if (this.stepping || cutLeft === cutRight) return;
     const [lo, hi] = w.range();
-    const from = w.fx, to = Math.min(hi, Math.max(lo, from + (cutLeft ? 1 : -1) * (short + 2) * s));
+    let want = w.fx + (cutLeft ? 1 : -1) * (short + 2) * s;
+    // with Smooth movement: all the way onto the screen, so his window covers it and the menu fits beside him
+    if (w.stageMode) {
+      const b = w.monitorAt(w.fx).bounds;
+      want = cutLeft ? Math.max(want, b.x + CX * s + 1) : Math.min(want, b.x + b.w - (W - CX) * s - 1);
+    }
+    const from = w.fx, to = Math.min(hi, Math.max(lo, want));
     if (Math.abs(to - from) < 1) return;
     const t0 = performance.now(), ms = 220;
+    // with Smooth movement, once he's fully on the screen there's room beside him: the menu would
+    // jump from over him to his side, so it waits and pops up there instead
+    const wait = w.stageMode;
+    if (wait) this.menu.classList.remove("show");
     const frame = () => {
       if (!this.menuOpen) { this.stepping = 0; return; }
       const t = Math.min(1, (performance.now() - t0) / ms), e = 1 - (1 - t) ** 3;
       w.fx = from + (to - from) * e;
       w.applyPosition();
       if (t < 1) this.stepping = requestAnimationFrame(frame);
-      else { this.stepping = 0; this.placeMenu(); }
+      else {
+        this.stepping = 0;
+        this.placeMenu();
+        if (wait) { void this.menu.offsetWidth; this.menu.classList.add("show"); }
+      }
     };
     this.stepping = requestAnimationFrame(frame);
   }
