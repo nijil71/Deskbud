@@ -18,6 +18,10 @@ import { isVideoLink } from "./shared/links";
 import { checkForUpdate, startUpdateChecks } from "./services/update";
 import { setupClaude, countLabel, fmtDur, goToSession, ACT_WORDS, type ClaudeWatcher } from "./services/claude";
 import { setupInbox } from "./services/inbox";
+import { GitHubWatch } from "./services/ghwatch";
+import { alertText, type GhAlert } from "./services/github";
+import { devServers, portName, type Listener } from "./services/ports";
+import { icon } from "./shared/icons";
 import { chime } from "./services/focus";
 import { NOISE_KINDS } from "./services/noise";
 import { menuShows, type MenuItemId } from "./shared/menu";
@@ -65,6 +69,9 @@ let voice: Voice;
 let claude: ClaudeWatcher | null = null;
 let inbox: Awaited<ReturnType<typeof setupInbox>> | null = null;
 let tips: Tips | null = null;
+let github: GitHubWatch | null = null;
+/** dev servers running now (right-click → Dev servers), refreshed every 30 s while that entry is on */
+let devPorts: Listener[] = [];
 const mem = new Remember();
 
 // ------------------------------------------------------------------ appearance
@@ -248,6 +255,10 @@ function menuModel(): MenuModel {
       { label: "Snip", icon: "camera", fn: snip },
     ],
     chips: focusChips(),
+    custom: f.running ? undefined : {
+      value: settings.focus.work, on: !FOCUS_CHIPS.includes(settings.focus.work),
+      fn: (m) => { f.cmd("start", m); if (settings.focus.work !== m) patchSettings((s) => { s.focus.work = m; }).catch(() => {}); },
+    },
     alerts: menuAlerts(),
     items: menuItems(panel, oops, asleep),
     seg: {
@@ -261,34 +272,34 @@ function menuModel(): MenuModel {
     },
     toggles: [
       {
-        label: "Keep Teams green", icon: "dot", on: keepOn,
+        label: "Keep Teams green", short: "Teams green", icon: "dot", on: keepOn,
         hint: keepOn ? "Nudges input while you're away" : "Teams may show you as Away",
         fn: () => patchSettings((s) => { s.keep.enabled = !keepOn; }).catch(oops("change keep-alive")),
       },
       {
-        label: "Pause chatter for 1 hour", icon: "zzz", on: shushed,
+        label: "Pause chatter for 1 hour", short: "Quiet 1 h", icon: "zzz", on: shushed,
         hint: shushed ? `Until ${until(settings.shhUntil)}; meetings get through` : "No bubbles; meetings get through",
         fn: () => (shushed ? brain.unshh(true) : brain.shh(60, true)).catch(oops("change quiet time")),
       },
       ...(hushRow ? [{
-        label: "Turn down background apps", icon: "leaf", on: !brain.hushSkipped,
+        label: "Turn down background apps", short: "Calm apps", icon: "leaf", on: !brain.hushSkipped,
         hint: brain.hushSkipped ? "Not during this call" : `${brain.hushed.slice(0, 2).map((e) => e.replace(/\.exe$/i, "")).join(", ")}${brain.hushed.length > 2 ? ` +${brain.hushed.length - 2}` : ""} on low power`,
         fn: () => { brain.skipHush(!brain.hushSkipped); ui.refreshMenu(); },
       }] : []),
       // music we paused for this call: switch off to play it now
       ...(voice.inCall && brain.callPaused.length ? [{
-        label: "Music paused for the call", icon: "music", on: true,
+        label: "Music paused for the call", short: "Music paused", icon: "music", on: true,
         hint: `${[...new Set(brain.callPaused)].slice(0, 2).join(", ")} · plays again after`,
         fn: () => { brain.resumeCallMusic(); ui.refreshMenu(); },
       }] : []),
       ...(menuShows(settings.menu, "noise") ? [{
-        label: "Background noise", icon: "volume", on: !!brain.noise.playing,
+        label: "Background noise", short: "Noise", icon: "volume", on: !!brain.noise.playing,
         hint: NOISE_KINDS.find((k) => k.id === settings.noise.sound)?.label ?? "Brown noise", // sound and volume: Focus tab
         fn: () => { brain.toggleNoise(); ui.refreshMenu(); },
       }] : []),
       // only when it matters: you're in a call, or the mic is already muted
       ...(voice.inCall || micMuted ? [{
-        label: "Mute microphone", icon: "micOff", on: micMuted, hint: settings.micHotkey ? "Ctrl + Alt + M" : "Every app hears silence",
+        label: "Mute microphone", short: "Mute mic", icon: "micOff", on: micMuted, hint: settings.micHotkey ? "Ctrl + Alt + M" : "Every app hears silence",
         fn: () => { invoke<boolean>("mic_mute", { on: !micMuted }).then((m) => showMic(m, true)).catch(oops("mute the microphone")); },
       }] : []),
     ],
@@ -302,11 +313,13 @@ function menuModel(): MenuModel {
 
 /** Under the tiles: start a round of any common length in one click (it becomes the Focus tile's
  *  length too), or, while a round or break runs, add 5 minutes or move on. */
+const FOCUS_CHIPS = [10, 15, 25, 45, 60];
+
 function focusChips(): MenuModel["chips"] {
   const f = brain.focus;
   if (!f.running) {
-    return [10, 15, 25, 45, 60].map((m) => ({
-      label: `${m} min`, aria: `Focus for ${m} minutes`, on: m === settings.focus.work,
+    return FOCUS_CHIPS.map((m) => ({
+      label: String(m), aria: `Focus for ${m} minutes`, on: m === settings.focus.work,
       fn: () => {
         f.cmd("start", m);
         if (settings.focus.work !== m) patchSettings((s) => { s.focus.work = m; }).catch(() => {});
@@ -335,6 +348,7 @@ function menuAlerts(): MenuAct[] {
     cc && menuShows(settings.menu, "claude") ? { label: `Claude · ${cc}`, icon: "laptop", fn: showClaudeSessions, tip: "Which Claude Code sessions are working or waiting for you" } : null,
     plan ? { label: plan, icon: "zap", fn: () => brain.showUsage(), tip: "Your Claude 5-hour window: when it resets and how much is used" } : null,
     shelf.count ? { label: `Shelf · ${shelf.count}`, icon: "box", fn: () => void shelf.show(), tip: "Files I'm holding for you. Drag them out onto any app" } : null,
+    github?.todo.length ? { label: `GitHub · ${github.todo.length}`, icon: "branch", fn: showGitHub, tip: "Pull requests and checks waiting for you" } : null,
     brain.loose.length ? { label: `Loose ends · ${brain.loose.length}`, icon: "folder", fn: () => void brain.checkLoose(true, true), tip: "Repos with uncommitted or unpushed work" } : null,
     copiedVideo ? { label: "Download copied link…", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo), tip: "Save the video you copied, as MP4 or MP3" } : null,
   ];
@@ -344,6 +358,7 @@ function menuAlerts(): MenuAct[] {
 /** The list section: the entries you switched on in Settings → Right-click menu. "…" = opens more. */
 function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (e: unknown) => void, asleep: boolean): MenuAct[] {
   const all: [MenuItemId, MenuAct][] = [
+    ...(devPorts.length ? [["ports", { label: `Dev servers · ${devPorts.length}`, icon: "plug", fn: showPorts, tip: "What's running on which port. Open it, or stop the one in your way" }]] as [MenuItemId, MenuAct][] : []),
     ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
     ["pinsnip", { label: "Pin a snip…", icon: "monitor", fn: pinSnip, tip: "Snip an area and keep it floating on top. Ctrl+Alt+T keeps any window on top" }],
     ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: "Your last 30 copies. Ctrl+Alt+V pastes as plain text" }],
@@ -357,6 +372,72 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ["lab", { label: "Animation lab…", icon: "film", fn: panel("lab"), tip: "Play any of his animations" }],
   ];
   return all.filter(([id]) => menuShows(settings.menu, id)).map(([, it]) => it);
+}
+
+const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** Dev servers: refresh the list (cheap: Windows' own connection table). */
+async function refreshPorts() {
+  const want = menuShows(settings.menu, "ports");
+  const list = want ? devServers(await invoke<Listener[]>("ports_list").catch(() => [] as Listener[])) : [];
+  const key = (l: Listener[]) => l.map((x) => `${x.pid}:${x.port}`).join(",");
+  const changed = key(list) !== key(devPorts);
+  devPorts = list;
+  if (changed) ui.refreshMenu();
+}
+
+/** Right-click → Dev servers: each one with its port and project. Click to open, Stop to end it. */
+function showPorts() {
+  if (!devPorts.length) { ui.say("No dev servers running right now", { ms: 2500 }); return; }
+  const list = devPorts.slice(0, 6);
+  const rows = list.map((l, i) =>
+    `<div class="shelf-row" data-i="${i}" title="Open http://localhost:${l.port}">${icon("plug", "i ie")}<span>${escHtml(portName(l))}<em>:${l.port}${l.project ? ` · ${escHtml(l.project)}` : ""}${l.local ? "" : " · open to your network"}</em></span><button class="port-stop" data-stop="${i}" title="Stop ${escHtml(portName(l))}">Stop</button></div>`).join("");
+  const more = devPorts.length > 6 ? `<small>and ${devPorts.length - 6} more (type a port in the launcher)</small>` : "";
+  ui.say(`<div class="shelf"><small>Running on this PC · click one to open it</small>${rows}${more}</div>`, { html: true, ms: 20_000, key: "!ports", buttons: [{ label: "Done", fn: () => {} }] });
+  // a bubble with buttons is part of his hit box, so the rows and Stop can be clicked
+  ui.bubble.querySelectorAll<HTMLElement>(".shelf-row").forEach((row) => row.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const l = list[+row.dataset.i!];
+    const stop = (e.target as HTMLElement).closest("[data-stop]");
+    ui.hideBubble(); // or the answer would wait behind this bubble
+    if (stop) void stopPort(l);
+    else void invoke("shell_open", { target: `http://localhost:${l.port}` });
+  }));
+}
+
+async function stopPort(l: Listener) {
+  try {
+    const said = await invoke<string>("port_stop", { pid: l.pid, port: l.port });
+    ui.say(`${escHtml(said)}. Port ${l.port} is free`, { ms: 3000 });
+  } catch (e) {
+    ui.say(`${escHtml(String(e))} 😕`, { ms: 3500 });
+  }
+  await refreshPorts();
+}
+
+/** GitHub news, when the moment is right (ghwatch.ts decides when). */
+function tellGitHub(a: GhAlert) {
+  const t = alertText(a);
+  if (t.good) buddy.play("celebrate", undefined, { force: true });
+  else buddy.play("holdSign", { text: t.sign, dur: 3.5 }, { force: true });
+  const open = a.url.startsWith("https://github.com/") ? [{ label: "Open", primary: true, fn: () => void invoke("shell_open", { target: a.url }) }] : [];
+  ui.say(t.html, { html: true, ms: 20_000, key: "!github", buttons: [...open, { label: "OK", fn: () => {} }] });
+}
+
+/** Right-click → GitHub · n: what's waiting for you, click one to open it. */
+function showGitHub() {
+  const todo = github?.todo ?? [];
+  if (!todo.length) { ui.say("Nothing waiting for you on GitHub ✨", { ms: 2500 }); return; }
+  const list = todo.slice(0, 6);
+  const rows = list.map((t, i) => `<div class="shelf-row" data-i="${i}" title="${escHtml(t.url)}">${icon(t.icon, "i ie")}<span>${escHtml(t.text)}<em>${escHtml(t.note)}</em></span></div>`).join("");
+  const more = todo.length > 6 ? `<small>and ${todo.length - 6} more</small>` : "";
+  ui.say(`<div class="shelf"><small>Waiting for you on GitHub · click to open</small>${rows}${more}</div>`, { html: true, ms: 20_000, key: "!github", buttons: [{ label: "Done", fn: () => {} }] });
+  ui.bubble.querySelectorAll<HTMLElement>(".shelf-row").forEach((row) => row.addEventListener("click", (e) => {
+    e.stopPropagation();
+    ui.hideBubble();
+    const url = list[+row.dataset.i!].url;
+    if (url.startsWith("https://github.com/")) void invoke("shell_open", { target: url });
+  }));
 }
 
 /** Snip an area of the screen; it opens as a small window floating above everything. */
@@ -463,6 +544,7 @@ async function boot() {
   invoke("set_plain_paste", { on: settings.plainPaste }).catch((e) => console.warn("plain paste hotkey:", e));
   invoke("set_mic_hotkey", { on: settings.micHotkey }).catch((e) => console.warn("mic hotkey:", e));
   invoke("set_pin_hotkey", { on: settings.pinHotkey }).catch((e) => console.warn("pin hotkey:", e));
+  invoke("snippets_set", { on: settings.snippets.on, list: settings.snippets.list }).catch((e) => console.warn("text shortcuts:", e));
   applyLook(settings);
   await buddy.world.init();
   await mem.load();
@@ -517,6 +599,15 @@ async function boot() {
     where: () => ({ idleMs: brain.presence.idleMs, locked: brain.presence.locked, category: brain.category }),
     changed: () => ui.refreshMenu(),
     chime: () => chime("up"),
+  });
+  github = new GitHubWatch({
+    settings: () => settings,
+    active: () => !brain.presence.locked && brain.presence.idleMs < 15 * 60_000,
+    // like reminders: never in a call or a focus round, never over another bubble, not in Quiet mode
+    mayTalk: () => voice.mode !== "quiet" && !voice.inCall && !brain.focus.working && !brain.presence.locked
+      && !ui.bubbleVisible && brain.presence.idleMs < 10 * 60_000,
+    tell: tellGitHub,
+    changed: () => ui.refreshMenu(),
   });
   claude = await setupClaude({
     b: buddy, ui,
@@ -605,6 +696,10 @@ async function boot() {
   });
   await onSettings((s) => {
     const keepChanged = JSON.stringify(s.keep) !== JSON.stringify(settings.keep);
+    if (s.github.on && !settings.github.on) github?.soon();
+    if (JSON.stringify(s.snippets) !== JSON.stringify(settings.snippets))
+      invoke("snippets_set", { on: s.snippets.on, list: s.snippets.list }).catch((e) => console.warn("text shortcuts:", e));
+    if (menuShows(s.menu, "ports") !== menuShows(settings.menu, "ports")) setTimeout(() => void refreshPorts(), 0);
     settings = s;
     applyLook(s);
     brain.setSettings(s);
@@ -618,7 +713,9 @@ async function boot() {
     ui.refreshMenu(); // a switch in the menu flipped: show its new state
   });
 
-  setInterval(() => brain.tick(), 20_000);
+  setInterval(() => { brain.tick(); void github?.tick(); }, 20_000);
+  setInterval(() => void refreshPorts(), 30_000);
+  void refreshPorts();
   setInterval(() => brain.refreshWeather(), 30 * 60_000);
   brain.refreshWeather();
 
@@ -680,7 +777,7 @@ async function boot() {
   }
   brain.run();
   // dev builds only (stripped from releases): lets scripts/app-check.mjs drive the real app headlessly
-  if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, get settings() { return settings; } };
+  if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, github, refreshPorts, showPorts, patchSettings, get settings() { return settings; } };
 }
 
 boot();

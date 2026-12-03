@@ -50,18 +50,21 @@ export function registerCore(b: Buddy) {
 
   // ------------------------------------------------------------ walk / run to a screen x
   b.register("walk", (a: { x: number; run?: boolean; maxT?: number }): Action => {
-    let phase = 0;
+    let phase = 0, paused = 0, held = 0;
     const speed = a.run ? 190 : 72; // css px / s
     return {
-      name: a.run ? "run" : "walk", dur: a.maxT ?? 30, fps: "high", priority: 1, blend: 0.18,
+      name: a.run ? "run" : "walk", dur: Infinity, fps: "high", priority: 1, blend: 0.18,
       update(b, t, dt, p) {
         const w = b.world;
         const [lo, hi] = w.range();
         const target = clamp(a.x, lo, hi);
         const d = target - w.fx;
-        if (Math.abs(d) < 3 * w.scale) return true;
+        if (Math.abs(d) < 3 * w.scale || t - paused >= (a.maxT ?? 30) || paused > 60) return true;
+        // the pointer is on him: he stops and waits until it moves off (time doesn't count against maxT)
+        if (b.cursorOver()) { paused += dt; held = 0; return; }
         b.facing = Math.sign(d);
-        const accel = Math.min(1, t * 4);
+        held = Math.min(1, held + dt * 4);
+        const accel = held;
         const step = Math.min(Math.abs(d), speed * b.mood.pace * w.scale * dt * accel);
         w.fx += Math.sign(d) * step;
         phase += (step / w.scale / (a.run ? 26 : 18)) * Math.PI;

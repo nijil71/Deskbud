@@ -64,12 +64,15 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 - **Copy text from anything.** Select an area of the screen and its text goes to your clipboard. Works offline.
 - **Save videos.** Copy a YouTube, Vimeo, X, Instagram, TikTok or Reddit link and he offers to save the video or an MP3.
 - **Sticky notes, clipboard history and a quick launcher.**
+- **Text shortcuts.** Type `;addr` in any app and it becomes your address. Your own shortcuts for signatures, replies and anything you type often; `{date}` and `{clipboard}` fill themselves in.
 - **Weekly time reports.** Hours per day, what you worked on, calls and focus rounds, compared with last week. Copy a timesheet as a table or save it as CSV. All from a private diary that never leaves your PC.
 - **Keep things in view.** Ctrl+Alt+T keeps any window on top, and **Pin a screenshot** floats a snip above everything.
 - **"Who's using this file?"** Drop a file that won't delete or save, and he names the program holding it and can ask it to close.
 - **Claude Code.** Optional: he tells you when a long [Claude Code](https://claude.com/claude-code) task finishes, and can show its permission requests in his bubble so you can **Allow** or **Deny** without going back to the terminal.
 - **Watch Claude work.** While Claude Code works he acts it out: a book while it reads files, his laptop while it edits, a hammer for builds, a flask for tests, and a "Your turn" sign when it needs you. Other sessions get a little helper each at his feet; click one to jump to that session.
 - **Claude plan usage.** Optional: how much of your Claude 5-hour window and week is left, with a heads-up near the limit.
+- **What's on that port?** Right-click → **Dev servers** lists what's running on which port (vite, next, uvicorn, your debug build…), with **Stop** for the one that's in your way. Or type `3000` in the launcher.
+- **GitHub alerts.** Optional: he tells you when your pull request is approved or merged, when checks fail, and when someone asks for your review. Through the GitHub CLI with your own sign-in.
 - **Loose ends.** At the end of the day he lists repos with uncommitted or unpushed work, so nothing is stranded on this PC overnight.
 - **Page me from scripts.** `deskbud --page "Build finished"` makes him hold up a sign; `deskbud --ask "Deploy?"` waits for your answer. Handy for builds, scheduled tasks and AI agents.
 
@@ -107,12 +110,13 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 | Update download | When there's a new version | GitHub (the release's installer and checksum file) | Settings → App → Install updates automatically |
 | Calendar link | Every 15 minutes, only if you add one | The calendar service the link is from (Outlook, Google, iCloud) | Reminders → Calendar (remove the link) |
 | Video downloads | Only when you click Video or MP3 | The video site, through yt-dlp | Don't click it |
+| GitHub alerts | Every 3 minutes, only if you switch them on | GitHub, through the GitHub CLI with your own sign-in (your pull requests, reviews asked of you, and the main branch of repos you work in here) | Settings → GitHub |
 
 **Read on your PC only:** with classic Outlook open, today's and tomorrow's meeting times, titles, locations and Teams links (never the body), kept in memory.
 
 **Stored only on your PC**, in `%APPDATA%\com.deskbud.app\`: settings (including any calendar link you add), notes, meetings, mood, and the optional activity diary (app and site names plus time spent, never window contents). Backups of the last 7 days sit next to it in `backups\`.
 
-**Never stored:** clipboard history lives in memory and is gone when Deskbud quits, except clips you pin, which are saved encrypted (Windows DPAPI) so only your account on this PC can read them. Passwords copied from a password manager, and text that looks like an API key or token, are never added to it. "Type along" counts keystrokes but never records which keys. "Dance to music" listens to your PC's sound output only while a song is playing (never during calls) to find the beat: it's analysed in memory a few milliseconds at a time and never recorded, stored or sent.
+**Never stored:** clipboard history lives in memory and is gone when Deskbud quits, except clips you pin, which are saved encrypted (Windows DPAPI) so only your account on this PC can read them. Passwords copied from a password manager, and text that looks like an API key or token, are never added to it. "Type along" counts keystrokes but never records which keys. Text shortcuts (off unless you switch them on) keep only the last few characters you type, in memory, to spot a shortcut, and forget them on any click, window switch or pause. "Dance to music" listens to your PC's sound output only while a song is playing (never during calls) to find the beat: it's analysed in memory a few milliseconds at a time and never recorded, stored or sent.
 
 ## FAQ
 

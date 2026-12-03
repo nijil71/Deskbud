@@ -6,7 +6,7 @@ export interface HelpItem {
   id: string;
   title: string;
   icon: string;
-  group: "Everyday" | "Calls & meetings" | "Files & screen" | "Focus & breaks" | "Claude Code" | "Your day" | "Him";
+  group: "Everyday" | "Calls & meetings" | "Files & screen" | "Focus & breaks" | "Claude Code" | "Coding" | "Your day" | "Him";
   /** what it does, one or two sentences */
   text: string;
   /** how to get to it */
@@ -22,6 +22,7 @@ export const HELP: HelpItem[] = [
   { id: "keep", group: "Everyday", icon: "dot", title: "Stay Available in Teams", text: "When you've been idle about 3.5 minutes in work hours, he nudges the mouse by 1 px so Teams doesn't mark you Away. Stops in calls and when the PC is locked.", how: "On by default. Right-click → Keep Teams green.", words: "away status green presence idle", try: { tab: "settings", label: "Settings" } },
   { id: "launcher", group: "Everyday", icon: "rocket", title: "Launcher", text: "Search apps, folders, sites and Windows settings, or the web, from anywhere.", how: "Ctrl + Alt + Space", words: "search open app start", try: { tab: "launcher" } },
   { id: "clipboard", group: "Everyday", icon: "clipboard", title: "Clipboard history and plain paste", text: "Your last 30 copies, searchable; star one to keep it. Ctrl+Alt+V pastes without fonts, colours or links. Passwords and API keys are skipped.", how: "Right-click → Clipboard (switch it on in Settings → Right-click menu), or the tray icon.", words: "copy paste history plain text formatting", try: { tab: "clipboard" } },
+  { id: "snippets", group: "Everyday", icon: "pencil", title: "Text shortcuts", text: "Type a short code like ;addr in any app and it turns into your full address, a signature or a canned reply. {date}, {time} and {clipboard} fill themselves in.", how: "Settings → Text shortcuts (off until you switch it on).", words: "snippet expander abbreviation autotext template signature canned reply autocorrect", try: { tab: "settings", label: "Set up" } },
   { id: "notes", group: "Everyday", icon: "note", title: "Sticky notes", text: "Coloured notes that save as you type.", how: "Right-click → Note.", try: { tab: "notes" } },
   { id: "pinwin", group: "Everyday", icon: "monitor", title: "Keep a window on top", text: "The window you're in stays above all others: a call, a calculator, notes. Press again to let go.", how: "Ctrl + Alt + T", words: "always on top pin window" },
   { id: "quiet", group: "Everyday", icon: "mute", title: "Quiet time", text: "Pause his chatter for an hour, or switch to Quiet mode. Meetings and keep-alive still get through.", how: "Right-click → Pause chatter for 1 hour, or the Quiet button.", words: "shh silence do not disturb dnd mute" },
@@ -42,7 +43,7 @@ export const HELP: HelpItem[] = [
   { id: "video", group: "Files & screen", icon: "download", title: "Save videos", text: "Copy a YouTube, Vimeo, X, Instagram, TikTok or Reddit link and he offers to save the video or an MP3.", how: "Copy a link. (Needs yt-dlp; he offers to install it.)", words: "youtube download mp3 mp4" },
 
   // Focus & breaks
-  { id: "focus", group: "Focus & breaks", icon: "headphones", title: "Focus timer", text: "Pomodoro rounds with breaks. He stays quiet, holds reminders until the break, and gives you a heads-up before it.", how: "Right-click → Focus, or pick a length under it.", words: "pomodoro timer concentrate", try: { act: "focus", label: "Start 25 min" } },
+  { id: "focus", group: "Focus & breaks", icon: "headphones", title: "Focus timer", text: "Pomodoro rounds with breaks. He stays quiet, holds reminders until the break, and gives you a heads-up before it.", how: "Right-click → Focus, or pick a length under it (Custom for your own).", words: "pomodoro timer concentrate custom length minutes", try: { act: "focus", label: "Start 25 min" } },
   { id: "guard", group: "Focus & breaks", icon: "eye", title: "Focus guard", text: "During a focus round, opening YouTube, Reddit or anything on your list gets a gentle nudge back. Nothing is blocked.", how: "Focus → Focus guard.", words: "distraction block social media", try: { tab: "focus" } },
   { id: "noise", group: "Focus & breaks", icon: "volume", title: "Background noise", text: "Brown noise, pink noise, rain or waves, made live so it never loops.", how: "Right-click → Background noise.", words: "white noise rain sound ambient", try: { act: "noise", label: "Play / stop" } },
   { id: "reminders", group: "Focus & breaks", icon: "droplet", title: "Water, stretch and eye breaks", text: "Each on its own schedule, only while you're at the desk, and always at a natural pause.", how: "Reminders tab.", words: "water hydrate stretch eyes 20-20-20 posture break", try: { tab: "reminders" } },
@@ -52,6 +53,10 @@ export const HELP: HelpItem[] = [
   { id: "claude-act", group: "Claude Code", icon: "laptop", title: "Watch Claude work", text: "While Claude Code works he acts it out: a book for reading files, the laptop for edits, a hammer for builds, a flask for tests, and a \"Your turn\" sign when it's waiting. Each extra session gets a little helper at his feet; click it to go there.", how: "Settings → Claude Code → Act out what Claude is doing.", words: "ai agent sessions helpers status activity", try: { tab: "settings", label: "Settings" } },
   { id: "plan", group: "Claude Code", icon: "zap", title: "Claude plan usage", text: "How much of your 5-hour window and week is used, with a heads-up near the limit.", how: "Settings → Claude Code → Show my plan usage.", words: "limit quota rate" },
   { id: "loose", group: "Claude Code", icon: "folder", title: "Loose ends", text: "At the end of the day he lists repos with uncommitted or unpushed work, so nothing's stranded on this PC.", how: "Automatic at wrap-up time. Settings → Claude Code.", words: "git commit push uncommitted" },
+
+  // Coding
+  { id: "ports", group: "Coding", icon: "plug", title: "What's using that port?", text: "Lists the dev servers running on this PC (node, python, java, dotnet…) with their port and project. Open one in the browser, or Stop the one that's in your way.", how: "Right-click → Dev servers (shows while one runs), or type a port number in the launcher.", words: "port 3000 8080 localhost in use eaddrinuse kill server node vite", try: { tab: "launcher", label: "Launcher" } },
+  { id: "github", group: "Coding", icon: "branch", title: "GitHub alerts", text: "He tells you when your pull request is approved, gets change requests or is merged, when checks fail, when someone asks for your review, and when the main branch you pushed to goes red. Uses the GitHub CLI with your own sign-in.", how: "Settings → GitHub. Right-click shows what's waiting for you.", words: "pull request pr review ci checks actions build failed merged approved", try: { tab: "settings", label: "Set up" } },
 
   // Your day
   { id: "day", group: "Your day", icon: "comic", title: "My day and standup notes", text: "Your day as a comic, plus standup notes of what you worked on. A private diary that never leaves your PC.", how: "Right-click → My day.", words: "standup summary diary", try: { tab: "day" } },

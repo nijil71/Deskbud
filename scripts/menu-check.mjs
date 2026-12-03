@@ -58,7 +58,7 @@ try {
   const VK = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, Escape: 27, Enter: 13, " ": 32, Tab: 9 };
   const key = async (k) => {
     const vk = VK[k] ?? k.toUpperCase().charCodeAt(0);
-    const text = k.length === 1 ? k : undefined;
+    const text = k.length === 1 ? k : k === "Enter" ? "\r" : undefined; // Enter types "\r": that's what submits a form
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: k, code: k.length === 1 ? `Key${k.toUpperCase()}` : k, windowsVirtualKeyCode: vk, text });
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: k, windowsVirtualKeyCode: vk });
     await wait(40);
@@ -118,13 +118,30 @@ try {
   check("Space flips a switch and keeps the menu open", (await js("window.st.keep")) !== before && (await js("document.querySelector('.menu').classList.contains('show')")));
   check("…and the keyboard stays on that switch", (await focused()) === "Keep Teams green", await focused());
   await key("Home");
-  await key("c");
+  await key("c"); await key("l"); // "c" alone is Custom now; "cl" spells Claude
   await key("Enter");
   check("Enter chooses an item and closes the menu", (await js("window.st.clicked")) === "Answer" || (await js("window.st.clicked")) === "Claude · 1 working, 1 needs you" || (await js("window.st.clicked")).length > 0, await js("window.st.clicked"));
   check("…the menu is closed", !(await js("document.querySelector('.menu').classList.contains('show')")));
   await js("window.open()"); await wait(300);
   await key("Escape");
   check("Esc closes the menu", !(await js("document.querySelector('.menu').classList.contains('show')")));
+  // Custom focus length: the chip becomes a minutes field; digits go into it, Enter starts that length
+  await js("window.open()"); await wait(300);
+  await js("document.querySelector('.mc-c').click()"); await wait(80);
+  const field = await js("document.activeElement?.matches('.mc-f input') ?? false");
+  await key("End"); // must stay in the field, not jump to the menu's last item
+  await js("document.activeElement.select()");
+  await key("3"); await key("5");
+  const typed = await js("document.querySelector('.mc-f input')?.value");
+  await key("Enter"); await wait(80);
+  check("Custom turns into a minutes field with the keyboard in it", field);
+  check("…keys stay in the field (typing 35)", typed === "35", String(typed));
+  check("…Enter starts that length and closes the menu", (await js("window.st.clicked")) === "custom 35 min" && (await js("!document.querySelector('.menu').classList.contains('show')")), await js("window.st.clicked"));
+  await js("window.open()"); await wait(300);
+  await js("document.querySelector('.mc-c').click()"); await wait(80);
+  await key("Escape"); await wait(60);
+  check("…Esc in the field puts the chip back (menu stays open)", await js("!!document.querySelector('.mc-c') && document.querySelector('.menu').classList.contains('show')"));
+  await key("Escape");
 
   // --- stability and layout
   await js("window.open()"); await wait(300);
@@ -132,7 +149,7 @@ try {
   const layout = async () => js(`(() => {
     const m = document.querySelector('.menu');
     const tiles = m.querySelectorAll('.mt-b').length;
-    const rows = [...m.querySelectorAll('.mrow')].map((r) => Math.round(r.getBoundingClientRect().height));
+    const rows = [...m.querySelectorAll('.mq')].map((r) => Math.round(r.getBoundingClientRect().height));
     const clipped = [...m.querySelectorAll('button span, .mrow-l small')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
     const list = [...m.querySelectorAll('.ml-b')].map((e) => Math.round(e.getBoundingClientRect().left) + ',' + Math.round(e.getBoundingClientRect().top - m.querySelector('.ml').getBoundingClientRect().top));
     const small = [...m.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().height < 24).map((b) => b.dataset.label);
@@ -147,7 +164,7 @@ try {
   await shot("menu-focus-running");
   check("always three tiles (focus off and on)", off.tiles === 3 && on.tiles === 3, `${off.tiles} / ${on.tiles}`);
   // common tasks are one click from the menu, not a trip to the panel: any usual focus length, and +5 min mid-round
-  check("focus lengths are one click away (10, 15, 25, 45, 60 min)", ["10 min", "15 min", "25 min", "45 min", "60 min"].every((l) => off.chips.includes(l)), off.chips.join(", "));
+  check("focus lengths are one click away (10, 15, 25, 45, 60 min, Custom)", ["10", "15", "25", "45", "60", "Custom"].every((l) => off.chips.includes(l)), off.chips.join(", "));
   check("a running round offers +5 min and a way to the break", on.chips.includes("+5 min") && on.chips.some((l) => /break/i.test(l)), on.chips.join(", "));
   check("the list doesn't move when a round starts", off.listTop === on.listTop, `${off.listTop} → ${on.listTop} (header ${off.headH} → ${on.headH}, chips ${off.chipH} → ${on.chipH})`);
   await js("window.st.shh = true; window.st.keep = !window.st.keep; window.ui.refreshMenu()"); await wait(100);

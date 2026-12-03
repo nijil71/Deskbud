@@ -1,0 +1,487 @@
+// Real-machine check: runs the REAL app (debug build: real Rust, real window, real click-through)
+// on your desktop and drives it with your REAL mouse and keyboard, the way you would.
+// It takes over the mouse and keyboard for a few minutes: don't run it during a call.
+//   npm run real-check             → results; exit code 1 on any failure
+//   npm run real-check -- --keep   → leave the debug app running afterwards
+// What it does to your PC, and undoes:
+//   · stops the installed Deskbud while it runs and starts it again at the end;
+//   · backs up your settings (%APPDATA%\com.deskbud.app\deskbud.json) and puts them back;
+//   · opens a scratch text box to type into, and a throwaway node server on a free port, and closes both.
+// Screenshots come from inside Deskbud's own web view (its transparent window only), never your screen.
+// They're saved to %TEMP%\deskbud-real-check\ for a look afterwards.
+import { createServer } from "vite";
+import { execFileSync, spawn } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer as netServer } from "node:net";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const KEEP = process.argv.includes("--keep");
+const ONLY = process.argv.find((a) => a.startsWith("--only="))?.slice(7).split(",").map(Number);
+const want = (n) => !ONLY || ONLY.includes(n);
+const OUT = join(tmpdir(), "deskbud-real-check");
+rmSync(OUT, { recursive: true, force: true });
+mkdirSync(OUT, { recursive: true });
+const ROAM = join(process.env.APPDATA, "com.deskbud.app");
+const INSTALLED = join(process.env.LOCALAPPDATA, "Deskbud", "deskbud.exe");
+const CDP_PORT = 9333;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const results = [];
+const notes = [];
+const check = (name, ok, detail = "") => { results.push({ name, ok }); console.log(`${ok ? "✓" : "✗"} ${name}${detail ? `  (${detail})` : ""}`); };
+const note = (s) => { notes.push(s); console.log(`  · ${s}`); };
+
+// ------------------------------------------------------------------ real input
+const input = spawn("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(ROOT, "scripts", "real-input.ps1")], { stdio: ["pipe", "pipe", "inherit"] });
+let inBuf = "";
+const waiting = [];
+input.stdout.on("data", (d) => {
+  inBuf += d;
+  let i;
+  while ((i = inBuf.indexOf("\n")) >= 0) { const line = inBuf.slice(0, i).trim(); inBuf = inBuf.slice(i + 1); if (line) waiting.shift()?.(JSON.parse(line)); }
+});
+const real = (cmd) => new Promise((res, rej) => {
+  waiting.push((m) => (m.ok ? res(m.v) : rej(new Error(m.e))));
+  input.stdin.write(JSON.stringify(cmd) + "\n");
+});
+const VK = { down: 0x28, up: 0x26, esc: 0x1b, enter: 0x0d, tab: 0x09, end: 0x23, home: 0x24 };
+
+// ------------------------------------------------------------------ CDP
+async function connect(match) {
+  for (let i = 0; i < 150; i++) {
+    try {
+      const t = (await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json()).find((p) => p.type === "page" && match(p.url));
+      if (t) {
+        const sock = new WebSocket(t.webSocketDebuggerUrl);
+        await new Promise((r, j) => { sock.onopen = r; sock.onerror = j; });
+        return page(sock, t.url);
+      }
+    } catch {}
+    await sleep(200);
+  }
+  throw new Error("no such page");
+}
+function page(sock, url) {
+  let id = 0;
+  const pending = new Map();
+  const errors = [];
+  sock.addEventListener("message", (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
+    if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+    if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") errors.push(m.params.args.map((a) => a.value ?? a.description ?? "").join(" "));
+  });
+  const send = (method, params = {}) => new Promise((res) => { const my = ++id; pending.set(my, res); sock.send(JSON.stringify({ id: my, method, params })); });
+  const js = async (expression) => {
+    const m = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (m.result?.exceptionDetails) throw new Error(m.result.exceptionDetails.exception?.description ?? m.result.exceptionDetails.text);
+    return m.result?.result?.value;
+  };
+  const shot = async (name, clip) => {
+    const m = await send("Page.captureScreenshot", { format: "png", ...(clip ? { clip: { ...clip, scale: 1 } } : {}) });
+    if (m.result?.data) writeFileSync(join(OUT, `${name}.png`), Buffer.from(m.result.data, "base64"));
+  };
+  send("Runtime.enable");
+  return { js, shot, send, errors, url, close: () => sock.close() };
+}
+
+// ------------------------------------------------------------------ the app
+const procs = (name) => {
+  try {
+    return execFileSync("powershell", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process -Filter "Name='${name}'" | ForEach-Object { "$($_.ProcessId)|$($_.ExecutablePath)" }`], { encoding: "utf8" })
+      .split(/\r?\n/).filter(Boolean).map((l) => { const [pid, path] = l.split("|"); return { pid: +pid, path }; });
+  } catch { return []; }
+};
+const kill = (pid) => { try { execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" }); } catch {} };
+const freePort = () => new Promise((r) => { const s = netServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+
+const BACKUP = join(OUT, "settings-backup");
+mkdirSync(BACKUP, { recursive: true });
+const SAVED = ["deskbud.json", "history.json"].filter((f) => existsSync(join(ROAM, f)));
+for (const f of SAVED) copyFileSync(join(ROAM, f), join(BACKUP, f));
+// only the installed copy (a debug build left over from a run with --keep isn't started again)
+const wasRunning = procs("deskbud.exe").filter((p) => !/cargo-target|[\\/]target[\\/]/i.test(p.path ?? ""));
+const extra = []; // processes we started (killed at the end)
+let vite, app, main, box;
+
+async function cleanup() {
+  try { main?.close(); } catch {}
+  if (!KEEP && app) kill(app.pid);
+  for (const p of extra) kill(p.pid);
+  try { input.stdin.end(); } catch {}
+  if (!KEEP) {
+    await vite?.close();
+    await sleep(800);
+    for (const f of SAVED) copyFileSync(join(BACKUP, f), join(ROAM, f));
+    // through Explorer, so it isn't our child (a child can be ended along with this script)
+    if (wasRunning.length && existsSync(INSTALLED)) spawn("explorer.exe", [INSTALLED], { detached: true, stdio: "ignore" }).unref();
+  }
+}
+
+try {
+  console.log("Building the debug app…");
+  // from src-tauri, so cargo picks up src-tauri/.cargo/config.toml (the build folder outside OneDrive)
+  execFileSync("cargo", ["build"], { cwd: join(ROOT, "src-tauri"), stdio: ["ignore", "ignore", "inherit"] });
+  const target = readFileSync(join(ROOT, "src-tauri", ".cargo", "config.toml"), "utf8").match(/target-dir\s*=\s*"([^"]+)"/)?.[1] ?? join(ROOT, "src-tauri", "target");
+  const exe = join(target, "debug", "deskbud.exe");
+
+  for (const p of wasRunning) kill(p.pid);
+  await sleep(600);
+  vite = await createServer({ root: ROOT, logLevel: "error" });
+  await vite.listen();
+  app = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}` }, stdio: "ignore" });
+  main = await connect((u) => /localhost:1420\/(index\.html)?(#.*)?$/.test(u));
+  for (let i = 0; i < 100 && !(await main.js("!!window.__app")); i++) await sleep(100);
+  const before = await real({ c: "pos" });
+
+  // ---- helpers inside the page
+  await main.js(`(() => {
+    window.__rc = { down: 0, move: 0 };
+    addEventListener("pointerdown", () => window.__rc.down++, true);
+    addEventListener("pointermove", () => window.__rc.move++, true);
+    // what got invoked on the Rust side (still calls through)
+    const orig = window.__TAURI_INTERNALS__.invoke;
+    window.__rc.calls = [];
+    window.__TAURI_INTERNALS__.invoke = (cmd, args, o) => { const c = { cmd }; window.__rc.calls.push(c); const p = orig.call(window.__TAURI_INTERNALS__, cmd, args, o); p.then((v) => { c.v = JSON.stringify(v)?.slice(0, 200); }, (e) => { c.e = String(e).slice(0, 200); }); return p; };
+  })()`);
+  const win = async () => (await real({ c: "rect", pid: app.pid, title: "Deskbud" }))[0];
+  // screen px of a DOM element's centre (or of a rig point)
+  const elAt = async (sel) => {
+    const w = await win();
+    const r = await main.js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, dpr: devicePixelRatio }; })()`);
+    return r && { x: Math.round(w.x + r.x * r.dpr), y: Math.round(w.y + r.y * r.dpr) };
+  };
+  const body = () => main.js(`(() => { const b = __app.buddy, w = b.world, o = w.windowOrigin(), s = w.scale, bb = b.rig.bbox(b.pose); return { x: Math.round(o.x + (bb.x + bb.w / 2) * s), y: Math.round(o.y + (bb.y + bb.h * 0.6) * s), top: Math.round(o.y + bb.y * s), left: Math.round(o.x + bb.x * s), right: Math.round(o.x + (bb.x + bb.w) * s), fx: w.fx, scale: s }; })()`);
+  const settle = () => main.js(`(async () => { const b = __app.buddy; __app.ui.closeMenu(); __app.ui.hideBubble(); b.stop(); for (let i = 0; i < 60 && b.priority >= 1; i++) await new Promise((r) => setTimeout(r, 100)); })()`);
+  const away = async () => { const b = await body(); await real({ c: "move", x: b.left - 400 > 0 ? b.left - 400 : b.right + 400, y: b.top - 300 }); await sleep(250); };
+
+  // ---- 1. it starts cleanly
+  await sleep(2500);
+  // RC_PROBE='["expr", …]': print what each expression gives in the running app (for digging into a failure)
+  for (const e of JSON.parse(process.env.RC_PROBE ?? "[]")) console.log(`  probe: ${e}\n    → ${JSON.stringify(await main.js(e).catch((x) => "THREW " + x.message)).slice(0, 1500)}`);
+  const w0 = await win();
+  check("starts: the window is on screen", !!w0 && w0.w > 50, JSON.stringify(w0));
+  check("starts: no script errors", main.errors.length === 0, main.errors.slice(0, 3).join(" | "));
+  await main.js(`__app.brain.onPresence({ idleMs: 3000, locked: false, fullscreen: false, inCall: false, keepalive: true, inHours: true })`).catch(() => {});
+
+  // ---- 2. click-through: the pointer over empty window space doesn't reach him, over his body it does
+  if (want(2)) {
+  await settle();
+    const b = await body();
+    const w = await win();
+    const empty = { x: w.x + 6, y: w.y + 6 };
+    const inEmpty = !(empty.x >= b.left && empty.x <= b.right && empty.y >= b.top);
+    await real({ c: "move", x: empty.x, y: empty.y }); await sleep(400);
+    await main.js("window.__rc.move = 0");
+    await real({ c: "move", x: empty.x + 3, y: empty.y + 3 }); await sleep(300);
+    const emptyMoves = await main.js("window.__rc.move");
+    await real({ c: "move", x: b.x, y: b.y }); await sleep(400);
+    await main.js("window.__rc.move = 0");
+    await real({ c: "move", x: b.x + 3, y: b.y + 2 }); await sleep(300);
+    const bodyMoves = await main.js("window.__rc.move");
+    if (inEmpty) check("click-through: empty space around him lets the mouse through", emptyMoves === 0, `${emptyMoves} moves reached the page`);
+    else note("click-through: the window is all buddy here, skipped the empty-space test");
+    check("click-through: on his body the mouse reaches him", bodyMoves > 0, `${bodyMoves} moves`);
+    await away();
+  }
+
+  // ---- 3. the right-click menu, with the real mouse and keyboard
+  if (want(3)) {
+  await settle();
+  const fgBefore = await real({ c: "fg" });
+    const b = await body();
+    await real({ c: "click", x: b.x, y: b.y, b: "right" }); await sleep(700);
+    const open = await main.js("__app.ui.menuOpen");
+    check("menu: a right-click on him opens it", open);
+    const m = await main.js(`(() => { const m = document.querySelector("#menu, .menu, [role=menu]"); const r = m.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, scroll: m.scrollHeight - m.clientHeight, items: m.querySelectorAll('[role^="menuitem"]').length, focused: document.activeElement?.dataset?.label ?? "", vh: innerHeight }; })()`);
+    await main.shot("menu", { x: m.x - 8, y: m.y - 8, width: m.w + 16, height: m.h + 16 });
+    note(`menu: ${m.items} items, ${Math.round(m.w)}×${Math.round(m.h)} css px${m.scroll > 0 ? `, scrolls by ${m.scroll}px` : ""}`);
+    check("menu: fits without scrolling", m.scroll <= 0, `${m.scroll}px hidden`);
+    check("menu: takes the keyboard (first item focused)", !!m.focused, m.focused);
+    await real({ c: "key", vk: VK.down }); await sleep(150);
+    const f2 = await main.js("document.activeElement?.dataset?.label ?? ''");
+    check("menu: ↓ moves to the next item", !!f2 && f2 !== m.focused, `${m.focused} → ${f2}`);
+    await real({ c: "key", vk: VK.end }); await sleep(150);
+    const fe = await main.js("document.activeElement?.dataset?.label ?? ''");
+    await real({ c: "key", vk: VK.home }); await sleep(150);
+    note(`menu: End → ${fe}`);
+
+    // accessibility of what's open now
+    const a11y = await main.js(AUDIT("#menu, .menu, [role=menu]"));
+    for (const k of Object.keys(a11y)) check(`menu a11y: ${k}`, a11y[k].length === 0, a11y[k].slice(0, 4).join(" | "));
+
+    // a hint shows on hover (a real hover, not a synthetic one)
+    const tipSel = await main.js(`(() => { const e = [...document.querySelectorAll("[data-tip]")].find((e) => e.offsetParent); if (!e) return null; e.id ||= "rc-tip"; return "#" + e.id; })()`);
+    if (tipSel) {
+      const at = await elAt(tipSel);
+      await real({ c: "move", x: at.x, y: at.y }); await sleep(900);
+      const tip = await main.js(`[...document.querySelectorAll(".tip, .mtip, [class*=tip]")].some((e) => e.classList.contains("show"))`);
+      check("menu: hovering an item shows its hint", tip);
+    }
+
+    await real({ c: "key", vk: VK.esc }); await sleep(400);
+    check("menu: Esc closes it", !(await main.js("__app.ui.menuOpen")));
+    await sleep(300);
+    const fgAfter = await real({ c: "fg" });
+    // back to the window you were in (if Deskbud itself was in front, to the last one before it)
+    const ours = (await win()).hwnd;
+    check("menu: closing gives the keyboard back to the window you were in", fgAfter !== ours && (fgBefore === ours || fgAfter === fgBefore), `${fgBefore} → ${fgAfter} (Deskbud ${ours})`);
+  }
+
+  // ---- 4. a real click on a menu item (Focus 25 min chip), then Stop in the header
+  if (want(4)) {
+  await settle();
+    const b = await body();
+    await real({ c: "click", x: b.x, y: b.y, b: "right" }); await sleep(700);
+    const chip = await main.js(`(() => { const e = [...document.querySelectorAll(".mc-b")].find((e) => /25/.test(e.textContent)); if (!e) return null; e.id = "rc-chip"; return "#rc-chip"; })()`);
+    if (!chip) check("focus: the 25 min chip is there", false);
+    else {
+      const at = await elAt(chip);
+      await real({ c: "click", x: at.x, y: at.y }); await sleep(600);
+      const running = await main.js("__app.brain.focus.running");
+      check("focus: clicking 25 min starts a round", running);
+      await real({ c: "click", x: (await body()).x, y: (await body()).y, b: "right" }); await sleep(700);
+      const stop = await main.js(`(() => { const e = document.querySelector(".mh-a"); if (!e) return null; e.id = "rc-stop"; return "#rc-stop"; })()`);
+      const m = await main.js(`(() => { const m = document.querySelector("[role=menu]"); const r = m.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+      await main.shot("menu-focus-running", { x: m.x - 8, y: m.y - 8, width: m.w + 16, height: m.h + 16 });
+      if (stop) { const s = await elAt(stop); await real({ c: "click", x: s.x, y: s.y }); await sleep(500); }
+      check("focus: Stop in the menu ends it", !(await main.js("__app.brain.focus.running")));
+    }
+    await away();
+    // a length of your own: Custom → type 35 → Enter (real clicks and keys)
+    await real({ c: "click", x: (await body()).x, y: (await body()).y, b: "right" }); await sleep(700);
+    const cust = await elAt(".mc-c");
+    if (!cust) check("focus: there's a Custom length", false);
+    else {
+      await real({ c: "click", x: cust.x, y: cust.y }); await sleep(300);
+      const field = await main.js("document.activeElement?.matches('.mc-f input') ?? false");
+      const m = await main.js(`(() => { const r = document.querySelector("[role=menu]").getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+      await main.shot("menu-custom", { x: m.x - 8, y: m.y - 8, width: m.w + 16, height: m.h + 16 });
+      await real({ c: "vkeys", vks: [0x23] }); // End: stays in the field
+      await main.js("document.activeElement.select?.()");
+      await real({ c: "type", text: "35" }); await sleep(200);
+      await real({ c: "key", vk: VK.enter }); await sleep(600);
+      const f = await main.js("({ running: __app.brain.focus.running, left: __app.brain.focus.s.endsAt - Date.now(), work: __app.settings.focus.work })");
+      check("focus: Custom opens a minutes field with the keyboard in it", field);
+      check("focus: typing 35 and Enter starts a 35-minute round", f.running && Math.abs(f.left - 35 * 60_000) < 5000, JSON.stringify(f));
+      await main.js("__app.brain.focus.cmd('stop')");
+    }
+    await away();
+  }
+
+  // ---- 5. a bubble with buttons takes real clicks
+  if (want(5)) {
+  await settle();
+    await main.js(`window.__rc.btn = 0; __app.ui.say("Real click test", { buttons: [{ label: "Yes", fn: () => window.__rc.btn++ }] })`);
+    await sleep(500);
+    const at = await elAt(".bubble button, #bubble button");
+    if (at) { await real({ c: "click", x: at.x, y: at.y }); await sleep(400); }
+    check("bubble: a button can be clicked", (await main.js("window.__rc.btn")) === 1);
+  }
+
+  // ---- 6. dev servers: a real node server, stopped with a real click on Stop
+  if (want(6)) {
+  await settle();
+    const port = await freePort();
+    const dir = join(OUT, "rc-shop");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "vite.js"), `require("http").createServer((q, s) => s.end("ok")).listen(${port}, "127.0.0.1");`);
+    const srv = spawn(process.execPath, [join(dir, "vite.js")], { cwd: dir, stdio: "ignore" });
+    extra.push(srv);
+    await sleep(800);
+    await main.js("__app.refreshPorts()");
+    await main.js("__app.showPorts()"); await sleep(500);
+    const row = await main.js(`(() => { const r = [...document.querySelectorAll(".shelf-row")].find((r) => r.textContent.includes(":${port}")); if (!r) return null; const b = r.querySelector("[data-stop]"); b.id = "rc-portstop"; return { text: r.textContent }; })()`);
+    check("dev servers: the real server is listed", !!row, row?.text ?? "not in the list: " + JSON.stringify(await main.js(`[__app.settings.menu, window.__rc.calls.filter((c) => c.cmd === "ports_list").slice(-1)]`)));
+    const bub = await main.js(`(() => { const r = document.querySelector(".bubble, #bubble").getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+    await main.shot("dev-servers", { x: bub.x - 8, y: bub.y - 8, width: bub.w + 16, height: bub.h + 16 });
+    if (row) {
+      const at = await elAt("#rc-portstop");
+      await real({ c: "click", x: at.x, y: at.y });
+      let gone = false;
+      for (let i = 0; i < 30 && !gone; i++) { await sleep(200); gone = srv.exitCode !== null; }
+      check("dev servers: a real click on Stop stops it", gone);
+      await sleep(400);
+      const said = await main.js(`document.querySelector(".bubble, #bubble").textContent`);
+      check("dev servers: he says the port is free", new RegExp(`${port} is free`).test(said), said);
+    }
+    await away();
+  }
+
+  // ---- 7. he stops walking while the pointer is on him
+  if (want(7)) {
+  await settle();
+    const r = await main.js(`(() => { const w = __app.buddy.world, [lo, hi] = w.range(); return { lo, hi, fx: w.fx, s: w.scale }; })()`);
+    const x = r.fx - r.lo > r.hi - r.fx ? r.lo + 60 * r.s : r.hi - 60 * r.s;
+    await main.js(`__app.buddy.play("walk", { x: ${x}, maxT: 25 }, { force: true }); 0`);
+    await sleep(900);
+    const b = await body();
+    await real({ c: "move", x: b.x + (x > r.fx ? 30 : -30) * r.s, y: b.y }); await sleep(500);
+    const f0 = (await body()).fx; await sleep(1500); const f1 = (await body()).fx;
+    const act1 = await main.js("__app.buddy.actionName");
+    check("walking: he stops while the real pointer is on him", Math.abs(f1 - f0) < 1, `moved ${Math.round(Math.abs(f1 - f0))}px`);
+    await away(); await sleep(1500);
+    const f2 = (await body()).fx;
+    const act2 = await main.js("__app.buddy.actionName");
+    check("walking: he goes on when it moves off", Math.abs(f2 - f1) > 20 * r.s, `moved ${Math.round(Math.abs(f2 - f1))}px; ${act1} → ${act2}`);
+  }
+
+  // ---- 8. drag and drop him with the real mouse
+  if (want(8)) {
+  await settle();
+    const b = await body();
+    const dx = b.x - 300 > 0 ? -220 : 220;
+    await real({ c: "move", x: b.x, y: b.y }); await sleep(200);
+    await real({ c: "down" });
+    for (let i = 1; i <= 12; i++) { await real({ c: "move", x: b.x + (dx * i) / 12, y: b.y - (i * 8) }); await sleep(30); }
+    const dragging = await main.js("__app.buddy.dragging");
+    await sleep(200);
+    await real({ c: "up" });
+    await sleep(2200);
+    const a = await body();
+    check("drag: he can be picked up", dragging);
+    check("drag: dropped where you let go", Math.abs(a.fx - (b.fx + dx)) < 120 * b.scale, `wanted ~${Math.round(b.fx + dx)}, at ${Math.round(a.fx)}`);
+    check("drag: back on the ground afterwards", await main.js(`__app.buddy.world.surface.kind !== "air"`));
+    await away();
+  }
+
+  // ---- 9. text shortcuts in a real app (a scratch text box)
+  if (want(9)) {
+  await settle();
+    const file = join(OUT, "box.txt");
+    const ps = join(OUT, "box.ps1");
+    writeFileSync(ps, `Add-Type -AssemblyName System.Windows.Forms
+$f = New-Object Windows.Forms.Form; $f.Text = "Deskbud real check"; $f.Width = 520; $f.Height = 220; $f.TopMost = $true; $f.StartPosition = "CenterScreen"
+$t = New-Object Windows.Forms.TextBox; $t.Multiline = $true; $t.Dock = "Fill"; $t.Font = New-Object Drawing.Font("Segoe UI", 12)
+$t.Add_TextChanged({ [IO.File]::WriteAllText("${file.replace(/\\/g, "\\\\")}", $t.Text) })
+$f.Controls.Add($t); $f.Add_Shown({ $f.Activate(); $t.Focus() }); [void]$f.ShowDialog()`);
+    box = spawn("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", ps], { stdio: "ignore" });
+    extra.push(box);
+    await main.js(`__app.patchSettings((s) => { s.snippets.on = true; })`);
+    await sleep(2500);
+    const bw = (await real({ c: "rect", pid: box.pid, title: "Deskbud real check" }))[0];
+    if (!bw) check("shortcuts: the scratch text box opened", false);
+    else {
+      await real({ c: "click", x: bw.x + bw.w / 2, y: bw.y + bw.h / 2 }); await sleep(300);
+      // Deskbud ignores keys typed by programs (SendInput), so its own typing and the keep-alive nudges
+      // never set off a shortcut. That's all a script can check here: a real keyboard is needed for the rest
+      // (covered by the Rust tests, and by trying it once by hand).
+      await real({ c: "type", text: "hi ;shrug" }); await sleep(800);
+      const t1 = existsSync(file) ? readFileSync(file, "utf8") : "";
+      check("shortcuts: keys typed by another program don't set one off", t1 === "hi ;shrug", JSON.stringify(t1));
+    }
+    kill(box.pid);
+    await main.js(`__app.patchSettings((s) => { s.snippets.on = false; })`);
+  }
+
+  // ---- 10. Settings window: opens from the menu with a real click, and an accessibility pass on every tab
+  if (want(10)) {
+  await settle();
+    const b = await body();
+    await real({ c: "click", x: b.x, y: b.y, b: "right" }); await sleep(700);
+    await main.js(`(() => { const e = [...document.querySelectorAll(".mf-b")].find((e) => /Settings/.test(e.textContent)); e.id = "rc-settings"; })()`);
+    const at = await elAt("#rc-settings");
+    await real({ c: "click", x: at.x, y: at.y });
+    let panel = null;
+    try { panel = await connect((u) => u.includes("panel.html")); } catch {}
+    check("settings: opens from the menu", !!panel);
+    if (panel) {
+      await sleep(1500);
+      const tabs = await panel.js(`[...document.querySelectorAll("[role=tab], nav button, .tabs button")].map((t) => t.textContent.trim()).filter(Boolean)`);
+      note(`settings tabs: ${tabs.join(", ")}`);
+      for (const [i, t] of tabs.entries()) {
+        await panel.js(`[...document.querySelectorAll("[role=tab], nav button, .tabs button")].filter((t) => t.textContent.trim())[${i}].click()`);
+        await sleep(500);
+        await panel.shot(`panel-${i}-${t.replace(/[^a-z0-9]+/gi, "_")}`);
+        const a = await panel.js(AUDIT("body"));
+        for (const k of Object.keys(a)) if (a[k].length) check(`settings a11y (${t}): ${k}`, false, a[k].slice(0, 4).join(" | "));
+      }
+      check("settings: no script errors", panel.errors.length === 0, panel.errors.slice(0, 3).join(" | "));
+      await panel.js("window.close()").catch(() => {});
+      panel.close();
+    }
+  }
+
+  check("whole run: no script errors in the buddy", main.errors.length === 0, main.errors.slice(0, 3).join(" | "));
+  await real({ c: "move", x: before.x, y: before.y });
+} catch (e) {
+  console.error(e);
+  check("ran to the end", false, String(e.message ?? e));
+} finally {
+  await cleanup();
+}
+const bad = results.filter((r) => !r.ok);
+console.log(`\n${bad.length ? `${bad.length} of ${results.length} checks failed` : `all ${results.length} checks passed`}  ·  screenshots: ${OUT}`);
+process.exit(bad.length ? 1 : 0);
+
+// ------------------------------------------------------------------ accessibility pass (runs in the page)
+// WCAG 2.2 AA basics that can be checked from the DOM: names, contrast, target size, visible focus, roles.
+function AUDIT(rootSel) {
+  return `(() => {
+    const root = document.querySelector(${JSON.stringify(rootSel)}) ?? document.body;
+    const out = { "every control has a name": [], "text contrast ≥ 4.5:1 (3:1 large)": [], "targets ≥ 24×24 px": [], "focus is visible": [], "images have alt text": [], "form fields have labels": [] };
+    const vis = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none" && +cs.opacity !== 0; };
+    const name = (e) => (e.getAttribute("aria-label") || e.getAttribute("aria-labelledby") && document.getElementById(e.getAttribute("aria-labelledby"))?.textContent || e.textContent || e.getAttribute("title") || e.value || "").trim();
+    const who = (e) => (e.dataset?.label || name(e) || e.id || e.className || e.tagName).toString().slice(0, 40);
+    const ctrls = [...root.querySelectorAll('button, a[href], input, select, textarea, [role^="menuitem"], [role=button], [role=tab], [role=switch], [role=checkbox], [tabindex]:not([tabindex="-1"])')].filter(vis);
+    // names
+    for (const e of ctrls) {
+      if (e.matches("input, select, textarea")) {
+        const lab = e.labels?.length || e.getAttribute("aria-label") || e.getAttribute("aria-labelledby") || e.closest("label") || e.title || (e.type === "hidden");
+        if (!lab && !["submit", "button"].includes(e.type)) out["form fields have labels"].push((e.name || e.id || e.type) + " " + (e.placeholder ? "(placeholder only)" : ""));
+      } else if (!name(e)) out["every control has a name"].push(e.outerHTML.slice(0, 70));
+    }
+    // targets (WCAG 2.5.8: 24×24, inline links in text excepted)
+    for (const e of ctrls) {
+      if (e.matches("input[type=checkbox], input[type=radio]") && e.closest("label")) continue;
+      if (e.matches("a") && getComputedStyle(e).display === "inline") continue;
+      const r = e.getBoundingClientRect();
+      if (r.width < 24 || r.height < 24) out["targets ≥ 24×24 px"].push(who(e) + " " + Math.round(r.width) + "×" + Math.round(r.height));
+    }
+    // images
+    for (const i of root.querySelectorAll("img")) if (vis(i) && !i.hasAttribute("alt")) out["images have alt text"].push(i.src.split("/").pop());
+    // contrast (WCAG 1.4.3) for every visible text node
+    // any CSS colour (oklch, color-mix, color(srgb …)) → sRGB, by letting a canvas paint it
+    const cv = document.createElement("canvas"); cv.width = cv.height = 1; const cx = cv.getContext("2d", { willReadFrequently: true });
+    const rgb = (c) => { cx.clearRect(0, 0, 1, 1); cx.fillStyle = "#000"; cx.fillStyle = c; cx.fillRect(0, 0, 1, 1); const d = cx.getImageData(0, 0, 1, 1).data; return { r: d[0], g: d[1], b: d[2], a: d[3] / 255 }; };
+    const lum = ({ r, g, b }) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+    const mix = (top, bot) => ({ r: top.r * top.a + bot.r * (1 - top.a), g: top.g * top.a + bot.g * (1 - top.a), b: top.b * top.a + bot.b * (1 - top.a), a: 1 });
+    const bgOf = (e) => {
+      const stack = [];
+      for (let n = e; n && n.nodeType === 1; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c.a > 0) stack.push(c); if (c.a >= 1) break; }
+      let c = { r: 255, g: 255, b: 255, a: 1 }; // assume a light surface under a see-through one
+      for (const s of stack.reverse()) c = mix(s, c);
+      return c;
+    };
+    const seen = new Set();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const t = walker.currentNode, e = t.parentElement;
+      if (!t.textContent.trim() || !e || seen.has(e) || !vis(e)) continue;
+      seen.add(e);
+      const cs = getComputedStyle(e);
+      if (e.closest("svg")) continue;
+      const fg = mix(rgb(cs.color), bgOf(e)), bg = bgOf(e);
+      const L1 = lum(fg), L2 = lum(bg), ratio = (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+      const px = parseFloat(cs.fontSize), bold = +cs.fontWeight >= 700;
+      const need = px >= 24 || (bold && px >= 18.66) ? 3 : 4.5;
+      if (ratio < need) out["text contrast ≥ 4.5:1 (3:1 large)"].push('"' + t.textContent.trim().slice(0, 24) + '" ' + ratio.toFixed(2) + ":1");
+    }
+    // focus visible (WCAG 2.4.7): focusing changes outline, box-shadow, border or background
+    for (const e of ctrls.slice(0, 40)) {
+      if (e.matches("input[type=range]")) continue;
+      const look = () => { const c = getComputedStyle(e); return [c.outlineStyle !== "none" && parseFloat(c.outlineWidth) > 0 ? c.outlineColor + c.outlineWidth : "", c.boxShadow, c.borderColor, c.backgroundColor].join("|"); };
+      const prev = document.activeElement;
+      const still = document.createElement("style"); still.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }"; document.head.append(still);
+      e.blur(); const a = look();
+      e.focus({ preventScroll: true }); const b = document.activeElement === e ? look() : a;
+      if (document.activeElement === e && a === b) out["focus is visible"].push(who(e));
+      e.blur(); prev?.focus?.({ preventScroll: true });
+      still.remove(); // (a focus ring that fades in would be read before it shows)
+    }
+    return out;
+  })()`;
+}

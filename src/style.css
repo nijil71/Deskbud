@@ -90,7 +90,8 @@ html, body {
   opacity: 0; transform: scale(.96); pointer-events: none;
   transition: opacity .1s ease-out, transform .1s ease-out;
 }
-.menu.show { opacity: 1; transform: none; pointer-events: auto; transition: opacity .12s ease-out, transform .16s cubic-bezier(.23,1,.32,1); }
+.menu { transform: scale(calc(var(--mz, 1) * .96)); }
+.menu.show { opacity: 1; transform: scale(var(--mz, 1)); pointer-events: auto; transition: opacity .12s ease-out, transform .16s cubic-bezier(.23,1,.32,1); }
 .menu button {
   font: inherit; color: inherit; cursor: pointer; border: 0; background: transparent; margin: 0;
   display: flex; align-items: center; gap: 7px; min-width: 0; text-align: left;
@@ -123,14 +124,25 @@ html, body {
 .menu .mt-b.accent small { color: color-mix(in srgb, var(--ui-bg) 70%, transparent); }
 .menu .mt-b.accent:hover { background: color-mix(in srgb, var(--ui-ink) 85%, var(--ui-bg)); }
 
-/* focus length chips under the tiles */
-.mc { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
+/* focus length chips under the tiles: minutes, then "Custom" (which turns into a field) */
+.mc { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
+.mc:has(.mc-c, .mc-f) { grid-template-columns: repeat(5, minmax(0, 1fr)) auto; }
 .menu .mc-b {
-  justify-content: center; padding: 5px 0; min-height: 26px; border-radius: 8px;
+  justify-content: center; padding: 5px 0; min-height: 28px; border-radius: 8px;
   background: var(--m-soft); font-size: 11.5px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .menu .mc-b:hover { background: var(--m-hover); }
 .menu .mc-b.on { box-shadow: inset 0 0 0 1.5px var(--ui-ink); }
+.menu .mc-c { padding: 5px 8px; gap: 4px; }
+.menu .mc-c .i { width: 12px; height: 12px; }
+.mc-f { display: flex; align-items: center; gap: 3px; height: 28px; padding: 0 2px 0 6px; border-radius: 8px;
+  background: var(--ui-bg); box-shadow: inset 0 0 0 1.5px var(--ui-ink); font-size: 11.5px; font-weight: 600; color: var(--ui-muted); }
+.mc-f input { width: 38px; border: 0; background: transparent; font: inherit; font-size: 13px; color: var(--ui-ink); text-align: right;
+  font-variant-numeric: tabular-nums; outline: none; padding: 0; -moz-appearance: textfield; appearance: textfield; }
+.mc-f input::-webkit-inner-spin-button, .mc-f input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.menu .mc-f button { width: 24px; height: 24px; justify-content: center; padding: 0; border-radius: 6px; background: var(--ui-ink); }
+.menu .mc-f button .i { width: 12px; height: 12px; color: var(--ui-bg); }
+.menu .mc-f button:hover { background: color-mix(in srgb, var(--ui-ink) 85%, var(--ui-bg)); }
 
 /* things that want you right now: full-width rows, tinted, above the list */
 .menu .ma { display: flex; flex-direction: column; gap: 1px; padding: 3px; border-radius: 10px; background: color-mix(in srgb, var(--ui-accent) 10%, var(--ui-bg)); }
@@ -147,7 +159,8 @@ html, body {
   background: var(--ui-ink); color: var(--ui-bg); font-size: 11px; line-height: 1.35; pointer-events: none;
   display: flex; flex-direction: column; gap: 1px; box-shadow: 0 4px 14px rgba(0,0,0,.2);
   opacity: 0; transform: translateY(-2px); transition: opacity .12s ease, transform .12s ease; }
-.mtip.show { opacity: 1; transform: none; }
+.mtip { transform-origin: 0 0; transform: scale(var(--mz, 1)) translateY(-2px); }
+.mtip.show { opacity: 1; transform: scale(var(--mz, 1)); }
 .mtip b { font-weight: 700; }
 .mtip span { opacity: .85; }
 @media (prefers-reduced-motion: reduce) { .mtip { transition: none; } }
@@ -162,15 +175,16 @@ html, body {
 .menu .mseg-b.on .i { color: var(--ui-ink); }
 
 /* switch rows */
-.menu .msw { display: flex; flex-direction: column; gap: 1px; }
-.menu .mrow { padding: 6px 7px; border-radius: 8px; font-size: 12px; font-weight: 500; min-height: 28px; }
-.menu .mrow-l { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
-.menu .mrow-l small { font-size: 10.5px; color: var(--ui-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.menu .mrow.on > .i { color: var(--m-on); }
-.menu .sw { flex: none; position: relative; width: 28px; height: 16px; border-radius: 99px; background: color-mix(in srgb, var(--ui-ink) 22%, var(--ui-bg)); transition: background .16s ease; }
-.menu .sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .18s cubic-bezier(.3,1.3,.5,1); }
-.menu .mrow.on .sw { background: var(--m-on); }
-.menu .mrow.on .sw::after { transform: translateX(12px); }
+/* switches: quick toggle tiles, two to a row (like Windows' Quick Settings); what each does is in its hint */
+.menu .msw { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.menu .mq { gap: 5px; padding: 0 7px; min-height: 34px; border-radius: 10px; background: var(--m-soft); font-size: 11.5px; font-weight: 600; }
+.menu .mq:hover { background: var(--m-hover); }
+.menu .mq-l { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu .mq-d { flex: none; width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ui-ink) 35%, transparent); transition: background .16s ease, box-shadow .16s ease; }
+.menu .mq.on { background: color-mix(in srgb, var(--m-on) 14%, var(--ui-bg)); }
+.menu .mq.on:hover { background: color-mix(in srgb, var(--m-on) 22%, var(--ui-bg)); }
+.menu .mq.on > .i { color: var(--m-on); }
+.menu .mq.on .mq-d { background: var(--m-on); box-shadow: none; }
 
 /* footer: Settings… on the left, Hide buddy set apart on the right */
 .menu .mf { display: flex; justify-content: space-between; gap: 6px; }
@@ -211,7 +225,7 @@ html, body {
 #flash.go { animation: flash .45s ease-out; }
 @keyframes flash { 0% { opacity: .9; } 100% { opacity: 0; } }
 
-@media (prefers-reduced-motion: reduce) { .bubble, .menu, .menu button, .sw, .sw::after { transition: opacity .1s; } }
+@media (prefers-reduced-motion: reduce) { .bubble, .menu, .menu button, .mq-d { transition: opacity .1s; } }
 
 /* ---- line icons (replace emojis) ---- */
 .i { width: 1em; height: 1em; display: inline-block; vertical-align: -0.14em; flex: none; }
@@ -243,6 +257,7 @@ html, body {
 .shelf-all { font-weight: 700; border-style: solid; border-color: rgba(127,127,127,.35); }
 .shelf-row em { display: block; font-style: normal; font-weight: 500; font-size: 10.5px; opacity: .65; }
 .shelf-row.fresh { background: rgba(90,169,230,.12); }
+.shelf-row .port-stop { flex: none; padding: 1px 7px; font-size: 10.5px; border-radius: 7px; }
 
 /* Claude plan usage bubble */
 .usage { min-width: 180px; display: flex; flex-direction: column; gap: 2px; }

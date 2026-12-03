@@ -6,6 +6,8 @@ mod clip;
 mod convert;
 mod dl;
 mod estimate;
+mod expand;
+mod gh;
 mod hush;
 mod inbox;
 mod input;
@@ -15,6 +17,7 @@ mod media;
 mod net;
 mod ocr;
 mod pin;
+mod ports;
 mod shelf;
 mod update;
 mod win;
@@ -466,6 +469,43 @@ fn reveal_file(path: String) -> bool {
 
 // ---------------------------------------------------------------- quick wins: locks, pins, on top
 
+/// Programs listening on TCP ports (dev servers flagged), by port.
+#[tauri::command]
+async fn ports_list() -> Result<Vec<ports::Listener>, String> {
+    tauri::async_runtime::spawn_blocking(ports::list).await.map_err(|e| e.to_string())
+}
+
+/// Stop the program on this port (only if it's still that program). Says what happened.
+#[tauri::command]
+async fn port_stop(pid: u32, port: u16) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || ports::stop(pid, port)).await.map_err(|e| e.to_string())?
+}
+
+/// Text shortcuts on or off, and the list. Returns how many are usable.
+#[tauri::command]
+fn snippets_set(on: bool, list: Vec<expand::Snippet>) -> usize {
+    expand::configure(on, list)
+}
+
+/// Is the GitHub CLI installed, and who is it signed in as?
+#[tauri::command]
+async fn gh_status() -> Result<gh::GhStatus, String> {
+    tauri::async_runtime::spawn_blocking(gh::status).await.map_err(|e| e.to_string())
+}
+
+/// Open GitHub's own sign-in in a console window.
+#[tauri::command]
+fn gh_sign_in() -> Result<(), String> {
+    gh::sign_in()
+}
+
+/// One look at your pull requests, review requests and branch checks (see gh.rs).
+#[tauri::command]
+async fn gh_snapshot(folders: Vec<String>) -> Result<serde_json::Value, String> {
+    let home = std::env::var("USERPROFILE").map(std::path::PathBuf::from).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || gh::snapshot(&home, &folders)).await.map_err(|e| e.to_string())?
+}
+
 /// Which programs have these files open (empty: nobody).
 #[tauri::command]
 async fn file_lockers(paths: Vec<String>) -> Result<Vec<locks::Locker>, String> {
@@ -480,6 +520,8 @@ fn app_focus(pid: u32) -> bool {
 
 /// The window that had the keyboard before the right-click menu took it.
 static MENU_PREV: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// The last window in front that isn't one of ours (kept up to date by cursor_worker).
+static LAST_OTHER_FG: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 /// The right-click menu takes the keyboard while it's open (arrow keys, Enter, Esc, typing a
 /// letter), like a Windows context menu, and gives it back to the window you were in when it
@@ -490,8 +532,11 @@ fn menu_focus(app: AppHandle, take: bool) -> bool {
     let Ok(h) = w.hwnd() else { return false };
     let ours = h.0 as isize;
     if take {
-        let prev = win::foreground_hwnd();
-        if prev != ours {
+        // the window you were in: usually still in front, but a click on the buddy can already have
+        // brought his window forward, and then it's the last one before that
+        let fg = win::foreground_hwnd();
+        let prev = if fg != 0 && !win::is_own(fg) { fg } else { LAST_OTHER_FG.load(Ordering::Relaxed) };
+        if prev != 0 {
             MENU_PREV.store(prev, Ordering::SeqCst);
         }
         let _ = w.set_focus();
@@ -826,11 +871,19 @@ fn cursor_worker(app: AppHandle, st: Arc<Shared>) {
         let mut ignoring: Option<bool> = None;
         let mut n: u32 = 0;
         let mut bars = String::new();
+        let mut fg_seen = 0isize;
         loop {
             let visible = st.visible.load(Ordering::Relaxed);
             std::thread::sleep(Duration::from_millis(if visible { 40 } else { 500 }));
             if !visible {
                 continue;
+            }
+            let fg = win::foreground_hwnd();
+            if fg != fg_seen {
+                fg_seen = fg;
+                if fg != 0 && !win::is_own(fg) {
+                    LAST_OTHER_FG.store(fg, Ordering::Relaxed);
+                }
             }
             let (x, y) = win::cursor_pos();
             if st.shelf_dragging.load(Ordering::Relaxed) {
@@ -1089,6 +1142,12 @@ pub fn run() {
         .manage(shared.clone())
         .manage(pin::Pins::default())
         .invoke_handler(tauri::generate_handler![
+            ports_list,
+            port_stop,
+            snippets_set,
+            gh_status,
+            gh_sign_in,
+            gh_snapshot,
             file_lockers,
             app_focus,
             window_focus,
@@ -1213,6 +1272,7 @@ pub fn run() {
             sysmon_worker(handle.clone());
             clipboard_worker(handle.clone(), shared.clone());
             awareness_worker(handle.clone(), shared.clone());
+            expand::init(shared.clone());
             input::typing_worker(handle.clone(), shared.clone());
             input::hook_drop_paths(&handle);
             cc::upgrade_hooks();

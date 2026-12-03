@@ -339,6 +339,7 @@ export class Overlay {
         e.dataset.tip = c.aria;
         e.onclick = (ev) => { ev.stopPropagation(); this.closeMenu(); c.fn(); };
       });
+      if (M.custom) this.customChip(g, M.custom, item);
     }
 
     // things that want you right now, in their own group so the list below never shifts
@@ -373,8 +374,10 @@ export class Overlay {
     // switches stay open so you see them flip; the hint is always there, so rows never jump
     const sw = group("msw", "Switches");
     M.toggles.forEach((t, k) => {
-      const e = item(`mrow${t.on ? " on" : ""}`, sw, `${icon(t.icon)}<span class="mrow-l">${t.label}<small>${t.hint}</small></span><i class="sw" aria-hidden="true"></i>`, t.label, `toggle-${t.label}`, "menuitemcheckbox");
+      const e = item(`mq${t.on ? " on" : ""}`, sw, `${icon(t.icon)}<span class="mq-l">${t.short ?? t.label}</span><i class="mq-d" aria-hidden="true"></i>`, t.label, `toggle-${t.label}`, "menuitemcheckbox");
       e.setAttribute("aria-checked", String(t.on));
+      e.dataset.tip = t.hint;
+      e.setAttribute("aria-description", t.hint);
       e.onclick = (ev) => { ev.stopPropagation(); t.fn(); };
     });
 
@@ -387,6 +390,39 @@ export class Overlay {
     });
 
     this.placeMenu();
+  }
+
+  /** "Custom": becomes a minutes field in place. Enter starts it, Esc puts the chip back. */
+  private customChip(g: HTMLElement, c: NonNullable<MenuModel["custom"]>, item: (cls: string, parent: HTMLElement, html: string, label: string, key: string) => HTMLButtonElement) {
+    const e = item(`mc-b mc-c${c.on ? " on" : ""}`, g, `${icon("pencil")}<span>${c.on ? c.value : "Custom"}</span>`, "Custom", "chip-custom");
+    e.setAttribute("aria-label", c.on ? `Focus for ${c.value} minutes (your own length). Change it` : "Focus for a length you choose");
+    e.dataset.tip = "Your own length, 1 to 240 minutes";
+    e.onclick = (ev) => {
+      ev.stopPropagation();
+      this.hideTip();
+      const f = document.createElement("form");
+      f.className = "mc-f";
+      f.innerHTML = `<input type="number" inputmode="numeric" min="1" max="240" step="1" required aria-label="Focus length in minutes" value="${c.value}"><span aria-hidden="true">min</span><button type="submit" aria-label="Start focus">${icon("play")}</button>`;
+      g.classList.add("typing");
+      e.replaceWith(f);
+      const inp = f.querySelector("input")!;
+      inp.focus(); inp.select();
+      const back = () => { g.classList.remove("typing"); f.replaceWith(e); this.focusItem(e); };
+      // the field keeps its keys: digits and arrows mustn't jump around the menu
+      f.addEventListener("keydown", (k) => {
+        k.stopPropagation();
+        if (k.key === "Escape") { k.preventDefault(); back(); }
+      });
+      f.onclick = (k) => k.stopPropagation();
+      f.onsubmit = (s) => {
+        s.preventDefault();
+        const n = Math.round(Number(inp.value));
+        if (!(n >= 1 && n <= 240)) { inp.setCustomValidity("1 to 240 minutes"); inp.reportValidity(); return; }
+        this.closeMenu();
+        c.fn(n);
+      };
+      inp.oninput = () => inp.setCustomValidity("");
+    };
   }
 
   private tip: HTMLDivElement;
@@ -412,7 +448,9 @@ export class Overlay {
     // host coordinates (the host may be scaled with the buddy's size)
     const h = this.host.getBoundingClientRect(), r = row.getBoundingClientRect();
     const k = this.host.offsetWidth ? h.width / this.host.offsetWidth : 1;
-    const tw = this.tip.offsetWidth, th = this.tip.offsetHeight;
+    const z = this.uiZoom();
+    this.tip.style.setProperty("--mz", String(z));
+    const tw = this.tip.offsetWidth * z, th = this.tip.offsetHeight * z;
     const v = this.visibleArea();
     const x = Math.min(v.x1 - tw - 4, Math.max(v.x0 + 4, (r.left - h.left) / k + r.width / k / 2 - tw / 2));
     const below = (r.bottom - h.top) / k + 6, above = (r.top - h.top) / k - th - 6;
@@ -429,15 +467,25 @@ export class Overlay {
     this.tip.classList.remove("show");
   }
 
+  /** The menu and its hints stay full size when the buddy is made smaller (Settings → Size): at 80%
+   *  its 11.5px text came out at 9px and its buttons under 24px. Returns the factor to undo his size. */
+  private uiZoom() {
+    const k = this.host.offsetWidth ? this.host.getBoundingClientRect().width / this.host.offsetWidth : 1;
+    return k > 0.1 && k < 1 ? 1 / k : 1;
+  }
+
   private placeMenu() {
-    const m = this.menu, v = this.visibleArea();
-    m.style.maxHeight = `${Math.round(v.y1 - v.y0)}px`;
-    const mw = m.offsetWidth, mh = m.offsetHeight;
-    const left = Math.min(v.x1 - mw, Math.max(v.x0, this.anchor.x - mw / 2));
-    const top = Math.min(v.y1 - mh, Math.max(v.y0, this.anchor.y - 28));
-    m.style.left = `${Math.round(left)}px`;
-    m.style.top = `${Math.round(top)}px`;
-    m.style.transformOrigin = `${Math.round(this.anchor.x - left)}px ${Math.round(this.anchor.y - top)}px`;
+    const m = this.menu, v = this.visibleArea(), z = this.uiZoom();
+    m.style.setProperty("--mz", String(z));
+    m.style.maxHeight = `${Math.round((v.y1 - v.y0) / z)}px`;
+    // on screen it's z times its layout size, scaled about the point you clicked
+    const mw = m.offsetWidth * z, mh = m.offsetHeight * z;
+    const L = Math.min(v.x1 - mw, Math.max(v.x0, this.anchor.x - mw / 2));
+    const T = Math.min(v.y1 - mh, Math.max(v.y0, this.anchor.y - 28));
+    const ox = (this.anchor.x - L) / z, oy = (this.anchor.y - T) / z;
+    m.style.left = `${Math.round(L - ox * (1 - z))}px`;
+    m.style.top = `${Math.round(T - oy * (1 - z))}px`;
+    m.style.transformOrigin = `${Math.round(ox)}px ${Math.round(oy)}px`;
   }
 
   /** Extra interactive area to merge into the click-through hit box. */
@@ -466,12 +514,15 @@ export interface MenuModel {
   /** one row of small chips under the tiles: focus lengths, or +5 min / skip while a round runs.
    *  Same height either way, so nothing below moves. `aria` is the full spoken label. */
   chips: { label: string; aria: string; fn: () => void; on?: boolean }[];
+  /** the "Custom" chip: your own length (`on` when it's the current one, not one of the chips) */
+  custom?: { value: number; on: boolean; fn: (min: number) => void };
   /** things that want you right now (Claude, a question, the shelf…): their own group, first */
   alerts: MenuAct[];
   items: MenuAct[];
   seg: { value: string; options: { value: string; label: string; icon: string }[]; pick: (v: string) => void };
   /** `hint` is always shown, in both states, so the row never changes height */
-  toggles: { label: string; icon: string; on: boolean; fn: () => void; hint: string }[];
+  /** `short`: the tile's label when the full one won't fit (the full one is still read out and shown in the hint) */
+  toggles: { label: string; short?: string; icon: string; on: boolean; fn: () => void; hint: string }[];
   footer: MenuAct[];
 }
 

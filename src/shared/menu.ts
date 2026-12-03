@@ -7,6 +7,7 @@ export const MENU_ITEMS = [
   { id: "claude", label: "Claude sessions", icon: "laptop", on: true, hint: "Only while a Claude Code session is working or needs you" },
   { id: "weather", label: "Weather", icon: "cloud", on: true },
   { id: "news", label: "News", icon: "news", on: true },
+  { id: "ports", label: "Dev servers", icon: "plug", on: true, hint: "Only while one is running: what's on which port, with Stop" },
   { id: "copytext", label: "Copy text", icon: "copy", on: true },
   { id: "pinsnip", label: "Pin a screenshot", icon: "camera", on: true, hint: "Snip an area and keep it floating on top" },
   { id: "clipboard", label: "Clipboard", icon: "clipboard", on: false },

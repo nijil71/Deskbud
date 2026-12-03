@@ -4,6 +4,7 @@ import { GUARD_DEFAULTS } from "../services/guard.ts";
 import { MENU_DEFAULTS } from "./menu.ts";
 import type { NoiseKind } from "../services/noise.ts";
 import type { WaitSound } from "../services/waitsound.ts";
+import { SNIPPET_DEFAULTS, type Snippet } from "../services/snippets.ts";
 import { load, type Store } from "@tauri-apps/plugin-store";
 import { emit, listen } from "@tauri-apps/api/event";
 
@@ -47,6 +48,12 @@ export interface Settings {
   focus: { work: number; short: number; long: number; rounds: number };
   /** end-of-day loose ends: repos with uncommitted / unpushed work (recent Claude Code folders + these) */
   looseEnds: { on: boolean; folders: string[] };
+  /** text shortcuts: type an abbreviation in any app and it's replaced with its text
+   *  (src-tauri/src/expand.rs). Off until you switch it on: it has to see which keys you type */
+  snippets: { on: boolean; list: Snippet[] };
+  /** GitHub alerts through the GitHub CLI (your own sign-in): your pull requests, reviews waiting
+   *  for you, checks on the main branch of the repos you work in (the loose-ends folders) */
+  github: { on: boolean };
   /** dance to music: while a song plays he listens to the PC's sound output to find the beat (in memory only) */
   dance: boolean;
   /** meeting hush: during calls, these background programs go into Efficiency mode (restored after) */
@@ -134,6 +141,8 @@ export const DEFAULTS: Settings = {
   claudeShow: true,
   dance: true,
   looseEnds: { on: true, folders: [] },
+  snippets: { on: false, list: SNIPPET_DEFAULTS.map((s) => ({ ...s })) },
+  github: { on: false },
   weather: { city: "", lat: null, lon: null, unit: "c" },
   news: { on: true, feed: "top", minScore: 400, keywords: [] },
   activity: { on: true, ignore: [] },

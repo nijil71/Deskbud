@@ -5,6 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Focus for any length: right-click → **Custom** under the Focus tile turns into a minutes field (1 to 240). Type the minutes and press Enter.
+- Text shortcuts: type an abbreviation like `;addr` in any app and it turns into your text (an address, a signature, a canned reply). `{date}`, `{time}` and `{clipboard}` fill themselves in; text with line breaks is pasted, and your clipboard is put back. Settings → Text shortcuts (off until you switch it on). Only the last few characters you type are kept, in memory, to spot a shortcut; nothing is stored or sent.
+- Dev servers: right-click → Dev servers lists what's running on which port (node, python, java, dotnet…, named like "vite · :5173 · shop"). Click one to open it in the browser, or Stop the one that's in your way. Type a port in the launcher (`3000`, `port 3000`) to see what's using it. Windows' own services and the Docker/WSL relays are never stopped.
+- GitHub alerts: he tells you when your pull request is approved, gets change requests or is merged, when its checks fail, when someone asks for your review, and when checks fail on the main branch after your push, at a good moment (never in calls or focus rounds). Right-click → GitHub · n shows what's waiting for you. Uses the GitHub CLI with your own sign-in; Settings → GitHub installs it and opens the sign-in if needed. Off by default.
+
+### Changed
+- A shorter right-click menu: the switches (Keep Teams green, Pause chatter, Background noise, Mute mic…) are now toggle tiles, two to a row, like Windows' Quick Settings. What each one does shows when you point at it.
+- A smaller download: the installer is 1.9 MB, down from 2.1 MB (the app is now built for size).
+- The menu and its hints stay full size when you make your buddy smaller. At 80% the text used to shrink to about 9px.
+
+### Fixed
+- After using the right-click menu, your typing went nowhere until you clicked back into your app: the keyboard now goes back to the window you were in.
+- Dev servers and GitHub lists: Stop and the rows couldn't be clicked (the click went to the window behind).
+- He keeps walking if you put the mouse on him: now he stops and waits until you move it off.
+- Settings is easier to use with a screen reader and a keyboard: every field has a name, small buttons are at least 24×24 px, the note colours have names, and red buttons are easier to read.
+
 ## 1.0.14 - 2026-12-03
 
 ### Added

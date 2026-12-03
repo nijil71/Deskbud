@@ -7,6 +7,9 @@
 //    keep-alive, automation tools) is ignored. Off → the raw-input registration is removed, so
 //    Windows stops sending us anything.
 //
+//  • Text shortcuts (expand.rs): while they're on, each key down also goes to the expander, and
+//    mouse clicks tell it the caret may have moved. Same listener, so one registration per device.
+//
 //  • Dropped files: WebView2's HTML drag-and-drop gives the page File objects without paths.
 //    The page hands them back through `postMessageWithAdditionalObjects`, and WebView2 reveals the
 //    real path to the host (here). We send those paths back to the page.
@@ -19,7 +22,7 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::{
     GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
-    RIDEV_INPUTSINK, RIDEV_REMOVE, RID_INPUT, RIM_TYPEKEYBOARD,
+    RIDEV_INPUTSINK, RIDEV_REMOVE, RID_INPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW, SetTimer,
@@ -52,6 +55,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             if up {
                 let _ = HELD.compare_exchange(kb.VKey, 0, Ordering::Relaxed, Ordering::Relaxed);
             } else {
+                crate::expand::on_key(kb.VKey, kb.MakeCode);
                 if kb.VKey == VK_BACK || kb.VKey == VK_DELETE {
                     CORR.fetch_add(1, Ordering::Relaxed);
                 }
@@ -60,14 +64,22 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 }
             }
         }
+        // any button down (left, right, middle, back, forward): the caret may have moved
+        if n != u32::MAX && ri.header.dwType == RIM_TYPEMOUSE.0 && !ri.header.hDevice.0.is_null() {
+            let flags = unsafe { ri.data.mouse.Anonymous.Anonymous.usButtonFlags };
+            if flags & 0x0155 != 0 {
+                crate::expand::on_click();
+            }
+        }
     }
     unsafe { DefWindowProcW(h, m, wp, lp) }
 }
 
-fn register(hwnd: HWND, on: bool) -> bool {
+/// usage 0x06: keyboard, 0x02: mouse
+fn register(hwnd: HWND, usage: u16, on: bool) -> bool {
     let dev = RAWINPUTDEVICE {
         usUsagePage: 0x01,
-        usUsage: 0x06, // keyboard
+        usUsage: usage,
         dwFlags: if on { RIDEV_INPUTSINK } else { RIDEV_REMOVE },
         hwndTarget: if on { hwnd } else { HWND::default() },
     };
@@ -75,7 +87,7 @@ fn register(hwnd: HWND, on: bool) -> bool {
 }
 
 /// Counts keystrokes while `on` and the buddy is `visible`; emits "keys" as
-/// `[keys, corrections]` per 250 ms.
+/// `[keys, corrections]` per 250 ms. Also feeds the text shortcuts while they're on.
 pub fn typing_worker(app: AppHandle, st: Arc<crate::Shared>) {
     std::thread::spawn(move || unsafe {
         let class = w!("DeskbudKeys");
@@ -88,17 +100,21 @@ pub fn typing_worker(app: AppHandle, st: Arc<crate::Shared>) {
             return;
         };
         SetTimer(Some(hwnd), 1, 250, None);
-        let mut registered = false;
+        let (mut keys_on, mut mouse_on) = (false, false);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             if msg.message == WM_TIMER {
-                let want = st.typing.load(Ordering::Relaxed) && st.visible.load(Ordering::Relaxed);
-                if want != registered && register(hwnd, want) {
-                    registered = want;
+                let counting = st.typing.load(Ordering::Relaxed) && st.visible.load(Ordering::Relaxed);
+                let expanding = crate::expand::enabled();
+                if (counting || expanding) != keys_on && register(hwnd, 0x06, counting || expanding) {
+                    keys_on = counting || expanding;
+                }
+                if expanding != mouse_on && register(hwnd, 0x02, expanding) {
+                    mouse_on = expanding;
                 }
                 let n = KEYS.swap(0, Ordering::Relaxed);
                 let c = CORR.swap(0, Ordering::Relaxed);
-                if (n > 0 || c > 0) && registered {
+                if (n > 0 || c > 0) && keys_on && counting {
                     let _ = app.emit_to("main", "keys", (n, c));
                 }
                 continue;

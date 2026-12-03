@@ -371,6 +371,93 @@ try {
   check("diary: it's part of his saved memory", di.sameAsSaved);
   check("diary: lines can see the look-back facts", di.streak >= 1 && di.known >= 1, `streak ${di.streak}, ${di.known} day(s) known`);
   check("diary: forgetting a day removes it from his memory too", di.gone);
+  // ---- dev servers: the menu shows them while one runs; Stop asks Rust to stop that pid on that port
+  const dv = await js(`(async () => {
+    const A = window.__app, ui = A.ui, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const orig = window.__TAURI_INTERNALS__.invoke, stops = [], opened = [];
+    let list = [
+      { port: 5173, pid: 41, exe: "node.exe", label: "vite", project: "shop", local: true, dev: true, keep: "" },
+      { port: 135, pid: 900, exe: "svchost.exe", label: "", project: "", local: false, dev: false, keep: "part of Windows" },
+    ];
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === "ports_list") return list;
+      if (cmd === "port_stop") { stops.push(args); list = list.filter((l) => l.pid !== args.pid); return "Stopped node.exe (vite)"; }
+      if (cmd === "shell_open") { opened.push(args.target); return true; }
+      return orig(cmd, args);
+    };
+    try {
+      for (let i = 0; i < 6 && ui.bubbleVisible; i++) { ui.hideBubble(); await sleep(300); }
+      await A.refreshPorts();
+      const items = A.menuModel().items.map((i) => i.label);
+      A.showPorts(); await sleep(100);
+      const text = ui.bubble.textContent;
+      const clickable = !!ui.interactiveRect(); // only a bubble in his hit box takes clicks (the menu is closed)
+      ui.bubble.querySelector(".shelf-row span")?.click(); await sleep(50);
+      ui.bubble.querySelector("[data-stop]")?.click(); await sleep(150);
+      const after = ui.bubble.textContent;
+      const itemsAfter = A.menuModel().items.map((i) => i.label);
+      ui.hideBubble();
+      return { items, text, clickable, opened, stops, after, itemsAfter };
+    } finally { window.__TAURI_INTERNALS__.invoke = orig; await A.refreshPorts(); }
+  })()`);
+  check("dev servers: the menu lists them while one runs (not Windows' own)", dv.items.includes("Dev servers · 1"), dv.items.join(" | "));
+  check("dev servers: the bubble names it with port and project", /vite \(node\)/.test(dv.text) && /:5173/.test(dv.text) && /shop/.test(dv.text), dv.text);
+  check("dev servers: the list is part of his hit box, so Stop can be clicked", dv.clickable);
+  check("dev servers: clicking one opens localhost", dv.opened[0] === "http://localhost:5173", dv.opened.join(", "));
+  check("dev servers: Stop stops that pid on that port", dv.stops.length === 1 && dv.stops[0].pid === 41 && dv.stops[0].port === 5173, JSON.stringify(dv.stops));
+  check("dev servers: he says it's free, and the entry goes away", /port 5173 is free/i.test(dv.after) && !dv.itemsAfter.some((l) => l.startsWith("Dev servers")), `"${dv.after}" | ${dv.itemsAfter.join(" | ")}`);
+  // ---- walking: the pointer on him stops him; he goes on once it moves off
+  const hv = await js(`(async () => {
+    const A = window.__app, b = A.buddy, w = b.world, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const [lo, hi] = w.range();
+    const start = w.fx, x = start - lo > hi - start ? lo + 40 * w.scale : hi - 40 * w.scale;
+    b.setCursor(-99999, -99999);
+    const walking = b.play("walk", { x, maxT: 20 }, { force: true });
+    await sleep(600);
+    const o = w.windowOrigin(), bb = b.rig.bbox(b.pose);
+    b.setCursor(o.x + (bb.x + bb.w / 2) * w.scale, o.y + (bb.y + bb.h / 2) * w.scale);
+    await sleep(300);
+    const f0 = w.fx; await sleep(1200); const f1 = w.fx;
+    b.setCursor(-99999, -99999);
+    await sleep(1200); const f2 = w.fx;
+    void walking;
+    return { moved: Math.abs(f0 - start), held: Math.abs(f1 - f0), resumed: Math.abs(f2 - f1), scale: w.scale };
+  })()`);
+  check("walking: he stops while the pointer is on him", hv.moved > 5 && hv.held < 1, JSON.stringify(hv));
+  check("walking: he goes on once it moves off", hv.resumed > 20 * hv.scale, JSON.stringify(hv));
+  // ---- GitHub: the first look is quiet, a failing check after it is told (with Open), and listed in the menu
+  const gh = await js(`(async () => {
+    const A = window.__app, ui = A.ui, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const orig = window.__TAURI_INTERNALS__.invoke;
+    const snap = (ci) => ({ viewer: { login: "me", pullRequests: { nodes: [{ number: 12, title: "Add shelf drag", url: "https://github.com/me/app/pull/12", state: "OPEN", isDraft: false, reviewDecision: "REVIEW_REQUIRED", repository: { nameWithOwner: "me/app" }, mergedBy: null, latestReviews: { nodes: [] }, commits: { nodes: [{ commit: { oid: "a1", statusCheckRollup: { state: ci } } }] } }] } }, reviews: { nodes: [] } });
+    let ci = "PENDING", asked = 0;
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => (cmd === "gh_snapshot" ? (asked++, snap(ci)) : orig(cmd, args));
+    try {
+      for (let i = 0; i < 6 && ui.bubbleVisible; i++) { ui.hideBubble(); await sleep(300); }
+      A.settings.github.on = true;
+      A.brain.onPresence({ idleMs: 4000, locked: false, fullscreen: false, inCall: false, keepalive: true, inHours: true });
+      const t0 = Date.now();
+      await A.github.tick(t0);
+      const quiet = !ui.bubbleVisible;
+      ci = "FAILURE";
+      const before = window.__changes.length;
+      await A.github.tick(t0 + 4 * 60_000);
+      await sleep(150);
+      const text = ui.bubble.textContent, buttons = [...ui.bubble.querySelectorAll("button")].map((b) => b.textContent);
+      const sign = window.__changes.slice(before).some((c) => c.to === "holdSign");
+      ui.hideBubble();
+      const menu = A.menuModel().alerts.map((a) => a.label);
+      A.settings.github.on = false;
+      await A.github.tick(t0 + 8 * 60_000);
+      const menuOff = A.menuModel().alerts.map((a) => a.label);
+      return { asked, quiet, text, buttons, sign, menu, menuOff };
+    } finally { window.__TAURI_INTERNALS__.invoke = orig; A.settings.github.on = false; }
+  })()`);
+  check("github: the first look only sets the starting point", gh.quiet && gh.asked >= 1);
+  check("github: a check failing after that is told, with Open", /Checks failed/.test(gh.text) && /#12/.test(gh.text) && gh.buttons.includes("Open"), `"${gh.text}" [${gh.buttons.join(", ")}]`);
+  check("github: he holds up the sign", gh.sign);
+  check("github: the menu shows what's waiting", gh.menu.includes("GitHub · 1"), gh.menu.join(" | "));
+  check("github: switched off, it's gone from the menu", !gh.menuOff.some((l) => l.startsWith("GitHub")), gh.menuOff.join(" | "));
   sock.close();
 } finally {
   await cleanup();

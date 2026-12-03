@@ -120,6 +120,7 @@ fn winget_id(tool: &str) -> Option<&'static str> {
         "yt-dlp" => "yt-dlp.yt-dlp",
         "pandoc" => "JohnMacFarlane.Pandoc",
         "LibreOffice" => "TheDocumentFoundation.LibreOffice",
+        "GitHub CLI" => "GitHub.cli",
         _ => return None,
     })
 }
@@ -130,6 +131,7 @@ pub fn tool_present(tool: &str) -> bool {
         "yt-dlp" => find_tool("yt-dlp.exe", "yt-dlp").is_some(),
         "pandoc" => pandoc().is_some(),
         "LibreOffice" => soffice().is_some(),
+        "GitHub CLI" => crate::gh::gh_path().is_some(),
         _ => false,
     }
 }

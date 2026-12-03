@@ -337,6 +337,14 @@ pub fn foreground_hwnd() -> isize {
     unsafe { GetForegroundWindow().0 as isize }
 }
 
+/// Does this window belong to Deskbud (the buddy, Settings, a pinned snip…)?
+pub fn is_own(hwnd: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(HWND(hwnd as *mut c_void), Some(&mut pid)) };
+    pid == std::process::id()
+}
+
 pub fn foreground() -> Option<WinInfo> {
     unsafe {
         let h = GetForegroundWindow();

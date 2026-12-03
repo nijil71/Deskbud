@@ -19,9 +19,24 @@ import type { FocusState } from "../services/focus";
 import { NOISE_KINDS, type NoiseKind } from "../services/noise";
 import { linkName, type CalState } from "../services/calendar";
 import { HELP, searchHelp } from "../shared/help";
+import { abbrProblem, hiddenShortcuts } from "../services/snippets";
+import { devServers, portName, portQuery, type Listener } from "../services/ports";
 
 const win = getCurrentWindow();
 const view = document.getElementById("view")!;
+// Every field gets a name a screen reader can say: its row's label, else its placeholder or title.
+// Tabs render asynchronously and re-render often, so this follows the DOM rather than each template.
+function nameFields(root: ParentNode) {
+  root.querySelectorAll<HTMLInputElement>("input, select, textarea").forEach((f) => {
+    if (f.type === "hidden" || f.getAttribute("aria-label") || f.getAttribute("aria-labelledby") || f.labels?.length) return;
+    const row = f.closest(".setting");
+    const own = row?.querySelector(":scope > .grow") ?? row?.querySelector(":scope > span:not(.ico)");
+    const text = own ? [...own.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join(" ").trim() : "";
+    const name = text || f.getAttribute("placeholder") || f.title;
+    if (name) f.setAttribute("aria-label", name);
+  });
+}
+new MutationObserver(() => nameFields(view)).observe(view, { childList: true, subtree: true });
 const tabsEl = document.getElementById("tabs")!;
 document.getElementById("close")!.innerHTML = icon("x");
 document.getElementById("min")!.innerHTML = icon("minimize");
@@ -180,7 +195,7 @@ function reminders() {
         <div class="setting">
           <span class="ico">${icon(ic)}</span><span class="grow">${label}</span>
           <select data-every="${k}">${opts.map((o) => `<option value="${o}" ${R[k].every === o ? "selected" : ""}>every ${o} min</option>`).join("")}</select>
-          <button class="mini" data-test="${k}" title="Try it">${icon("play")}</button>
+          <button class="mini" data-test="${k}" title="Try it" aria-label="Try the ${label.toLowerCase()} reminder">${icon("play")}</button>
           <label class="switch"><input type="checkbox" data-on="${k}" ${R[k].on ? "checked" : ""}><i></i></label>
         </div>`).join("")}
       <p class="muted">Reminders only appear while you're at the desk, never during calls or focus sessions. When one is due, it waits for a natural pause, like when you stop typing or switch apps, so it doesn't land mid-sentence.</p>
@@ -203,8 +218,8 @@ function reminders() {
     <section class="card">
       <h3>Meeting countdown</h3>
       <div class="row gap">
-        <input type="time" id="mt" value="${nextHalfHour()}">
-        <input type="text" id="mn" placeholder="Standup, 1:1, demo…" class="grow">
+        <input type="time" id="mt" aria-label="Meeting time" value="${nextHalfHour()}">
+        <input type="text" id="mn" aria-label="Meeting name" placeholder="Standup, 1:1, demo…" class="grow">
         <button class="btn primary" id="madd">Add</button>
       </div>
       <ul class="list" id="ml">
@@ -292,13 +307,14 @@ function nextHalfHour() {
 // ------------------------------------------------------------------ Notes
 
 const COLORS = ["#fff4a8", "#ffd6e0", "#cdeffd", "#d7f5d0", "#eadcff"];
+const COLOR_NAMES = ["Yellow", "Pink", "Blue", "Green", "Lilac"];
 async function notes() {
   let list = await loadNotes();
   const draw = () => {
     view.innerHTML = `
       <section class="card">
         <textarea id="nt" rows="3" placeholder="Jot something down… (Ctrl+Enter to save)"></textarea>
-        <div class="row gap"><div class="swatches">${COLORS.map((c, i) => `<button class="sw ${i === 0 ? "on" : ""}" data-c="${c}" style="background:${c}"></button>`).join("")}</div><span class="grow"></span><button class="btn primary" id="nadd">Add note</button></div>
+        <div class="row gap"><div class="swatches">${COLORS.map((c, i) => `<button class="sw ${i === 0 ? "on" : ""}" data-c="${c}" style="background:${c}" aria-label="${COLOR_NAMES[i]} note" aria-pressed="${i === 0}" title="${COLOR_NAMES[i]}"></button>`).join("")}</div><span class="grow"></span><button class="btn primary" id="nadd">Add note</button></div>
       </section>
       <div class="notes">${list.length ? list.map((n) => `
         <article class="note" style="background:${n.color}" data-id="${n.id}">
@@ -307,7 +323,7 @@ async function notes() {
           <span class="grow"></span><button class="mini" data-show title="Buddy holds it up">${icon("hand")}</button><button class="mini" data-copy title="Copy">${icon("copy")}</button><button class="mini" data-del title="Delete">${icon("x")}</button></footer>
         </article>`).join("") : `<p class="muted center">No notes yet.</p>`}</div>`;
     let color = COLORS[0];
-    $$(".sw").forEach((b) => (b.onclick = () => { $$(".sw").forEach((x) => x.classList.remove("on")); b.classList.add("on"); color = b.dataset.c!; }));
+    $$(".sw").forEach((b) => (b.onclick = () => { $$(".sw").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); color = b.dataset.c!; }));
     const add = async () => {
       const t = $<HTMLTextAreaElement>("#nt").value.trim();
       if (!t) return;
@@ -442,7 +458,7 @@ async function day() {
     </section>
     <section class="card">
       <h3>${icon("note")} Standup notes</h3>
-      <textarea id="sup" rows="8" spellcheck="false">${esc(standup(d, isToday ? "Today so far" : label === "Yesterday" ? label : "Worked on"))}</textarea>
+      <textarea id="sup" rows="8" spellcheck="false" aria-label="Standup notes">${esc(standup(d, isToday ? "Today so far" : label === "Yesterday" ? label : "Worked on"))}</textarea>
       <div class="row-btns"><button class="btn primary" id="scopy">${icon("copy")} Copy</button></div>
     </section>
     ${privacyCard(A, d.day)}`;
@@ -655,10 +671,16 @@ function fuzzy(q: string, s: string) {
   return i === q.length ? 1 : 0;
 }
 
+type LaunchRow = { name: string; target: string; i: number; kind: string; l?: Listener };
+
 function launcher() {
   let sel = 0;
+  // programs on ports, for "3000" / "port 3000" / "ports"; armed = the Stop waiting for a second Enter
+  let ports: Listener[] = [];
+  let armed = "";
+  const loadPorts = () => invoke<Listener[]>("ports_list").then((p) => { ports = p; draw(); }).catch(() => {});
   view.innerHTML = `
-    <input id="lq" class="search" placeholder="Type to launch an app, folder, URL…" autocomplete="off">
+    <input id="lq" class="search" placeholder="Type to launch an app, folder, URL, or a port like 3000…" autocomplete="off">
     <ul class="list launch" id="ll"></ul>
     <section class="card">
       <h3>Pin something</h3>
@@ -670,20 +692,39 @@ function launcher() {
     const v = q.value.trim();
     const pins = S.launcher.map((it, i) => ({ ...it, i, score: Math.max(fuzzy(v, it.name), fuzzy(v, it.target) * 0.5) }))
       .filter((x) => x.score > 0).sort((a, b) => b.score - a.score);
-    const extra: { name: string; target: string; i: number; kind: string }[] = [];
+    const extra: LaunchRow[] = [];
+    const pq = portQuery(v);
+    if (pq) {
+      const on = ports.filter((l) => l.port === pq);
+      for (const l of on) {
+        const key = `${l.pid}:${l.port}`;
+        extra.push(l.keep
+          ? { name: `Port ${pq}: ${portName(l)}`, target: `Can't stop it from here: ${l.keep}`, i: -1, kind: "info", l }
+          : { name: armed === key ? `Press Enter again to stop ${portName(l)}` : `Stop ${portName(l)} on port ${pq}`, target: [l.project, `process ${l.pid}`].filter(Boolean).join(" · "), i: -1, kind: "port", l });
+      }
+      if (!on.length) extra.push({ name: `Nothing is using port ${pq}`, target: "It's free", i: -1, kind: "info" });
+      extra.push({ name: `Open localhost:${pq}`, target: `http://localhost:${pq}`, i: -1, kind: "open" });
+      return extra;
+    }
+    if (/^ports?$/i.test(v)) {
+      const dev = devServers(ports);
+      for (const l of dev) extra.push({ name: `Open localhost:${l.port} · ${portName(l)}`, target: `http://localhost:${l.port}`, i: -1, kind: "open" });
+      if (!dev.length) extra.push({ name: "No dev servers running", target: "Type a port number to see what's on it", i: -1, kind: "info" });
+      return extra;
+    }
     if (v) {
       const looksPath = /^([a-z]:\\|\\\\|https?:\/\/|www\.|[a-z-]+:|.+\.(exe|lnk|bat|cmd|msc)$)/i.test(v);
       if (looksPath) extra.push({ name: `Open ${v}`, target: /^www\./i.test(v) ? `https://${v}` : v, i: -1, kind: "open" });
       extra.push({ name: `Search the web for “${v}”`, target: `https://www.bing.com/search?q=${encodeURIComponent(v)}`, i: -1, kind: "web" });
     }
-    return [...pins.map((p) => ({ ...p, kind: "pin" })), ...extra];
+    return [...pins.map((p) => ({ ...p, kind: "pin" })), ...extra] as LaunchRow[];
   };
   const draw = () => {
     const r = results();
     sel = Math.min(sel, Math.max(0, r.length - 1));
     $("#ll").innerHTML = r.map((it, k) => `
       <li class="${k === sel ? "sel" : ""}" data-k="${k}">
-        <span class="ico">${icon(it.kind === "web" ? "search" : it.kind === "open" ? "external" : iconFor(it.target))}</span>
+        <span class="ico">${icon(it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : iconFor(it.target))}</span>
         <span class="grow"><b>${esc(it.name)}</b><small>${esc(it.target)}</small></span>
         ${it.kind === "pin" ? `<button class="mini" data-unpin="${it.i}" title="Unpin">${icon("x")}</button>` : `<kbd>${icon("enter")}</kbd>`}
       </li>`).join("") || `<li class="empty">Nothing pinned matches.</li>`;
@@ -693,12 +734,20 @@ function launcher() {
       go(r[+li.dataset.k!]);
     }));
   };
-  const go = async (it?: { target: string; name: string }) => {
-    if (!it) return;
+  const go = async (it?: LaunchRow) => {
+    if (!it || it.kind === "info") return;
+    if (it.kind === "port" && it.l) {
+      const key = `${it.l.pid}:${it.l.port}`;
+      if (armed !== key) { armed = key; draw(); return; } // stopping takes a second Enter (or click)
+      armed = "";
+      try { toast(await invoke<string>("port_stop", { pid: it.l.pid, port: it.l.port })); } catch (e) { toast(String(e)); }
+      await loadPorts();
+      return;
+    }
     const ok = await invoke<boolean>("shell_open", { target: it.target });
     if (ok) win.close(); else toast("Couldn't open that");
   };
-  q.oninput = () => { sel = 0; draw(); };
+  q.oninput = () => { sel = 0; armed = ""; if (portQuery(q.value) || /^ports?$/i.test(q.value.trim())) void loadPorts(); draw(); };
   q.onkeydown = (e) => {
     const n = results().length;
     if (e.key === "ArrowDown") { sel = (sel + 1) % Math.max(1, n); draw(); e.preventDefault(); }
@@ -754,7 +803,7 @@ async function settings() {
         <div><b>${lunch}</b><small>your usual lunch</small></div>
       </div>
       <div class="setting"><span class="grow">My work hours<small>Your buddy's whole day follows these: coffee at the start, meal break mid-shift, wrap-up, comic and standup notes. Keep-alive uses them too.</small></span>
-        <span class="row gap"><input type="time" id="ks" value="${tm(K.startMin)}"> – <input type="time" id="kn" value="${tm(K.endMin)}"></span></div>
+        <span class="row gap"><input type="time" id="ks" aria-label="Work hours start" value="${tm(K.startMin)}"> – <input type="time" id="kn" aria-label="Work hours end" value="${tm(K.endMin)}"></span></div>
       <div class="setting"><span class="grow">Your name<small>Used in greetings. Stays on this PC.</small></span><input id="un" placeholder="optional" value="${esc(S.userName)}" style="width:150px"></div>
       <div class="setting"><span class="grow">Birthday<small>Expect a party</small></span><input type="date" id="bd" value="${bday}"></div>
       <div class="setting"><span class="grow">Mode</span>
@@ -811,6 +860,15 @@ async function settings() {
     </section>
 
     <section class="card">
+      <h3>${icon("pencil")} Text shortcuts</h3>
+      <div class="setting"><span class="grow">Expand shortcuts as I type<small>Type a shortcut in any app and it turns into its text. To spot them I look at the last few characters you type, in memory only: nothing is saved or sent. Deskbud's own windows are skipped. Don't use a shortcut that could be part of a password.</small></span><label class="switch"><input type="checkbox" id="snon" ${S.snippets.on ? "checked" : ""}><i></i></label></div>
+      <div id="snlist"></div>
+      <div class="row gap"><button class="btn" id="snadd">${icon("pencil")} Add a shortcut</button></div>
+      <p class="muted">Start shortcuts with a symbol like <code>;</code> so they never go off inside normal words. In the text, <code>{date}</code>, <code>{time}</code> and <code>{clipboard}</code> fill themselves in. Text with line breaks is pasted, and your clipboard is put back after.</p>
+      <p class="muted warn" id="snwarn"></p>
+    </section>
+
+    <section class="card">
       <h3>${icon("laptop")} Claude Code</h3>
       <div class="setting"><span class="grow">Tell me when Claude finishes or needs me<small>Only for tasks longer than about 25 s, or when Claude is waiting for you. Right-click your buddy to see which sessions are working. This adds six small hooks to ~/.claude/settings.json (a backup is kept).</small></span><label class="switch"><input type="checkbox" id="cch" ${ccOn ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Act out what Claude is doing<small>While a session works, he does what it's doing: reads a book while it reads files, types while it edits, hammers while it builds, shakes a flask while tests run, and holds up "Your turn" when it's waiting for you. More sessions at once get a little helper each at his feet; click one to go to that session. Only the kind of tool is recorded (read, edit, test…), never the command or file.</small></span><label class="switch"><input type="checkbox" id="cshow" ${S.claudeShow ? "checked" : ""}><i></i></label></div>
@@ -821,6 +879,12 @@ async function settings() {
       <div class="setting"><span class="grow">End-of-day loose ends<small>At wrap-up time, your buddy lists repos with uncommitted changes, unpushed commits or branches, or stashes, so nothing is left only on this PC. Checks the folders your recent Claude Code sessions used, plus any you add below (a repo, or a folder of repos). Read-only git commands; nothing is changed.</small></span><label class="switch"><input type="checkbox" id="lon" ${S.looseEnds.on ? "checked" : ""}><i></i></label></div>
       <input id="lfold" class="full" placeholder="More folders, comma separated, e.g. C:\\code, D:\\work" value="${esc(S.looseEnds.folders.join(", "))}">
       <p class="muted" id="cchMsg"></p>
+    </section>
+
+    <section class="card">
+      <h3>${icon("branch")} GitHub</h3>
+      <div class="setting"><span class="grow">Tell me about my pull requests and checks<small>When a pull request of yours is approved, gets change requests or is merged by someone, when its checks fail, when someone asks for your review, and when checks fail on the main branch after you push. Main branches are watched for the repos you work in here (the loose-ends folders above). Uses the GitHub CLI with your own sign-in, so Deskbud never sees a token. One small request every 3 minutes while you're at your PC.</small></span><label class="switch"><input type="checkbox" id="ghon" ${S.github.on ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow" id="ghst">Checking the GitHub CLI…</span><span class="row gap" id="ghbtn"></span></div>
     </section>
 
     <section class="card">
@@ -840,7 +904,7 @@ async function settings() {
 
     <section class="card">
       <h3>${icon("cloud")} Weather</h3>
-      <div class="row gap"><input id="wc" class="grow" placeholder="Your city" value="${esc(S.weather.city)}"><select id="wu"><option value="c" ${S.weather.unit === "c" ? "selected" : ""}>°C</option><option value="f" ${S.weather.unit === "f" ? "selected" : ""}>°F</option></select><button class="btn" id="wf">Set</button></div>
+      <div class="row gap"><input id="wc" class="grow" placeholder="Your city" value="${esc(S.weather.city)}"><select id="wu" aria-label="Temperature unit"><option value="c" ${S.weather.unit === "c" ? "selected" : ""}>°C</option><option value="f" ${S.weather.unit === "f" ? "selected" : ""}>°F</option></select><button class="btn" id="wf">Set</button></div>
       <p class="muted">Uses Open-Meteo (free, no account). Only the city name / coordinates are sent.</p>
     </section>
 
@@ -923,6 +987,8 @@ async function settings() {
   };
   $$("[data-copy]").forEach((b) => (b.onclick = () => invoke("clip_set", { text: document.getElementById(b.dataset.copy!)!.textContent }).then(() => toast("Copied"))));
   $$<HTMLInputElement>(".menu-it").forEach((el) => (el.onchange = () => { S.menu = { ...S.menu, [el.dataset.id!]: el.checked }; save(); }));
+  bindSnippets();
+  bindGitHub();
   chk("#pcur", (v) => (S.play.cursor = v));
   chk("#ptyp", (v) => (S.play.typing = v));
   sel("#wu", (v) => (S.weather.unit = v as "c" | "f"));
@@ -950,6 +1016,89 @@ async function settings() {
   chk("#pinh", (v) => (S.pinHotkey = v));
   $("#summon").onclick = () => emit("tray", "summon");
   $("#quit").onclick = () => invoke("quit");
+}
+
+/** Settings → Text shortcuts: the list, edited in place (saved as you go). */
+function bindSnippets() {
+  const SN = S.snippets;
+  const list = $("#snlist");
+  const draw = () => {
+    list.innerHTML = SN.list.map((s, i) => `
+      <div class="snip-row">
+        <input class="snab" data-i="${i}" value="${esc(s.abbr)}" placeholder=";sig" spellcheck="false" aria-label="Shortcut">
+        <textarea class="sntx" data-i="${i}" rows="${Math.min(4, s.text.split("\n").length)}" placeholder="What it becomes" aria-label="Text">${esc(s.text)}</textarea>
+        <button class="mini" data-del="${i}" title="Delete">${icon("x")}</button>
+      </div>`).join("") || `<p class="muted">No shortcuts yet.</p>`;
+    const hidden = hiddenShortcuts(SN.list);
+    $("#snwarn").textContent = hidden.map((h) => `"${h.abbr}" can't be typed: "${h.by}" goes off first.`).join(" ");
+    $$<HTMLInputElement>(".snab").forEach((el) => (el.onchange = () => {
+      const i = +el.dataset.i!;
+      const p = abbrProblem(el.value);
+      if (p) { toast(p); el.value = SN.list[i].abbr; return; }
+      if (SN.list.some((s, j) => j !== i && s.abbr === el.value.trim())) { toast("You already have that one"); el.value = SN.list[i].abbr; return; }
+      SN.list[i].abbr = el.value.trim();
+      save(); draw();
+    }));
+    $$<HTMLTextAreaElement>(".sntx").forEach((el) => (el.onchange = () => {
+      const i = +el.dataset.i!;
+      if (!el.value) { toast("Give it some text"); el.value = SN.list[i].text; return; }
+      SN.list[i].text = el.value.slice(0, 4000);
+      save();
+    }));
+    $$<HTMLButtonElement>("[data-del]").forEach((b) => (b.onclick = () => { SN.list.splice(+b.dataset.del!, 1); save(); draw(); }));
+  };
+  $<HTMLInputElement>("#snon").onchange = (e) => { SN.on = (e.target as HTMLInputElement).checked; save(); toast(SN.on ? "Shortcuts on. Try typing ;date" : "Shortcuts off"); };
+  $("#snadd").onclick = () => {
+    let n = SN.list.length + 1;
+    while (SN.list.some((s) => s.abbr === `;new${n}`)) n++;
+    SN.list.push({ abbr: `;new${n}`, text: "Your text here" });
+    save(); draw();
+    const rows = $$<HTMLInputElement>(".snab");
+    rows[rows.length - 1]?.select();
+  };
+  draw();
+}
+
+/** Settings → GitHub: on/off, and whether the GitHub CLI is installed and signed in. */
+function bindGitHub() {
+  const st = $("#ghst"), btns = $("#ghbtn");
+  const button = (label: string, fn: () => void, primary = false) => {
+    const b = document.createElement("button");
+    b.className = primary ? "btn primary" : "btn";
+    b.textContent = label;
+    b.onclick = fn;
+    btns.append(b);
+  };
+  const check = async () => {
+    st.textContent = "Checking the GitHub CLI…";
+    btns.innerHTML = "";
+    const g = await invoke<{ installed: boolean; login: string; error: string }>("gh_status").catch((e) => ({ installed: false, login: "", error: String(e) }));
+    btns.innerHTML = "";
+    if (!g.installed) {
+      st.innerHTML = `The GitHub CLI isn't installed<small>Free, from GitHub. I can install it for you with winget.</small>`;
+      button("Install it", async () => {
+        st.textContent = "Installing the GitHub CLI… (about a minute)";
+        btns.innerHTML = "";
+        try { await invoke("install_tool", { tool: "GitHub CLI" }); toast("GitHub CLI installed"); } catch (e) { toast(String(e)); }
+        void check();
+      }, true);
+    } else if (!g.login) {
+      st.innerHTML = `${esc(g.error || "Not signed in to GitHub yet")}<small>Sign in once with GitHub's own sign-in; it opens your browser.</small>`;
+      button("Sign in", async () => {
+        try { await invoke("gh_sign_in"); st.innerHTML = `Finish signing in in the window that opened<small>Then press Check again.</small>`; } catch (e) { toast(String(e)); }
+      }, true);
+      button("Check again", () => void check());
+    } else {
+      st.innerHTML = `Signed in as <b>${esc(g.login)}</b>`;
+      button("Check again", () => void check());
+    }
+  };
+  $<HTMLInputElement>("#ghon").onchange = (e) => {
+    S.github.on = (e.target as HTMLInputElement).checked;
+    save();
+    toast(S.github.on ? "GitHub alerts on" : "GitHub alerts off");
+  };
+  void check();
 }
 
 // ------------------------------------------------------------------ Help

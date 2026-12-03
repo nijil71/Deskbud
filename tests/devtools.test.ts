@@ -60,3 +60,21 @@ test("time left in words", () => {
   assert.equal(untilText(2 * H + 5 * 60_000, 0), "2 h 5 min");
   assert.equal(untilText(-5, 0), "0 min");
 });
+
+import { portQuery, portName, devServers, type Listener } from "../src/services/ports.ts";
+
+test("ports: what counts as a port in the launcher", () => {
+  for (const [q, n] of [["3000", 3000], [":5173", 5173], ["port 8080", 8080], ["Port8080", 8080], ["localhost:4200", 4200], ["127.0.0.1:9229", 9229]] as const)
+    assert.equal(portQuery(q), n, q);
+  for (const q of ["3", "70000", "notepad", "3000 x", "", "port"]) assert.equal(portQuery(q), null, q);
+});
+
+test("ports: names and which ones are listed", () => {
+  const l = (o: Partial<Listener>): Listener => ({ port: 3000, pid: 1, exe: "node.exe", label: "", project: "", local: true, dev: true, keep: "", ...o });
+  assert.equal(portName(l({ label: "vite" })), "vite (node)");
+  assert.equal(portName(l({})), "node");
+  assert.equal(portName(l({ exe: "tool.exe", label: "tool" })), "tool", "no '(tool)' twice");
+  assert.equal(portName(l({ exe: "" })), "process 1");
+  const list = devServers([l({ port: 8080 }), l({ port: 5173 }), l({ port: 135, dev: false }), l({ port: 2375, keep: "a Docker or WSL port: stop it there" })]);
+  assert.deepEqual(list.map((x) => x.port), [5173, 8080]);
+});

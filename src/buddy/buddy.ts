@@ -70,6 +70,9 @@ export class Buddy {
   private pupX = new Spring(0, 220, 18);
   private pupY = new Spring(0, 220, 18);
   private cursor = { x: 0, y: 0, moved: 0 };
+  /** last cursor position in screen physical px (the window moves as he walks, so local coords go stale) */
+  private cursorScreen = { x: -1e6, y: -1e6 };
+  private overUntil = 0;
   private saccade = { x: 0, y: 0, next: 0 };
   private micro = { x: 0, y: 0, next: 0 };
   /** externally forced look target in window px (e.g. at a prop), or null */
@@ -172,6 +175,7 @@ export class Buddy {
 
   setCursor(x: number, y: number) {
     // screen physical -> window css
+    this.cursorScreen.x = x; this.cursorScreen.y = y;
     const o = this.world.windowOrigin();
     const s = this.world.scale;
     const nx = (x - o.x) / s, ny = (y - o.y) / s;
@@ -181,6 +185,15 @@ export class Buddy {
   }
 
   get cursorLocal() { return this.cursor; }
+
+  /** The mouse pointer is on him (his hit box), or left it less than 0.4 s ago. */
+  cursorOver(): boolean {
+    const o = this.world.windowOrigin(), s = this.world.scale;
+    const x = (this.cursorScreen.x - o.x) / s, y = (this.cursorScreen.y - o.y) / s;
+    const b = this.rig.bbox(this.pose);
+    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) this.overUntil = this.time + 0.4;
+    return this.time < this.overUntil;
+  }
 
   start() {
     if (this.running) return; // one loop only

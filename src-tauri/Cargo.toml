@@ -66,6 +66,9 @@ features = [
   "Web_Http",
   "Web_Http_Filters",
   "Web_Http_Headers",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_Networking_WinSock",
+  "Wdk_System_Threading",
 ]
 
 # Dev builds: line numbers for our own code, no debug info for dependencies. Builds come out
@@ -79,7 +82,7 @@ debug = false
 [profile.release]
 codegen-units = 1
 lto = true
-opt-level = "s"
+opt-level = "z"
 panic = "abort"
 strip = true
 
