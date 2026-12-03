@@ -54,6 +54,11 @@ export interface Settings {
   /** GitHub alerts through the GitHub CLI (your own sign-in): your pull requests, reviews waiting
    *  for you, checks on the main branch of the repos you work in (the loose-ends folders) */
   github: { on: boolean };
+  /** sing along: while a song plays he shows its lyrics in time, from LRCLIB (sends the song's
+   *  title and artist there, so it's off until you switch it on) */
+  singAlong: boolean;
+  /** hearing safety: counts loud headphone listening against the WHO weekly allowance (on this PC only) */
+  hearing: boolean;
   /** app updates (winget): versions you chose to skip, by package id (a newer version shows again) */
   appUpdates: { skip: Record<string, string> };
   /** dance to music: while a song plays he listens to the PC's sound output to find the beat (in memory only) */
@@ -145,6 +150,8 @@ export const DEFAULTS: Settings = {
   looseEnds: { on: true, folders: [] },
   snippets: { on: false, list: SNIPPET_DEFAULTS.map((s) => ({ ...s })) },
   github: { on: false },
+  singAlong: false,
+  hearing: true,
   appUpdates: { skip: {} },
   weather: { city: "", lat: null, lon: null, unit: "c" },
   news: { on: true, feed: "top", minScore: 400, keywords: [] },

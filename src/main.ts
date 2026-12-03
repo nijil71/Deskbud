@@ -22,6 +22,8 @@ import { GitHubWatch } from "./services/ghwatch";
 import { alertText, type GhAlert } from "./services/github";
 import { devServers, portName, type Listener } from "./services/ports";
 import { AppUpdateWatch, appName, updatesLine, type AppUpdate } from "./services/appupdates";
+import { lineAt, parseLrc, pickLyrics, searchQuery, type Lyric } from "./services/lyrics";
+import { addHeard, hoursText, EMPTY as HEAR_EMPTY, type HearState, type Warn } from "./services/hearing";
 import { icon } from "./shared/icons";
 import { chime } from "./services/focus";
 import { NOISE_KINDS } from "./services/noise";
@@ -526,6 +528,101 @@ async function showBrightness() {
   });
 }
 
+// ---------------------------------------------------------------- sing along (lyrics in time)
+
+interface SongTime { title: string; artist: string; album: string; playing: boolean; pos_ms: number; dur_ms: number; }
+
+/** per song: its timed lyrics, or null when LRCLIB has none */
+const lyricCache = new Map<string, Lyric[] | null>();
+/** the song he follows: where it is (base: performance.now() at its 0:00), the line on show */
+let sing: { key: string; lines: Lyric[]; base: number; playing: boolean; shown: number; synced: number } | null = null;
+let singBusy = false;
+/** LRCLIB couldn't be reached: not before this (performance.now()) */
+let singRetryAt = 0;
+
+const maySing = () => settings.singAlong && !voice.inCall && !brain.focus.working && voice.mode !== "quiet" && !voice.shushed
+  && !settings.dnd && !brain.presence.locked && !ui.menuOpen && !buddy.hidden;
+
+/** Every 250 ms: ask the player where the song is every 5 s (or when it changes), show the line due now. */
+async function singTick() {
+  if (!settings.singAlong) { sing = null; return; }
+  const now = performance.now();
+  if ((!sing || now - sing.synced > 5000) && !singBusy && now >= singRetryAt) {
+    singBusy = true;
+    try {
+      const t = await invoke<SongTime | null>("song_time").catch(() => null);
+      if (!t?.title) { sing = null; return; }
+      const key = `${t.artist}\u0000${t.title}`;
+      if (sing?.key !== key) {
+        sing = { key, lines: [], base: 0, playing: false, shown: -2, synced: now };
+        let lines = lyricCache.get(key);
+        if (lines === undefined) {
+          const song = { title: t.title, artist: t.artist, album: t.album, durMs: t.dur_ms };
+          const json = await invoke<string | null>("lrclib", { query: searchQuery(song) }).catch(() => undefined);
+          if (json === undefined) { sing = null; singRetryAt = now + 60_000; return; } // offline: try again in a minute
+          let lrc = pickLyrics(json, t.dur_ms);
+          // players that put odd things in the artist field: try the title alone, matched on length
+          // and on an artist named somewhere in that field
+          if (!lrc && t.dur_ms > 0 && t.artist) {
+            lrc = pickLyrics(await invoke<string | null>("lrclib", { query: searchQuery({ ...song, artist: "" }) }).catch(() => null), t.dur_ms, t.artist);
+          }
+          lines = lrc ? parseLrc(lrc) : null;
+          lyricCache.set(key, lines);
+        }
+        sing.lines = lines ?? [];
+      }
+      sing.base = performance.now() - t.pos_ms;
+      sing.playing = t.playing;
+      sing.synced = performance.now();
+    } finally {
+      singBusy = false;
+    }
+  }
+  if (!sing?.playing || !sing.lines.length) return;
+  const pos = performance.now() - sing.base;
+  const i = lineAt(sing.lines, pos + 150); // a hair early, like karaoke
+  if (i === sing.shown) return;
+  sing.shown = i;
+  if (i < 0) return;
+  const line = sing.lines[i], next = sing.lines[i + 1];
+  // an instrumental gap, or he can't sing now: let a line he's showing go
+  if (!line.text || !maySing()) { if (ui.currentKey === "♪") ui.hideBubble(); return; }
+  if (ui.bubbleVisible && ui.currentKey !== "♪") return; // never over something he's telling you
+  const ms = Math.min(8000, Math.max(1200, (next ? next.t : line.t + 4000) - pos));
+  ui.say(`🎵 ${line.text}`, { ms, key: "♪" });
+}
+
+// ---------------------------------------------------------------- hearing safety (headphones)
+
+const HEAR_KEY = "deskbud.hearing";
+let hear: HearState = (() => { try { return { ...HEAR_EMPTY, ...JSON.parse(localStorage.getItem(HEAR_KEY) ?? "{}") }; } catch { return { ...HEAR_EMPTY }; } })();
+let hearPending: Warn | null = null;
+
+/** Every 10 s: add what went into the headphones, and warn (at a good moment) when it's too much. */
+async function hearTick() {
+  if (!settings.hearing) return;
+  const t = await invoke<{ secs: number; leq: number }>("hearing_take").catch(() => null);
+  if (!t) return;
+  const r = addHeard(hear, t.secs, t.leq, new Date());
+  hear = r.st;
+  localStorage.setItem(HEAR_KEY, JSON.stringify(hear));
+  if (r.warn) hearPending = r.warn;
+  const mayTalk = !voice.inCall && !brain.focus.working && !brain.presence.locked && !(ui.bubbleVisible && ui.currentKey !== "♪");
+  if (hearPending && mayTalk) { tellHearing(hearPending); hearPending = null; }
+}
+
+function tellHearing(w: Warn) {
+  const text = w.kind === "week"
+    ? "Your ears have had a week's worth of loud headphone sound 🎧<br><small>The WHO's safe amount is 80 dB for 40 hours a week. Keep it quieter until Monday?</small>"
+    : `That's loud for headphones 🎧<br><small>About ${w.db} dB: at this level a week's safe listening is used up in ${hoursText(w.hours)}.</small>`;
+  ui.say(text, {
+    html: true, ms: 30_000, key: "!hearing",
+    buttons: [{ label: "Turn it down", primary: true, fn: () => {
+      invoke<number>("hearing_turn_down", { by: 0.15 }).then((v) => ui.say(`Turned down to ${Math.round(v * 100)}% 🎧`, { ms: 2500 })).catch((e) => ui.say(`${escHtml(String(e))} 😕`, { ms: 3000 }));
+    } }, { label: "OK", fn: () => {} }],
+  });
+}
+
 /** GitHub news, when the moment is right (ghwatch.ts decides when). */
 function tellGitHub(a: GhAlert) {
   const t = alertText(a);
@@ -769,7 +866,10 @@ async function boot() {
   });
   await listen<Fg>("fg", (e) => { brain.onForeground(e.payload); tips?.onForeground(e.payload.exe, e.payload.title, brain.category); });
   await rhythm.start();
-  await listen<Media | null>("media", (e) => brain.onMedia(e.payload));
+  await listen<Media | null>("media", (e) => { brain.onMedia(e.payload); if (sing) sing.synced = 0; /* new song or paused: look now */ });
+  setInterval(() => void singTick(), 250);
+  invoke("hearing_set", { on: settings.hearing }).catch(() => {});
+  setInterval(() => void hearTick(), 10_000);
   await listen<boolean>("visibility", (e) => { brain.userVisible = e.payload; buddy.setHidden(!e.payload); });
   await listen<{ x: number; y: number; w: number; h: number }[]>("taskbars", (e) => { buddy.world.taskbars = e.payload; });
   // auto-hide taskbar slides up → hop onto it; slides away → drop back down
@@ -825,6 +925,8 @@ async function boot() {
       invoke("snippets_set", { on: s.snippets.on, list: s.snippets.list }).catch((e) => console.warn("text shortcuts:", e));
     if (menuShows(s.menu, "ports") !== menuShows(settings.menu, "ports")) setTimeout(() => void refreshPorts(), 0);
     if (menuShows(s.menu, "updates") && !menuShows(settings.menu, "updates")) updates?.soon();
+    if (s.hearing !== settings.hearing) invoke("hearing_set", { on: s.hearing }).catch(() => {});
+    if (!s.singAlong && ui.currentKey === "♪") ui.hideBubble();
     settings = s;
     applyLook(s);
     brain.setSettings(s);
@@ -902,7 +1004,7 @@ async function boot() {
   }
   brain.run();
   // dev builds only (stripped from releases): lets scripts/app-check.mjs drive the real app headlessly
-  if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, github, updates, refreshPorts, showPorts, showUpdates, showBrightness, patchSettings, get settings() { return settings; } };
+  if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, github, updates, refreshPorts, showPorts, showUpdates, showBrightness, singTick, hearTick, tellHearing, get sing() { return sing; }, get hear() { return hear; }, patchSettings, get settings() { return settings; } };
 }
 
 boot();

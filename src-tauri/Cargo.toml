@@ -73,6 +73,8 @@ features = [
   "Win32_System_Wmi",
   "Win32_System_Variant",
   "Win32_System_Rpc",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_System_Com_StructuredStorage",
 ]
 
 # Dev builds: line numbers for our own code, no debug info for dependencies. Builds come out

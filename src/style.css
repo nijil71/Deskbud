@@ -59,7 +59,7 @@ html, body {
   transition: opacity .12s ease, transform .32s cubic-bezier(.34,1.56,.64,1);
 }
 .bubble::after {
-  content: ""; position: absolute; left: 50%; bottom: -9px; width: 14px; height: 14px;
+  content: ""; position: absolute; left: calc(50% + var(--tx, 0px)); bottom: -9px; width: 14px; height: 14px;
   background: var(--ui-bg); border-right: 2.5px solid var(--ui-line); border-bottom: 2.5px solid var(--ui-line);
   transform: translateX(-50%) rotate(45deg); border-bottom-right-radius: 3px;
 }

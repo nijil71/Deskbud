@@ -21,6 +21,16 @@ import { linkName, type CalState } from "../services/calendar";
 import { HELP, searchHelp } from "../shared/help";
 import { abbrProblem, hiddenShortcuts } from "../services/snippets";
 import { devServers, portName, portQuery, type Listener } from "../services/ports";
+import { weekKey } from "../services/hearing";
+
+/** " This week: 23% of the safe amount." (what the buddy has counted, same storage as his window) */
+function hearWeek(): string {
+  try {
+    const h = JSON.parse(localStorage.getItem("deskbud.hearing") ?? "{}");
+    if (h.week !== weekKey(new Date()) || !h.secs) return "";
+    return ` <b>This week: ${Math.round(h.dose * 100)}% of the safe amount</b> (${Math.round(h.secs / 60)} min of headphone sound).`;
+  } catch { return ""; }
+}
 
 const win = getCurrentWindow();
 const view = document.getElementById("view")!;
@@ -845,6 +855,8 @@ async function settings() {
       </select></div>
       <div class="setting"><span class="grow">Smooth movement<small>He moves inside a see-through window that covers his screen, instead of the window moving with him. Walking and climbing look smoother. Turn off if anything looks odd.</small></span><label class="switch"><input type="checkbox" id="smv" ${S.smoothMove ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Dance to music<small>When a song plays (Spotify, Apple Music, YouTube…), he dances to its beat, in a style that fits the song. To find the beat he listens to your PC's sound output while music plays; it's analysed in memory and never recorded, stored or sent. Never during calls.</small></span><label class="switch"><input type="checkbox" id="dnc" ${S.dance ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Sing along<small>While a song plays he shows its words in time, line by line. The lyrics come from LRCLIB, a free lyrics site, so the song's title and artist are sent there. Not during calls, focus rounds or Quiet mode, and never over something he's telling you.</small></span><label class="switch"><input type="checkbox" id="sing" ${S.singAlong ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Look after my hearing<small>Counts how loud and how long sound goes into your headphones (not speakers), against the WHO's safe amount of 80 dB for 40 hours a week, and says so when it's too much. It reads Windows' volume meter: nothing is recorded or sent. The level is an estimate, since every headset is different.${hearWeek()}</small></span><label class="switch"><input type="checkbox" id="hear" ${S.hearing ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Outline<small>A thin light edge around his hair, arms and legs, so he stays visible on dark wallpapers. You won't notice it on light ones.</small></span><label class="switch"><input type="checkbox" id="outl" ${S.outline ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Roam around & climb windows</span><label class="switch"><input type="checkbox" id="ro" ${S.roam ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Daily life<small>He gets bored, curious, lonely or tired, and does something about it: a coffee by the clock, a book in his favourite spot, a wander, a visit to your window, a nap. His favourite spot is where you pet him most. Off: he just picks little things at random.</small></span><label class="switch"><input type="checkbox" id="life" ${S.life ? "checked" : ""}><i></i></label></div>
@@ -952,6 +964,8 @@ async function settings() {
   chk("#smv", (v) => (S.smoothMove = v));
   chk("#outl", (v) => (S.outline = v));
   chk("#dnc", (v) => (S.dance = v));
+  chk("#sing", (v) => (S.singAlong = v));
+  chk("#hear", (v) => (S.hearing = v));
   chk("#hf", (v) => (S.hideFullscreen = v));
   chk("#hcap", (v) => (S.hideFromCapture = v));
   chk("#dnd", (v) => (S.dnd = v));

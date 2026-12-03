@@ -707,6 +707,49 @@ pub fn now_playing() -> Option<NowPlaying> {
     })
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+pub struct SongTime {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub playing: bool,
+    /// where the song is now, ms (the player's last report plus the time since, while playing)
+    pub pos_ms: i64,
+    /// its length, ms (0 when the player doesn't say)
+    pub dur_ms: i64,
+}
+
+/// The current song with its playback position, for lyrics in time. Blocking.
+pub fn song_time() -> Option<SongTime> {
+    use windows::Media::Control::{
+        GlobalSystemMediaTransportControlsSessionManager as Mgr,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
+    };
+    let mgr = Mgr::RequestAsync().ok()?.join().ok()?;
+    let s = mgr.GetCurrentSession().ok()?;
+    let props = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+    let playing = s.GetPlaybackInfo().ok()?.PlaybackStatus().ok()? == Status::Playing;
+    let tl = s.GetTimelineProperties().ok()?;
+    // TimeSpan / DateTime are in 100 ns units; DateTime counts from 1601 like FILETIME
+    let pos = tl.Position().ok()?.Duration / 10_000;
+    let end = tl.EndTime().map(|t| t.Duration / 10_000).unwrap_or(0);
+    let start = tl.StartTime().map(|t| t.Duration / 10_000).unwrap_or(0);
+    let updated = tl.LastUpdatedTime().map(|t| t.UniversalTime).unwrap_or(0);
+    let now = {
+        let ft = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+        ((ft.dwHighDateTime as i64) << 32) | ft.dwLowDateTime as i64
+    };
+    let since = if playing && updated > 0 { ((now - updated) / 10_000).clamp(0, 6 * 3600_000) } else { 0 };
+    Some(SongTime {
+        title: props.Title().map(|h| h.to_string()).unwrap_or_default(),
+        artist: props.Artist().map(|h| h.to_string()).unwrap_or_default(),
+        album: props.AlbumTitle().map(|h| h.to_string()).unwrap_or_default(),
+        playing,
+        pos_ms: pos - start + since,
+        dur_ms: (end - start).max(0),
+    })
+}
+
 // ---------------------------------------------------------------- DPAPI
 
 /// Encrypt for the current Windows user (DPAPI): only this account on this PC can read it back.

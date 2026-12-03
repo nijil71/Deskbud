@@ -20,6 +20,7 @@ mod pin;
 mod ports;
 mod apps;
 mod bright;
+mod hearing;
 mod shelf;
 mod update;
 mod win;
@@ -505,6 +506,46 @@ async fn screens() -> Result<Vec<bright::Screen>, String> {
 #[tauri::command]
 async fn screen_brightness(id: String, level: u32) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || bright::set(&id, level)).await.map_err(|e| e.to_string())?
+}
+
+/// The current song and where it is, for singing along in time.
+#[tauri::command]
+async fn song_time() -> Option<win::SongTime> {
+    tauri::async_runtime::spawn_blocking(win::song_time).await.ok().flatten()
+}
+
+/// Sing-along: one LRCLIB API request ("get?…" or "search?…", already URL-encoded). Only that site.
+/// Returns the JSON text, or None when it has no lyrics for the song (404).
+#[tauri::command]
+async fn lrclib(query: String) -> Result<Option<String>, String> {
+    if !(query.starts_with("get?") || query.starts_with("search?")) || query.contains(['/', '#', ' ']) {
+        return Err("not an LRCLIB query".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || match net::get(&format!("https://lrclib.net/api/{query}"), 2_000_000, std::time::Duration::from_secs(12)) {
+        Ok(b) => Ok(Some(String::from_utf8_lossy(&b).into_owned())),
+        Err(e) if e.contains("404") => Ok(None),
+        Err(e) => Err(e),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Hearing safety: listen to the output meter (headphones only) or stop.
+#[tauri::command]
+fn hearing_set(on: bool) {
+    hearing::set(on);
+}
+
+/// What went into the headphones since the last call: seconds and their average level.
+#[tauri::command]
+fn hearing_take() -> hearing::Taken {
+    hearing::take()
+}
+
+/// "Turn it down": lower the output volume by a share of the slider. Returns the new setting (0–1).
+#[tauri::command]
+async fn hearing_turn_down(by: f32) -> Result<f32, String> {
+    tauri::async_runtime::spawn_blocking(move || hearing::turn_down(by)).await.map_err(|e| e.to_string())?
 }
 
 /// Text shortcuts on or off, and the list. Returns how many are usable.
@@ -1174,6 +1215,11 @@ pub fn run() {
             app_update,
             screens,
             screen_brightness,
+            song_time,
+            lrclib,
+            hearing_set,
+            hearing_take,
+            hearing_turn_down,
             snippets_set,
             gh_status,
             gh_sign_in,

@@ -466,6 +466,107 @@ $f.Controls.Add($t); $f.Add_Shown({ $f.Activate(); $t.Focus() }); [void]$f.ShowD
     await main.js("__app.ui.hideBubble()");
   }
 
+  // ---- 13. the window is only his own box (at a screen edge, or smooth movement off): menu, hint and
+  //          bubbles still fit inside it (full size ran off the side once)
+  if (want(13)) {
+    await settle();
+    await main.js("(() => { const w = __app.buddy.world; w.stageMode = false; w.applyPosition(true); })()");
+    await sleep(1500);
+    const inside = (sel) => main.js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return "missing"; const r = e.getBoundingClientRect(); const ok = r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1; return ok ? true : JSON.stringify({ l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom), win: [innerWidth, innerHeight] }); })()`);
+    const winSize = await main.js("[innerWidth, innerHeight]");
+    note(`box window: ${winSize.join("×")} css px`);
+    await main.js("__app.ui.openMenu(__app.menuModel)"); await sleep(500);
+    const mi = await inside(".menu");
+    check("box window: the menu fits", mi === true, String(mi));
+    const m = await main.js(`(() => { const r = document.querySelector(".menu").getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+    await main.shot("box-menu", { x: Math.max(0, m.x - 4), y: Math.max(0, m.y - 4), width: Math.min(winSize[0], m.w + 8), height: Math.min(winSize[1], m.h + 8) });
+    // a hint: point at a row with one (what the mouse would do)
+    await main.js(`(() => { const r = [...document.querySelectorAll(".menu [data-tip]")].at(-1); r.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true })); r.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); r.dispatchEvent(new PointerEvent("pointermove", { bubbles: true })); })()`);
+    await sleep(900);
+    const shown = await main.js(`document.querySelector(".mtip")?.classList.contains("show") ?? false`);
+    if (shown) { const ti = await inside(".mtip"); check("box window: a menu hint fits", ti === true, String(ti)); }
+    else note("hint didn't open from synthetic events (not checked)");
+    await main.js("__app.ui.closeMenu()"); await sleep(300);
+    await main.js(`__app.ui.say("A long bubble with buttons, to see that it stays inside his box when the window is only that big", { buttons: [{ label: "First button", fn: () => {} }, { label: "Second", fn: () => {} }, { label: "Third", fn: () => {} }] })`);
+    await sleep(700);
+    const bi = await inside(".bubble");
+    check("box window: a wide bubble fits", bi === true, String(bi));
+    await shotBubble("box-bubble");
+    await main.js("(() => { __app.ui.hideBubble(); const w = __app.buddy.world; w.stageMode = true; w.applyPosition(true); })()");
+  }
+
+  // ---- 14. sing along: a real LRCLIB search through the app; lyric bubbles if a song is playing now
+  if (want(14)) {
+    await settle();
+    const json = await main.js(`window.__TAURI_INTERNALS__.invoke("lrclib", { query: "search?track_name=Never%20Gonna%20Give%20You%20Up&artist_name=Rick%20Astley" })`).catch((e) => "ERR " + e);
+    const n = await main.js(`(() => { const a = JSON.parse(${JSON.stringify(json)}); return a.filter((h) => h.syncedLyrics).length; })()`).catch(() => 0);
+    check("sing along: LRCLIB answers through the app", n > 0, `${n} timed results`);
+    const t = await main.js(`window.__TAURI_INTERNALS__.invoke("song_time")`);
+    note(`playing now: ${t ? `${t.artist} – ${t.title} at ${Math.round(t.pos_ms / 1000)} s of ${Math.round(t.dur_ms / 1000)} s (${t.playing ? "playing" : "paused"})` : "nothing"}`);
+    if (t?.playing) {
+      await main.js("__app.settings.singAlong = true");
+      const seen = new Set();
+      let shot = false;
+      for (let i = 0; i < 40; i++) {
+        await sleep(500);
+        const s = await main.js(`__app.ui.currentKey === "♪" && __app.ui.bubbleVisible ? document.querySelector(".bubble").textContent.trim() : ""`);
+        if (s) seen.add(s);
+        if (s && !shot) { shot = true; await sleep(400); await shotBubble("sing-along"); }
+      }
+      const st = await main.js(`__app.sing && { lines: __app.sing.lines.length }`);
+      note(`lyrics found: ${st?.lines ?? 0} lines; shown: ${[...seen].slice(0, 4).join(" / ")}`);
+      check("sing along: a playing song with lyrics gets its lines in bubbles", !st?.lines || seen.size > 0, `${seen.size} lines shown`);
+      await main.js("__app.settings.singAlong = false; __app.ui.hideBubble()");
+    } else note("no song playing: play one to see lyric bubbles (not checked)");
+  }
+
+  // ---- 15. hearing: a quiet test tone into the headphones is counted at the level it should be
+  if (want(15)) {
+    await settle();
+    await main.js("__app.settings.hearing = false"); // his own 10 s count would take the reading first
+    const s0 = await main.js(`window.__TAURI_INTERNALS__.invoke("hearing_take")`);
+    const wav = join(OUT, "tone.wav");
+    { const sr = 48000, n = sr * 2, b = Buffer.alloc(44 + n * 2); b.write("RIFF", 0); b.writeUInt32LE(36 + n * 2, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 2, 40);
+      for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(2 * Math.PI * 440 * i / sr) * 0.05 * 32767), 44 + i * 2); writeFileSync(wav, b); }
+    execFileSync("powershell", ["-NoProfile", "-Command", `(New-Object Media.SoundPlayer '${wav}').PlaySync()`]);
+    const s = await main.js(`window.__TAURI_INTERNALS__.invoke("hearing_take")`);
+    const dev = await main.js(`window.__TAURI_INTERNALS__.invoke("song_time").then(() => null)`).catch(() => null);
+    note(`before the tone: ${JSON.stringify(s0)} · with it: ${JSON.stringify(s)}`);
+    // 0.05 mono → 0.0354 per channel → 100 + 20·log10(0.0354) − 9 + volume dB ≈ 62 dB at full volume
+    check("hearing: the test tone is counted (headphones)", s.on_secs === 0 || (s.secs >= 1 && s.secs <= 3), JSON.stringify(s));
+    if (s.secs) check("hearing: at about the level it should be", s.leq > 45 && s.leq < 63, `${s.leq.toFixed(1)} dB`);
+    else note("the output isn't headphones: nothing counted (by design)");
+    await main.js("__app.settings.hearing = true");
+    await main.js(`__app.tellHearing({ kind: "loud", db: 94, hours: 1.6 })`); await sleep(700);
+    const txt = await main.js(`document.querySelector(".bubble").textContent`);
+    check("hearing: the warning offers Turn it down", /Turn it down/.test(txt) && /94 dB/.test(txt), txt.slice(0, 120));
+    await shotBubble("hearing-warning");
+    await auditBubble("hearing warning");
+    await main.js("__app.ui.hideBubble()");
+  }
+
+  // ---- 16. at each screen's left and right edge (his box straddles it, so the window is only his box):
+  //          the menu, measured on screen, stays on his screen
+  if (want(16)) {
+    await settle();
+    const mons = await main.js(`__app.buddy.world.monitors.map((m) => ({ x: m.work.x, y: m.work.y, w: m.work.w, h: m.work.h }))`);
+    note(`screens (work areas, px): ${mons.map((m) => `${m.x},${m.y} ${m.w}×${m.h}`).join(" · ")}`);
+    for (const [mi, m] of mons.entries()) for (const side of ["left", "right"]) {
+      const fx = side === "left" ? m.x + 25 : m.x + m.w - 25;
+      await main.js(`(() => { __app.ui.closeMenu(); const b = __app.buddy, w = b.world; b.stop(); w.fx = ${fx}; w.applyPosition(true); })()`);
+      await sleep(1200);
+      await main.js(`(() => { __app.buddy.world.fx = ${fx}; __app.buddy.world.applyPosition(true); __app.ui.openMenu(__app.menuModel); })()`);
+      await sleep(600);
+      const w = await win();
+      const r = await main.js(`(() => { const r = document.querySelector(".menu").getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, dpr: devicePixelRatio, mz: document.querySelector(".menu").style.getPropertyValue("--mz"), stage: __app.buddy.world.stageMode && Number.isFinite(__app.buddy.world.winRect.x) ? __app.buddy.world.winRect.w : 0 }; })()`);
+      const s = { l: Math.round(w.x + r.l * r.dpr), r: Math.round(w.x + r.r * r.dpr), t: Math.round(w.y + r.t * r.dpr), b: Math.round(w.y + r.b * r.dpr) };
+      const ok = s.l >= m.x - 1 && s.r <= m.x + m.w + 1 && s.t >= m.y - 1 && s.b <= m.y + m.h + 1;
+      check(`edge: screen ${mi + 1} ${side} edge, the menu stays on the screen`, ok, `menu ${s.l}…${s.r} × ${s.t}…${s.b}, screen ${m.x}…${m.x + m.w}, window ${w.x},${w.y} ${w.w}×${w.h}, mz ${r.mz}`);
+      if (!ok) await main.shot(`edge-${mi + 1}-${side}`, { x: Math.max(0, r.l - 4), y: Math.max(0, r.t - 4), width: r.r - r.l + 8, height: r.b - r.t + 8 });
+    }
+    await main.js("__app.ui.closeMenu()");
+  }
+
   check("whole run: no script errors in the buddy", main.errors.length === 0, main.errors.slice(0, 3).join(" | "));
   await real({ c: "move", x: before.x, y: before.y });
 } catch (e) {

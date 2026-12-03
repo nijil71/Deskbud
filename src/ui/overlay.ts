@@ -18,7 +18,7 @@ export class Overlay {
   private hideTimer = 0;
   private queue: Queued[] = [];
   private sticky = false;
-  private pos = { x: -1, y: -1 };
+  private pos = { x: -1, y: -1, tx: 0 };
   private bh = 0; // bubble height, so tall bubbles slide down instead of leaving the window
   menuOpen = false;
   currentKey = "";   // suggestion key of the visible bubble ("" = you asked for it)
@@ -75,6 +75,8 @@ export class Overlay {
 
   /** the screen area around him (rig px) when the bubble opened: how high it may reach */
   private vis = { x0: 4, y0: 4, x1: W - 4, y1: H - 4 };
+  private bw = 0;
+  private bz = 1;
 
   /** counts bubbles shown, so a caller can tell whether its bubble was replaced */
   sayCount = 0;
@@ -103,15 +105,16 @@ export class Overlay {
     // full size whatever his size, like the menu (buttons stay ≥ 24 px, text stays readable), as long
     // as it still fits on screen above him (a tall list in a window that's only his own box)
     this.vis = this.visibleArea();
-    const room = (this.vis.y1 - this.vis.y0) * 0.8;
-    const z = Math.min(this.uiZoom(), Math.max(1, room / Math.max(1, this.bubble.offsetHeight)));
+    const z = this.fitZoom(this.bubble.offsetWidth, this.bubble.offsetHeight, this.vis);
     this.bubble.style.setProperty("--mz", String(z));
     this.bubble.classList.remove("show");
     void this.bubble.offsetWidth; // restart pop animation
     this.bubble.classList.add("show");
     this.bh = this.bubble.offsetHeight * z;
+    this.bw = this.bubble.offsetWidth * z;
+    this.bz = z;
     if (!opts.thought) this.b.talk?.(text);
-    this.pos = { x: -1, y: -1 };
+    this.pos = { x: -1, y: -1, tx: 0 };
     this.place();
     const ms = opts.ms ?? (opts.buttons ? 0 : Math.min(7000, 1800 + text.length * 55));
     if (ms > 0) this.hideTimer = window.setTimeout(() => this.hideBubble(), ms);
@@ -132,15 +135,23 @@ export class Overlay {
   place() {
     const p = this.b.pose;
     const headTop = HIP_Y + p.y + NECK + FACE - 128;
-    const x = Math.round(Math.min(W - 12, Math.max(12, CX + p.x)));
+    // its whole width on screen, not just its middle (the tail stays over him as far as it can)
+    const half = this.bubbleVisible ? this.bw / 2 + 2 : 12;
+    const x0 = this.bubbleVisible ? Math.min(12, this.vis.x0) : 12, x1 = this.bubbleVisible ? Math.max(W - 12, this.vis.x1) : W - 12;
+    const x = Math.round(Math.min(x1 - half, Math.max(x0 + half, CX + p.x)));
+    // the tail points at him even when the bubble had to move aside (bubble px: it's scaled by z)
+    const tx = this.bubbleVisible ? Math.round(Math.max(-(this.bw / 2 - 20), Math.min(this.bw / 2 - 20, CX + p.x - x)) / this.bz) : 0;
     // a bubble may reach above his box when the window is bigger (it's the whole screen when moving smoothly)
     const top = this.bubbleVisible ? Math.min(4, this.vis.y0) : 4;
     const y = Math.round(Math.max(top + (this.bubbleVisible ? this.bh + 4 : 0), headTop));
-    if (x === this.pos.x && y === this.pos.y) return;
-    this.pos = { x, y };
+    if (x === this.pos.x && y === this.pos.y && tx === this.pos.tx) return;
+    this.pos = { x, y, tx };
     this.bubble.style.setProperty("--x", `${x}px`);
     this.bubble.style.setProperty("--y", `${y}px`);
-    this.ring.style.transform = `translate(${x + 56}px, ${y + 34}px)`;
+    this.bubble.style.setProperty("--tx", `${tx}px`);
+    // the focus ring stays by his head, wherever the bubble went
+    const hx = Math.round(Math.min(W - 12, Math.max(12, CX + p.x)));
+    this.ring.style.transform = `translate(${hx + 56}px, ${y + 34}px)`;
   }
 
   setRing(on: boolean, frac = 0, label = "", kind: "work" | "break" = "work") {
@@ -459,10 +470,10 @@ export class Overlay {
     // host coordinates (the host may be scaled with the buddy's size)
     const h = this.host.getBoundingClientRect(), r = row.getBoundingClientRect();
     const k = this.host.offsetWidth ? h.width / this.host.offsetWidth : 1;
-    const z = this.uiZoom();
+    const v = this.visibleArea();
+    const z = this.fitZoom(this.tip.offsetWidth, 0, v);
     this.tip.style.setProperty("--mz", String(z));
     const tw = this.tip.offsetWidth * z, th = this.tip.offsetHeight * z;
-    const v = this.visibleArea();
     const x = Math.min(v.x1 - tw - 4, Math.max(v.x0 + 4, (r.left - h.left) / k + r.width / k / 2 - tw / 2));
     const below = (r.bottom - h.top) / k + 6, above = (r.top - h.top) / k - th - 6;
     const y = below + th <= v.y1 - 4 ? below : Math.max(v.y0 + 4, above);
@@ -485,8 +496,16 @@ export class Overlay {
     return k > 0.1 && k < 1 ? 1 / k : 1;
   }
 
+  /** uiZoom, but no bigger than fits the screen space around him (layout px w × h; h 0 = don't care).
+   *  When the window is only his own box (at a screen edge, no smooth movement), a full-size menu
+   *  would be wider than the box and run off its side. Never below the plain size. */
+  private fitZoom(w: number, h = 0, v = this.visibleArea()) {
+    const room = Math.min((v.x1 - v.x0 - 8) / Math.max(1, w), h ? (v.y1 - v.y0) * 0.8 / Math.max(1, h) : Infinity);
+    return Math.min(this.uiZoom(), Math.max(1, room));
+  }
+
   private placeMenu() {
-    const m = this.menu, v = this.visibleArea(), z = this.uiZoom();
+    const m = this.menu, v = this.visibleArea(), z = this.fitZoom(m.offsetWidth, 0, v);
     m.style.setProperty("--mz", String(z));
     m.style.maxHeight = `${Math.round((v.y1 - v.y0) / z)}px`;
     // on screen it's z times its layout size, scaled about the point you clicked
@@ -497,6 +516,31 @@ export class Overlay {
     m.style.left = `${Math.round(L - ox * (1 - z))}px`;
     m.style.top = `${Math.round(T - oy * (1 - z))}px`;
     m.style.transformOrigin = `${Math.round(ox)}px ${Math.round(oy)}px`;
+    if (mw > v.x1 - v.x0 + 1) this.stepIn(mw - (v.x1 - v.x0));
+  }
+
+  private stepping = 0;
+
+  /** At a screen edge his box can hang off the screen (walking leaves him 70 px from it, a throw
+   *  more), and what's left of the window is narrower than the menu. He steps in from the edge, just
+   *  far enough (`short` rig px), and it's placed again. */
+  private stepIn(short: number) {
+    const w = this.b.world, s = w.scale, o = w.windowOrigin(), k = w.monitorAt(w.fx).work;
+    const cutLeft = k.x > o.x + 1, cutRight = k.x + k.w < o.x + W * s - 1;
+    if (this.stepping || cutLeft === cutRight) return;
+    const [lo, hi] = w.range();
+    const from = w.fx, to = Math.min(hi, Math.max(lo, from + (cutLeft ? 1 : -1) * (short + 2) * s));
+    if (Math.abs(to - from) < 1) return;
+    const t0 = performance.now(), ms = 220;
+    const frame = () => {
+      if (!this.menuOpen) { this.stepping = 0; return; }
+      const t = Math.min(1, (performance.now() - t0) / ms), e = 1 - (1 - t) ** 3;
+      w.fx = from + (to - from) * e;
+      w.applyPosition();
+      if (t < 1) this.stepping = requestAnimationFrame(frame);
+      else { this.stepping = 0; this.placeMenu(); }
+    };
+    this.stepping = requestAnimationFrame(frame);
   }
 
   /** Extra interactive area to merge into the click-through hit box. */
