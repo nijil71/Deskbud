@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## 1.0.15 - 2026-12-03
+
 ### Added
 - App updates: he tells you when your apps have newer versions (through winget) and updates them in one click. Right-click → App updates.
 - Brightness for every screen, external monitors included: right-click → Brightness (when a second screen is connected).
