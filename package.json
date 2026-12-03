@@ -1,7 +1,7 @@
 {
   "name": "deskbud",
   "private": true,
-  "version": "1.0.15",
+  "version": "1.0.16",
   "description": "A hand-drawn desktop buddy for Windows that lives on your taskbar, keeps you Available, and reminds you to look after yourself.",
   "license": "MIT",
   "homepage": "https://github.com/nijil71/Deskbud#readme",
@@ -23,6 +23,7 @@
     "release": "node scripts/release.mjs",
     "bench": "node scripts/bench.mjs",
     "demo": "node scripts/demo.mjs",
+    "video": "node scripts/video.mjs",
     "gallery": "node scripts/gallery.mjs",
     "dance-preview": "node scripts/dance-preview.mjs",
     "menu-check": "node scripts/menu-check.mjs",
