@@ -33,7 +33,7 @@ const store = new Map<string, unknown>();
     if (cmd === "calendar_outlook") return (window as any).__outlook ? { status: "ok", data: JSON.stringify((window as any).__outlook) } : { status: "closed", data: "" };
     if (cmd === "update_can_install") return false;
     // commands the app reads a list from
-    if (["clip_history", "clip_pins", "file_lockers", "hush_apply", "loose_ends", "media_pause_for_call", "recent_files", "ports_list"].includes(cmd)) return [];
+    if (["clip_history", "clip_pins", "file_lockers", "hush_apply", "loose_ends", "media_pause_for_call", "recent_files", "ports_list", "app_updates", "screens"].includes(cmd)) return [];
     if (cmd === "paths_exist") return (args?.paths ?? []).map(() => true);
     if (cmd === "get_foreground") return null;
     if (cmd.startsWith("get_")) return [];

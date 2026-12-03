@@ -18,6 +18,8 @@ mod net;
 mod ocr;
 mod pin;
 mod ports;
+mod apps;
+mod bright;
 mod shelf;
 mod update;
 mod win;
@@ -479,6 +481,30 @@ async fn ports_list() -> Result<Vec<ports::Listener>, String> {
 #[tauri::command]
 async fn port_stop(pid: u32, port: u16) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || ports::stop(pid, port)).await.map_err(|e| e.to_string())?
+}
+
+/// Apps with an update waiting, from winget (a few seconds).
+#[tauri::command]
+async fn app_updates() -> Result<Vec<apps::AppUpdate>, String> {
+    tauri::async_runtime::spawn_blocking(apps::list).await.map_err(|e| e.to_string())?
+}
+
+/// Update one app with winget, silently (its installer may ask for admin rights).
+#[tauri::command]
+async fn app_update(id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || apps::update(&id)).await.map_err(|e| e.to_string())?
+}
+
+/// Every screen's brightness: the laptop's own and external monitors (DDC/CI).
+#[tauri::command]
+async fn screens() -> Result<Vec<bright::Screen>, String> {
+    tauri::async_runtime::spawn_blocking(bright::list).await.map_err(|e| e.to_string())
+}
+
+/// Set one screen ("builtin", "ddc:<n>") or "all" to a percentage.
+#[tauri::command]
+async fn screen_brightness(id: String, level: u32) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || bright::set(&id, level)).await.map_err(|e| e.to_string())?
 }
 
 /// Text shortcuts on or off, and the list. Returns how many are usable.
@@ -1144,6 +1170,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ports_list,
             port_stop,
+            app_updates,
+            app_update,
+            screens,
+            screen_brightness,
             snippets_set,
             gh_status,
             gh_sign_in,

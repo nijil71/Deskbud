@@ -278,8 +278,11 @@ try {
     await main.js(`window.__rc.btn = 0; __app.ui.say("Real click test", { buttons: [{ label: "Yes", fn: () => window.__rc.btn++ }] })`);
     await sleep(500);
     const at = await elAt(".bubble button, #bubble button");
+    const downs = await main.js("window.__rc.down");
+    const why = await main.js(`(() => { const b = document.querySelector(".bubble button").getBoundingClientRect(); const u = document.querySelector(".bubble").getBoundingClientRect(); return { btn: [b.left, b.top, b.width, b.height].map(Math.round), bubble: [u.left, u.top, u.width, u.height].map(Math.round), hit: __app.ui.interactiveRect() && [...["x", "y", "width", "height"].map((k) => Math.round(__app.ui.interactiveRect()[k]))], mz: document.querySelector(".bubble").style.getPropertyValue("--mz"), act: __app.buddy.actionName }; })()`).catch((e) => String(e));
     if (at) { await real({ c: "click", x: at.x, y: at.y }); await sleep(400); }
-    check("bubble: a button can be clicked", (await main.js("window.__rc.btn")) === 1);
+    const got = await main.js(`window.__rc.down - ${downs}`);
+    check("bubble: a button can be clicked", (await main.js("window.__rc.btn")) === 1, `clicked ${JSON.stringify(at)} · pointerdowns ${got} · ${JSON.stringify(why)}`);
   }
 
   // ---- 6. dev servers: a real node server, stopped with a real click on Stop
@@ -403,6 +406,64 @@ $f.Controls.Add($t); $f.Add_Shown({ $f.Activate(); $t.Focus() }); [void]$f.ShowD
       await panel.js("window.close()").catch(() => {});
       panel.close();
     }
+  }
+
+  const bubbleRect = () => main.js(`(() => { const r = document.querySelector(".bubble, #bubble").getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+  const shotBubble = async (name) => { const b = await bubbleRect(); await main.shot(name, { x: b.x - 8, y: b.y - 8, width: b.w + 16, height: b.h + 16 }); };
+  const auditBubble = async (what) => {
+    const a = await main.js(AUDIT(".bubble, #bubble"));
+    const issues = Object.entries(a).filter(([, v]) => v.length);
+    check(`${what}: accessibility of the bubble`, !issues.length, issues.map(([k, v]) => `${k}: ${v.slice(0, 3).join(" | ")}`).join(" ; "));
+  };
+
+  // ---- 11. app updates: the real winget list, the bubble, Skip (no app is updated: that installs software)
+  if (want(11)) {
+    await settle();
+    await main.js("(() => { __app.updates.soon(0); return __app.updates.tick(); })()");
+    let n = 0;
+    for (let i = 0; i < 90 && !n; i++) { await sleep(1000); n = await main.js("__app.updates.pending.length"); }
+    const err = await main.js("__app.updates.error");
+    check("app updates: winget's list arrives", n > 0, err ? `error: ${err}` : `${n} waiting`);
+    const inMenu = await main.js(`JSON.stringify(__app.menuModel()).includes("App updates · ${n}")`).catch(() => false);
+    check("app updates: the menu shows App updates · n", inMenu);
+    if (n) {
+      await main.js("__app.ui.hideBubble(); __app.showUpdates()"); await sleep(600);
+      const rows = await main.js(`[...document.querySelectorAll(".shelf-row.upd")].map((r) => r.textContent)`);
+      check("app updates: the bubble lists them with versions", rows.length === Math.min(6, n) && rows.every((t) => t.includes("→")), rows.slice(0, 2).join(" | "));
+      await shotBubble("app-updates");
+      await auditBubble("app updates");
+      const skipped = await main.js(`(() => { const b = document.querySelector("[data-skip='0']"); const id = __app.updates.pending[0].id; b.click(); return id; })()`);
+      await sleep(1200);
+      const after = await main.js(`({ n: __app.updates.pending.length, skip: __app.settings.appUpdates.skip })`);
+      check("app updates: × skips that version", after.n === n - 1 && !!after.skip[skipped], JSON.stringify({ skipped, ...after }).slice(0, 200));
+    }
+  }
+
+  // ---- 12. brightness: a slider per screen, and moving one really changes that screen (then it's put back)
+  if (want(12)) {
+    await settle();
+    const screens = await main.js(`window.__TAURI_INTERNALS__.invoke("screens")`);
+    const can = screens.filter((s) => s.level !== null);
+    note(`screens: ${screens.map((s) => `${s.name} ${s.level ?? "n/a"}`).join(", ")}`);
+    check("brightness: the menu has Brightness… with a second screen", !(await main.js("__app.brain.multiScreen")) || await main.js(`JSON.stringify(__app.menuModel()).includes("Brightness")`));
+    await main.js("__app.showBrightness()"); await sleep(1500);
+    const sliders = await main.js(`[...document.querySelectorAll(".bri-row input")].map((r) => ({ v: +r.value, name: r.getAttribute("aria-label") }))`);
+    check("brightness: one slider per screen that can be set", sliders.length === can.length && sliders.every((s, i) => s.v === can[i].level), JSON.stringify(sliders));
+    await shotBubble("brightness");
+    await auditBubble("brightness");
+    for (const [i, s] of can.entries()) {
+      const to = Math.max(5, s.level - 10);
+      const move = (v) => main.js(`(() => { const r = document.querySelectorAll(".bri-row input")[${i}]; r.value = "${v}"; r.dispatchEvent(new Event("input", { bubbles: true })); return r.nextElementSibling.textContent; })()`);
+      const label = await move(to);
+      await sleep(1500);
+      const now = (await main.js(`window.__TAURI_INTERNALS__.invoke("screens")`)).find((x) => x.id === s.id)?.level;
+      await move(s.level);
+      await sleep(1500);
+      const back = (await main.js(`window.__TAURI_INTERNALS__.invoke("screens")`)).find((x) => x.id === s.id)?.level;
+      check(`brightness: the ${s.name} slider sets it (${s.level} → ${to} → back)`, Math.abs(now - to) <= 1 && label === `${to}%`, `read ${now}, label ${label}`);
+      check(`brightness: the ${s.name} is back at ${s.level}`, Math.abs(back - s.level) <= 1, `read ${back}`);
+    }
+    await main.js("__app.ui.hideBubble()");
   }
 
   check("whole run: no script errors in the buddy", main.errors.length === 0, main.errors.slice(0, 3).join(" | "));

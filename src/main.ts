@@ -21,6 +21,7 @@ import { setupInbox } from "./services/inbox";
 import { GitHubWatch } from "./services/ghwatch";
 import { alertText, type GhAlert } from "./services/github";
 import { devServers, portName, type Listener } from "./services/ports";
+import { AppUpdateWatch, appName, updatesLine, type AppUpdate } from "./services/appupdates";
 import { icon } from "./shared/icons";
 import { chime } from "./services/focus";
 import { NOISE_KINDS } from "./services/noise";
@@ -70,6 +71,7 @@ let claude: ClaudeWatcher | null = null;
 let inbox: Awaited<ReturnType<typeof setupInbox>> | null = null;
 let tips: Tips | null = null;
 let github: GitHubWatch | null = null;
+let updates: AppUpdateWatch | null = null;
 /** dev servers running now (right-click → Dev servers), refreshed every 30 s while that entry is on */
 let devPorts: Listener[] = [];
 const mem = new Remember();
@@ -359,6 +361,9 @@ function menuAlerts(): MenuAct[] {
 function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (e: unknown) => void, asleep: boolean): MenuAct[] {
   const all: [MenuItemId, MenuAct][] = [
     ...(devPorts.length ? [["ports", { label: `Dev servers · ${devPorts.length}`, icon: "plug", fn: showPorts, tip: "What's running on which port. Open it, or stop the one in your way" }]] as [MenuItemId, MenuAct][] : []),
+    ...(updates?.pending.length ? [["updates", { label: `App updates · ${updates.pending.length}`, icon: "download", fn: showUpdates, tip: "Apps with a newer version. Update them from here" }]] as [MenuItemId, MenuAct][] : []),
+    // only with a second screen: on a laptop alone, Windows' own slider already does this
+    ...(brain.multiScreen ? [["bright", { label: "Brightness…", icon: "sun", fn: () => void showBrightness(), tip: "Every screen's brightness, external monitors too" }]] as [MenuItemId, MenuAct][] : []),
     ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
     ["pinsnip", { label: "Pin a snip…", icon: "monitor", fn: pinSnip, tip: "Snip an area and keep it floating on top. Ctrl+Alt+T keeps any window on top" }],
     ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: "Your last 30 copies. Ctrl+Alt+V pastes as plain text" }],
@@ -413,6 +418,112 @@ async function stopPort(l: Listener) {
     ui.say(`${escHtml(String(e))} 😕`, { ms: 3500 });
   }
   await refreshPorts();
+}
+
+// ---------------------------------------------------------------- app updates (winget)
+
+let updating = false;
+
+/** Right-click → App updates: each app with its versions. Update one, skip a version, or update all. */
+function showUpdates() {
+  const list = updates?.pending ?? [];
+  if (!list.length) { ui.say(updates?.error ? `Couldn't check for updates: ${escHtml(updates.error)} 😕` : "All your apps are up to date ✨", { ms: 3000 }); return; }
+  if (updating) { ui.say("I'm already updating. One thing at a time 🔧", { ms: 2500 }); return; }
+  const shown = list.slice(0, 6);
+  const rows = shown.map((u, i) =>
+    `<div class="shelf-row upd" data-i="${i}">${icon("download", "i ie")}<span>${escHtml(appName(u))}<em>${escHtml(u.version)} → ${escHtml(u.available)}</em></span>`
+    + `<button class="port-stop" data-up="${i}" aria-label="Update ${escHtml(appName(u))}">Update</button>`
+    + `<button class="shelf-x" data-skip="${i}" title="Skip this version" aria-label="Skip ${escHtml(appName(u))} ${escHtml(u.available)}">×</button></div>`).join("");
+  const more = list.length > shown.length ? `<small>and ${list.length - shown.length} more</small>` : "";
+  ui.say(`<div class="shelf"><small>Updates waiting · some may ask for admin rights</small>${rows}${more}</div>`, {
+    html: true, ms: 30_000, key: "!updates",
+    buttons: [{ label: list.length > 1 ? `Update all ${list.length}` : "Update", primary: true, fn: () => void runUpdates(list) }, { label: "Done", fn: () => {} }],
+  });
+  ui.bubble.querySelectorAll<HTMLElement>("[data-up],[data-skip]").forEach((b) => b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    ui.hideBubble();
+    if (b.dataset.up) void runUpdates([shown[+b.dataset.up]]);
+    else {
+      const u = shown[+b.dataset.skip!];
+      patchSettings((s) => { s.appUpdates.skip[u.id] = u.available; })
+        .then(() => { ui.refreshMenu(); ui.say(`OK, I'll skip ${escHtml(appName(u))} ${escHtml(u.available)}`, { ms: 2200 }); })
+        .catch(() => {});
+    }
+  }));
+}
+
+/** Update apps one after the other, saying how it goes. */
+async function runUpdates(list: AppUpdate[]) {
+  if (updating) return;
+  updating = true;
+  let ok = 0;
+  const failed: string[] = [];
+  try {
+    for (const [i, u] of list.entries()) {
+      ui.say(`Updating ${escHtml(appName(u))}${list.length > 1 ? ` (${i + 1} of ${list.length})` : ""}… 🔧`, { ms: 30 * 60_000, key: "!updating" });
+      try {
+        await invoke("app_update", { id: u.id });
+        ok++;
+        updates?.done(u.id);
+      } catch (e) {
+        failed.push(`${escHtml(appName(u))}: ${escHtml(String(e))}`);
+      }
+    }
+  } finally {
+    updating = false;
+  }
+  if (ok) buddy.play("celebrate", undefined, { force: true });
+  const head = ok ? `Updated ${ok === 1 && list.length === 1 ? escHtml(appName(list[0])) : `${ok} app${ok === 1 ? "" : "s"}`} ✨` : "That didn't work 😕";
+  ui.say(failed.length ? `${head}<br><small>${failed.join("<br>")}</small>` : head, { html: true, ms: failed.length ? 9000 : 3500 });
+  updates?.soon(Date.now() + 60_000);
+}
+
+/** A new batch of updates, at a good moment (at most once every 20 hours). */
+function tellUpdates(news: AppUpdate[]) {
+  ui.say(`${escHtml(updatesLine(news))} ⬆️`, { html: true, ms: 20_000, key: "!updates", buttons: [{ label: "Show", primary: true, fn: showUpdates }, { label: "Not now", fn: () => {} }] });
+}
+
+// ---------------------------------------------------------------- brightness (every screen)
+
+interface Screen { id: string; name: string; level: number | null; primary: boolean; }
+
+/** One brightness change in flight per screen; the latest value wins (monitors are slow to answer). */
+const brightQ = new Map<string, { busy: boolean; want: number | null }>();
+function sendBright(id: string, level: number) {
+  const q = brightQ.get(id) ?? { busy: false, want: null };
+  brightQ.set(id, q);
+  q.want = level;
+  if (q.busy) return;
+  q.busy = true;
+  void (async () => {
+    while (q.want !== null) {
+      const v = q.want;
+      q.want = null;
+      await invoke("screen_brightness", { id, level: v }).catch((e) => ui.say(`${escHtml(String(e))} 😕`, { ms: 3000 }));
+    }
+    q.busy = false;
+  })();
+}
+
+/** Right-click → Brightness: a slider for each screen. */
+async function showBrightness() {
+  const list = await invoke<Screen[]>("screens").catch(() => [] as Screen[]);
+  const can = list.filter((s) => s.level !== null);
+  if (!can.length) { ui.say("I can't change these screens. A monitor needs DDC/CI switched on in its own menu", { ms: 5000 }); return; }
+  const rows = can.map((s, i) =>
+    `<label class="bri-row">${icon("sun", "i ie")}<span>${escHtml(s.name)}</span>`
+    + `<input type="range" min="0" max="100" step="5" value="${s.level}" data-i="${i}" aria-label="${escHtml(s.name)} brightness"><b>${s.level}%</b></label>`).join("");
+  const off = list.filter((s) => s.level === null).map((s) => `<small>${escHtml(s.name)}: can't be set (DDC/CI is off in its menu)</small>`).join("");
+  ui.say(`<div class="shelf bri"><small>Brightness</small>${rows}${off}</div>`, { html: true, ms: 60_000, key: "!bright", buttons: [{ label: "Done", fn: () => {} }] });
+  ui.bubble.querySelectorAll<HTMLInputElement>(".bri-row input").forEach((r) => {
+    const s = can[+r.dataset.i!];
+    const out = r.nextElementSibling as HTMLElement;
+    const apply = () => { out.textContent = `${r.value}%`; sendBright(s.id, +r.value); };
+    r.addEventListener("pointerdown", (e) => e.stopPropagation()); // a slider drag, not a buddy drag
+    r.addEventListener("input", apply);
+    // the wheel works too (the buddy window doesn't take the keyboard)
+    r.addEventListener("wheel", (e) => { e.preventDefault(); r.value = String(Math.max(0, Math.min(100, +r.value + (e.deltaY < 0 ? 5 : -5)))); apply(); }, { passive: false });
+  });
 }
 
 /** GitHub news, when the moment is right (ghwatch.ts decides when). */
@@ -609,6 +720,19 @@ async function boot() {
     tell: tellGitHub,
     changed: () => ui.refreshMenu(),
   });
+  const UPD_KEY = "deskbud.appUpdates";
+  updates = new AppUpdateWatch({
+    on: () => menuShows(settings.menu, "updates"),
+    skip: () => settings.appUpdates.skip,
+    active: () => !brain.presence.locked && brain.presence.idleMs < 15 * 60_000,
+    mayTalk: () => voice.mode !== "quiet" && !voice.inCall && !brain.focus.working && !brain.presence.locked
+      && !ui.bubbleVisible && !updating && brain.presence.idleMs < 10 * 60_000,
+    list: () => invoke<AppUpdate[]>("app_updates"),
+    tell: tellUpdates,
+    changed: () => ui.refreshMenu(),
+    load: () => { try { return { seen: [], nudged: 0, ...JSON.parse(localStorage.getItem(UPD_KEY) ?? "{}") }; } catch { return { seen: [], nudged: 0 }; } },
+    save: (v) => localStorage.setItem(UPD_KEY, JSON.stringify(v)),
+  });
   claude = await setupClaude({
     b: buddy, ui,
     dnd: () => settings.dnd,
@@ -700,6 +824,7 @@ async function boot() {
     if (JSON.stringify(s.snippets) !== JSON.stringify(settings.snippets))
       invoke("snippets_set", { on: s.snippets.on, list: s.snippets.list }).catch((e) => console.warn("text shortcuts:", e));
     if (menuShows(s.menu, "ports") !== menuShows(settings.menu, "ports")) setTimeout(() => void refreshPorts(), 0);
+    if (menuShows(s.menu, "updates") && !menuShows(settings.menu, "updates")) updates?.soon();
     settings = s;
     applyLook(s);
     brain.setSettings(s);
@@ -713,7 +838,7 @@ async function boot() {
     ui.refreshMenu(); // a switch in the menu flipped: show its new state
   });
 
-  setInterval(() => { brain.tick(); void github?.tick(); }, 20_000);
+  setInterval(() => { brain.tick(); void github?.tick(); void updates?.tick(); }, 20_000);
   setInterval(() => void refreshPorts(), 30_000);
   void refreshPorts();
   setInterval(() => brain.refreshWeather(), 30 * 60_000);
@@ -777,7 +902,7 @@ async function boot() {
   }
   brain.run();
   // dev builds only (stripped from releases): lets scripts/app-check.mjs drive the real app headlessly
-  if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, github, refreshPorts, showPorts, patchSettings, get settings() { return settings; } };
+  if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, github, updates, refreshPorts, showPorts, showUpdates, showBrightness, patchSettings, get settings() { return settings; } };
 }
 
 boot();

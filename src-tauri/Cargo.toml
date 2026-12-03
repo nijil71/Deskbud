@@ -69,6 +69,10 @@ features = [
   "Win32_NetworkManagement_IpHelper",
   "Win32_Networking_WinSock",
   "Wdk_System_Threading",
+  "Win32_Devices_Display",
+  "Win32_System_Wmi",
+  "Win32_System_Variant",
+  "Win32_System_Rpc",
 ]
 
 # Dev builds: line numbers for our own code, no debug info for dependencies. Builds come out

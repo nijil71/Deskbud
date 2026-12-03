@@ -43,7 +43,8 @@ html, body {
 .bubble {
   --x: 140px; --y: 90px;
   position: absolute; left: 0; top: 0; max-width: 228px; min-width: 40px;
-  transform: translate(calc(var(--x) - 50%), calc(var(--y) - 100%)) scale(.6);
+  /* --mz: stays full size when the buddy is made smaller (set from overlay.ts uiZoom) */
+  transform: translate(calc(var(--x) - 50%), calc(var(--y) - 100%)) scale(calc(var(--mz, 1) * .6));
   transform-origin: 50% 100%;
   opacity: 0; pointer-events: none;
   background: var(--ui-bg); color: var(--ui-ink);
@@ -54,7 +55,7 @@ html, body {
 }
 .bubble.show {
   opacity: 1; pointer-events: auto;
-  transform: translate(calc(var(--x) - 50%), calc(var(--y) - 100%)) scale(1);
+  transform: translate(calc(var(--x) - 50%), calc(var(--y) - 100%)) scale(var(--mz, 1));
   transition: opacity .12s ease, transform .32s cubic-bezier(.34,1.56,.64,1);
 }
 .bubble::after {
@@ -68,7 +69,7 @@ html, body {
 .bubble-btns { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
 .bubble-btns:empty { display: none; }
 .bubble button {
-  font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  min-height: 24px; font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer;
   border: 2px solid var(--ui-line); background: var(--ui-bg); color: var(--ui-ink);
   border-radius: 9px; padding: 3px 9px; transition: transform .1s ease, background .1s;
 }
@@ -258,6 +259,20 @@ html, body {
 .shelf-row em { display: block; font-style: normal; font-weight: 500; font-size: 10.5px; opacity: .65; }
 .shelf-row.fresh { background: rgba(90,169,230,.12); }
 .shelf-row .port-stop { flex: none; padding: 1px 7px; font-size: 10.5px; border-radius: 7px; }
+.shelf-row .port-stop { min-height: 24px; }
+/* app updates: rows aren't dragged; × skips that version (a real button, 24 px to hit) */
+.bubble:has(.upd), .bubble:has(.bri) { max-width: 270px; }
+.shelf-row.upd { cursor: default; }
+button.shelf-x { width: 24px; height: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; }
+button.shelf-x:focus-visible { outline: 2px solid var(--ui-ink); outline-offset: 1px; opacity: 1; }
+
+/* brightness: a slider per screen */
+.bri { min-width: 220px; }
+.bri-row { display: flex; align-items: center; gap: 7px; padding: 4px 6px; border-radius: 8px; font-weight: 600; }
+.bri-row span { flex: none; white-space: nowrap; }
+.bri-row input { flex: 1; min-width: 80px; height: 24px; margin: 0; accent-color: var(--ui-ink); cursor: pointer; }
+.bri-row b { flex: none; width: 34px; text-align: right; font-variant-numeric: tabular-nums; font-size: 11.5px; }
+.bri > small:not(:first-child) { font-size: 10.5px; opacity: .65; }
 
 /* Claude plan usage bubble */
 .usage { min-width: 180px; display: flex; flex-direction: column; gap: 2px; }

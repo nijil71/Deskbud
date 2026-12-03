@@ -73,6 +73,9 @@ export class Overlay {
   /** The little "mic off" tag next to the buddy while your microphone is muted. */
   setMicMuted(on: boolean) { this.mic.classList.toggle("show", on); }
 
+  /** the screen area around him (rig px) when the bubble opened: how high it may reach */
+  private vis = { x0: 4, y0: 4, x1: W - 4, y1: H - 4 };
+
   /** counts bubbles shown, so a caller can tell whether its bubble was replaced */
   sayCount = 0;
 
@@ -97,10 +100,16 @@ export class Overlay {
       e.onclick = (ev) => { ev.stopPropagation(); this.hideBubble(); btn.fn(); };
       this.bubbleBtns.appendChild(e);
     }
+    // full size whatever his size, like the menu (buttons stay ≥ 24 px, text stays readable), as long
+    // as it still fits on screen above him (a tall list in a window that's only his own box)
+    this.vis = this.visibleArea();
+    const room = (this.vis.y1 - this.vis.y0) * 0.8;
+    const z = Math.min(this.uiZoom(), Math.max(1, room / Math.max(1, this.bubble.offsetHeight)));
+    this.bubble.style.setProperty("--mz", String(z));
     this.bubble.classList.remove("show");
     void this.bubble.offsetWidth; // restart pop animation
     this.bubble.classList.add("show");
-    this.bh = this.bubble.offsetHeight;
+    this.bh = this.bubble.offsetHeight * z;
     if (!opts.thought) this.b.talk?.(text);
     this.pos = { x: -1, y: -1 };
     this.place();
@@ -124,7 +133,9 @@ export class Overlay {
     const p = this.b.pose;
     const headTop = HIP_Y + p.y + NECK + FACE - 128;
     const x = Math.round(Math.min(W - 12, Math.max(12, CX + p.x)));
-    const y = Math.round(Math.max(4 + (this.bubbleVisible ? this.bh + 4 : 0), headTop));
+    // a bubble may reach above his box when the window is bigger (it's the whole screen when moving smoothly)
+    const top = this.bubbleVisible ? Math.min(4, this.vis.y0) : 4;
+    const y = Math.round(Math.max(top + (this.bubbleVisible ? this.bh + 4 : 0), headTop));
     if (x === this.pos.x && y === this.pos.y) return;
     this.pos = { x, y };
     this.bubble.style.setProperty("--x", `${x}px`);

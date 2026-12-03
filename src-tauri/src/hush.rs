@@ -156,6 +156,13 @@ mod tests {
             let _ = CloseHandle(h);
             p
         };
+        // A child inherits our priority class, and a running Deskbud may have turned down cargo.exe
+        // (it's on the default list), so the ping would start at idle. Start it from normal.
+        unsafe {
+            let h = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).unwrap();
+            let _ = SetPriorityClass(h, windows::Win32::System::Threading::NORMAL_PRIORITY_CLASS);
+            let _ = CloseHandle(h);
+        }
         // whatever it started at (normal on a PC, below normal on GitHub's CI runners) comes back
         let before = prio();
         assert_ne!(before, IDLE_PRIORITY_CLASS.0);

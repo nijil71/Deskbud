@@ -125,6 +125,16 @@ fn winget_id(tool: &str) -> Option<&'static str> {
     })
 }
 
+/// winget.exe (an app alias in WindowsApps, which isn't always on a long-running app's PATH).
+pub fn winget() -> Result<PathBuf, String> {
+    find_on_path("winget.exe")
+        .or_else(|| {
+            let p = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Microsoft\\WindowsApps\\winget.exe");
+            p.exists().then_some(p)
+        })
+        .ok_or_else(|| "winget isn't available on this PC. Install \"App Installer\" from the Microsoft Store.".into())
+}
+
 pub fn tool_present(tool: &str) -> bool {
     match tool {
         "FFmpeg" => ffmpeg().is_some(),
@@ -143,12 +153,7 @@ pub fn install_tool(tool: &str) -> Result<(), String> {
     if tool_present(tool) {
         return Ok(());
     }
-    let winget = find_on_path("winget.exe")
-        .or_else(|| {
-            let p = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Microsoft\\WindowsApps\\winget.exe");
-            p.exists().then_some(p)
-        })
-        .ok_or("winget isn't available on this PC. Install \"App Installer\" from the Microsoft Store.")?;
+    let winget = winget()?;
     let out = Command::new(winget)
         .creation_flags(CREATE_NO_WINDOW)
         .args(["install", "--id", id, "--exact", "--silent", "--source", "winget"])

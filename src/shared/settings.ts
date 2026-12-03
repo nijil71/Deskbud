@@ -54,6 +54,8 @@ export interface Settings {
   /** GitHub alerts through the GitHub CLI (your own sign-in): your pull requests, reviews waiting
    *  for you, checks on the main branch of the repos you work in (the loose-ends folders) */
   github: { on: boolean };
+  /** app updates (winget): versions you chose to skip, by package id (a newer version shows again) */
+  appUpdates: { skip: Record<string, string> };
   /** dance to music: while a song plays he listens to the PC's sound output to find the beat (in memory only) */
   dance: boolean;
   /** meeting hush: during calls, these background programs go into Efficiency mode (restored after) */
@@ -143,6 +145,7 @@ export const DEFAULTS: Settings = {
   looseEnds: { on: true, folders: [] },
   snippets: { on: false, list: SNIPPET_DEFAULTS.map((s) => ({ ...s })) },
   github: { on: false },
+  appUpdates: { skip: {} },
   weather: { city: "", lat: null, lon: null, unit: "c" },
   news: { on: true, feed: "top", minScore: 400, keywords: [] },
   activity: { on: true, ignore: [] },
