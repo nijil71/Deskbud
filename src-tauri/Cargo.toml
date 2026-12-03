@@ -86,6 +86,41 @@ opt-level = "z"
 panic = "abort"
 strip = true
 
+# Built for size ("z") to keep the installer under 2 MB, except the image codecs: under "z",
+# converting a full-HD picture to GIF took 5.4 s instead of 1.9 s. These stay at "s" (as before).
+[profile.release.package.image]
+opt-level = "s"
+[profile.release.package.color_quant]
+opt-level = "s"
+[profile.release.package.gif]
+opt-level = "s"
+[profile.release.package.png]
+opt-level = "s"
+[profile.release.package.fdeflate]
+opt-level = "s"
+[profile.release.package.miniz_oxide]
+opt-level = "s"
+[profile.release.package.flate2]
+opt-level = "s"
+[profile.release.package.simd-adler32]
+opt-level = "s"
+[profile.release.package.crc32fast]
+opt-level = "s"
+[profile.release.package.zune-jpeg]
+opt-level = "s"
+[profile.release.package.zune-core]
+opt-level = "s"
+[profile.release.package.image-webp]
+opt-level = "s"
+[profile.release.package.tiff]
+opt-level = "s"
+[profile.release.package.weezl]
+opt-level = "s"
+[profile.release.package.moxcms]
+opt-level = "s"
+[profile.release.package.qoi]
+opt-level = "s"
+
 [dev-dependencies]
 qrcode = { version = "0.15.0", default-features = false }
 # tests only: drive a real File Explorer drop target without a mouse (win::drag_tests)
