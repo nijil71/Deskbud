@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## 1.0.16 - 2026-12-03
+
+### Fixed
+- With the right-click menu on his right, the hints for its items came out as a narrow strip, a word or two per line. They're the same full width now as on his left.
+
 ## 1.0.15 - 2026-12-03
 
 ### Added

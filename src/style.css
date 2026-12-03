@@ -156,7 +156,9 @@ html, body {
 .menu .ml-b { padding: 6px 7px; border-radius: 8px; font-size: 12px; font-weight: 500; min-height: 28px; }
 .menu .ml-b span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* hover text for the compact list (lives next to the menu, so the menu's scrolling can't clip it) */
-.mtip { position: absolute; z-index: 30; max-width: 210px; box-sizing: border-box; padding: 6px 9px; border-radius: 9px;
+/* max-content: it's placed inside his box, and past the box's edge (menu on his right) it would
+   otherwise be squeezed to the width left over */
+.mtip { position: absolute; z-index: 30; width: max-content; max-width: 210px; box-sizing: border-box; padding: 6px 9px; border-radius: 9px;
   background: var(--ui-ink); color: var(--ui-bg); font-size: 11px; line-height: 1.35; pointer-events: none;
   display: flex; flex-direction: column; gap: 1px; box-shadow: 0 4px 14px rgba(0,0,0,.2);
   opacity: 0; transform: translateY(-2px); transition: opacity .12s ease, transform .12s ease; }

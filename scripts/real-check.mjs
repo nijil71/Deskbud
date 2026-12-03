@@ -579,6 +579,43 @@ $f.Controls.Add($t); $f.Add_Shown({ $f.Activate(); $t.Focus() }); [void]$f.ShowD
     await main.js(`(() => { __app.ui.closeMenu(); const w = __app.buddy.world; w.stageMode = ${smooth0}; w.applyPosition(true); })()`);
   }
 
+  // ---- 17. hints with the menu on his right and on his left: a real hover over a row in each column;
+  //          the hint sits just under (or over) its row, on screen, and is the same either side
+  if (want(17)) {
+    await settle();
+    const m = (await main.js(`__app.buddy.world.monitors.map((m) => m.work)`))[0];
+    const smooth0 = await main.js("__app.buddy.world.stageMode");
+    const seen = {};
+    for (const [side, fx] of [["right", m.x + Math.round(m.w / 2)], ["left", m.x + m.w - 25]]) {
+      await main.js(`(() => { __app.ui.closeMenu(); const b = __app.buddy, w = b.world; b.stop(); w.stageMode = true; w.fx = ${fx}; w.applyPosition(true); })()`);
+      await sleep(1200);
+      await main.js(`(() => { __app.ui.openMenu(__app.menuModel); })()`);
+      await sleep(700);
+      for (const col of [0, 1]) {
+        const sel = `.menu .ml > [data-tip]:nth-child(${col + 1})`;
+        if (!(await main.js(`!!document.querySelector(${JSON.stringify(sel)})`))) { note(`hint: no row in column ${col + 1}`); continue; }
+        const park = await elAt(".menu .mh"); // off the rows, still on the menu
+        await real({ c: "move", x: park.x, y: park.y }); await sleep(500);
+        const at = await elAt(sel);
+        await real({ c: "move", x: at.x, y: at.y }); await sleep(1000);
+        const w = await win();
+        const r = await main.js(`(() => { const t = document.querySelector(".mtip"), a = t.getBoundingClientRect(), b = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(), mz = t.style.getPropertyValue("--mz");
+          return { show: t.classList.contains("show"), dx: Math.round(a.left + a.width / 2 - (b.left + b.width / 2)), dy: Math.round(a.top - b.bottom), w: Math.round(a.width), h: Math.round(a.height), l: a.left, t: a.top, r: a.right, b: a.bottom, rl: b.left, rt: b.top, rr: b.right, rb: b.bottom, mz, dpr: devicePixelRatio, op: getComputedStyle(t).opacity }; })()`);
+        const sl = Math.round(w.x + r.l * r.dpr), sr = Math.round(w.x + r.r * r.dpr);
+        const ok = r.show && sl >= m.x - 1 && sr <= m.x + m.w + 1 && Math.abs(r.dy) <= 12;
+        seen[`${side}${col}`] = r;
+        check(`hint: menu on his ${side}, column ${col + 1}: shows by its row, on screen`, ok, `shown ${r.show}, opacity ${r.op}, ${r.w}×${r.h}, centre ${r.dx} px from the row's, top ${r.dy} px below it, mz ${r.mz}`);
+        const x0 = Math.min(r.l, r.rl) - 6, y0 = Math.min(r.t, r.rt) - 6;
+        await main.shot(`hint-${side}-${col + 1}`, { x: Math.max(0, x0), y: Math.max(0, y0), width: Math.max(r.r, r.rr) - x0 + 6, height: Math.max(r.b, r.rb) - y0 + 6 });
+      }
+    }
+    for (const col of [0, 1]) {
+      const a = seen[`right${col}`], b = seen[`left${col}`];
+      if (a && b) check(`hint: column ${col + 1} looks the same with the menu on either side`, a.w === b.w && a.h === b.h && a.mz === b.mz && Math.abs(a.dy - b.dy) <= 2 && Math.abs(a.dx - b.dx) <= 2, `right ${a.w}×${a.h} dx ${a.dx} dy ${a.dy} mz ${a.mz} · left ${b.w}×${b.h} dx ${b.dx} dy ${b.dy} mz ${b.mz}`);
+    }
+    await main.js(`(() => { __app.ui.closeMenu(); const w = __app.buddy.world; w.stageMode = ${smooth0}; w.applyPosition(true); })()`);
+  }
+
   check("whole run: no script errors in the buddy", main.errors.length === 0, main.errors.slice(0, 3).join(" | "));
   await real({ c: "move", x: before.x, y: before.y });
 } catch (e) {
