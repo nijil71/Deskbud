@@ -270,3 +270,42 @@ html, body {
   background: var(--accent, #5aa9e6); color: #fff; font: 700 10px/15px "Segoe UI", system-ui, sans-serif; text-align: center;
 }
 @keyframes tagpop { 0% { transform: scale(.6); } 60% { transform: scale(1.18) rotate(-6deg); } 100% { transform: scale(1); } }
+
+/* ---- Claude Code helpers: one per extra session, at his feet (ui/helpers.ts) ---- */
+.helper {
+  position: absolute; top: 312px; width: 30px; height: 44px; cursor: pointer; user-select: none;
+  opacity: 0; transform: translateY(8px) scale(.5); transform-origin: 50% 100%; pointer-events: none;
+  transition: opacity .25s, transform .35s cubic-bezier(.34,1.56,.64,1);
+}
+.helper.show { opacity: 1; transform: none; pointer-events: auto; }
+.helper .hb { position: absolute; left: 0; bottom: 0; width: 30px; height: 38px; overflow: visible; transform-origin: 50% 100%; }
+.hb-body { fill: var(--paper); stroke: var(--ink); stroke-width: 2.4; }
+.hb-leg, .hb-tuft, .hb-mouth { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.hb-mouth { stroke-width: 1.8; }
+.hb-eye { fill: var(--ink); }
+.h-ic {
+  position: absolute; left: 50%; top: -14px; width: 20px; height: 20px; margin-left: -10px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--ui-bg); color: var(--ui-ink); border: 1.8px solid var(--ui-line);
+  font: 800 9px/1 "Segoe UI", system-ui, sans-serif;
+}
+.h-ic svg { width: 12px; height: 12px; }
+.h-ic.pop { animation: hpop .4s cubic-bezier(.34,1.56,.64,1); }
+.h-tag {
+  position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); padding: 1px 6px; border-radius: 7px; white-space: nowrap;
+  background: var(--ui-bg); color: var(--ui-ink); border: 1.5px solid var(--ui-line); font: 700 10px/14px "Segoe UI", system-ui, sans-serif;
+  opacity: 0; transition: opacity .15s; pointer-events: none;
+}
+.helper:hover .h-tag { opacity: 1; }
+.helper:hover .hb { filter: drop-shadow(0 0 3px var(--ui-accent)); }
+/* working: a busy little bob; waiting: jumps with a red "!"; done: a green tick and a hop */
+.helper[data-state="working"] .hb { animation: hbusy 1.1s ease-in-out infinite; }
+.helper[data-state="waiting"] .hb { animation: hjump 1.6s ease-out infinite; }
+.helper[data-state="waiting"] .h-ic { background: #e5484d; color: #fff; border-color: #e5484d; }
+.helper[data-state="done"] .hb { animation: hjump .9s ease-out 2; }
+.helper[data-state="done"] .h-ic { background: #46a758; color: #fff; border-color: #46a758; }
+.helper[data-state="more"] .hb { opacity: .55; }
+.helper[data-state="more"] { cursor: default; }
+@keyframes hbusy { 50% { transform: translateY(-2px) rotate(-4deg); } }
+@keyframes hjump { 0%, 60%, 100% { transform: none; } 70% { transform: scale(1.06, .9); } 80% { transform: translateY(-9px) scale(.95, 1.06); } 90% { transform: translateY(0) scale(1.05, .94); } }
+@keyframes hpop { 0% { transform: scale(.4); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .helper .hb, .h-ic.pop { animation: none !important; } }

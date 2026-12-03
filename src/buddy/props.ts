@@ -67,6 +67,24 @@ export const HAND_PROPS: Record<string, Prop> = {
     <rect x="-6" y="-14" width="12" height="14" rx="2" ${P} ${S} stroke-width="2.6"/>
     <path d="M-3 -14 v-7 M3 -14 v-7" ${S} stroke-width="2.4"/>
     <path d="M0 0 q0 30 -30 34" fill="none" ${S} stroke-width="2.4"/>` },
+  // Claude Code at work (anims/claude.ts): tools along the forearm point away from the elbow (−y)
+  hammer: { upright: false, svg: `<path d="M0 6 L0 -30" stroke="#b07a45" stroke-width="6" stroke-linecap="round"/>
+    <path d="M0 6 L0 -30" fill="none" ${S} stroke-width="1.6" opacity=".55"/>
+    <path d="M-15 -40 h22 q8 0 8 5 v1 q0 5 -8 5 h-22z" fill="#8a929c" ${S} stroke-width="2.6"/>` },
+  wrench: { upright: false, svg: `<path d="M0 6 L0 -22" stroke="#8a929c" stroke-width="7" stroke-linecap="round"/>
+    <path d="M-9 -24 q-3 -12 5 -17 l1 9 h6 l1 -9 q8 5 5 17 q-9 6 -18 0z" fill="#8a929c" ${S} stroke-width="2.4"/>` },
+  magnifier: { upright: false, svg: `<path d="M0 6 L0 -14" ${S} stroke-width="5"/>
+    <circle cx="0" cy="-26" r="12" fill="#cfe6f5" fill-opacity=".55" ${S}/>
+    <path d="M-6 -31 q3 -4 8 -4" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".9"/>` },
+  flask: { upright: true, svg: `<g transform="translate(0,-4)">
+    <path d="M-5 -34 v12 l-11 20 q-2 6 5 6 h22 q7 0 5 -6 l-11 -20 v-12z" ${P} ${S} stroke-width="2.6"/>
+    <path d="M-12 -8 h24 l3 6 q1 4 -4 4 h-22 q-5 0 -4 -4z" fill="#46a758" opacity=".85"/>
+    <path d="M-8 -34 h16" ${S} stroke-width="2.6"/>
+    <circle cx="-2" cy="-12" r="2" fill="#46a758"/><circle cx="3" cy="-17" r="1.4" fill="#46a758"/></g>` },
+  terminal: { upright: true, svg: `<g transform="translate(0,-14)">
+    <rect x="-20" y="-15" width="40" height="27" rx="4" ${I}/>
+    <rect x="-17" y="-12" width="34" height="21" rx="2" fill="#1d2330"/>
+    <path d="M-12 -6 l5 4 -5 4 M-4 4 h8" fill="none" stroke="#46a758" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>` },
   wand: { upright: false, svg: `<path d="M0 0 l0 -26" ${S} stroke-width="3"/>
     <path d="M0 -34 l2.5 5 5.5 .8 -4 3.8 1 5.4 -5 -2.6 -5 2.6 1 -5.4 -4 -3.8 5.5 -.8z" ${A} ${S} stroke-width="1.6"/>` },
 };

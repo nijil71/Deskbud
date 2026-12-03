@@ -14,13 +14,57 @@ use tauri::{AppHandle, Emitter};
 
 // PostToolUse ("tool") tells the buddy a session moved on after asking you for permission;
 // SessionEnd ("end") drops a closed session from the "working / needs you" count.
+// PreToolUse ("pre") says what it's about to do, as one word (see `activity`), so he can act it out.
 const EVENTS: &[(&str, &str)] = &[
     ("UserPromptSubmit", "prompt"),
     ("Stop", "stop"),
     ("Notification", "notify"),
+    ("PreToolUse", "pre"),
     ("PostToolUse", "tool"),
     ("SessionEnd", "end"),
 ];
+
+/// What a tool call is, in one word the buddy can act out. Only this word is stored: never the
+/// command, path or query. Pure (unit-tested).
+pub fn activity(tool: &str, input: &Value) -> &'static str {
+    match tool {
+        "Read" | "NotebookRead" => "read",
+        "Grep" | "Glob" | "LS" | "ToolSearch" => "search",
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => "edit",
+        "TodoWrite" | "TaskCreate" | "TaskUpdate" | "ExitPlanMode" | "EnterPlanMode" => "plan",
+        "WebFetch" | "WebSearch" => "web",
+        "Task" | "Agent" => "agent",
+        "Bash" | "PowerShell" => shell_activity(input["command"].as_str().unwrap_or("")),
+        _ => "tool",
+    }
+}
+
+/// A shell command, by its words: tests, builds, installs, git, or just running something.
+fn shell_activity(cmd: &str) -> &'static str {
+    let c = cmd.to_ascii_lowercase();
+    // split into words on anything that isn't part of a word, so "npm run test:unit" has "test"
+    let words: Vec<&str> = c.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')).filter(|w| !w.is_empty()).collect();
+    let has = |w: &str| words.contains(&w);
+    // a commit message can say anything ("add tests"): git first when the command starts with it
+    if words.first().is_some_and(|w| *w == "git" || *w == "gh") {
+        return "git";
+    }
+    if ["test", "tests", "jest", "vitest", "pytest", "mocha", "playwright", "ctest", "phpunit", "rspec"].iter().any(|w| has(w)) {
+        return "test";
+    }
+    if ["install", "ci", "add"].iter().any(|w| has(w)) && ["npm", "pnpm", "yarn", "bun", "pip", "pip3", "uv", "cargo", "winget", "choco", "poetry"].iter().any(|w| has(w))
+        || has("winget")
+    {
+        return "install";
+    }
+    if c.contains("&& git ") || c.contains("; git ") {
+        return "git";
+    }
+    if ["build", "compile", "tsc", "make", "cmake", "msbuild", "webpack", "release", "bundle", "check", "clippy", "lint", "eslint"].iter().any(|w| has(w)) {
+        return "build";
+    }
+    "run"
+}
 
 fn events_file() -> PathBuf {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -313,14 +357,18 @@ fn event_line(event: &str, input: &str, ts: u64) -> Value {
     // which window this session lives in, so the buddy can take you there ("Go to it"); not for
     // "tool" (many per minute) or "end"
     let win = if matches!(event, "prompt" | "stop" | "notify") { host_window(&project, event == "prompt") } else { 0 };
-    json!({
+    let mut line = json!({
         "event": event,
         "project": project,
         "session": v["session_id"].as_str().unwrap_or(""),
         "message": v["message"].as_str().unwrap_or(""),
         "ts": ts,
         "win": win,
-    })
+    });
+    if matches!(event, "pre" | "tool") {
+        line["act"] = json!(activity(v["tool_name"].as_str().unwrap_or(""), &v["tool_input"]));
+    }
+    line
 }
 
 /// A window one of our parent processes owns: (handle, title, it's the foreground window).
@@ -518,7 +566,12 @@ fn set_hooks_at(path: &Path, install: bool) -> Result<(), String> {
         let list = root["hooks"][*name].as_array().cloned().unwrap_or_default();
         let mut list: Vec<Value> = list.into_iter().filter(|e| !is_ours(e)).collect();
         if install {
-            list.push(json!({ "hooks": [{ "type": "command", "command": command_for(short)? }] }));
+            let mut hook = json!({ "type": "command", "command": command_for(short)? });
+            // PreToolUse runs before every tool: ours only records, so Claude Code needn't wait for it
+            if *short == "pre" {
+                hook["async"] = json!(true);
+            }
+            list.push(json!({ "hooks": [hook] }));
         }
         if list.is_empty() {
             root["hooks"].as_object_mut().unwrap().remove(*name);
@@ -604,8 +657,13 @@ pub fn upgrade_hooks() {
 }
 
 fn upgrade_hooks_at(path: &Path) {
-    let n = ours_for(&read_settings(path));
-    if n > 0 && n < EVENTS.len() {
+    let root = read_settings(path);
+    let n = ours_for(&root);
+    // our pre-tool hook from a build that didn't run it in the background yet
+    let sync_pre = root["hooks"]["PreToolUse"].as_array().is_some_and(|l| {
+        l.iter().filter(|e| is_ours(e)).any(|e| e["hooks"][0]["async"] != json!(true))
+    });
+    if n > 0 && (n < EVENTS.len() || sync_pre) {
         let _ = set_hooks_at(path, true);
     }
     // connected before plan usage existed: it comes along (once; switching it off sticks)
@@ -702,6 +760,35 @@ mod tests {
     }
 
     #[test]
+    fn tool_calls_become_one_word_and_nothing_else() {
+        let pre = r#"{"session_id":"t1","cwd":"C:\\x\\demo","tool_name":"Bash","tool_input":{"command":"cd SECRET && npm test"}}"#;
+        let v = event_line("pre", pre, 5);
+        assert_eq!(v["act"], "test");
+        assert_eq!(v["win"], 0, "no window lookup before every tool call");
+        assert!(!v.to_string().contains("SECRET"), "the command itself is never kept");
+        let a = |tool: &str, cmd: &str| activity(tool, &json!({ "command": cmd }));
+        assert_eq!(a("Read", ""), "read");
+        assert_eq!(a("Grep", ""), "search");
+        assert_eq!(a("MultiEdit", ""), "edit");
+        assert_eq!(a("TodoWrite", ""), "plan");
+        assert_eq!(a("WebFetch", ""), "web");
+        assert_eq!(a("Task", ""), "agent");
+        assert_eq!(a("mcp__github__create_issue", ""), "tool");
+        assert_eq!(a("Bash", "cargo test --lib"), "test");
+        assert_eq!(a("Bash", "npm run test:unit"), "test");
+        assert_eq!(a("PowerShell", "npx vitest run"), "test");
+        assert_eq!(a("Bash", "npm install left-pad"), "install");
+        assert_eq!(a("Bash", "pip install -r requirements.txt"), "install");
+        assert_eq!(a("Bash", "git status --short"), "git");
+        assert_eq!(a("Bash", "git commit -m 'add tests'"), "git");
+        assert_eq!(a("Bash", "cd repo && git commit -m 'build stuff'"), "git");
+        assert_eq!(a("Bash", "cargo build --release"), "build");
+        assert_eq!(a("Bash", "npx tsc --noEmit"), "build");
+        assert_eq!(a("Bash", "ls -la"), "run");
+        assert_eq!(a("Bash", "latest-tests.sh"), "run", "words, not substrings");
+    }
+
+    #[test]
     fn permission_requests_show_the_command_and_answer_in_claudes_format() {
         let input = r#"{"session_id":"s9","cwd":"C:\\x\\demo","tool_name":"Bash","tool_input":{"command":"rm -rf node_modules","description":"Remove"},"transcript_path":"SECRET"}"#;
         let v = perm_request(input, "p1", 7);
@@ -764,6 +851,8 @@ mod tests {
         assert_eq!(stop.len(), 2, "user's hook kept, ours added once");
         assert!(stop[1]["hooks"][0]["command"].as_str().unwrap().ends_with("--cc stop"));
         assert_eq!(v["hooks"]["Notification"].as_array().unwrap().len(), 1);
+        assert_eq!(v["hooks"]["PreToolUse"][0]["hooks"][0]["async"], true, "the pre-tool hook never holds Claude up");
+        assert!(v["hooks"]["Stop"][1]["hooks"][0].get("async").is_none(), "the others stay as they were");
         assert!(dir.join("settings.json.deskbud-backup").is_file());
 
         set_hooks_at(&p, false).unwrap();
@@ -777,6 +866,14 @@ mod tests {
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
         assert_eq!(ours_for(&v), EVENTS.len());
         assert_eq!(v["hooks"]["Stop"].as_array().unwrap().len(), 1, "old hook replaced, not duplicated");
+        // a pre-tool hook that blocks (an earlier build): made async, still only one
+        let mut v = v;
+        v["hooks"]["PreToolUse"][0]["hooks"][0].as_object_mut().unwrap().remove("async");
+        std::fs::write(&p, v.to_string()).unwrap();
+        upgrade_hooks_at(&p);
+        let v = read_settings(&p);
+        assert_eq!(v["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+        assert_eq!(v["hooks"]["PreToolUse"][0]["hooks"][0]["async"], true);
         std::fs::write(&p, json!({ "model": "opus" }).to_string()).unwrap();
         upgrade_hooks_at(&p);
         assert!(read_settings(&p)["hooks"].is_null());

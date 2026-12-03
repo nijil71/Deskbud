@@ -31,6 +31,7 @@ import { Senses, SwitchWatch, isFlick, type Pt, type Response } from "./senses";
 import { Lines, type Facts } from "./lines";
 import { LINES, CHANCE } from "./lines.data";
 import { Diary, recall } from "./diary";
+import type { ClaudeNow } from "./anims/claude";
 import { Calendar, upcoming, joinMeeting, type Upcoming } from "../services/calendar";
 
 export interface Presence { idleMs: number; locked: boolean; fullscreen: boolean; inCall: boolean; keepalive: boolean; inHours: boolean; }
@@ -280,7 +281,53 @@ export class Brain {
   private get preempted() {
     const b = this.b;
     return this.away || this.focus.working || this.presence.inCall || this.voice.mode === "quiet" || this.mayDance
-      || this.play.typingNow || !this.s.life || b.hidden || b.dragging || b.world.surface.kind === "air";
+      || this.play.typingNow || !this.s.life || b.hidden || b.dragging || b.world.surface.kind === "air"
+      || this.claudeShown()?.state === "waiting";
+  }
+
+  // ------------------------------------------------------------------ Claude Code, acted out
+
+  /** The Claude Code session he follows (main.ts wires it to the watcher's lead()). */
+  claudeNow: () => ClaudeNow | null = () => null;
+  /** since when he's been acting Claude's work out without a break of his own (0 = he isn't) */
+  private claudeSince = 0;
+  /** a little break of his own, until then: a long stretch of work shouldn't stop his whole day */
+  private claudeBreakUntil = 0;
+
+  /** What he should act out right now: null when it's off, or something more important owns him
+   *  (the same things that come before it in override()). */
+  claudeShown = (): ClaudeNow | null => {
+    const b = this.b;
+    if (!this.s.claudeShow || this.away || this.focus.working || this.presence.inCall || this.voice.mode === "quiet"
+      || this.mayDance || this.play.typingNow || b.hidden) return null;
+    const s = this.claudeNow();
+    if (!s) return null;
+    // on a break: work waits, you don't
+    if (s.state === "working" && Date.now() < this.claudeBreakUntil) return null;
+    return s;
+  };
+
+  /** Should he act Claude's work out now? Every 4 minutes of it he takes ~1.5 minutes of his own
+   *  life (a coffee, a book), unless a session is waiting for you. */
+  private claudeTurn(): boolean {
+    const s = this.claudeShown(), now = Date.now();
+    if (!s) { if (now >= this.claudeBreakUntil) this.claudeSince = 0; return false; }
+    if (!this.claudeSince) this.claudeSince = now;
+    if (s.state === "working" && now - this.claudeSince > 4 * 60_000) {
+      this.claudeBreakUntil = now + 90_000;
+      this.claudeSince = 0;
+      return false;
+    }
+    return true;
+  }
+
+  /** A Claude Code event came in: if he's only pottering about, start acting it out now instead of
+   *  after his current little thing (a book can take 20 s). Never cuts into anything that matters. */
+  onClaudeActivity() {
+    const b = this.b, s = this.claudeShown();
+    if (!s || this.screenTrip || b.priority > 1 || b.world.surface.kind === "air") return;
+    if (["claudeWork", "typeAlong", "focus", "sleep", "quiet", "dance", "walk", "jumpTo", "menuHold"].includes(b.actionName)) return;
+    b.stop();
   }
 
   /** What he must do now, whatever he'd like to: sleep while you're away, focus with you, keep
@@ -298,6 +345,8 @@ export class Brain {
     if (this.mayDance) return ["dance"];
     // you're typing: he types along on his little laptop (silently)
     if (this.play.typingNow) return ["typeAlong"];
+    // Claude Code is working (or waiting for you): he acts out what it's doing
+    if (this.claudeTurn()) return ["claudeWork", { get: this.claudeShown }];
     // watching a video? sit down and watch it with you
     if (this.category === "video" && this.fg && Math.random() < 0.6) {
       this.watch(this.fg);

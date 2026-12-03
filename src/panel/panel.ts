@@ -812,7 +812,8 @@ async function settings() {
 
     <section class="card">
       <h3>${icon("laptop")} Claude Code</h3>
-      <div class="setting"><span class="grow">Tell me when Claude finishes or needs me<small>Only for tasks longer than about 25 s, or when Claude is waiting for you. Right-click your buddy to see which sessions are working. This adds five small hooks to ~/.claude/settings.json (a backup is kept).</small></span><label class="switch"><input type="checkbox" id="cch" ${ccOn ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Tell me when Claude finishes or needs me<small>Only for tasks longer than about 25 s, or when Claude is waiting for you. Right-click your buddy to see which sessions are working. This adds six small hooks to ~/.claude/settings.json (a backup is kept).</small></span><label class="switch"><input type="checkbox" id="cch" ${ccOn ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Act out what Claude is doing<small>While a session works, he does what it's doing: reads a book while it reads files, types while it edits, hammers while it builds, shakes a flask while tests run, and holds up "Your turn" when it's waiting for you. More sessions at once get a little helper each at his feet; click one to go to that session. Only the kind of tool is recorded (read, edit, test…), never the command or file.</small></span><label class="switch"><input type="checkbox" id="cshow" ${S.claudeShow ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Allow or deny Claude's requests from my bubble<small>When Claude asks permission (run a command, edit a file), I show what it wants with Allow, Deny or "In terminal". I never answer on my own. If you're away, or already in your terminal or editor, Claude asks in the terminal as usual.</small></span><label class="switch"><input type="checkbox" id="cap" ${apOn ? "checked" : ""} ${ccOn ? "" : "disabled"}><i></i></label></div>
       <div class="setting"><span class="grow">Show my plan usage<small>Comes on with the switch above. How much of your Claude Pro / Max 5-hour window and week you've used, with a heads-up at 80 % and 95 %. Read from Claude Code's status line (if you have your own status line, it keeps working). Only the two percentages and reset times are saved.</small></span><label class="switch"><input type="checkbox" id="cus" ${usOn ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Sound when Claude is waiting<small>If Claude has finished or needs you and you've been in another window for 2 minutes, play a chime once, or soft waiting music until you go back (at most 3 minutes). Never during calls or in Quiet mode. The bubble's "Go to it" takes you to that terminal or editor.</small></span>
@@ -872,6 +873,7 @@ async function settings() {
   chk("#hon", (v) => (S.hush.on = v));
   chk("#cpau", (v) => (S.callPause = v));
   sel("#cwait", (v) => (S.claudeWait = v as Settings["claudeWait"]));
+  chk("#cshow", (v) => (S.claudeShow = v));
   $<HTMLInputElement>("#hlist").onchange = (e) => {
     S.hush.list = (e.target as HTMLInputElement).value.split(",").map((k) => k.trim()).filter(Boolean).slice(0, 60);
     save(); toast("Saved");

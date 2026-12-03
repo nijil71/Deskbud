@@ -68,6 +68,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 - **Keep things in view.** Ctrl+Alt+T keeps any window on top, and **Pin a screenshot** floats a snip above everything.
 - **"Who's using this file?"** Drop a file that won't delete or save, and he names the program holding it and can ask it to close.
 - **Claude Code.** Optional: he tells you when a long [Claude Code](https://claude.com/claude-code) task finishes, and can show its permission requests in his bubble so you can **Allow** or **Deny** without going back to the terminal.
+- **Watch Claude work.** While Claude Code works he acts it out: a book while it reads files, his laptop while it edits, a hammer for builds, a flask for tests, and a "Your turn" sign when it needs you. Other sessions get a little helper each at his feet; click one to jump to that session.
 - **Claude plan usage.** Optional: how much of your Claude 5-hour window and week is left, with a heads-up near the limit.
 - **Loose ends.** At the end of the day he lists repos with uncommitted or unpushed work, so nothing is stranded on this PC overnight.
 - **Page me from scripts.** `deskbud --page "Build finished"` makes him hold up a sign; `deskbud --ask "Deploy?"` waits for your answer. Handy for builds, scheduled tasks and AI agents.

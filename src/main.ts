@@ -9,12 +9,14 @@ import { registerLife } from "./buddy/anims/life";
 import { registerWork } from "./buddy/anims/work";
 import { registerPlay } from "./buddy/anims/play";
 import { registerDance } from "./buddy/anims/dance";
+import { registerClaude } from "./buddy/anims/claude";
+import { Helpers } from "./ui/helpers";
 import { rhythm } from "./services/rhythm";
 import { offerDownload, setupDrop } from "./ui/drop";
 import { Shelf } from "./ui/shelf";
 import { isVideoLink } from "./shared/links";
 import { checkForUpdate, startUpdateChecks } from "./services/update";
-import { setupClaude, countLabel, fmtDur, goToSession, type ClaudeWatcher } from "./services/claude";
+import { setupClaude, countLabel, fmtDur, goToSession, ACT_WORDS, type ClaudeWatcher } from "./services/claude";
 import { setupInbox } from "./services/inbox";
 import { chime } from "./services/focus";
 import { NOISE_KINDS } from "./services/noise";
@@ -41,7 +43,10 @@ registerLife(buddy);
 registerWork(buddy);
 registerPlay(buddy);
 registerDance(buddy);
+registerClaude(buddy);
 const ui = new Overlay(stage, buddy);
+/** a little helper beside him for each Claude Code session he isn't acting out himself */
+const helpers = new Helpers(stage, ui);
 // actions speak through here: reactions may be silenced, and carry their suggestion key
 buddy.say = (text, opts = {}) => {
   if (buddy.silent) return;
@@ -378,7 +383,7 @@ function showClaudeSessions() {
   if (!list.length) { ui.say("No Claude sessions running right now", { ms: 2500 }); return; }
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
   const rows = list.slice(0, 6).map((s) =>
-    `${s.state === "waiting" ? "🔔" : "⏳"} <b>${esc(s.project || "Claude")}</b> <small>${s.state === "waiting" ? "needs you" : "working"} · ${fmtDur(Date.now() - s.since)}</small>`);
+    `${s.state === "waiting" ? "🔔" : "⏳"} <b>${esc(s.project || "Claude")}</b> <small>${s.state === "waiting" ? "needs you" : ACT_WORDS[s.act]} · ${fmtDur(Date.now() - s.since)}</small>`);
   if (list.length > 6) rows.push(`<small>and ${list.length - 6} more</small>`);
   // "Go to …": jump to a session's terminal / editor (the ones waiting for you first)
   const go = list.filter((s) => s.win).slice(0, 3).map((s) => ({
@@ -521,7 +526,12 @@ async function boot() {
     fg: () => brain.fgId,
     sound: () => settings.claudeWait,
     hush: () => voice.inCall || voice.mode === "quiet" || brain.presence.locked,
+    helpers,
+    onActivity: () => brain.onClaudeActivity(),
   });
+  // he acts out the session he follows; helpers hide while he's carried or flying
+  brain.claudeNow = () => claude?.lead() ?? null;
+  helpers.visible = () => settings.claudeShow && !buddy.dragging && buddy.world.surface.kind !== "air" && !buddy.hidden;
   invoke("set_typing", { on: settings.play.typing }).catch(() => {});
   let wasInCall = false;
   await listen<Presence>("presence", (e) => {

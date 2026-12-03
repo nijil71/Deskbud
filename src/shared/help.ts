@@ -49,6 +49,7 @@ export const HELP: HelpItem[] = [
 
   // Claude Code
   { id: "claude", group: "Claude Code", icon: "laptop", title: "Claude Code notifications", text: "He tells you when a long Claude Code task finishes or needs you, with Go to it. Optionally Allow or Deny its requests from his bubble.", how: "Settings → Claude Code.", words: "ai agent hooks permission", try: { tab: "settings", label: "Settings" } },
+  { id: "claude-act", group: "Claude Code", icon: "laptop", title: "Watch Claude work", text: "While Claude Code works he acts it out: a book for reading files, the laptop for edits, a hammer for builds, a flask for tests, and a \"Your turn\" sign when it's waiting. Each extra session gets a little helper at his feet; click it to go there.", how: "Settings → Claude Code → Act out what Claude is doing.", words: "ai agent sessions helpers status activity", try: { tab: "settings", label: "Settings" } },
   { id: "plan", group: "Claude Code", icon: "zap", title: "Claude plan usage", text: "How much of your 5-hour window and week is used, with a heads-up near the limit.", how: "Settings → Claude Code → Show my plan usage.", words: "limit quota rate" },
   { id: "loose", group: "Claude Code", icon: "folder", title: "Loose ends", text: "At the end of the day he lists repos with uncommitted or unpushed work, so nothing's stranded on this PC.", how: "Automatic at wrap-up time. Settings → Claude Code.", words: "git commit push uncommitted" },
 

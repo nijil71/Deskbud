@@ -58,6 +58,8 @@ export interface Settings {
   noise: { sound: NoiseKind; volume: number; inFocus: boolean };
   /** a sound when Claude Code has waited for you 2+ minutes while you're in another window */
   claudeWait: WaitSound;
+  /** act out what Claude Code is doing (and a little helper for each other session) */
+  claudeShow: boolean;
   /** focus guard: a nudge when you open one of these during a focus round (sites by name, programs by .exe) */
   guard: { on: boolean; list: string[] };
   weather: { city: string; lat: number | null; lon: number | null; unit: "c" | "f" };
@@ -129,6 +131,7 @@ export const DEFAULTS: Settings = {
   callPause: true,
   noise: { sound: "brown", volume: 0.5, inFocus: false },
   claudeWait: "off",
+  claudeShow: true,
   dance: true,
   looseEnds: { on: true, folders: [] },
   weather: { city: "", lat: null, lon: null, unit: "c" },

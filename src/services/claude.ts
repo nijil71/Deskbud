@@ -9,11 +9,31 @@ import { WaitMusic, waitChime, type WaitSound } from "./waitsound.ts";
 import type { Buddy } from "../buddy/buddy";
 import type { Overlay } from "../ui/overlay";
 
-/** `win`: the window the session runs in (terminal / editor), 0 if unknown (see cc.rs host_window) */
-export interface ClaudeEvent { event: "prompt" | "stop" | "notify" | "tool" | "end"; project: string; session: string; message: string; ts: number; win?: number }
+/** What a session is doing, in one word (cc.rs `activity`), plus "think": between tools, Claude is
+ *  writing its next step. */
+export type Act = "think" | "read" | "search" | "edit" | "plan" | "web" | "agent" | "test" | "build" | "install" | "git" | "run" | "tool";
+const ACTS = new Set<string>(["think", "read", "search", "edit", "plan", "web", "agent", "test", "build", "install", "git", "run", "tool"]);
 
-/** A session the buddy is counting: Claude is working on it, or waiting for you. */
-export interface ClaudeSession { key: string; project: string; state: "working" | "waiting"; since: number; seen: number; win?: number }
+/** `win`: the window the session runs in (terminal / editor), 0 if unknown (see cc.rs host_window).
+ *  `act`: for "pre" (about to use a tool) and "tool" (just used one), what kind of tool. */
+export interface ClaudeEvent { event: "prompt" | "stop" | "notify" | "pre" | "tool" | "end"; project: string; session: string; message: string; ts: number; win?: number; act?: string }
+
+/** A session the buddy is counting: Claude is working on it, or waiting for you. `act` is what it's
+ *  doing right now, since `actAt`. */
+export interface ClaudeSession { key: string; project: string; state: "working" | "waiting"; since: number; seen: number; win?: number; act: Act; actAt: number }
+
+/** A little helper beside the buddy, for a session he isn't acting out himself. */
+export interface HelperView { key: string; project: string; state: "working" | "waiting" | "done"; act: Act; win: number }
+
+/** A helper whose session finished stays this long, cheering, before it leaves. */
+export const DONE_SHOW_MS = 12_000;
+
+/** Plain words for an activity (tooltips, the sessions list). */
+export const ACT_WORDS: Record<Act, string> = {
+  think: "thinking", read: "reading files", search: "searching the code", edit: "editing code", plan: "planning",
+  web: "reading the web", agent: "briefing a helper", test: "running tests", build: "building", install: "installing packages",
+  git: "using git", run: "running a command", tool: "using a tool",
+};
 
 interface Ctx {
   b: Buddy;
@@ -29,6 +49,10 @@ interface Ctx {
   sound?: () => WaitSound;
   /** no sound right now: a call, quiet mode, shh, locked */
   hush?: () => boolean;
+  /** the little helpers beside the buddy, one per session he isn't acting out (ui/helpers.ts) */
+  helpers?: { update(list: HelperView[], go: (h: HelperView) => void): void };
+  /** any Claude Code event arrived (the brain starts acting it out without waiting for his next idea) */
+  onActivity?: () => void;
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -47,9 +71,18 @@ export class ClaudeWatcher {
   private stoppedAt = new Map<string, number>(); // session → when it last finished
   private live = new Map<string, ClaudeSession>(); // working or waiting right now
   private wins = new Map<string, number>(); // session → its window
+  /** sessions that finished lately (for their helper's little cheer) */
+  private finished = new Map<string, { project: string; ts: number }>();
+  /** the session the buddy himself acts out; sticks until it stops, so he doesn't flit between them */
+  private leadKey = "";
 
   /** The session's window. The one seen at a prompt wins: you were typing in it. */
   windowOf(key: string) { return this.wins.get(key) ?? 0; }
+
+  private setAct(s: ClaudeSession, act: string | undefined, ts: number) {
+    const a = (act && ACTS.has(act) ? act : "tool") as Act;
+    if (s.act !== a) { s.act = a; s.actAt = ts; }
+  }
 
   handle(e: ClaudeEvent): { kind: "done" | "needs"; dur?: number } | null {
     const key = e.session || e.project;
@@ -58,17 +91,26 @@ export class ClaudeWatcher {
     if (cur) cur.seen = e.ts;
     if (e.event === "prompt") {
       this.started.set(key, e.ts);
-      this.live.set(key, { key, project: e.project, state: "working", since: e.ts, seen: e.ts });
+      this.finished.delete(key);
+      this.live.set(key, { key, project: e.project, state: "working", since: e.ts, seen: e.ts, act: "think", actAt: e.ts });
       return null;
     }
-    if (e.event === "tool") {
+    if (e.event === "tool" || e.event === "pre") {
       // Approved (or never asked): back to work. A tool call we never saw a prompt for still means it's working.
-      if (cur?.state === "waiting") { cur.state = "working"; cur.since = e.ts; }
-      else if (!cur) this.live.set(key, { key, project: e.project, state: "working", since: e.ts, seen: e.ts });
+      // A "pre" while waiting is the next tool: its own permission prompt (if any) comes after it.
+      let s = cur;
+      // The pre-tool hook runs in the background, so its line can land after a later one (the
+      // permission prompt it came before): older than what we know is stale, never "back to work".
+      if (s && e.ts < Math.max(s.since, s.actAt)) return null;
+      if (s?.state === "waiting") { s.state = "working"; s.since = e.ts; }
+      else if (!s) { s = { key, project: e.project, state: "working", since: e.ts, seen: e.ts, act: "think", actAt: e.ts }; this.live.set(key, s); this.finished.delete(key); }
+      // about to use a tool: that's what it's doing. Just used one: it's thinking about the next step.
+      this.setAct(s, e.event === "pre" ? e.act : "think", e.ts);
       return null;
     }
     if (e.event === "end") {
-      this.started.delete(key); this.live.delete(key); this.stoppedAt.delete(key); this.wins.delete(key);
+      this.started.delete(key); this.live.delete(key); this.stoppedAt.delete(key); this.wins.delete(key); this.finished.delete(key);
+      if (this.leadKey === key) this.leadKey = "";
       return null;
     }
     if (e.event === "stop") {
@@ -76,6 +118,9 @@ export class ClaudeWatcher {
       this.started.delete(key);
       this.live.delete(key);
       this.stoppedAt.set(key, e.ts);
+      // the buddy celebrates his own session himself; a helper's gets a little cheer
+      if (this.leadKey === key) this.leadKey = "";
+      else if (cur) this.finished.set(key, { project: cur.project, ts: e.ts });
       const dur = t0 !== undefined ? e.ts - t0 : 0;
       return dur >= LONG_TASK_MS ? { kind: "done", dur } : null;
     }
@@ -87,7 +132,7 @@ export class ClaudeWatcher {
       // A permission prompt or question mid-task: count it. The idle reminder alerts but isn't a live task.
       if (!idle) {
         if (cur) { cur.state = "waiting"; cur.since = e.ts; }
-        else this.live.set(key, { key, project: e.project, state: "waiting", since: e.ts, seen: e.ts });
+        else this.live.set(key, { key, project: e.project, state: "waiting", since: e.ts, seen: e.ts, act: "think", actAt: e.ts });
       }
       return { kind: "needs" };
     }
@@ -107,6 +152,28 @@ export class ClaudeWatcher {
     const all = this.sessions(now);
     const waiting = all.filter((s) => s.state === "waiting").length;
     return { working: all.length - waiting, waiting };
+  }
+
+  /** The session the buddy acts out: the one he's on until it stops, else the latest active one. */
+  lead(now = Date.now()): ClaudeSession | null {
+    const all = this.sessions(now);
+    let s = all.find((x) => x.key === this.leadKey);
+    if (!s) {
+      s = [...all].sort((a, b) => b.seen - a.seen)[0];
+      this.leadKey = s?.key ?? "";
+    }
+    return s ?? null;
+  }
+
+  /** Every other session gets a helper: live ones (waiting first), then ones that just finished. */
+  helpers(now = Date.now()): HelperView[] {
+    const lead = this.lead(now)?.key ?? "";
+    for (const [k, f] of this.finished) if (now - f.ts > DONE_SHOW_MS) this.finished.delete(k);
+    const live = this.sessions(now).filter((s) => s.key !== lead)
+      .map((s): HelperView => ({ key: s.key, project: s.project, state: s.state, act: s.act, win: s.win ?? 0 }));
+    const done = [...this.finished].filter(([k]) => k !== lead && !this.live.has(k))
+      .map(([k, f]): HelperView => ({ key: k, project: f.project, state: "done", act: "think", win: this.wins.get(k) ?? 0 }));
+    return [...live, ...done];
   }
 }
 
@@ -164,13 +231,20 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
   const alarm = new WaitAlarm();
   const music = new WaitMusic();
   let last = "";
+  // the little helpers for the other sessions: redrawn on every event, and each second (a finished
+  // one leaves after its cheer; they hide while he's in the air)
+  const goHelper = (h: HelperView) => { alarm.ack(h.key); goToSession(c.ui, h.win); };
+  const refresh = () => c.helpers?.update(w.helpers(), goHelper);
+  setInterval(refresh, 1000);
   await listen<ClaudeEvent>("claude-event", ({ payload: e }) => {
     const key = e.session || e.project;
     const r = w.handle(e);
-    if (e.event === "prompt" || e.event === "tool" || e.event === "end") alarm.clear(key);
+    if (e.event === "prompt" || e.event === "pre" || e.event === "tool" || e.event === "end") alarm.clear(key);
     if (r) alarm.wait(key, e.ts, w.windowOf(key));
     const label = countLabel(w.counts());
     if (label !== last) { last = label; c.changed?.(); }
+    refresh();
+    c.onActivity?.();
     if (!r || c.dnd()) return;
     if (r.kind === "needs" && c.asking?.().has(e.session)) return;
     const where = e.project ? ` in <b>${esc(e.project)}</b>` : "";

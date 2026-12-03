@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isVideoLink } from "../src/shared/links.ts";
-import { ClaudeWatcher, WaitAlarm, WAIT_SOUND_AFTER, fmtDur, countLabel, type ClaudeEvent } from "../src/services/claude.ts";
+import { ClaudeWatcher, WaitAlarm, WAIT_SOUND_AFTER, DONE_SHOW_MS, fmtDur, countLabel, type ClaudeEvent } from "../src/services/claude.ts";
 import { MENU_ITEMS, MENU_DEFAULTS, menuShows } from "../src/shared/menu.ts";
 
 test("video links: single videos yes, channels/home pages/other sites no", () => {
@@ -328,6 +328,58 @@ test("claude: a session remembers its window; the one from the prompt wins", () 
   assert.equal(w.windowOf("s1"), 0, "forgotten when the session ends");
   w.handle({ ...ev("notify", 0, "Needs permission", "s2"), win: 444 });
   assert.equal(w.windowOf("s2"), 444, "no prompt seen: the first window we hear of");
+});
+
+test("claude acted out: about to use a tool = that tool; just used one = thinking; unknown words = a tool", () => {
+  const w = new ClaudeWatcher();
+  w.handle(ev("prompt", 0));
+  assert.equal(w.lead(0)?.act, "think", "a fresh prompt: thinking");
+  w.handle({ ...ev("pre", 1_000), act: "read" });
+  assert.equal(w.lead(1_000)?.act, "read");
+  assert.equal(w.lead(1_000)?.actAt, 1_000);
+  w.handle({ ...ev("pre", 2_000), act: "read" });
+  assert.equal(w.lead(2_000)?.actAt, 1_000, "the same activity keeps its start (for 'running a long time')");
+  w.handle({ ...ev("tool", 3_000), act: "read" });
+  assert.equal(w.lead(3_000)?.act, "think");
+  w.handle({ ...ev("pre", 4_000), act: "<script>" });
+  assert.equal(w.lead(4_000)?.act, "tool");
+  // permission: the pre comes first, then the prompt; he holds up "Your turn" until it moves on
+  w.handle({ ...ev("pre", 5_000), act: "build" });
+  w.handle(ev("notify", 5_100, "Claude needs your permission to use Bash"));
+  assert.equal(w.lead(5_200)?.state, "waiting");
+  // the background pre-tool hook can land late: a line older than the prompt doesn't undo "waiting"
+  w.handle({ ...ev("pre", 5_050), act: "build" });
+  assert.equal(w.lead(5_300)?.state, "waiting");
+  w.handle({ ...ev("tool", 9_000), act: "build" });
+  assert.equal(w.lead(9_000)?.state, "working");
+});
+
+test("claude helpers: he follows one session, the others get helpers; a finished helper cheers, then leaves", () => {
+  const w = new ClaudeWatcher();
+  w.handle(ev("prompt", 0, "", "a"));
+  assert.equal(w.lead(0)?.key, "a");
+  assert.deepEqual(w.helpers(0), [], "one session: he acts it out himself, no helper");
+  w.handle({ ...ev("prompt", 1_000, "", "b"), project: "site" });
+  w.handle({ ...ev("pre", 2_000, "", "b"), act: "test" });
+  assert.equal(w.lead(2_000)?.key, "a", "sticks with the session he's on");
+  assert.deepEqual(w.helpers(2_000).map((h) => [h.key, h.state, h.act, h.project]), [["b", "working", "test", "site"]]);
+  // b finishes: its helper cheers for a while, then goes
+  w.handle(ev("stop", 30_000, "", "b"));
+  assert.deepEqual(w.helpers(31_000).map((h) => [h.key, h.state]), [["b", "done"]]);
+  assert.deepEqual(w.helpers(30_000 + DONE_SHOW_MS + 1), []);
+  // his own session finishes: no helper for it (he celebrates himself), and he moves to the next one
+  w.handle(ev("prompt", 50_000, "", "c"));
+  w.handle(ev("stop", 60_000, "", "a"));
+  assert.deepEqual(w.helpers(61_000), []);
+  assert.equal(w.lead(61_000)?.key, "c");
+  // a new prompt for a finished helper's session brings it back to work at once
+  w.handle(ev("prompt", 70_000, "", "b"));
+  w.handle(ev("stop", 71_000, "", "b"));
+  w.handle(ev("prompt", 72_000, "", "b"));
+  assert.deepEqual(w.helpers(72_000).map((h) => [h.key, h.state]), [["b", "working"]]);
+  // closed: gone everywhere
+  w.handle(ev("end", 80_000, "", "b"));
+  assert.deepEqual(w.helpers(80_000), []);
 });
 
 test("waiting sound: only after 2 min, only while you're elsewhere, stops when you're back", () => {
