@@ -5,7 +5,7 @@ import { store, today } from "../shared/settings.ts";
 import { load, type Store } from "@tauri-apps/plugin-store";
 import { archive, type History } from "./report.ts";
 
-export interface Thing { s: number; app: string; kind: "project" | "doc" | "site" | "meeting" }
+export interface Thing { s: number; app: string; kind: "project" | "doc" | "site" | "meeting" | "remote" }
 export interface DayLog {
   day: string;                          // YYYY-MM-DD
   first: number; last: number;          // minutes after midnight (first / last time at the desk)
@@ -87,6 +87,17 @@ const APPS: Record<string, string> = {
   "notion.exe": "Notion", "obsidian.exe": "Obsidian", "postman.exe": "Postman", "ssms.exe": "SQL Studio",
   "claude.exe": "Claude", "chatgpt.exe": "ChatGPT", "githubdesktop.exe": "GitHub Desktop",
 };
+
+/** Remote desktop / VDI clients: exe -> the name their time is filed under. */
+const REMOTE: Record<string, string> = {
+  "mstsc.exe": "Remote Desktop", "msrdc.exe": "Remote Desktop", "rdcman.exe": "Remote Desktop",
+  "wfica32.exe": "Citrix", "cdviewer.exe": "Citrix",
+  "vmware-view.exe": "Horizon", "horizon-client.exe": "Horizon",
+  "workspaces.exe": "WorkSpaces",
+};
+for (const [e, n] of Object.entries(REMOTE)) APPS[e] ??= n;
+/** Window-title parts that name the client rather than the machine or app inside it. */
+const REMOTE_CHROME = /^(\\+remote|remote desktop( connection( manager)?)?|desktop viewer|citrix workspace|(vmware |omnissa )?horizon( client)?|amazon workspaces|windows app|azure virtual desktop)$/i;
 export function appName(exe: string) {
   const e = exe.toLowerCase();
   return APPS[e] ?? (e.replace(/\.exe$/, "").replace(/^./, (c) => c.toUpperCase()) || "Something");
@@ -111,6 +122,14 @@ export function thingOf(exe: string, title: string, ignore: string[] = []): { na
   if (ignore.some((w) => w && t.toLowerCase().includes(w.toLowerCase()))) return null;
   const parts = t.split(/ [-–—|] /).map((s) => s.trim()).filter(Boolean);
   const clip = (s: string) => s.length > 40 ? s.slice(0, 39) + "…" : s;
+
+  // "host - Remote Desktop Connection", "Win11 Desktop - Desktop Viewer", "Book1 - Excel (Remote)"
+  const client = REMOTE[e];
+  if (client) {
+    const inner = parts.map((p) => p.replace(/\s*\(remote\)$/i, "")).filter((p) => p && !REMOTE_CHROME.test(p));
+    const what = inner[inner.length - 1];
+    return { name: what ? `${client}: ${clip(what)}` : client, kind: "remote" };
+  }
 
   if (/^(code|cursor)\.exe$/.test(e)) {           // "file.ts - Project - Visual Studio Code"
     const p = parts.length >= 3 ? parts[parts.length - 2] : parts.length === 2 ? parts[0] : "";
