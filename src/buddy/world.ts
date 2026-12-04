@@ -77,11 +77,14 @@ export class World {
   floorY(x = this.fx) {
     const m = this.pin ?? this.monitorAt(x);
     let f = m.work.y + m.work.h;
-    // An auto-hide taskbar isn't part of the work area; while it's slid up, stand on it.
+    // An auto-hide taskbar isn't part of the work area; while it's up, stand on it. It counts as
+    // fully up as soon as it starts sliding in (its top will be the screen bottom minus its height)
+    // and as gone only once it's fully hidden: aiming at where it is mid-slide landed him 40 px
+    // behind it, and following it down frame by frame would make him sink with it.
     const bottom = m.bounds.y + m.bounds.h;
     for (const t of this.taskbars) {
       const atBottom = t.y + t.h >= bottom - 2 && t.y > m.bounds.y + m.bounds.h / 2;
-      if (atBottom && x >= t.x && x <= t.x + t.w && t.y < bottom - 8) f = Math.min(f, t.y);
+      if (atBottom && x >= t.x && x <= t.x + t.w && t.y < bottom - 8) f = Math.min(f, bottom - t.h);
     }
     return f;
   }
@@ -230,8 +233,13 @@ export class World {
     if (this.surface.kind === "floor") {
       const fy = this.floorY();
       if (Math.abs(fy - this.fy) > 1) {
-        // taskbar slid in/out → hop up / drop down; otherwise (monitor change, busy) just snap
-        if (!(Math.abs(fy - this.fy) > 12 && this.onFloorShift?.(this.fy, fy))) this.fy = fy;
+        // taskbar slid in/out → hop up / drop down. Busy with something else: carried along by
+        // the taskbar, about as fast as it slides (a 60 px snap in one frame looked like a glitch).
+        // A big jump (another monitor, a resolution change) still snaps.
+        const d = Math.abs(fy - this.fy);
+        if (!(d > 12 && this.onFloorShift?.(this.fy, fy))) {
+          this.fy = d > 200 * this.scale || d < 1.5 ? fy : this.fy + (fy - this.fy) * Math.min(1, dt * 16);
+        }
       }
       return;
     }

@@ -77,14 +77,18 @@ export function registerCore(b: Buddy) {
   });
 
   // ------------------------------------------------------------ jump to a point (e.g. a window top)
-  b.register("jumpTo", (a: { x: number; y: number; onLand?: () => void }): Action => {
+  // quick: a small hop with a short crouch and no dust (stepping up onto the taskbar again)
+  b.register("jumpTo", (a: { x: number; y: number; onLand?: () => void; quick?: boolean }): Action => {
     let sx = 0, sy = 0, T = 0.8, launched = false;
     return {
       name: "jumpTo", dur: Infinity, fps: "high", priority: 3, blend: 0.12,
-      enter(b) { sx = b.world.fx; sy = b.world.fy; b.facing = Math.sign(a.x - sx) || b.facing; b.world.surface = { kind: "air" }; T = clamp(0.55 + Math.hypot(a.x - sx, a.y - sy) / b.world.scale / 1400, 0.6, 1.05); },
+      enter(b) {
+        sx = b.world.fx; sy = b.world.fy; b.facing = Math.sign(a.x - sx) || b.facing; b.world.surface = { kind: "air" };
+        T = a.quick ? 0.4 : clamp(0.55 + Math.hypot(a.x - sx, a.y - sy) / b.world.scale / 1400, 0.6, 1.05);
+      },
       update(b, t, _dt, p) {
         const w = b.world;
-        const crouch = 0.28;
+        const crouch = a.quick ? 0.12 : 0.28;
         if (t < crouch) { // anticipation
           const k = easeOut(t / crouch);
           p.sy = 1 - 0.16 * k; p.sx = 1 + 0.1 * k;
@@ -92,9 +96,9 @@ export function registerCore(b: Buddy) {
           p.aL1 = 8 - 30 * k; p.aR1 = 8 - 30 * k; p.eyeMode = "squint"; p.mouth = "flat";
           return;
         }
-        if (!launched) { launched = true; b.fx.burst("dust", CX, 352, 5, 60); }
+        if (!launched) { launched = true; if (!a.quick) b.fx.burst("dust", CX, 352, 5, 60); }
         const k = Math.min(1, (t - crouch) / T);
-        const apex = Math.max(90 * w.scale, (sy - a.y) * 0.35 + 60 * w.scale);
+        const apex = a.quick ? (sy - a.y) * 0.3 + 24 * w.scale : Math.max(90 * w.scale, (sy - a.y) * 0.35 + 60 * w.scale);
         w.fx = sx + (a.x - sx) * k;
         w.fy = sy + (a.y - sy) * k - apex * 4 * k * (1 - k);
         // stretch with vertical speed (fastest at take-off and landing, round at the top), keeping

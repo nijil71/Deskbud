@@ -1034,10 +1034,14 @@ async function boot() {
     const busy = ["jumpTo", "airborne", "land", "dragged"].includes(buddy.actionName);
     if (busy) return true; // already mid-air: the landing will find the new floor
     if (buddy.priority >= 2 || buddy.actionName === "sleep" || buddy.actionName === "sit" || buddy.dragging) return false;
-    if (performance.now() - lastHop < 15_000) return false; // don't make a show of it every time
-    lastHop = performance.now();
-    if (to < from) buddy.play("jumpTo", { x: buddy.world.fx, y: to }, { force: true });
-    else { buddy.world.launch(0, 0); buddy.play("airborne", undefined, { force: true }); }
+    // the floor left from under him: he falls, always (snapping down 60 px in one frame looked
+    // like a glitch). Up onto it: the full leap once in a while, a quick plain hop in between.
+    if (to > from) { buddy.world.launch(0, 0); buddy.play("airborne", undefined, { force: true }); return true; }
+    const quick = performance.now() - lastHop < 15_000;
+    if (!quick) lastHop = performance.now();
+    // onLand: back to standing on the floor (without it he stayed "in the air" after the hop:
+    // never falling when the taskbar left, floating above the screen's edge)
+    buddy.play("jumpTo", { x: buddy.world.fx, y: to, quick, onLand: () => { const w = buddy.world; w.surface = { kind: "floor" }; w.fy = w.floorY(); } }, { force: true });
     return true;
   };
   await listen<boolean>("keepalive-toggled", (e) => {

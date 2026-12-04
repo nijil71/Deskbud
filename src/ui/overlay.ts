@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Buddy, SayOpts } from "../buddy/buddy";
 import { icon, iconize } from "../shared/icons";
 import { CX, HIP_Y, NECK, FACE, W, H } from "../buddy/rig";
+import { HAND_PROPS } from "../buddy/props";
 
 const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -208,7 +209,8 @@ export class Overlay {
   /** Keep bubble/ring anchored above the head. Called each frame; touches DOM only on change. */
   place() {
     const p = this.b.pose;
-    const headTop = HIP_Y + p.y + NECK + FACE - 128;
+    // above whatever he holds up over his head (an umbrella), not drawn over it
+    const headTop = HIP_Y + p.y + NECK + FACE - 128 - Math.max(HAND_PROPS[p.propR]?.lift ?? 0, HAND_PROPS[p.propL]?.lift ?? 0);
     // its whole width on screen, not just its middle (the tail stays over him as far as it can)
     const half = this.bubbleVisible ? this.bw / 2 + 2 : 12;
     const x0 = this.bubbleVisible ? Math.min(12, this.vis.x0) : 12, x1 = this.bubbleVisible ? Math.max(W - 12, this.vis.x1) : W - 12;

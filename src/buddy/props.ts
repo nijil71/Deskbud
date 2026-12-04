@@ -6,7 +6,9 @@ const P = `fill="var(--paper)"`;
 const I = `fill="var(--ink)"`;
 const A = `fill="var(--accent)"`;
 
-export interface Prop { svg: string; upright: boolean; }
+export interface Prop { svg: string; upright: boolean;
+  /** how far it reaches above his head (px): his speech bubble rises by this much, so it isn't drawn over it */
+  lift?: number }
 
 export const HAND_PROPS: Record<string, Prop> = {
   mug: { upright: true, svg: `
@@ -47,10 +49,11 @@ export const HAND_PROPS: Record<string, Prop> = {
     <rect x="-8" y="-25" width="12" height="6" rx="2" ${I}/>
     <circle cx="0" cy="-9" r="7.5" ${P} stroke="var(--ink)" stroke-width="2.5"/>
     <circle cx="0" cy="-9" r="3.5" ${I}/></g>` },
-  umbrella: { upright: true, svg: `
-    <path d="M0 0 L-32 -160" ${S} stroke-width="3"/>
+  // the canopy clears his tallest hair spike (it used to sit low enough for the spikes to poke through)
+  umbrella: { upright: true, lift: 78, svg: `
+    <path d="M0 0 L-42 -212" ${S} stroke-width="3"/>
     <path d="M0 4 q0 6 -6 5" fill="none" ${S} stroke-width="3"/>
-    <g transform="translate(-32,0)"><path d="M-84 -156 q84 -76 168 0 q-21 -12 -42 0 q-21 -12 -42 0 q-21 -12 -42 0 q-21 -12 -42 0z" ${A} ${S}/>
+    <g transform="translate(-42,-52)"><path d="M-84 -156 q84 -76 168 0 q-21 -12 -42 0 q-21 -12 -42 0 q-21 -12 -42 0 q-21 -12 -42 0z" ${A} ${S}/>
     <path d="M0 -194 v-8" ${S} stroke-width="3"/></g>` },
   fan: { upright: false, svg: `
     <path d="M0 0 l-14 -24 q14 -10 28 0z" ${P} ${S} stroke-width="2.6"/>
