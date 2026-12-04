@@ -1,6 +1,6 @@
 // Personality: hobbies, emotions, sleep.
 import type { Buddy, Action } from "../buddy";
-import { bump, clamp, easeInOut, easeOutBack, pick, rand, seg } from "../pose";
+import { arc, bump, clamp, easeInOut, easeOutBack, env, pick, rand, seg } from "../pose";
 import { armsUp, handToMouth, holdFront, sit, wave } from "./util";
 import { CX, GROUND } from "../rig";
 
@@ -59,52 +59,90 @@ export function registerLife(b: Buddy) {
     },
   }));
 
+  // A big stretch as a string of key poses, each held long enough to read: a small dip, then the
+  // reach (one arm a beat behind the other, head going back last), a trembling hold on tiptoe, lean
+  // one way, then the other, and the release, where the arms drop fast and he sags with the exhale.
   b.register("stretch", (): Action => ({
-    name: "stretch", dur: 4.4, fps: "high", priority: 1,
+    name: "stretch", dur: 4.7, fps: "high", priority: 1,
     update(_b, t, _dt, p) {
-      const up = easeInOut(seg(t, 0, 0.8)) * (1 - easeInOut(seg(t, 3.6, 4.4)));
+      const dip = env(t, 0, 0.22, 0.26, 0.5);
+      const up = env(t, 0.28, 0.9, 3.75, 4.15), up2 = env(t, 0.36, 0.98, 3.8, 4.2);
+      const strain = env(t, 0.9, 1.05, 1.6, 1.75);
+      const lean = -7 * env(t, 1.7, 2.15, 2.45, 2.75) + 6 * env(t, 2.65, 3.1, 3.4, 3.7);
+      const sag = env(t, 4.05, 4.18, 4.25, 4.65);
       armsUp(p, up, 8);
-      p.sy = 1 + 0.07 * up; p.sx = 1 - 0.03 * up;
-      p.y = -4 * up; p.lL2 = 0; p.lR2 = 0;
-      const lean = Math.sin(seg(t, 1, 3.4) * Math.PI * 2) * 12 * up;
-      p.rot = lean; p.torso = lean * 0.5;
-      p.eyeMode = up > 0.5 ? "closed" : "normal";
-      p.mouth = up > 0.5 ? (t < 2 ? "yawn" : "smile") : "o";
-      p.head = -6 * up;
+      p.aR1 = 8 + (118 + 1.2 - 8) * up2; // the right arm arrives a beat later
+      p.aL1 -= 22 * dip; p.aR1 -= 22 * dip;
+      p.sy = 1 - 0.03 * dip + 0.07 * up - 0.04 * sag; p.sx = 1 / Math.sqrt(p.sy);
+      p.y = -5 * up * (1 - Math.abs(lean) / 14) + 2 * sag;
+      p.lL2 = 6 * dip; p.lR2 = 6 * dip;
+      // tiptoe tremble while held at full reach
+      const tr = Math.sin(t * 57) * strain;
+      p.rot = lean + tr * 0.5; p.torso = lean * 0.4 + tr * 0.4;
+      p.aL2 += tr * 3; p.aR2 -= tr * 3;
+      p.head = -8 * env(t, 0.45, 1.05, 3.6, 4.1) + lean * 0.2 + 4 * sag;
+      const shut = up > 0.55;
+      p.eyeMode = shut ? "closed" : "normal";
+      p.mouth = t < 0.45 ? "o" : t < 1.8 && shut ? "yawn" : sag > 0.2 ? "o" : shut ? "flat" : "smile";
     },
   }));
 
   // ------------------------------------------------------------ wave hello
+  // Anticipation (the arm swings back and he leans away), the arm snaps up with the forearm dragging
+  // behind the elbow and a little lift of the body as it arrives, waves that grow in and taper off,
+  // then the arm drops, the forearm following last.
   b.register("wave", (a?: { text?: string }): Action => ({
-    name: "wave", dur: 2.2, fps: "high", priority: 2,
+    name: "wave", dur: 2.35, fps: "high", priority: 2,
     enter(b) { if (a?.text) b.say?.(a.text, { ms: 2600 }); },
     update(_b, t, _dt, p) {
-      const k = easeOutBack(seg(t, 0, 0.3)) * (1 - easeInOut(seg(t, 1.9, 2.2)));
-      wave(p, t);
-      p.aR1 = 8 + (116 - 8) * k;
-      p.mouth = "grin"; p.eyeMode = "happy"; p.head = 8 * k; p.blush = 0.3 * k;
-      p.y = -bump(seg(t, 0, 0.35)) * 6;
+      const ant = env(t, 0, 0.13, 0.13, 0.3);
+      const sh = env(t, 0.12, 0.38, 1.78, 2.12), fore = env(t, 0.2, 0.48, 1.9, 2.25);
+      const amp = seg(t, 0.42, 0.62) * (1 - 0.45 * seg(t, 1.35, 1.8));
+      p.aR1 = 8 - 14 * ant + (116 - 8) * sh;
+      p.aR2 = 6 + 4 * ant + (34 - 6) * fore + Math.sin((t - 0.42) * 14.5) * 26 * amp * fore;
+      p.rot = -1.5 * ant + 2 * sh; p.torso = -1.5 * sh;
+      const lift = env(t, 0.3, 0.42, 0.46, 0.75);
+      p.y = -4 * lift; p.sy = 1 - 0.02 * ant + 0.025 * lift; p.sx = 1 / Math.sqrt(p.sy);
+      const face = env(t, 0.1, 0.3, 1.9, 2.3);
+      p.head = 8 * env(t, 0.18, 0.5, 1.8, 2.25) - 2 * ant;
+      p.eyeMode = face > 0.4 ? "happy" : "normal"; p.mouth = face > 0.4 ? "grin" : "o"; p.blush = 0.3 * face;
     },
   }));
 
   // ------------------------------------------------------------ celebrate
+  // Three hops that aren't copies (small, smaller, BIG), each with its crouch and its landing, then
+  // a held victory pose before letting go. Hops follow a gravity arc: quick off the floor, hang at
+  // the top, quick down.
+  const HOPS = [{ at: 0.2, air: 0.42, h: 26, spread: 18 }, { at: 0.8, air: 0.38, h: 18, spread: 40 }, { at: 1.42, air: 0.56, h: 44, spread: 62 }];
   b.register("celebrate", (a?: { text?: string; hat?: boolean }): Action => ({
-    name: "celebrate", dur: 2.8, fps: "high", priority: 3,
+    name: "celebrate", dur: 3.1, fps: "high", priority: 3,
     enter(b) {
       b.fx.burst("confetti", CX, 150, 22, 220);
       if (a?.text) b.say?.(a.text, { ms: 3000 });
     },
     update(b, t, dt, p) {
-      const hop = (tt: number) => { const k = seg(t, tt, tt + 0.55); return bump(k); };
-      const h = Math.max(hop(0.2), hop(0.9), hop(1.6));
-      p.y = -h * 34;
-      p.sy = 1 + (h > 0.1 ? 0.08 : -0.08 * (1 - h)); p.sx = 2 - p.sy;
-      armsUp(p, 1, 30 - h * 20);
-      p.aL2 = 30 + Math.sin(t * 20) * 12; p.aR2 = 30 + Math.sin(t * 20 + 1) * 12;
-      p.lL2 = h * 40; p.lR2 = h * 40; p.lL1 = h * 10; p.lR1 = -h * 10;
-      p.mouth = "grin"; p.eyeMode = "happy"; p.blush = 0.5;
+      let y = 0, sq = 0, tuck = 0, spread = 10, flick = 0;
+      for (const h of HOPS) {
+        const u = (t - h.at) / h.air;
+        sq += 0.1 * env(t, h.at - 0.11, h.at - 0.02, h.at - 0.02, h.at + 0.04); // crouch
+        if (u > 0 && u < 1) { y = -arc(u) * h.h; sq -= 0.08 * Math.abs(1 - 2 * u); tuck = arc(u); spread = h.spread; flick = arc(u); }
+        const land = t - (h.at + h.air);
+        if (land > 0 && land < 0.3) sq += Math.exp(-land * 14) * Math.cos(land * 22) * 0.12 * (h.h / 30);
+        if (u >= 1) spread = h.spread;
+      }
+      const arms = env(t, 0.08, 0.3, 2.55, 2.95);
+      armsUp(p, arms, spread);
+      p.aL2 += 18 * flick; p.aR2 += 26 * flick; // forearms flick up at the top of each hop
+      // the victory hold: still, chin up, a little tremble of joy in the hands
+      const vic = env(t, 2.05, 2.15, 2.55, 2.8);
+      p.aL2 += Math.sin(t * 31) * 4 * vic; p.aR2 += Math.sin(t * 29 + 1) * 4 * vic;
+      p.head = -6 * vic + 3 * tuck;
+      p.y = y;
+      p.sy = 1 - sq; p.sx = 1 / Math.sqrt(p.sy);
+      p.lL2 = tuck * 40; p.lR2 = tuck * 34; p.lL1 = tuck * 12; p.lR1 = -tuck * 6;
+      p.mouth = t < 2.8 ? "grin" : "smile"; p.eyeMode = "happy"; p.blush = 0.5 * env(t, 0, 0.3, 2.6, 3.1);
       if (a?.hat) p.hat = "party";
-      if (every(t, dt, 0.7, 0.2)) b.fx.burst("star", CX, 190, 2, 120);
+      if (every(t, dt, 0.7, 0.2) && t < 2.2) b.fx.burst("star", CX, 190, 2, 120);
     },
   }));
 

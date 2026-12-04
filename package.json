@@ -30,7 +30,8 @@
     "app-check": "node scripts/app-check.mjs",
     "real-check": "node scripts/real-check.mjs",
     "noise-check": "node scripts/noise-check.mjs",
-    "test": "node --experimental-strip-types --no-warnings --test tests/state.test.ts tests/news.test.ts tests/features.test.ts tests/report.test.ts tests/guard.test.ts tests/dance.test.ts tests/devtools.test.ts tests/ics.test.ts tests/calendar.test.ts tests/life.test.ts tests/senses.test.ts tests/lines.test.ts tests/diary.test.ts tests/github.test.ts tests/appupdates.test.ts tests/lyrics.test.ts tests/hearing.test.ts"
+    "test": "node --experimental-strip-types --no-warnings --test tests/state.test.ts tests/news.test.ts tests/features.test.ts tests/report.test.ts tests/guard.test.ts tests/dance.test.ts tests/devtools.test.ts tests/ics.test.ts tests/calendar.test.ts tests/life.test.ts tests/senses.test.ts tests/lines.test.ts tests/diary.test.ts tests/github.test.ts tests/appupdates.test.ts tests/lyrics.test.ts tests/hearing.test.ts",
+    "film": "node scripts/film.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",

@@ -10,10 +10,13 @@ export function gait(p: Pose, phase: number, amp = 1) {
   p.lR1 = -s * 26 * amp;
   p.lL2 = Math.max(0, -c) * 34 * amp;
   p.lR2 = Math.max(0, c) * 34 * amp;
-  p.aL1 = 12 + s * 12 * amp;
-  p.aR1 = 12 - s * 12 * amp;
-  p.aL2 = 10 + Math.max(0, s) * 20 * amp;
-  p.aR2 = 10 + Math.max(0, -s) * 20 * amp;
+  // arms swing against the legs; the forearm drags a beat behind the shoulder (overlap), so the
+  // hand traces an arc instead of the whole arm swinging stiff like a pendulum
+  const sl = Math.sin(phase - 0.7);
+  p.aL1 = 12 + s * 15 * amp;
+  p.aR1 = 10 - s * 15 * amp;
+  p.aL2 = 10 + Math.max(0, sl) * 24 * amp;
+  p.aR2 = 12 + Math.max(0, -sl) * 24 * amp;
   p.hipY = -Math.abs(c) * 3 * amp;
   p.y += -Math.abs(c) * 2.5 * (amp - 0.7);
   p.torso = 3 * amp;
@@ -23,16 +26,25 @@ export function gait(p: Pose, phase: number, amp = 1) {
 /** Walk/run with planted feet (see legs.ts). `stride` = how far the body travels per π of phase,
  *  in rig px: callers advance phase by distance (18 walking, 26 running), so feet don't slide.
  *  Arms, torso and head swing as in gait(); legs and hip bob come from where the feet must be. */
-export function gaitPlanted(p: Pose, phase: number, stride: number, run = false) {
+export function gaitPlanted(p: Pose, phase: number, stride: number, run = false, weight = 1) {
   const y0 = p.y;
   gait(p, phase, run ? 1.6 : 1);
   p.y = y0; // no whole-body hop: it lifted the planted foot off the floor
-  p.hipY = hipBob(phase, stride);
+  // Weight (Williams: "it's the up and down of the masses"): just after each contact the knee gives
+  // and the body sinks (the "down" position), then rises over the passing position. The feet stay
+  // planted because the legs are solved for the lowered hips below.
+  const down = stepDown(phase) * weight;
+  p.hipY = hipBob(phase, stride) + down * (run ? 3.2 : 2.2);
+  p.head += stepDown(phase - 0.35) * 2 * weight; // the head nods with it, a beat late
+  p.headY += stepDown(phase - 0.35) * 1.2 * weight;
   const lift = run ? 9 : 6;
   const [lx, ly] = footAt(phase, stride, 0, lift), [rx, ry] = footAt(phase, stride, 1, lift);
   [p.lL1, p.lL2] = legIK(lx, 2 * LEG - p.hipY + ly);
   [p.lR1, p.lR2] = legIK(rx, 2 * LEG - p.hipY + ry);
 }
+
+/** 0..1 per step, peaking just after each foot contact (contacts are at phase π/2 + kπ). */
+export const stepDown = (phase: number) => Math.pow(Math.max(0, Math.sin(2 * phase - Math.PI / 2 - 0.6)), 1.5);
 
 /** Sitting on an edge: hips on the ground line, legs dangling & swinging. */
 export function sit(p: Pose, t: number, swing = 1) {

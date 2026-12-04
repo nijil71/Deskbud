@@ -1,6 +1,6 @@
 // Interactive reactions: touching him, playing with the cursor, typing along, things you drop on him.
 import type { Buddy, Action } from "../buddy";
-import { bump, clamp, easeInOut, easeOut, easeOutBack, pick, rand, seg, type Pose } from "../pose";
+import { arc, bump, clamp, easeInOut, easeOut, easeOutBack, env, pick, rand, seg, type Pose } from "../pose";
 import { armsCrossed, armsUp, handToMouth, holdFront, sit, typing } from "./util";
 import { CX, GROUND } from "../rig";
 
@@ -78,15 +78,27 @@ export function registerPlay(b: Buddy) {
   }));
 
   // ------------------------------------------------------------ touch: feet → hop
+  // Crouch (fast down, cushioned), off the floor on a gravity arc with the arms leading up and then
+  // trailing as he drops, a squash on landing that recoils once and settles.
   b.register("hop", (): Action => ({
-    name: "hop", dur: 0.8, fps: "high", priority: 4,
+    name: "hop", dur: 0.9, fps: "high", priority: 4,
     update(b, t, _dt, p) {
-      const crouch = bump(seg(t, 0, 0.16)), air = bump(seg(t, 0.12, 0.6)), land = bump(seg(t, 0.58, 0.8));
-      p.y = -air * 34; p.sy = 1 - crouch * 0.12 + air * 0.08 - land * 0.1; p.sx = 1 / p.sy;
-      p.lL2 = 34 * air; p.lR2 = 34 * air; p.lL1 = -12 * air; p.lR1 = 12 * air;
-      armsUp(p, air * 0.55, 30);
-      p.eyeMode = air > 0.2 ? "wide" : "normal"; p.mouth = air > 0.2 ? "open" : "o";
-      if (t > 0.58 && t < 0.62) b.fx.burst("dust", CX, GROUND - 4, 3, 30);
+      const T0 = 0.15, AIR = 0.4;
+      const crouch = env(t, 0, T0 - 0.02, T0 - 0.02, T0 + 0.04);
+      const u = (t - T0) / AIR, air = u > 0 && u < 1 ? arc(u) : 0;
+      const land = t - T0 - AIR, sq = land > 0 ? Math.exp(-land * 13) * Math.cos(land * 20) * 0.13 : 0, sqk = Math.max(0, sq) / 0.13;
+      p.y = -air * 36;
+      p.sy = 1 - 0.13 * crouch + (u > 0 && u < 1 ? 0.09 * Math.abs(1 - 2 * u) : 0) - sq; p.sx = 1 / Math.sqrt(p.sy);
+      p.lL2 = 36 * crouch + 30 * air + 24 * sqk; p.lR2 = 36 * crouch + 26 * air + 24 * sqk;
+      p.lL1 = -16 * crouch - 10 * air; p.lR1 = -16 * crouch + 12 * air;
+      // arms: swing back in the crouch, lead up on take-off, float higher as he comes down
+      const lead = u > 0 ? (u < 1 ? 0.45 + 0.3 * seg(u, 0.45, 1) : 0.75 * (1 - seg(land, 0, 0.3))) : 0;
+      armsUp(p, lead, 30);
+      p.aL1 -= 26 * crouch; p.aR1 -= 22 * crouch;
+      p.head = 4 * crouch - 3 * air + 3 * sqk;
+      p.eyeMode = crouch > 0.5 || (land > 0 && land < 0.08) ? "squint" : air > 0.15 ? "wide" : "normal";
+      p.mouth = air > 0.15 ? "open" : "o";
+      if (land > 0 && land < 0.03) b.fx.burst("dust", CX, GROUND - 4, 3, 30);
     },
   }));
 

@@ -64,11 +64,14 @@ export class Buddy {
   private faceCur = 1;
   private blinkIn = 2;
   private blinkT = -1;
+  private blinkShut = false;
   private doubleBlink = false;
-  private lookX = new Spring(0, 60, 11);
-  private lookY = new Spring(0, 60, 11);
-  private pupX = new Spring(0, 220, 18);
-  private pupY = new Spring(0, 220, 18);
+  // Gaze order: the eyes dart and hold (critically damped, ~0.1 s), the head follows on a softer
+  // critically damped spring and arrives well after them (~0.5 s), never overshooting.
+  private lookX = new Spring(0, 36, 12);
+  private lookY = new Spring(0, 36, 12);
+  private pupX = new Spring(0, 1100, 66);
+  private pupY = new Spring(0, 1100, 66);
   private cursor = { x: 0, y: 0, moved: 0 };
   /** last cursor position in screen physical px (the window moves as he walks, so local coords go stale) */
   private cursorScreen = { x: -1e6, y: -1e6 };
@@ -273,6 +276,8 @@ export class Buddy {
   private tracking = false;
   /** Blink on the next frame if one isn't already under way (gaze shifts, mostly). */
   private blinkSoon() { if (this.blinkT < 0 && Math.random() < 0.7) this.blinkIn = 0; }
+  /** Blink on the next frame (actions that turn his head call this as the turn starts). */
+  blinkNow() { if (this.blinkT < 0) this.blinkIn = 0; }
 
   /** Dev-only frame probe (scripts/bench.mjs): interval since the last frame, this frame's cost
    *  (ms), and the tier's target fps. Unset in the app, so it costs nothing there. */
@@ -328,17 +333,19 @@ export class Buddy {
       }
     }
 
-    // breathing: visible chest rise that lifts the shoulders/arms; head lags a beat behind.
-    // Each breath picks a slightly different pace (±15 %), so it never ticks like a metronome.
+    // breathing: a real breath isn't a sine. The inhale is quicker than the exhale, then there's a
+    // short rest before the next one. The chest leads; the shoulders and then the head follow a
+    // beat behind (overlap). Each breath picks a slightly different pace (±15 %), so it never ticks
+    // like a metronome.
     const T = this.time;
     const prevPh = this.breathPh;
     this.breathPh += dt * 2.1 * this.breathRate;
     if (Math.floor(this.breathPh / (Math.PI * 2)) !== Math.floor(prevPh / (Math.PI * 2))) this.breathRate = rand(0.85, 1.15);
-    const br = Math.sin(this.breathPh);
+    const br = breath(this.breathPh), brS = breath(this.breathPh - 0.35), brH = breath(this.breathPh - 0.7);
     p.sy *= 1 + br * 0.014;
     p.sx *= 1 - br * 0.006;
-    p.headY += Math.sin(this.breathPh - 0.6) * 1.3;
-    p.aL1 += br * 2; p.aR1 += br * 2;
+    p.headY += brH * 1.3;
+    p.aL1 += brS * 2; p.aR1 += brS * 2.4;
 
     // organic drift: sums of incommensurate sines never visibly loop, so even a
     // standing buddy is always subtly shifting (head tilt, lean, weight)
@@ -353,14 +360,24 @@ export class Buddy {
       this.blinkIn -= dt;
       if (this.blinkIn <= 0 && this.blinkT < 0) { this.blinkT = 0; this.doubleBlink = Math.random() < 0.2; }
       if (this.blinkT >= 0) {
+        // A blink is lopsided (Disney Research, "Modeling and Animating Eye Blinks"): the lid drops
+        // fast, stays shut a moment and opens more slowly. Always fully shut on at least one drawn
+        // frame: at the 10 fps idle rate a timed blink could skip from half-shut to half-open.
         this.blinkT += dt;
-        const len = 0.16;
-        const k = this.blinkT / len;
-        p.eyes *= k < 1 ? Math.abs(Math.cos(k * Math.PI)) : 1;
-        if (k >= 1) {
-          if (this.doubleBlink) { this.doubleBlink = false; this.blinkT = 0; }
-          else { this.blinkT = -1; this.blinkIn = rand(1.8, 5.5); }
+        let open: number;
+        if (!this.blinkShut) {
+          if (this.blinkT >= BLINK_CLOSE) { this.blinkShut = true; this.blinkT = BLINK_CLOSE; open = 0; }
+          else { const k = this.blinkT / BLINK_CLOSE; open = 1 - k * k; }
+        } else {
+          const k = (this.blinkT - BLINK_CLOSE - BLINK_HOLD) / BLINK_OPEN;
+          open = k <= 0 ? 0 : 1 - Math.pow(1 - Math.min(1, k), 2.4);
+          if (k >= 1) {
+            this.blinkShut = false;
+            if (this.doubleBlink) { this.doubleBlink = false; this.blinkT = 0; }
+            else { this.blinkT = -1; this.blinkIn = blinkGap(); }
+          }
         }
+        p.eyes *= open;
       }
     }
 
@@ -449,3 +466,15 @@ export class Buddy {
 }
 
 const BASE = basePose();
+
+// Blink timing (s): ~2 frames shut-down, 1–2 held, ~4 opening at 30 fps.
+const BLINK_CLOSE = 0.07, BLINK_HOLD = 0.05, BLINK_OPEN = 0.13;
+/** Time to the next blink: mostly every 2–5 s, now and then a long stare, so there's no rhythm. */
+const blinkGap = () => (Math.random() < 0.15 ? rand(5, 8) : rand(1.6, 4.8));
+
+/** One breath over a 2π phase, -1..1: inhale over 38 %, exhale over 47 %, rest for 15 % at the bottom. */
+function breath(ph: number) {
+  const u = (((ph / (Math.PI * 2)) % 1) + 1) % 1;
+  const v = u < 0.38 ? easeInOut(u / 0.38) : u < 0.85 ? 1 - easeInOut((u - 0.38) / 0.47) : 0;
+  return v * 2 - 1;
+}

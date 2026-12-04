@@ -210,8 +210,22 @@ test("inertialization: no jump at the switch, momentum carries over, then settle
   inert.apply(out, 1 / 60);
   assert.ok(Math.abs(out.aR1 - 65) < 6, `continuous: first frame ${out.aR1} is near the last shown 65, not 0`);
   assert.ok(out.aR1 > 65, `momentum: the arm keeps rising for a moment (${out.aR1})`);
-  for (let i = 0; i < 60; i++) { copyPose(out, next); inert.apply(out, 1 / 60); }
+  // the arms drag a little behind the hips (overlapping action), so give them 1.5 s
+  for (let i = 0; i < 90; i++) { copyPose(out, next); inert.apply(out, 1 / 60); }
   assert.ok(Math.abs(out.aR1) < 0.01 && !inert.active, `settles on the new pose (${out.aR1})`);
+});
+
+test("inertialization: joints settle in order (hips lead, the head arrives last)", () => {
+  const inert = new Inertializer();
+  const shown = basePose();
+  shown.rot = 10; shown.aR1 = 10 + 8; shown.head = 10;
+  inert.track(shown, 1 / 60); inert.track(shown, 1 / 60);
+  const next = basePose(); next.rot = 0; next.head = 0;
+  inert.start(shown, next, 0.1);
+  const out = basePose();
+  for (let i = 0; i < 9; i++) { copyPose(out, next); inert.apply(out, 1 / 60); }
+  const left = (k: "rot" | "aR1" | "head") => Math.abs(out[k] - next[k]) / 10;
+  assert.ok(left("rot") < left("aR1") && left("aR1") < left("head"), `rot ${left("rot")}, arm ${left("aR1")}, head ${left("head")}`);
 });
 
 test("inertialization: same result at 60 and 10 fps", () => {

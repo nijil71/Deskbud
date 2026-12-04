@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Deskbud filmstrip</title>
+    <style>
+      html, body { margin: 0; background: #fff; font: 11px Segoe UI, sans-serif; color: #556; }
+      #live { position: absolute; left: -2000px; top: 0; width: 280px; height: 400px; }
+      .row { display: flex; align-items: flex-start; gap: 0; padding: 6px 8px 2px; border-bottom: 1px solid #e3e7ef; }
+      .row h3 { margin: 0 8px 0 0; width: 92px; font: 600 12px Segoe UI; color: #223; flex: none; }
+      .row h3 small { display: block; font-weight: 400; color: #889; }
+      .cell { position: relative; flex: none; }
+      .cell svg { position: absolute; inset: 0; }
+      .cell span { position: absolute; left: 2px; bottom: 0; font-size: 10px; color: #99a; }
+      .ground { position: absolute; left: 0; right: 0; border-top: 1px solid #ccd5e4; }
+      .onion svg { opacity: .22; }
+      .onion svg.key { opacity: 1; }
+    </style>
+  </head>
+  <body>
+    <!-- Dev-only (npm run film): an action stepped at a fixed frame rate, frame by frame. Not part of the app build. -->
+    <div id="live"></div>
+    <div id="sheet"></div>
+    <script type="module" src="/src/dev/film.ts"></script>
+  </body>
+</html>

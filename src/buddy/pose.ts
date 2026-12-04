@@ -56,6 +56,14 @@ export function copyPose(dst: Pose, src: Pose) {
  *  eye openness / blush would look wrong pushed past their limits by momentum. */
 export const INERT_KEYS = NUMERIC_KEYS.filter((k) => k !== "face" && k !== "eyes" && k !== "blush");
 
+/** How much longer each channel takes to settle into a new action than the root does. Overlapping
+ *  action (Williams: "things don't start or end at the same time"): the hips lead, then the chest,
+ *  the upper arms, the forearms, and the head comes last. */
+const DRAG: Partial<Record<NumKey, number>> = {
+  torso: 1.25, aL1: 1.3, aR1: 1.4, aL2: 1.7, aR2: 1.85, head: 1.9, headX: 1.7, headY: 1.6, lookX: 1.5, lookY: 1.5,
+  glassesY: 1.6, lL2: 1.15, lR2: 1.2,
+};
+
 /** Momentum-preserving transitions ("inertialization", Bollo GDC 2018; Holden's write-ups).
  *  When an action takes over, the new action's pose is shown plus an offset: how far the visible
  *  pose was from it, moving at the speed the visible pose was moving. The offset then decays to 0
@@ -67,13 +75,14 @@ export class Inertializer {
   private prev = new Float64Array(INERT_KEYS.length);
   private vel = new Float64Array(INERT_KEYS.length);
   private tracked = false;
-  private y = 0; // spring decay rate (from the half-life)
+  private y = new Float64Array(INERT_KEYS.length); // per channel spring decay rate (from the half-life)
   active = false;
 
   /** A new action took over: `shown` is what was on screen last frame, `next` the new action's pose. */
   start(shown: Pose, next: Pose, halflife: number) {
-    this.y = (2 * Math.LN2) / Math.max(0.01, halflife); // critically damped: damping/2 = 2·ln2 / half-life
     INERT_KEYS.forEach((k, i) => {
+      // successive breaking of joints: hips lead, the head and the hands' forearms drag and arrive last
+      this.y[i] = (2 * Math.LN2) / Math.max(0.01, halflife * (DRAG[k] ?? 1)); // critically damped: damping/2 = 2·ln2 / half-life
       this.off[i] = shown[k] - next[k];
       this.offV[i] = this.tracked ? this.vel[i] : 0;
     });
@@ -83,9 +92,9 @@ export class Inertializer {
   /** Add the decaying offset to `out` (the new action's pose this frame). */
   apply(out: Pose, dt: number) {
     if (!this.active) return;
-    const y = this.y, e = Math.exp(-y * dt);
     let left = 0;
     INERT_KEYS.forEach((k, i) => {
+      const y = this.y[i], e = Math.exp(-y * dt);
       const x = this.off[i], v = this.offV[i], j1 = v + x * y;
       this.off[i] = e * (x + j1 * dt);
       this.offV[i] = e * (v - j1 * y * dt);
@@ -124,6 +133,18 @@ export const easeOutBack = (t: number) => {
   const c1 = 1.70158, c3 = c1 + 1;
   return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 };
+/** Fast out, slow in ("snap out, cushion in"): most of the move happens early and it settles softly.
+ *  Close to cubic-bezier(0.2, 0, 0, 1). Use it for moves into a key pose instead of easeInOut. */
+export const snapIn = (t: number) => { t = clamp(t, 0, 1); return 1 - Math.pow(1 - t, 4); };
+/** Leaves gently and accelerates away: moves out of a held pose (dropping an arm, letting go). */
+export const leave = (t: number) => { t = clamp(t, 0, 1); return t * t * (2.2 - 1.2 * t); };
+/** A key pose's weight over time: 0 until `a`, in by `b` (snapIn), held, out from `c` to `d`.
+ *  The hold between b and c is what lets the pose read (≥ 0.25 s). */
+export const env = (t: number, a: number, b: number, c: number, d: number) =>
+  t < b ? snapIn((t - a) / (b - a)) : t < c ? 1 : 1 - leave((t - c) / (d - c));
+/** Gravity arc 0→1→0 over [0,1] (a hop's height): a parabola, unlike bump()'s sine, so he hangs at the top
+ *  and drops fast into the landing. */
+export const arc = (t: number) => { t = clamp(t, 0, 1); return 4 * t * (1 - t); };
 /** 0→1→0 bump over [0,1] */
 export const bump = (t: number) => Math.sin(clamp(t, 0, 1) * Math.PI);
 /** Phase-windowed progress: maps t in [a,b] to 0..1 */
