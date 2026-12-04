@@ -821,6 +821,9 @@ fn apply_visibility(app: &AppHandle, st: &Shared, visible: bool) {
     if let Some(w) = app.get_webview_window("main") {
         if visible {
             let _ = w.show();
+            if let Ok(h) = w.hwnd() {
+                win::make_frameless(h.0 as isize);
+            }
         } else {
             let _ = w.hide();
         }
@@ -1307,6 +1310,7 @@ pub fn run() {
             if let Some(w) = app.get_webview_window("main") {
                 if let Ok(h) = w.hwnd() {
                     win::make_noactivate(h.0 as isize);
+                    win::make_frameless(h.0 as isize);
                 }
             }
 

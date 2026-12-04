@@ -634,10 +634,34 @@ pub fn make_noactivate(hwnd: isize) {
     }
 }
 
+/// Take the title bar and frame styles off a window for good. Tauri's undecorated windows keep
+/// WS_CAPTION | WS_SYSMENU and hide that area themselves; now and then (a restart, moving between
+/// screens with different scaling) Windows drew it anyway: a white frame with an icon and a close
+/// button around the whole monitor the buddy was on. With the styles gone there's nothing to draw.
+/// Cheap when there's nothing to do; returns whether it changed anything.
+pub fn make_frameless(hwnd: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+        SWP_NOSIZE, SWP_NOZORDER, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    };
+    unsafe {
+        let h = HWND(hwnd as *mut c_void);
+        let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
+        let frame = WS_CAPTION.0 | WS_SYSMENU.0 | WS_THICKFRAME.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0;
+        if style & frame == 0 && style & WS_POPUP.0 != 0 {
+            return false;
+        }
+        SetWindowLongPtrW(h, GWL_STYLE, ((style & !frame) | WS_POPUP.0) as isize);
+        let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        true
+    }
+}
+
 /// Move and resize a window in one call (no activation, z-order kept). Used when the buddy's
 /// window switches between covering a monitor and hugging the buddy.
 pub fn set_window_rect(hwnd: isize, x: i32, y: i32, w: i32, h: i32) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER};
+    make_frameless(hwnd); // the frame can come back when the window changes (see make_frameless)
     unsafe {
         SetWindowPos(HWND(hwnd as *mut c_void), None, x, y, w.max(1), h.max(1), SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER).is_ok()
     }
