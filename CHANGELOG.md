@@ -5,6 +5,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## 1.0.17 - 2026-12-04
+
+### Added
+- Quick buttons beside him that show up only while they're useful and work in one click: sing along while a song plays, mute in a call, loud headphones, dev servers and app updates. The focus ring is clickable too.
+- App updates show their progress as they download and install ("25% - 16.2 MB of 65.0 MB"), and the updates list pages through every app instead of stopping at "and 26 more". Right-click the updates button to hide it until tomorrow or until more updates arrive.
+- My day gives Remote Desktop, Windows App/AVD, RDCMan, Citrix, Horizon and WorkSpaces their own line, named after the machine when the window title has it.
+- During a Claude session he sometimes fixes his glasses, looks around or stretches between reactions instead of going straight back to the laptop.
+
+### Changed
+- Smoother, more deliberate movement. His joints settle in order (hips first, head last), so moves no longer start and stop all at once. Blinks close quickly and open slowly, his eyes dart and his head follows, and his breathing has a natural rhythm.
+- Standing still, he rests his weight on one leg and shifts it now and then. His fidgets are clear poses he holds for a moment.
+- Waving, hopping, celebrating, stretching and looking around were redone with a wind-up, a clear pose, a hold and a release.
+- Walking: he leans into the first step, sinks a little with each step and slows to a stop. Sitting: he actually sits down and stands up instead of sliding, and his legs swing now and then rather than nonstop.
+
+### Fixed
+- A white window frame with a close button could appear around the whole screen he was on.
+- Hopping onto an auto-hiding taskbar: he lands on it, falls when it hides, and no longer floats above the screen edge.
+- The rain umbrella no longer cuts into his hair, and tall props lift his speech bubble out of the way.
+- A song already playing when Deskbud starts is now noticed.
+
 ## 1.0.16 - 2026-12-03
 
 ### Fixed

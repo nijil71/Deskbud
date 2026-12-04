@@ -1,6 +1,6 @@
 [package]
 name = "deskbud"
-version = "1.0.16"
+version = "1.0.17"
 description = "A hand-drawn desktop buddy for Windows"
 authors = ["nijil71 and Deskbud contributors"]
 license = "MIT"
