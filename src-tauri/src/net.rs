@@ -78,6 +78,33 @@ pub fn get(url: &str, max: usize, timeout: Duration) -> Result<Vec<u8>, String> 
     Ok(out)
 }
 
+/// How big the file at this link is, from the server's Content-Length. Reads only the headers,
+/// then closes the connection, so nothing is downloaded. (A GET, not a HEAD: some download hosts
+/// refuse HEAD.)
+pub fn size(url: &str, timeout: Duration) -> Result<u64, String> {
+    use windows::Web::Http::HttpCompletionOption;
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Not a web link".into());
+    }
+    com();
+    let deadline = Instant::now() + timeout;
+    let client = HttpClient::new().map_err(|e| e.message().to_string())?;
+    let uri = Uri::CreateUri(&HSTRING::from(url)).map_err(|_| "That doesn't look like a valid link".to_string())?;
+    let resp = wait!(client.GetWithOptionAsync(&uri, HttpCompletionOption::ResponseHeadersRead).map_err(|e| e.message().to_string())?, deadline);
+    let n = (|| -> windows::core::Result<u64> {
+        let ok = resp.IsSuccessStatusCode()?;
+        let n = resp.Content()?.Headers()?.ContentLength()?.Value()?;
+        Ok(if ok { n } else { 0 })
+    })();
+    // stop the body here
+    let _ = resp.Close();
+    let _ = client.Close();
+    match n {
+        Ok(n) if n > 0 => Ok(n),
+        _ => Err("The server didn't say how big it is".into()),
+    }
+}
+
 /// Lower-case hex SHA-256.
 pub fn sha256(data: &[u8]) -> String {
     use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
