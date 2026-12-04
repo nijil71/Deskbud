@@ -4,7 +4,16 @@ import type { Buddy, SayOpts } from "../buddy/buddy";
 import { icon, iconize } from "../shared/icons";
 import { CX, HIP_Y, NECK, FACE, W, H } from "../buddy/rig";
 
+const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
 interface Queued { text: string; opts: SayOpts; }
+
+/** A quick button beside his head. `on` set = a switch (filled when on); `alert` = red; `badge` = a count. */
+export interface Chip { icon: string; label: string; fn: () => void; on?: boolean; alert?: boolean; badge?: string; alt?: () => void;
+  /** the short label shown on hover (default: `label`, which screen readers get in full) */
+  tip?: string;
+  /** 0–100: a ring around the button fills up (null: a ring that spins, no number yet) */
+  progress?: number | null }
 
 export class Overlay {
   bubble: HTMLDivElement;
@@ -58,20 +67,85 @@ export class Overlay {
     this.ringArc = this.ring.querySelector(".ring-fg")!;
     this.ringText = div("ring-text", this.ring);
     host.appendChild(this.ring);
+    this.ring.setAttribute("role", "button");
+    this.ring.title = "Focus timer: click for pause, +5 min and more";
+    this.ring.addEventListener("pointerdown", (e) => e.stopPropagation());
+    this.ring.addEventListener("click", (e) => { e.stopPropagation(); this.onRing?.(); });
+    this.hitExtras.push(this.ring);
 
     this.badge = div("badge");
     this.badge.title = "Keeping Teams green";
     host.appendChild(this.badge);
 
-    this.mic = div("mic-off");
-    this.mic.innerHTML = icon("micOff");
-    this.mic.title = "Your microphone is muted (Ctrl+Alt+M)";
-    host.appendChild(this.mic);
   }
 
-  private mic: HTMLDivElement;
-  /** The little "mic off" tag next to the buddy while your microphone is muted. */
-  setMicMuted(on: boolean) { this.mic.classList.toggle("show", on); }
+
+  // ------------------------------------------------------------------ quick toggles beside his head
+  // A round button that appears only while it's useful (e.g. "sing along" while a song plays) and
+  // flips its feature with one click, so you needn't go to Settings for it. Stacked left of his head.
+
+  private chipBox: HTMLDivElement | null = null;
+  private chipEls = new Map<string, HTMLButtonElement>();
+  private chipFns = new Map<string, Chip>();
+  private chipSig = new Map<string, string>();
+
+  /** Show (or update) the chip `id`, or take it away with null. Cheap to call every tick.
+   *  Chips stack in the order they were first shown. */
+  setChip(id: string, c: Chip | null) {
+    let el = this.chipEls.get(id);
+    if (!c) { el?.classList.remove("show"); return; }
+    if (!this.chipBox) { this.chipBox = div("chips"); this.host.appendChild(this.chipBox); this.pos = { x: -1, y: -1, tx: 0 }; }
+    if (!el) {
+      el = document.createElement("button");
+      el.className = "chip";
+      el.addEventListener("click", (e) => { e.stopPropagation(); this.chipFns.get(id)?.fn(); });
+      el.addEventListener("pointerdown", (e) => e.stopPropagation()); // not a drag or a pet
+      // its label slides out beside it (the system tooltip doesn't show in this see-through window):
+      // on his far side, or toward him when that side has no room
+      const tipSide = () => {
+        const tip = el!.querySelector<HTMLElement>(".chip-tip");
+        if (tip) el!.classList.toggle("tip-right", el!.getBoundingClientRect().left < tip.getBoundingClientRect().width + 12);
+      };
+      el.addEventListener("pointerenter", tipSide);
+      el.addEventListener("focus", tipSide);
+      el.addEventListener("contextmenu", (e) => {
+        e.stopPropagation(); e.preventDefault();
+        const ch = this.chipFns.get(id);
+        (ch?.alt ?? ch?.fn)?.();
+      });
+      this.chipBox.appendChild(el);
+      this.chipEls.set(id, el);
+      this.hitExtras.push(el);
+    }
+    this.chipFns.set(id, c);
+    const sig = `${c.icon}|${c.on}|${c.label}|${c.tip}|${c.badge ?? ""}|${c.alert ?? ""}|${c.progress}`;
+    if (this.chipSig.get(id) !== sig) {
+      this.chipSig.set(id, sig);
+      const ring = c.progress === undefined ? ""
+        : `<svg class="chip-ring${c.progress === null ? " spin" : ""}" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" pathLength="100" stroke-dasharray="${c.progress ?? 30} 100"/></svg>`;
+      el.innerHTML = icon(c.icon) + ring + (c.badge ? `<b class="chip-n">${c.badge}</b>` : "") + `<span class="chip-tip" aria-hidden="true">${esc(c.tip ?? c.label)}</span>`;
+      el.classList.toggle("on", !!c.on);
+      el.classList.toggle("alert", !!c.alert);
+      el.setAttribute("aria-label", c.label);
+      if (c.on !== undefined) el.setAttribute("aria-pressed", String(c.on)); else el.removeAttribute("aria-pressed");
+    }
+    el.classList.add("show");
+  }
+
+  private chipAt = "";
+  /** The buttons hold still where he stands (his box), not on his animated head: he bobs and jumps
+   *  to music, and a button that moves with him is one you can't hit. Full size whatever his size
+   *  (like the menu), right edge just clear of his hair. */
+  private placeChips() {
+    if (!this.chipBox) return;
+    const z = this.uiZoom(), right = Math.max(CX - Overlay.BODY_HALF - 6, 2 + Overlay.CHIP * z);
+    const top = HIP_Y + NECK + FACE - 128 + 30; // his resting head height
+    const at = `translate(${Math.round(right)}px, ${Math.round(top)}px) scale(${z}) translateX(-100%)`;
+    if (at !== this.chipAt) { this.chipAt = at; this.chipBox.style.transform = at; }
+  }
+
+  /** Clicks on the focus ring (it takes clicks while it shows). */
+  onRing: (() => void) | null = null;
 
   /** the screen area around him (rig px) when the bubble opened: how high it may reach */
   private vis = { x0: 4, y0: 4, x1: W - 4, y1: H - 4 };
@@ -144,6 +218,7 @@ export class Overlay {
     // a bubble may reach above his box when the window is bigger (it's the whole screen when moving smoothly)
     const top = this.bubbleVisible ? Math.min(4, this.vis.y0) : 4;
     const y = Math.round(Math.max(top + (this.bubbleVisible ? this.bh + 4 : 0), headTop));
+    this.placeChips();
     if (x === this.pos.x && y === this.pos.y && tx === this.pos.tx) return;
     this.pos = { x, y, tx };
     this.bubble.style.setProperty("--x", `${x}px`);
@@ -152,6 +227,8 @@ export class Overlay {
     // the focus ring stays by his head, wherever the bubble went
     const hx = Math.round(Math.min(W - 12, Math.max(12, CX + p.x)));
     this.ring.style.transform = `translate(${hx + 56}px, ${y + 34}px)`;
+    // quick toggles: the other side of his head
+
   }
 
   setRing(on: boolean, frac = 0, label = "", kind: "work" | "break" = "work") {
@@ -513,6 +590,8 @@ export class Overlay {
 
   /** Half his width around his centre (hair and arms), and the gap the menu keeps from him. */
   private static readonly BODY_HALF = 92;
+  /** a quick button's size on screen (px): comfortably clickable */
+  private static readonly CHIP = 32;
   private static readonly MENU_GAP = 10;
   /** Which side of him the menu opened on (null: over him, there was no room beside him). */
   menuSide: "right" | "left" | null = null;

@@ -23,7 +23,7 @@ import { alertText, type GhAlert } from "./services/github";
 import { devServers, portName, type Listener } from "./services/ports";
 import { AppUpdateWatch, appName, updatesLine, type AppUpdate } from "./services/appupdates";
 import { lineAt, parseLrc, pickLyrics, searchQuery, type Lyric } from "./services/lyrics";
-import { addHeard, hoursText, EMPTY as HEAR_EMPTY, type HearState, type Warn } from "./services/hearing";
+import { addHeard, hoursText, hoursAllowed, recentLevel, LOUD_DB, SAFE_DB, EMPTY as HEAR_EMPTY, type HearState, type Warn } from "./services/hearing";
 import { icon } from "./shared/icons";
 import { chime } from "./services/focus";
 import { NOISE_KINDS } from "./services/noise";
@@ -363,7 +363,7 @@ function menuAlerts(): MenuAct[] {
 function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (e: unknown) => void, asleep: boolean): MenuAct[] {
   const all: [MenuItemId, MenuAct][] = [
     ...(devPorts.length ? [["ports", { label: `Dev servers · ${devPorts.length}`, icon: "plug", fn: showPorts, tip: "What's running on which port. Open it, or stop the one in your way" }]] as [MenuItemId, MenuAct][] : []),
-    ...(updates?.pending.length ? [["updates", { label: `App updates · ${updates.pending.length}`, icon: "download", fn: showUpdates, tip: "Apps with a newer version. Update them from here" }]] as [MenuItemId, MenuAct][] : []),
+    ...(updates?.pending.length ? [["updates", { label: `App updates · ${updates.pending.length}`, icon: "download", fn: () => showUpdates(), tip: "Apps with a newer version. Update them from here" }]] as [MenuItemId, MenuAct][] : []),
     // only with a second screen: on a laptop alone, Windows' own slider already does this
     ...(brain.multiScreen ? [["bright", { label: "Brightness…", icon: "sun", fn: () => void showBrightness(), tip: "Every screen's brightness, external monitors too" }]] as [MenuItemId, MenuAct][] : []),
     ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
@@ -427,16 +427,24 @@ async function stopPort(l: Listener) {
 let updating = false;
 
 /** Right-click → App updates: each app with its versions. Update one, skip a version, or update all. */
-function showUpdates() {
+function showUpdates(page = 0) {
   const list = updates?.pending ?? [];
   if (!list.length) { ui.say(updates?.error ? `Couldn't check for updates: ${escHtml(updates.error)} 😕` : "All your apps are up to date ✨", { ms: 3000 }); return; }
   if (updating) { ui.say("I'm already updating. One thing at a time 🔧", { ms: 2500 }); return; }
-  const shown = list.slice(0, 6);
+  updatesSeen = list.length; // the button beside him has done its job
+  const PER = 6, pages = Math.ceil(list.length / PER);
+  page = Math.max(0, Math.min(page, pages - 1));
+  const shown = list.slice(page * PER, page * PER + PER);
   const rows = shown.map((u, i) =>
     `<div class="shelf-row upd" data-i="${i}">${icon("download", "i ie")}<span>${escHtml(appName(u))}<em>${escHtml(u.version)} → ${escHtml(u.available)}</em></span>`
     + `<button class="port-stop" data-up="${i}" aria-label="Update ${escHtml(appName(u))}">Update</button>`
     + `<button class="shelf-x" data-skip="${i}" title="Skip this version" aria-label="Skip ${escHtml(appName(u))} ${escHtml(u.available)}">×</button></div>`).join("");
-  const more = list.length > shown.length ? `<small>and ${list.length - shown.length} more</small>` : "";
+  // more than fit: page through them, PER at a time
+  const first = page * PER + 1, last = page * PER + shown.length;
+  const more = pages > 1 ? `<div class="upd-pager"><small>${first}–${last} of ${list.length}</small>`
+    + (page > 0 ? `<button class="port-stop" data-page="${page - 1}" aria-label="Previous updates">Back</button>` : "")
+    + (page < pages - 1 ? `<button class="port-stop" data-page="${page + 1}" aria-label="More updates">Next ${Math.min(PER, list.length - last)}</button>` : "")
+    + `</div>` : "";
   ui.say(`<div class="shelf"><small>Updates waiting · some may ask for admin rights</small>${rows}${more}</div>`, {
     html: true, ms: 30_000, key: "!updates",
     buttons: [{ label: list.length > 1 ? `Update all ${list.length}` : "Update", primary: true, fn: () => void runUpdates(list) }, { label: "Done", fn: () => {} }],
@@ -452,6 +460,50 @@ function showUpdates() {
         .catch(() => {});
     }
   }));
+  ui.bubble.querySelectorAll<HTMLElement>("[data-page]").forEach((b) => b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    showUpdates(+b.dataset.page!);
+  }));
+}
+
+interface UpdProgress { stage: "download" | "verify" | "install"; pct: number | null; size: string | null }
+/** the app being updated now, "2 of 32", and how far it is (from winget, via "app-update-progress") */
+let updNow = "";
+let updOf = "";
+let updState: UpdProgress | null = null;
+/** for the updates button: "45%" while downloading, "…" otherwise */
+let updProgress = "";
+
+const STAGE: Record<UpdProgress["stage"], string> = { download: "Downloading", verify: "Checking the download", install: "Installing" };
+
+/** The "Updating…" bubble: which app, a bar, and the stage in words. */
+function updHtml() {
+  const p = updState;
+  const pct = p?.pct ?? null;
+  const words = !p ? "Starting…" : `${STAGE[p.stage]}${pct !== null ? ` · ${pct}%` : "…"}${p.size ? ` · ${escHtml(p.size)}` : ""}`;
+  // no number (checking, or an installer that doesn't say): the bar slides instead
+  return `Updating <b>${escHtml(updNow)}</b>${updOf ? ` <small>(${updOf})</small>` : ""} 🔧`
+    + `<div class="upd-prog${pct === null ? " busy" : ""}"><i style="width:${pct ?? 0}%"></i></div><small class="upd-stage">${words}</small>`;
+}
+
+/** Show (or bring back) the progress bubble. */
+function tellUpdating() {
+  if (updating) ui.say(updHtml(), { html: true, ms: 30 * 60_000, key: "!updating" });
+}
+
+function onUpdProgress(p: UpdProgress) {
+  updState = p;
+  updProgress = p.pct !== null && p.stage === "download" ? `${p.pct}%` : "…";
+  // update the open bubble in place (saying it again would replay its pop-in on every percent)
+  if (ui.bubbleVisible && ui.currentKey === "!updating") {
+    const bar = ui.bubble.querySelector<HTMLElement>(".upd-prog"), words = ui.bubble.querySelector<HTMLElement>(".upd-stage");
+    if (bar && words) {
+      const tmp = document.createElement("div");
+      tmp.innerHTML = updHtml();
+      bar.replaceWith(tmp.querySelector(".upd-prog")!);
+      words.replaceWith(tmp.querySelector(".upd-stage")!);
+    }
+  }
 }
 
 /** Update apps one after the other, saying how it goes. */
@@ -462,7 +514,8 @@ async function runUpdates(list: AppUpdate[]) {
   const failed: string[] = [];
   try {
     for (const [i, u] of list.entries()) {
-      ui.say(`Updating ${escHtml(appName(u))}${list.length > 1 ? ` (${i + 1} of ${list.length})` : ""}… 🔧`, { ms: 30 * 60_000, key: "!updating" });
+      updNow = appName(u); updOf = list.length > 1 ? `${i + 1} of ${list.length}` : ""; updState = null; updProgress = "…";
+      tellUpdating();
       try {
         await invoke("app_update", { id: u.id });
         ok++;
@@ -473,6 +526,7 @@ async function runUpdates(list: AppUpdate[]) {
     }
   } finally {
     updating = false;
+    updNow = ""; updOf = ""; updState = null; updProgress = "";
   }
   if (ok) buddy.play("celebrate", undefined, { force: true });
   const head = ok ? `Updated ${ok === 1 && list.length === 1 ? escHtml(appName(list[0])) : `${ok} app${ok === 1 ? "" : "s"}`} ✨` : "That didn't work 😕";
@@ -482,7 +536,7 @@ async function runUpdates(list: AppUpdate[]) {
 
 /** A new batch of updates, at a good moment (at most once every 20 hours). */
 function tellUpdates(news: AppUpdate[]) {
-  ui.say(`${escHtml(updatesLine(news))} ⬆️`, { html: true, ms: 20_000, key: "!updates", buttons: [{ label: "Show", primary: true, fn: showUpdates }, { label: "Not now", fn: () => {} }] });
+  ui.say(`${escHtml(updatesLine(news))} ⬆️`, { html: true, ms: 20_000, key: "!updates", buttons: [{ label: "Show", primary: true, fn: () => showUpdates() }, { label: "Not now", fn: () => {} }] });
 }
 
 // ---------------------------------------------------------------- brightness (every screen)
@@ -542,6 +596,102 @@ let singRetryAt = 0;
 
 const maySing = () => settings.singAlong && !voice.inCall && !brain.focus.working && voice.mode !== "quiet" && !voice.shushed
   && !settings.dnd && !brain.presence.locked && !ui.menuOpen && !buddy.hidden;
+
+// ---------------------------------------------------------------- quick buttons beside his head
+// Each one shows only while it's useful, and does its thing in one click (no menu, no Settings).
+
+/** the update count when you last opened the list: the button hides until that changes */
+let updatesSeen = -1;
+
+function chipsTick() {
+  const ok = !buddy.hidden && !buddy.dragging && buddy.world.surface.kind !== "air";
+  const f = brain.focus;
+
+  // in a call (or still muted after one): mute / unmute the microphone
+  ui.setChip("mic", !ok || !(voice.inCall || micMuted) ? null : {
+    icon: micMuted ? "micOff" : "mic", alert: micMuted, on: micMuted, tip: micMuted ? "Unmute mic" : "Mute mic",
+    label: micMuted ? "Your mic is muted. Click to unmute" : `Mute your mic${settings.micHotkey ? " (Ctrl+Alt+M)" : ""}`,
+    fn: () => { invoke<boolean>("mic_mute", { on: !micMuted }).then((m) => showMic(m, true)).catch((e) => ui.say(`Couldn't change the microphone: ${escHtml(String(e))} 😕`, { html: true, ms: 3500 })); },
+  });
+
+  // a song: sing along on / off
+  singChip(ok && buddy.musicOn && !voice.inCall);
+
+  // loud headphones for the last minutes: how much of the week's safe listening is used
+  const lvl = recentLevel(hear);
+  ui.setChip("hear", !ok || !settings.hearing || lvl.secs < 60 || lvl.db < 85 ? null : {
+    icon: "ear", alert: lvl.db >= LOUD_DB, tip: `Loud: ${Math.round(lvl.db)} dB`, label: `About ${Math.round(lvl.db)} dB in your headphones. Click for this week's total`,
+    fn: showHearing,
+  });
+
+  // dev servers: open the one running (or pick from several); right-click for the list with Stop
+  const one = devPorts.length === 1 ? devPorts[0] : null;
+  ui.setChip("ports", !ok || !devPorts.length ? null : {
+    icon: "plugZap", badge: devPorts.length > 1 ? String(devPorts.length) : undefined, tip: one ? `Open localhost:${one.port}` : `${devPorts.length} dev servers`,
+    label: one ? `${portName(one)} on :${one.port}. Click to open, right-click to stop` : `${devPorts.length} dev servers running. Click to see them`,
+    fn: one ? () => void invoke("shell_open", { target: `http://localhost:${one.port}` }) : showPorts,
+    alt: showPorts,
+  });
+
+  // app updates: until you've looked at them (or while they install, with how far along)
+  const n = updates?.pending.length ?? 0;
+  ui.setChip("updates", !ok || (!updating && (!n || n === updatesSeen)) ? null : updating ? {
+    icon: "arrowDownCircle", tip: `Updating ${updNow}${updProgress.endsWith("%") ? ` · ${updProgress}` : "…"}`, progress: updState?.stage === "download" && updState.pct !== null ? updState.pct : null,
+    label: `Updating ${updNow}${updProgress.endsWith("%") ? ` (${updProgress})` : ""}. Click to see how it's going`,
+    fn: () => tellUpdating(),
+  } : {
+    icon: "arrowDownCircle", badge: String(n), tip: `${n} app update${n > 1 ? "s" : ""}`, label: `${n} app update${n > 1 ? "s" : ""} waiting. Click to see them`,
+    fn: () => showUpdates(),
+  });
+
+  ui.onRing = f.running ? showFocusControls : null;
+}
+
+/** Click on the focus ring: pause or resume, +5 min, move on, or stop. */
+function showFocusControls() {
+  const f = brain.focus;
+  if (!f.running) return;
+  const brk = f.s.phase !== "work";
+  const left = f.s.paused ? f.s.remaining : f.s.endsAt - Date.now();
+  ui.say(`${brk ? "Break" : f.s.task ? escHtml(f.s.task) : "Focus"}: ${mmss(left)} left${f.s.paused ? " (paused)" : ""}`, {
+    html: true, ms: 12_000, key: "!focus",
+    buttons: [
+      f.s.paused ? { label: "Resume", primary: true, fn: () => f.cmd("resume") } : { label: "Pause", primary: true, fn: () => f.cmd("pause") },
+      { label: "+5 min", fn: () => { f.cmd("extend", 5); ui.say("5 more minutes ⏳", { ms: 1800 }); } },
+      { label: brk ? "Skip break" : "Break now", fn: () => f.cmd("skip") },
+      { label: "Stop", fn: () => f.cmd("stop") },
+    ],
+  });
+}
+
+/** The headphones button: right now, and this week against the WHO's safe amount. */
+function showHearing() {
+  const lvl = recentLevel(hear);
+  const pct = Math.round(hear.dose * 100);
+  ui.say(`About ${Math.round(lvl.db)} dB right now 🎧<br><small>This week: ${hoursText(hear.secs / 3600)} of headphones, ${pct}% of the safe amount${lvl.db > SAFE_DB ? `. At this level it lasts ${hoursText(hoursAllowed(lvl.db))}` : ""}.</small>`, {
+    html: true, ms: 15_000, key: "!hearing",
+    buttons: [{ label: "Turn it down", primary: true, fn: () => {
+      invoke<number>("hearing_turn_down", { by: 0.15 }).then((v) => ui.say(`Turned down to ${Math.round(v * 100)}% 🎧`, { ms: 2500 })).catch((e) => ui.say(`${escHtml(String(e))} 😕`, { ms: 3000 }));
+    } }, { label: "OK", fn: () => {} }],
+  });
+}
+
+/** Sing along on / off, while a song plays. */
+function singChip(show: boolean) {
+  ui.setChip("sing", !show ? null : {
+    icon: "micVocal", on: settings.singAlong, tip: settings.singAlong ? "Stop singing" : "Sing along",
+    label: settings.singAlong ? "Singing along. Click to stop" : "Sing along to this song",
+    fn: () => {
+      const on = !settings.singAlong;
+      patchSettings((s) => { s.singAlong = on; }).then(() => {
+        settings.singAlong = on; // the settings-changed event follows; flip the button now
+        if (!on) { if (ui.currentKey === "♪") ui.hideBubble(); ui.say("OK, I'll just listen 🎧", { ms: 2000 }); }
+        else ui.say("Let's sing! 🎤<br><small>Words from LRCLIB (it gets the song's title and artist)</small>", { html: true, ms: 3500 });
+        chipsTick();
+      }).catch(() => {});
+    },
+  });
+}
 
 /** Every 250 ms: ask the player where the song is every 5 s (or when it changes), show the line due now. */
 async function singTick() {
@@ -685,7 +835,7 @@ let micMuted = false;
 /** Reflect the mic state; `react` = you just pressed the hotkey, so he reacts. */
 function showMic(muted: boolean, react: boolean) {
   micMuted = muted;
-  ui.setMicMuted(muted);
+  chipsTick();
   ui.refreshMenu();
   if (!react) return;
   if (muted) buddy.play("shh", undefined, { force: true });
@@ -867,7 +1017,13 @@ async function boot() {
   await listen<Fg>("fg", (e) => { brain.onForeground(e.payload); tips?.onForeground(e.payload.exe, e.payload.title, brain.category); });
   await rhythm.start();
   await listen<Media | null>("media", (e) => { brain.onMedia(e.payload); if (sing) sing.synced = 0; /* new song or paused: look now */ });
-  setInterval(() => void singTick(), 250);
+  // "media" only comes when the song changes: one already playing when we start (or the page
+  // reloads) would go unnoticed, with no bobbing along and no sing button, until the next song
+  void invoke<SongTime | null>("song_time").then((t) => {
+    if (t?.title && t.playing && !buddy.musicOn) brain.onMedia({ title: t.title, artist: t.artist, playing: true, app: "" });
+  }).catch(() => {});
+  setInterval(() => { chipsTick(); void singTick(); }, 250);
+  await listen<UpdProgress>("app-update-progress", (e) => onUpdProgress(e.payload));
   invoke("hearing_set", { on: settings.hearing }).catch(() => {});
   setInterval(() => void hearTick(), 10_000);
   await listen<boolean>("visibility", (e) => { brain.userVisible = e.payload; buddy.setHidden(!e.payload); });
@@ -1004,7 +1160,7 @@ async function boot() {
   }
   brain.run();
   // dev builds only (stripped from releases): lets scripts/app-check.mjs drive the real app headlessly
-  if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, github, updates, refreshPorts, showPorts, showUpdates, showBrightness, singTick, hearTick, tellHearing, get sing() { return sing; }, get hear() { return hear; }, patchSettings, get settings() { return settings; } };
+  if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, github, updates, refreshPorts, showPorts, showUpdates, showBrightness, singTick, hearTick, tellHearing, get sing() { return sing; }, get hear() { return hear; }, chipsTick, onUpdProgress, tellUpdating, showFocusControls, chipTest: { mic: (v: boolean) => { micMuted = v; }, ports: (v: Listener[]) => { devPorts = v; }, upd: (on: boolean, name = "") => { updating = on; updNow = name; }, hear: (v: HearState) => { hear = v; } }, patchSettings, get settings() { return settings; } };
 }
 
 boot();

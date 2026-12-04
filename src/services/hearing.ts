@@ -76,6 +76,12 @@ export function addHeard(st: HearState, secs: number, db: number, now: Date): { 
   return { st: s, warn };
 }
 
+/** The average level of the last few minutes (dB), and how long that covers (s). */
+export function recentLevel(st: HearState): { db: number; secs: number } {
+  const secs = st.recent.reduce((a, [t]) => a + t, 0);
+  return { secs, db: secs ? 10 * Math.log10(st.recent.reduce((a, [t, l]) => a + t * 10 ** (l / 10), 0) / secs) : 0 };
+}
+
 /** "2 h 30 min" / "45 min". */
 export function hoursText(h: number): string {
   const m = Math.max(1, Math.round(h * 60));

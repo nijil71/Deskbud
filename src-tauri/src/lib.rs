@@ -492,8 +492,11 @@ async fn app_updates() -> Result<Vec<apps::AppUpdate>, String> {
 
 /// Update one app with winget, silently (its installer may ask for admin rights).
 #[tauri::command]
-async fn app_update(id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || apps::update(&id)).await.map_err(|e| e.to_string())?
+async fn app_update(app: AppHandle, id: String) -> Result<(), String> {
+    // "app-update-progress": the stage and how far along, as winget reports it
+    tauri::async_runtime::spawn_blocking(move || apps::update(&id, |p| { let _ = app.emit("app-update-progress", p); }))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Every screen's brightness: the laptop's own and external monitors (DDC/CI).

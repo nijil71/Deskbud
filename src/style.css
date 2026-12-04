@@ -196,7 +196,8 @@ html, body {
 
 /* ---- focus ring ---- */
 .ring { position: absolute; left: 0; top: 0; width: 44px; height: 44px; opacity: 0; transition: opacity .3s; pointer-events: none; }
-.ring.show { opacity: 1; }
+.ring.show { opacity: 1; pointer-events: auto; cursor: pointer; }
+.ring.show:hover { transform-origin: center; filter: brightness(1.05); }
 .ring svg { width: 44px; height: 44px; transform: rotate(-90deg); }
 .ring circle { fill: var(--ui-bg); stroke-width: 4; }
 .ring .ring-bg { stroke: #d9d3c8; }
@@ -214,14 +215,44 @@ html, body {
 #stage:hover .badge { opacity: .9; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(70,167,88,.25); } }
 
-/* ---- microphone muted tag ---- */
-.mic-off {
-  position: absolute; left: 200px; top: 334px; width: 20px; height: 20px; border-radius: 50%;
-  display: grid; place-items: center; background: #e5484d; color: #fff; border: 2px solid var(--ui-line);
-  opacity: 0; transform: scale(.6); transition: opacity .2s, transform .25s cubic-bezier(.34,1.56,.64,1); pointer-events: none;
+/* ---- quick toggles beside his head (sing along while a song plays, mute in a call…) ----
+   32 px on screen whatever his size (overlay.ts scales the stack back up), solid so they read
+   on any wallpaper: off = white with an ink ring, on = filled ink, alert = red. */
+.chips { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; transform-origin: 0 0; }
+.chip {
+  position: relative; width: 32px; height: 32px; padding: 0; border-radius: 50%; display: none; place-items: center; cursor: pointer;
+  background: #fff; color: #1b1b1b; border: 2.5px solid #1b1b1b; box-shadow: 0 2px 6px rgba(0,0,0,.28);
+  transition: transform .18s cubic-bezier(.34,1.56,.64,1), background .15s, color .15s; pointer-events: auto;
 }
-.mic-off.show { opacity: 1; transform: scale(1); }
-.mic-off svg { width: 12px; height: 12px; }
+.chip.show { display: grid; animation: chip-in .35s cubic-bezier(.34,1.56,.64,1); }
+.chip:hover, .chip:focus-visible { transform: scale(1.1); }
+.chip:active { transform: scale(.94); }
+.chip:focus-visible { outline: 2px solid #5aa9e6; outline-offset: 2px; }
+.chip.on { background: #1b1b1b; color: #fff; }
+.chip.alert { background: #e5484d; border-color: #b4232a; color: #fff; }
+.chip svg { width: 18px; height: 18px; }
+@keyframes chip-in { from { transform: scale(.4); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .chip.show { animation: none; } .chip, .chip:hover { transition: none; transform: none; } }
+.chip-n {
+  position: absolute; right: -8px; top: -7px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;
+  background: #e5484d; color: #fff; border: 2px solid #fff; font-size: 10px; font-weight: 800; line-height: 14px; text-align: center;
+}
+/* an update's progress: a ring round the button that fills, or turns while there's no number */
+.chip-ring { position: absolute; inset: -7px; width: calc(100% + 14px) !important; height: calc(100% + 14px) !important; transform: rotate(-90deg); pointer-events: none; }
+.chip-ring circle { fill: none; stroke: #2f9e5a; stroke-width: 4; stroke-linecap: round; transition: stroke-dasharray .4s ease-out; }
+.chip-ring.spin { animation: chip-spin 1.1s linear infinite; }
+@keyframes chip-spin { to { transform: rotate(270deg); } }
+@media (prefers-reduced-motion: reduce) { .chip-ring.spin { animation: none; } }
+/* a button's label: slides out on his far side on hover / keyboard focus. Light with an ink
+   border, like his bubbles, so it reads on dark windows as well as light ones. */
+.chip-tip {
+  position: absolute; right: calc(100% + 8px); top: 50%; transform: translate(4px, -50%); white-space: nowrap;
+  padding: 4px 9px; border-radius: 9px; background: var(--ui-bg); color: var(--ui-ink); border: 2px solid var(--ui-line);
+  font-size: 12px; font-weight: 700; line-height: 1.25; box-shadow: 0 2px 8px rgba(0,0,0,.3); opacity: 0; pointer-events: none; transition: opacity .12s, transform .15s ease-out;
+}
+.chip.tip-right .chip-tip { right: auto; left: calc(100% + 8px); transform: translate(-4px, -50%); }
+.chip:hover .chip-tip, .chip:focus-visible .chip-tip { opacity: 1; transform: translate(0, -50%); transition-delay: .25s; }
+.chip.on .chip-n { background: #fff; color: #1b1b1b; border-color: #1b1b1b; }
 
 /* ---- camera flash ---- */
 #flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; border-radius: 40px; }
@@ -265,6 +296,16 @@ html, body {
 /* app updates: rows aren't dragged; × skips that version (a real button, 24 px to hit) */
 .bubble:has(.upd), .bubble:has(.bri) { max-width: 270px; }
 .shelf-row.upd { cursor: default; }
+/* the progress of an app update: a bar that fills, or slides while there's no number */
+.upd-prog { position: relative; height: 6px; margin: 6px 0 3px; border-radius: 3px; background: rgba(127,127,127,.22); overflow: hidden; }
+.upd-prog i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--ui-ink); transition: width .4s ease-out; }
+.upd-prog.busy i { width: 35% !important; animation: upd-slide 1.3s ease-in-out infinite; }
+@keyframes upd-slide { from { left: -35%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .upd-prog.busy i { animation: none; left: 0; width: 100% !important; opacity: .35; } }
+.upd-stage { opacity: .7; }
+.upd-pager { display: flex; align-items: center; gap: 6px; padding: 2px 6px 0; }
+.upd-pager small { flex: 1; font-weight: 500; opacity: .7; }
+.upd-pager .port-stop { flex: none; padding: 1px 9px; font-size: 10.5px; border-radius: 7px; min-height: 24px; }
 button.shelf-x { width: 24px; height: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; }
 button.shelf-x:focus-visible { outline: 2px solid var(--ui-ink); outline-offset: 1px; opacity: 1; }
 

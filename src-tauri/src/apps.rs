@@ -79,18 +79,101 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() < 120 && id.contains('.') && id.chars().all(|c| c.is_ascii_alphanumeric() || ".-_+".contains(c))
 }
 
-/// Update one app, silently. Blocks until its installer is done (minutes for big ones).
-pub fn update(id: &str) -> Result<(), String> {
+/// How an update is going: its stage, and how far the download is (0–100) when winget says.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Progress {
+    /// "download", "verify", "install"
+    pub stage: &'static str,
+    pub pct: Option<u8>,
+    /// "12.0 MB / 50.0 MB", when winget shows sizes
+    pub size: Option<String>,
+}
+
+/// One piece of winget's output (it redraws its progress bar with \r): a stage line, a bar with
+/// sizes ("██▒▒  12.0 MB / 50.0 MB") or a bar with a percentage ("██▒▒  45%").
+pub fn progress_of(line: &str, stage: &'static str) -> Option<Progress> {
+    let l = line.trim();
+    if l.is_empty() {
+        return None;
+    }
+    if l.starts_with("Downloading ") {
+        return Some(Progress { stage: "download", pct: Some(0), size: None });
+    }
+    if l.contains("verified installer hash") {
+        return Some(Progress { stage: "verify", pct: None, size: None });
+    }
+    if l.starts_with("Starting package install") || l.starts_with("Starting package uninstall") {
+        return Some(Progress { stage: "install", pct: None, size: None });
+    }
+    // the bar: drop its blocks, then read "a UNIT / b UNIT" or "n%"
+    let rest: String = l.chars().filter(|c| !"█▒▓░".contains(*c)).collect();
+    let rest = rest.trim();
+    let num = |t: &str| -> Option<f64> {
+        let mut it = t.split_whitespace();
+        let v: f64 = it.next()?.parse().ok()?;
+        let mult = match it.next()? { "B" => 1e-6, "KB" => 1e-3, "MB" => 1.0, "GB" => 1e3, _ => return None };
+        Some(v * mult)
+    };
+    if let Some((a, b)) = rest.split_once(" / ") {
+        if let (Some(x), Some(y)) = (num(a), num(b)) {
+            if y > 0.0 {
+                let pct = ((x / y) * 100.0).clamp(0.0, 100.0) as u8;
+                return Some(Progress { stage: if stage == "install" { "install" } else { "download" }, pct: Some(pct), size: Some(rest.to_string()) });
+            }
+        }
+    }
+    if let Some(n) = rest.strip_suffix('%').and_then(|n| n.trim().parse::<f64>().ok()) {
+        return Some(Progress { stage, pct: Some(n.clamp(0.0, 100.0) as u8), size: None });
+    }
+    None
+}
+
+/// Update one app, silently, telling `on` how it goes. Blocks until its installer is done
+/// (minutes for big ones).
+pub fn update(id: &str, mut on: impl FnMut(&Progress)) -> Result<(), String> {
+    use std::io::Read;
     if !valid_id(id) || id.eq_ignore_ascii_case(SELF_ID) {
         return Err(format!("Can't update \"{id}\" from here"));
     }
-    let out = winget(&["upgrade", "--id", id, "--exact", "--silent", "--accept-package-agreements"])?;
-    let code = out.status.code().map(|c| c as u32);
+    let mut child = Command::new(crate::convert::winget()?)
+        .creation_flags(CREATE_NO_WINDOW)
+        .args(["upgrade", "--id", id, "--exact", "--silent", "--accept-package-agreements"])
+        .args(["--accept-source-agreements", "--disable-interactivity"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Couldn't start winget: {e}"))?;
+    // read as it comes, a piece at a time between \r and \n, and pass on what changed
+    let mut stdout = child.stdout.take().ok_or("Couldn't read winget")?;
+    let (mut all, mut piece) = (Vec::<u8>::new(), Vec::<u8>::new());
+    let mut last: Option<Progress> = None;
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = match stdout.read(&mut buf) { Ok(0) | Err(_) => break, Ok(n) => n };
+        all.extend_from_slice(&buf[..n]);
+        for &b in &buf[..n] {
+            if b != b'\r' && b != b'\n' {
+                piece.push(b);
+                continue;
+            }
+            let stage = last.as_ref().map(|p| p.stage).unwrap_or("download");
+            if let Some(p) = progress_of(&String::from_utf8_lossy(&piece), stage) {
+                if last.as_ref() != Some(&p) {
+                    on(&p);
+                    last = Some(p);
+                }
+            }
+            piece.clear();
+        }
+    }
+    let status = child.wait().map_err(|e| format!("winget stopped: {e}"))?;
+    let code = status.code().map(|c| c as u32);
     // done, or done once you restart
-    if out.status.success() || code == Some(0x8A15_0109) {
+    if status.success() || code == Some(0x8A15_0109) {
         return Ok(());
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&all);
     let last = text
         .lines()
         .map(|l| l.rsplit('\r').next().unwrap_or("").trim())
@@ -129,6 +212,19 @@ Name   Id          Version Available Source\r\n\
 Pinned Pinned.App  1.0     2.0       winget\r\n";
 
     #[test]
+    fn reads_progress() {
+        let p = progress_of("  ██████████▒▒▒▒▒▒▒▒▒▒  12.0 MB / 48.0 MB", "download").unwrap();
+        assert_eq!((p.stage, p.pct), ("download", Some(25)));
+        assert_eq!(progress_of("  ████████████  1024 KB / 1.00 MB", "download").unwrap().pct, Some(100));
+        assert_eq!(progress_of("  ██████▒▒▒▒▒▒  45%", "install").unwrap(), Progress { stage: "install", pct: Some(45), size: None });
+        assert_eq!(progress_of("Downloading https://example.com/a.exe", "download").unwrap().pct, Some(0));
+        assert_eq!(progress_of("Successfully verified installer hash", "download").unwrap().stage, "verify");
+        assert_eq!(progress_of("Starting package install...", "verify").unwrap().stage, "install");
+        assert_eq!(progress_of("   - ", "download"), None);
+        assert_eq!(progress_of("Found Cap [CapSoftware.Cap] Version 0.5.7", "download"), None);
+    }
+
+    #[test]
     fn parses_the_first_table() {
         let u = parse(SAMPLE);
         let ids: Vec<&str> = u.iter().map(|x| x.id.as_str()).collect();
@@ -150,7 +246,7 @@ Pinned Pinned.App  1.0     2.0       winget\r\n";
         assert!(!valid_id("Notion"));
         assert!(!valid_id("a.b --override evil"));
         assert!(!valid_id("a.b;calc"));
-        assert_eq!(update("nijil71.Deskbud").unwrap_err(), "Can't update \"nijil71.Deskbud\" from here");
+        assert_eq!(update("nijil71.Deskbud", |_| {}).unwrap_err(), "Can't update \"nijil71.Deskbud\" from here");
     }
 
     /// The real winget on this PC (cargo test -- --ignored apps): lists without error.
