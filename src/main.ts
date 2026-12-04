@@ -40,7 +40,7 @@ import { Overlay, type MenuModel, type MenuAct } from "./ui/overlay";
 import { W, H, CX, GROUND } from "./buddy/rig";
 import { greetWord } from "./shared/shift";
 import { repairPlan, movingOnPurpose } from "./buddy/repair";
-import { loadSettings, onSettings, patchSettings, SKINS, type Settings } from "./shared/settings";
+import { loadSettings, onSettings, patchSettings, today, SKINS, type Settings } from "./shared/settings";
 
 const win = getCurrentWindow();
 const stage = document.getElementById("stage")!;
@@ -602,6 +602,11 @@ const maySing = () => settings.singAlong && !voice.inCall && !brain.focus.workin
 
 /** the update count when you last opened the list: the button hides until that changes */
 let updatesSeen = -1;
+/** right-click on the updates button: out of the way until tomorrow, unless more updates come */
+const UPD_HIDE_KEY = "deskbud.updatesHidden";
+const updHidden = (n: number) => {
+  try { const h = JSON.parse(localStorage.getItem(UPD_HIDE_KEY) ?? "null"); return !!h && h.day === today() && n <= h.n; } catch { return false; }
+};
 
 function chipsTick() {
   const ok = !buddy.hidden && !buddy.dragging && buddy.world.surface.kind !== "air";
@@ -635,13 +640,19 @@ function chipsTick() {
 
   // app updates: until you've looked at them (or while they install, with how far along)
   const n = updates?.pending.length ?? 0;
-  ui.setChip("updates", !ok || (!updating && (!n || n === updatesSeen)) ? null : updating ? {
+  ui.setChip("updates", !ok || (!updating && (!n || n === updatesSeen || updHidden(n))) ? null : updating ? {
     icon: "arrowDownCircle", tip: `Updating ${updNow}${updProgress.endsWith("%") ? ` · ${updProgress}` : "…"}`, progress: updState?.stage === "download" && updState.pct !== null ? updState.pct : null,
     label: `Updating ${updNow}${updProgress.endsWith("%") ? ` (${updProgress})` : ""}. Click to see how it's going`,
     fn: () => tellUpdating(),
   } : {
-    icon: "arrowDownCircle", badge: String(n), tip: `${n} app update${n > 1 ? "s" : ""}`, label: `${n} app update${n > 1 ? "s" : ""} waiting. Click to see them`,
+    icon: "arrowDownCircle", badge: String(n), tip: `${n} app update${n > 1 ? "s" : ""} · right-click hides`,
+    label: `${n} app update${n > 1 ? "s" : ""} waiting. Click to see them, right-click to hide this until tomorrow`,
     fn: () => showUpdates(),
+    alt: () => {
+      localStorage.setItem(UPD_HIDE_KEY, JSON.stringify({ day: today(), n }));
+      chipsTick();
+      ui.say("OK, out of the way until tomorrow 👍<br><small>They're still under right-click → App updates</small>", { html: true, ms: 3500 });
+    },
   });
 
   ui.onRing = f.running ? showFocusControls : null;

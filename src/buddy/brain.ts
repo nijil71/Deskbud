@@ -267,9 +267,10 @@ export class Brain {
     while (!this.stopped) {
       const b = this.b;
       if (b.hidden || b.dragging || b.world.surface.kind === "air") { await sleep(400); continue; }
-      if (b.actionName && b.priority >= 1) { await b.whenDone(); continue; }
+      if (b.actionName && b.priority >= 1) { this.justDid = b.actionName; await b.whenDone(); continue; }
       const first = this.override();
-      if (first) await b.play(first[0], first[1]);
+      this.justDid = "";
+      if (first) { this.justDid = first[0]; await b.play(first[0], first[1]); }
       else if (this.s.life) await this.life.runOne();
       else { const [name, args] = this.choose(); await b.play(name, args); }
       await sleep(30);
@@ -327,7 +328,26 @@ export class Brain {
     const b = this.b, s = this.claudeShown();
     if (!s || this.screenTrip || b.priority > 1 || b.world.surface.kind === "air") return;
     if (["claudeWork", "typeAlong", "focus", "sleep", "quiet", "dance", "walk", "jumpTo", "menuHold"].includes(b.actionName)) return;
+    // his short settling beat after a reaction (settleBeat): a second or three, let it finish
+    if (b.actionName === this.lastBeat && this.justDid === this.lastBeat) return;
     b.stop();
+  }
+
+  /** what last held him (an action the loop waited on, or one it started): see settleBeat() */
+  private justDid = "";
+  private lastBeat = "";
+  /** things that aren't a one-off reaction: no settling beat after them */
+  private static readonly ONGOING = new Set(["", "claudeWork", "typeAlong", "focus", "sleep", "quiet", "dance", "walk",
+    "jumpTo", "airborne", "land", "dragged", "menuHold", "idle", "sit", "fixGlasses", "lookAround", "stretch"]);
+
+  /** A short beat of his own between a reaction and going back to Claude's work, ~2 times in 3. */
+  private settleBeat(): [string, any?] | null {
+    const was = this.justDid;
+    if (Brain.ONGOING.has(was) || this.claudeShown()?.state === "waiting" || Math.random() > 0.65) return null;
+    const pool = ["fixGlasses", "lookAround", "stretch"].filter((n) => n !== this.lastBeat);
+    const pick = pool[(Math.random() * pool.length) | 0];
+    this.lastBeat = pick;
+    return [pick];
   }
 
   /** What he must do now, whatever he'd like to: sleep while you're away, focus with you, keep
@@ -345,8 +365,13 @@ export class Brain {
     if (this.mayDance) return ["dance"];
     // you're typing: he types along on his little laptop (silently)
     if (this.play.typingNow) return ["typeAlong"];
-    // Claude Code is working (or waiting for you): he acts out what it's doing
-    if (this.claudeTurn()) return ["claudeWork", { get: this.claudeShown }];
+    // Claude Code is working (or waiting for you): he acts out what it's doing. Straight after a
+    // one-off reaction (a wave, a poke, a sign) he usually takes a short beat of his own first,
+    // so a long session isn't reaction → laptop → reaction → laptop. Not while it waits for you.
+    if (this.claudeTurn()) {
+      const beat = this.settleBeat();
+      return beat ?? ["claudeWork", { get: this.claudeShown }];
+    }
     // watching a video? sit down and watch it with you
     if (this.category === "video" && this.fg && Math.random() < 0.6) {
       this.watch(this.fg);
