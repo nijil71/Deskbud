@@ -1,7 +1,7 @@
 {
   "name": "deskbud",
   "private": true,
-  "version": "1.0.17",
+  "version": "1.0.18",
   "description": "A hand-drawn desktop buddy for Windows that lives on your taskbar, keeps you Available, and reminds you to look after yourself.",
   "license": "MIT",
   "homepage": "https://github.com/nijil71/Deskbud#readme",

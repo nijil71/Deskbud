@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## 1.0.18 - 2026-12-07
+
+### Added
+- My day lists every app you used, adding up to your total time at the desk. Each app has its projects, documents and sites underneath, and sites are named from the window title (any site, not a fixed list). A page's own text is never stored.
+- Tracking continues while he's hidden. It covers the desktop, the Start menu, file dialogs, Deskbud's own panel and Store apps (by their real names). Listening on a call or watching a video counts as time at the desk.
+
+### Changed
+- He holds signs up high on a picket stick, with a quick reaction before he raises it. This includes Claude's "Your turn".
+
+### Fixed
+- He stays put while a bubble with buttons is open (App updates, Brightness, the shelf, a reminder) for up to a minute, so the buttons don't move away from your pointer. They also hold still while he dances or hops in place.
+- A timed bubble no longer closes while your pointer is on it.
+- The heavy-box animation no longer reuses the sign pose.
+
 ## 1.0.17 - 2026-12-04
 
 ### Added
