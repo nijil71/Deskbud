@@ -359,6 +359,51 @@ pub fn foreground() -> Option<WinInfo> {
     }
 }
 
+/// The app you're in, for the day log: unlike foreground() it sees every window (the desktop, the
+/// Start menu, a file dialog, Deskbud's own panel) so their time isn't credited to the app before.
+/// A Store app's window belongs to ApplicationFrameHost: the app itself is its child's process.
+/// `cache`: (hwnd, exe) of the last lookup, so a steady window costs no process query.
+pub fn foreground_app(cache: &mut (isize, String)) -> Option<(String, String)> {
+    use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetWindowThreadProcessId};
+    unsafe {
+        let h = GetForegroundWindow();
+        if h.0.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid == std::process::id() {
+            return Some(("deskbud.exe".into(), String::new()));
+        }
+        let title = window_title(h);
+        if cache.0 != h.0 as isize || cache.1.is_empty() {
+            let mut exe = process_name(pid);
+            if exe == "applicationframehost.exe" {
+                unsafe extern "system" fn child(c: HWND, lp: LPARAM) -> BOOL {
+                    let out = &mut *(lp.0 as *mut (u32, u32));
+                    let mut p = 0u32;
+                    GetWindowThreadProcessId(c, Some(&mut p));
+                    if p != 0 && p != out.0 {
+                        out.1 = p;
+                        return BOOL(0);
+                    }
+                    BOOL(1)
+                }
+                let mut found = (pid, 0u32);
+                let _ = EnumChildWindows(Some(h), Some(child), LPARAM(&mut found as *mut _ as isize));
+                if found.1 != 0 {
+                    let inner = process_name(found.1);
+                    if !inner.is_empty() {
+                        exe = inner;
+                    }
+                }
+            }
+            *cache = (h.0 as isize, exe);
+        }
+        Some((cache.1.clone(), title))
+    }
+}
+
 // ---------------------------------------------------------------- system stats
 
 pub struct CpuSampler {

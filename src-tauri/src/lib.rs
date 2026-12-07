@@ -1019,6 +1019,12 @@ fn sysmon_worker(app: AppHandle) {
 }
 
 #[derive(Serialize, Clone)]
+struct FgApp {
+    exe: String,
+    title: String,
+}
+
+#[derive(Serialize, Clone)]
 struct Foreground {
     id: isize,
     title: String,
@@ -1035,9 +1041,19 @@ fn awareness_worker(app: AppHandle, st: Arc<Shared>) {
         let mut exe_cache: (isize, String) = (0, String::new());
         let mut last_media: Option<win::NowPlaying> = None;
         let mut tick: u32 = 0;
+        let mut app_cache: (isize, String) = (0, String::new());
+        let mut last_app: Option<(String, String)> = None;
         loop {
             std::thread::sleep(Duration::from_millis(700));
             tick = tick.wrapping_add(1);
+            // the app you're in, for My day: every window, and even while he's hidden
+            let now_app = win::foreground_app(&mut app_cache);
+            if now_app != last_app {
+                if let Some((exe, title)) = &now_app {
+                    let _ = app.emit_to("main", "fg-app", FgApp { exe: exe.clone(), title: title.clone() });
+                }
+                last_app = now_app;
+            }
             if !st.visible.load(Ordering::Relaxed) {
                 continue;
             }

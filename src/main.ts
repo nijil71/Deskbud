@@ -1025,6 +1025,7 @@ async function boot() {
     offeredLinks.add(url);
     void offerDownload(buddy, ui, url, { notNow: () => voice.dismissed("dl-offer") });
   });
+  await listen<{ exe: string; title: string }>("fg-app", (e) => brain.onApp(e.payload.exe, e.payload.title));
   await listen<Fg>("fg", (e) => { brain.onForeground(e.payload); tips?.onForeground(e.payload.exe, e.payload.title, brain.category); });
   await rhythm.start();
   await listen<Media | null>("media", (e) => { brain.onMedia(e.payload); if (sing) sing.synced = 0; /* new song or paused: look now */ });

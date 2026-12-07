@@ -10,7 +10,7 @@ import {
 } from "../shared/settings";
 import { geocode } from "../services/weather";
 import { fetchNews, matches, hnThread, ago, type Feed, type Story } from "../services/news";
-import { loadActivity, loadHistory, standup, topThings, fmtDur, fmtMin } from "../services/activity";
+import { loadActivity, loadHistory, standup, appBreakdown, fmtDur, fmtMin, type DayLog } from "../services/activity";
 import { summarizeWeek, weeksWithData, weekStart, weekDays, addDays, timesheet, timesheetCsv, timesheetMarkdown, type History } from "../services/report";
 import { comicSvg, comicPng } from "../comic/comic";
 import { icon } from "../shared/icons";
@@ -441,8 +441,8 @@ async function day() {
   const d = all[days[dayIdx]];
   const isToday = d.day === today();
   const label = isToday ? "Today" : dayIdx === 0 || days[dayIdx - 1] === today() ? "Yesterday" : new Date(d.day + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
-  const things = topThings(d, 7, 3 * 60);
-  const max = Math.max(1, ...things.map(([, t]) => t.s));
+  const apps = appRows(d);
+  const maxApp = Math.max(1, ...apps.map(([, s]) => s));
   view.innerHTML = modeSwitch() + `
     <div class="day-nav">
       <button class="mini" id="dprev" ${dayIdx >= days.length - 1 ? "disabled" : ""} title="Earlier">${icon("chevL")}</button>
@@ -462,9 +462,9 @@ async function day() {
         <div><b>${d.calls}${d.callSec ? ` <em>${fmtDur(d.callSec)}</em>` : ""}</b><small>calls</small></div>
         <div><b>${d.focus} / ${d.breaks}</b><small>focus / breaks</small></div>
       </div>
-      ${things.length ? `<div class="bars">${things.map(([n, t]) => `
-        <div class="bar"><span class="grow">${esc(n)} <small>${esc(t.app)}</small></span><i style="--w:${Math.round((t.s / max) * 100)}%"></i><b>${fmtDur(t.s)}</b></div>`).join("")}</div>`
-        : `<p class="muted">No named projects, documents or sites yet.</p>`}
+      ${apps.length ? `<div class="bars">${apps.map(([n, s, sub]) => `
+        <div class="bar"><span class="grow">${esc(n)}</span><i style="--w:${Math.round((s / maxApp) * 100)}%"></i><b>${fmtDur(s)}</b>${sub ? `<small class="bar-sub">${sub}</small>` : ""}</div>`).join("")}</div>`
+        : `<p class="muted">Nothing yet today.</p>`}
     </section>
     <section class="card">
       <h3>${icon("note")} Standup notes</h3>
@@ -575,6 +575,15 @@ function week(H: History) {
     };
   }
   bindPrivacy();
+}
+
+/** My day's rows: [app, seconds, the line under it (escaped html) or ""] */
+function appRows(d: DayLog): [string, number, string][] {
+  return appBreakdown(d).map((r) => {
+    const bits = r.things.map(([n, s]) => `${esc(n)} ${fmtDur(s)}`);
+    if (bits.length && r.other >= 60) bits.push(`other ${fmtDur(r.other)}`);
+    return [r.app, r.s, bits.join(" · ")];
+  });
 }
 
 function privacyCard(A: Settings["activity"], dayKey?: string) {

@@ -86,6 +86,23 @@ const APPS: Record<string, string> = {
   "onenote.exe": "OneNote", "explorer.exe": "File Explorer", "spotify.exe": "Spotify", "figma.exe": "Figma",
   "notion.exe": "Notion", "obsidian.exe": "Obsidian", "postman.exe": "Postman", "ssms.exe": "SQL Studio",
   "claude.exe": "Claude", "chatgpt.exe": "ChatGPT", "githubdesktop.exe": "GitHub Desktop",
+  "vivaldi.exe": "Vivaldi", "windsurf.exe": "Windsurf", "code - insiders.exe": "VS Code Insiders", "zed.exe": "Zed",
+  "thunderbird.exe": "Thunderbird", "acrobat.exe": "Acrobat", "acrord32.exe": "Acrobat Reader", "sumatrapdf.exe": "SumatraPDF",
+  "whatsapp.exe": "WhatsApp", "whatsapp.root.exe": "WhatsApp", "telegram.exe": "Telegram", "signal.exe": "Signal",
+  "webex.exe": "Webex", "ciscocollabhost.exe": "Webex", "skype.exe": "Skype", "lync.exe": "Skype for Business",
+  "applemusic.exe": "Apple Music", "vlc.exe": "VLC", "wmplayer.exe": "Media Player", "microsoft.media.player.exe": "Media Player",
+  "photos.exe": "Photos", "mspaint.exe": "Paint", "snippingtool.exe": "Snipping Tool", "screenclippinghost.exe": "Snipping Tool",
+  "calculatorapp.exe": "Calculator", "calculator.exe": "Calculator", "systemsettings.exe": "Settings", "control.exe": "Control Panel",
+  "taskmgr.exe": "Task Manager", "regedit.exe": "Registry Editor", "mmc.exe": "Windows tools", "winstore.app.exe": "Microsoft Store",
+  "searchhost.exe": "Start menu", "startmenuexperiencehost.exe": "Start menu", "shellexperiencehost.exe": "Windows",
+  "shellhost.exe": "Windows", "pickerhost.exe": "File dialog", "lockapp.exe": "Lock screen", "applicationframehost.exe": "Windows app",
+  "deskbud.exe": "Deskbud", "docker desktop.exe": "Docker Desktop", "dbeaver.exe": "DBeaver", "datagrip64.exe": "DataGrip",
+  "studio64.exe": "Android Studio", "insomnia.exe": "Insomnia", "bruno.exe": "Bruno",
+  "gitkraken.exe": "GitKraken", "fork.exe": "Fork", "sourcetree.exe": "Sourcetree", "putty.exe": "PuTTY", "winscp.exe": "WinSCP",
+  "mobaxterm.exe": "MobaXterm", "anydesk.exe": "AnyDesk", "teamviewer.exe": "TeamViewer", "keepass.exe": "KeePass",
+  "1password.exe": "1Password", "bitwarden.exe": "Bitwarden", "todoist.exe": "Todoist", "clickup.exe": "ClickUp",
+  "linear.exe": "Linear", "miro.exe": "Miro", "canva.exe": "Canva", "photoshop.exe": "Photoshop", "illustrator.exe": "Illustrator",
+  "blender.exe": "Blender", "obs64.exe": "OBS", "steam.exe": "Steam",
 };
 
 /** Remote desktop / VDI clients: exe -> the name their time is filed under. */
@@ -111,7 +128,39 @@ const SITES: [RegExp, string][] = [
   [/google sheets/i, "Google Sheets"], [/reddit/i, "Reddit"], [/wikipedia/i, "Wikipedia"], [/sharepoint/i, "SharePoint"],
   [/microsoft learn|learn\.microsoft/i, "Microsoft Learn"], [/aws|amazon web services/i, "AWS"], [/azure portal|portal\.azure/i, "Azure Portal"],
 ];
-const BROWSERS = /^(msedge|chrome|firefox|brave|arc|opera)\.exe$/i;
+const BROWSERS = /^(msedge|chrome|firefox|brave|arc|opera|vivaldi)\.exe$/i;
+/** the browser's own name at the end of its window title ("… - Brave", "… — Mozilla Firefox") */
+const BROWSER_PART = /^(google chrome|chrome|brave|microsoft\s*edge|mozilla firefox|firefox|opera|vivaldi|arc)$/i;
+/** an Edge / Chrome profile name sitting before the browser's ("… - Personal - Microsoft Edge") */
+const PROFILE_PART = /^(personal|work|school|guest|default|profile \d+)$/i;
+
+/** The site a browser tab is on, from its title. Sites name themselves at the end ("Inbox - Gmail",
+ *  "Post title : r/sub"): only that part is kept, never the page's own words. A title without one
+ *  (just the page's name) stays unnamed, and its time is the browser's "other pages". */
+export function siteOf(title: string): string | null {
+  const parts = title.replace(/[\u200b-\u200d\ufeff]/g, "").split(/ [-–—|·] /).map((p) => p.trim()).filter(Boolean);
+  while (parts.length && BROWSER_PART.test(parts[parts.length - 1])) parts.pop();
+  while (parts.length > 1 && PROFILE_PART.test(parts[parts.length - 1])) parts.pop();
+  if (!parts.length) return null;
+  parts[0] = parts[0].replace(/\s+and \d+ more pages?$/i, "");
+  const last = parts[parts.length - 1];
+  if (/\s:\s*r\/\w+$/.test(last) || /^r\/\w+$/.test(last)) return "Reddit";
+  // a known site, by the part that names it: the last part first, the page's own words (first part) last
+  const order = parts.length === 1 ? [0] : [...parts.keys()].reverse().filter((i) => i > 0);
+  for (const i of order) {
+    const hit = SITES.find(([re]) => re.test(parts[i]));
+    if (hit) return hit[1];
+  }
+  if (parts.length === 1) {
+    if (/^(localhost|127\.0\.0\.1)(:\d+)?\b/i.test(last)) return "localhost"; // a dev server with no title yet
+    const dom = last.match(/^((?:[\w-]+\.)+[a-z]{2,})(?::|\s*$)/i); // "Amazon.in: Online Shopping"
+    return dom ? dom[1].replace(/^www\./i, "") : null;
+  }
+  // any other site that names itself: short, like a name rather than a sentence
+  const name = last.replace(/^www\./i, "").replace(/^(localhost|127\.0\.0\.1)(:\d+)?.*$/i, "localhost");
+  if (name.length > 32 || name.split(/\s+/).length > 4 || /[.?!]$/.test(name) || /^\d+$/.test(name)) return null;
+  return name;
+}
 const PRIVATE = /inprivate|incognito|private browsing/i;
 
 /** What you were working *on*: a project, a document or a site. Null = nothing worth naming. */
@@ -142,13 +191,13 @@ export function thingOf(exe: string, title: string, ignore: string[] = []): { na
     return d && !/^(word|excel|powerpoint)$/i.test(d) ? { name: clip(d), kind: "doc" } : null;
   }
   if (BROWSERS.test(e)) {
-    const hit = SITES.find(([re]) => re.test(t));
-    if (!hit) return null;
-    if (hit[1] === "GitHub") {
+    const site = siteOf(t);
+    if (!site) return null;
+    if (site === "GitHub") {
       const repo = t.match(/\b([\w.-]+\/[\w.-]+)\b/);
       if (repo && !/\.(com|org|io)$/.test(repo[1])) return { name: `GitHub: ${clip(repo[1])}`, kind: "site" };
     }
-    return { name: hit[1], kind: "site" };
+    return { name: clip(site), kind: "site" };
   }
   return null;
 }
@@ -165,6 +214,22 @@ export function topThings(d: DayLog, n = 6, minSec = 8 * 60) {
 }
 export function topApps(d: DayLog, n = 4) {
   return Object.entries(d.apps).sort((a, b) => b[1] - a[1]).slice(0, n);
+}
+
+/** Every app you used, biggest first, each with what you did in it (named projects, documents and
+ *  sites, then the rest as `other`), so the rows add up to the time at the desk. Apps under a
+ *  minute are folded into one "Other apps" row at the end. */
+export function appBreakdown(d: DayLog, n = 8) {
+  const rows = Object.entries(d.apps).filter(([, s]) => s >= 1).sort((a, b) => b[1] - a[1]).map(([app, s]) => {
+    const things = Object.entries(d.things).filter(([, t]) => t.app === app && t.s >= 60)
+      .sort((a, b) => b[1].s - a[1].s).map(([name, t]): [string, number] => [name, t.s]);
+    const named = things.reduce((x, [, s2]) => x + s2, 0);
+    return { app, s, things: things.slice(0, 3), other: Math.max(0, s - named) + things.slice(3).reduce((x, [, s2]) => x + s2, 0) };
+  });
+  const big = rows.filter((r, i) => i < n && r.s >= 60), small = rows.filter((r) => !big.includes(r));
+  const rest = small.reduce((x, r) => x + r.s, 0);
+  if (rest >= 30) big.push({ app: small.length === 1 ? small[0].app : `${small.length} other apps`, s: rest, things: [], other: 0 });
+  return big;
 }
 
 /** Standup notes, ready to paste. */
@@ -205,14 +270,19 @@ export class ActivityLog {
 
   foreground(exe: string, title: string, cat: Cat) {
     this.credit();
-    this.seg = { app: appName(exe), cat, thing: thingOf(exe, title, this.ignore) };
+    // explorer.exe is both File Explorer and the desktop / taskbar (which have no title of their own)
+    const desk = exe.toLowerCase() === "explorer.exe" && (!title.trim() || title === "Program Manager");
+    this.seg = { app: desk ? "Desktop" : appName(exe), cat, thing: desk ? null : thingOf(exe, title, this.ignore) };
   }
 
-  /** Every few seconds from the presence worker. Only time you're actually at the desk counts. */
+  /** Every few seconds from the presence worker. Only time you're actually at the desk counts:
+   *  you touched the mouse or keyboard lately, or you're on a call (listening counts), or you're
+   *  watching something in the window in front (a video plays on with your hands off). */
   presence(idleMs: number, inCall: boolean, locked: boolean) {
     if (inCall && !this.wasInCall && this.on) { this.day.calls++; this.dirty = true; }
     this.wasInCall = inCall;
-    this.credit(idleMs < 90_000 && !locked, inCall);
+    const watching = this.seg?.cat === "video" && idleMs < 30 * 60_000;
+    this.credit(!locked && (idleMs < 90_000 || inCall || watching), inCall);
   }
 
   private credit(present = true, inCall = this.wasInCall) {

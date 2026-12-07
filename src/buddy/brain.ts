@@ -611,6 +611,9 @@ export class Brain {
 
   onNudgeDone() { this.lastNudge = Date.now(); }
 
+  /** The app you're in, for My day (every window, even while he's hidden; see "fg-app"). */
+  onApp(exe: string, title: string) { this.activity.foreground(exe, title, categorize(exe, title)); }
+
   /** You switched apps (or moved the window you're in). */
   onForeground(f: Fg) {
     const switched = !this.fg || this.fg.id !== f.id;
@@ -620,7 +623,6 @@ export class Brain {
       if (!sameMon(m, this.attn.mon)) this.attn = { mon: m, since: Date.now() };
     }
     const cat = categorize(f.exe, f.title);
-    this.activity.foreground(f.exe, f.title, cat);
     this.work.fg(cat, thingOf(f.exe, f.title, this.s.activity.ignore)?.name ?? null, isHelp(f.exe, f.title), Date.now());
     const catChanged = cat !== this.category;
     this.category = cat;
