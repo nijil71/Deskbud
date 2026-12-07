@@ -26,6 +26,12 @@ export class Overlay {
   private ringText: HTMLDivElement;
   badge: HTMLDivElement;
   private hideTimer = 0;
+  private stayTimer = 0;
+  /** when a timed bubble is due to close, and whether the pointer is on it (the clock waits meanwhile) */
+  private hideAt = 0;
+  private hovering = false;
+  /** where his head was when a bubble with buttons opened: it stays there while he dances or hops */
+  private hold = { x: 0, y: 0 };
   private queue: Queued[] = [];
   private sticky = false;
   private pos = { x: -1, y: -1, tx: 0 };
@@ -41,6 +47,12 @@ export class Overlay {
     this.bubbleText = div("bubble-text", this.bubble);
     this.bubbleBtns = div("bubble-btns", this.bubble);
     host.appendChild(this.bubble);
+    // a timed bubble doesn't close while you're on it (reading the updates list, dragging a slider)
+    this.bubble.addEventListener("pointerenter", () => { this.hovering = true; clearTimeout(this.hideTimer); });
+    this.bubble.addEventListener("pointerleave", () => {
+      this.hovering = false;
+      if (this.hideAt && this.bubbleVisible) this.hideTimer = window.setTimeout(() => this.hideBubble(), Math.max(4000, this.hideAt - Date.now()));
+    });
 
     this.menu = div("menu");
     host.appendChild(this.menu);
@@ -170,6 +182,13 @@ export class Overlay {
     if (opts.html) this.bubbleText.innerHTML = text; else this.bubbleText.innerHTML = iconize(text);
     this.bubbleBtns.innerHTML = "";
     this.sticky = !!opts.buttons?.length;
+    // buttons to click: he stays where he is so they don't walk off (at most a minute: one left
+    // unanswered for hours shouldn't keep him rooted to the spot)
+    clearTimeout(this.stayTimer);
+    this.b.stayPut(this.sticky);
+    if (this.sticky) this.stayTimer = window.setTimeout(() => this.b.stayPut(false), 60_000);
+    // the buttons hold still where his head is now (not mid-hop), not on his swaying, bobbing head
+    this.hold = { x: this.b.pose.x, y: Math.max(0, this.b.pose.y) };
     for (const btn of opts.buttons ?? []) {
       const e = document.createElement("button");
       e.innerHTML = iconize(btn.label);
@@ -192,14 +211,19 @@ export class Overlay {
     this.pos = { x: -1, y: -1, tx: 0 };
     this.place();
     const ms = opts.ms ?? (opts.buttons ? 0 : Math.min(7000, 1800 + text.length * 55));
-    if (ms > 0) this.hideTimer = window.setTimeout(() => this.hideBubble(), ms);
+    this.hideAt = ms > 0 ? Date.now() + ms : 0;
+    if (ms > 0 && !this.hovering) this.hideTimer = window.setTimeout(() => this.hideBubble(), ms);
   };
 
   hideBubble() {
     clearTimeout(this.hideTimer);
+    this.hideAt = 0;
+    this.hovering = false;
     this.b.talkUntil = 0;
     this.bubble.classList.remove("show");
     this.sticky = false;
+    clearTimeout(this.stayTimer);
+    this.b.stayPut(false);
     const next = this.queue.shift();
     if (next) setTimeout(() => this.say(next.text, next.opts), 350);
   }
@@ -209,14 +233,15 @@ export class Overlay {
   /** Keep bubble/ring anchored above the head. Called each frame; touches DOM only on change. */
   place() {
     const p = this.b.pose;
+    const a = this.sticky && this.bubbleVisible ? this.hold : p; // buttons up: don't bob with him
     // above whatever he holds up over his head (an umbrella), not drawn over it
-    const headTop = HIP_Y + p.y + NECK + FACE - 128 - Math.max(HAND_PROPS[p.propR]?.lift ?? 0, HAND_PROPS[p.propL]?.lift ?? 0);
+    const headTop = HIP_Y + a.y + NECK + FACE - 128 - Math.max(HAND_PROPS[p.propR]?.lift ?? 0, HAND_PROPS[p.propL]?.lift ?? 0);
     // its whole width on screen, not just its middle (the tail stays over him as far as it can)
     const half = this.bubbleVisible ? this.bw / 2 + 2 : 12;
     const x0 = this.bubbleVisible ? Math.min(12, this.vis.x0) : 12, x1 = this.bubbleVisible ? Math.max(W - 12, this.vis.x1) : W - 12;
-    const x = Math.round(Math.min(x1 - half, Math.max(x0 + half, CX + p.x)));
+    const x = Math.round(Math.min(x1 - half, Math.max(x0 + half, CX + a.x)));
     // the tail points at him even when the bubble had to move aside (bubble px: it's scaled by z)
-    const tx = this.bubbleVisible ? Math.round(Math.max(-(this.bw / 2 - 20), Math.min(this.bw / 2 - 20, CX + p.x - x)) / this.bz) : 0;
+    const tx = this.bubbleVisible ? Math.round(Math.max(-(this.bw / 2 - 20), Math.min(this.bw / 2 - 20, CX + a.x - x)) / this.bz) : 0;
     // a bubble may reach above his box when the window is bigger (it's the whole screen when moving smoothly)
     const top = this.bubbleVisible ? Math.min(4, this.vis.y0) : 4;
     const y = Math.round(Math.max(top + (this.bubbleVisible ? this.bh + 4 : 0), headTop));

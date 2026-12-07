@@ -87,7 +87,17 @@ export class Buddy {
    *  and stop() can't knock him out of it. Set by the overlay; one rule here instead of a check in
    *  every caller (a forced "shh", a reminder or a focus phase used to start him moving mid-menu). */
   held = false;
-  silent = false;            // play reactions without their speech bubble
+  /** A bubble with buttons is up (App updates, a reminder…): the bubble rides on his head, so he
+   *  doesn't set off anywhere until it's answered, or the buttons slide away from under your cursor.
+   *  Unlike `held` he still reacts, gets dragged and falls; he just doesn't go places. */
+  private stayPutOn = false;
+  private static readonly MOVES = new Set(["walk", "jumpTo", "peek", "pounce", "nudge"]);
+  get stayingPut() { return this.stayPutOn; }
+  stayPut(on: boolean) {
+    this.stayPutOn = on;
+    if (on && ["walk", "run", "peek"].includes(this.actionName)) this.stop(); // stop where he is (a jump lands first)
+  }
+  silent = false;           // play reactions without their speech bubble
   sayKey = "";               // suggestion key attached to bubbles from the current reaction
   dragging = false;
   hidden = false;
@@ -125,6 +135,7 @@ export class Buddy {
     const f = this.registry[name];
     if (!f) return Promise.resolve(false);
     if (this.held && name !== "menuHold") return Promise.resolve(false);
+    if (this.stayPutOn && Buddy.MOVES.has(name)) return Promise.resolve(false);
     const a = f(args);
     a.name ||= name;
     const pr = a.priority ?? 1;

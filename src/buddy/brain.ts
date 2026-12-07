@@ -273,7 +273,7 @@ export class Brain {
       if (first) { this.justDid = first[0]; await b.play(first[0], first[1]); }
       else if (this.s.life) await this.life.runOne();
       else { const [name, args] = this.choose(); await b.play(name, args); }
-      await sleep(30);
+      await sleep(b.stayingPut && !b.actionName ? 400 : 30); // a walk refused while a bubble waits: don't spin
     }
   }
 
@@ -283,7 +283,7 @@ export class Brain {
     const b = this.b;
     return this.away || this.focus.working || this.presence.inCall || this.voice.mode === "quiet" || this.mayDance
       || this.play.typingNow || !this.s.life || b.hidden || b.dragging || b.world.surface.kind === "air"
-      || this.claudeShown()?.state === "waiting";
+      || this.claudeShown()?.state === "waiting" || b.stayingPut; // a bubble with buttons is up: no trips
   }
 
   // ------------------------------------------------------------------ Claude Code, acted out
