@@ -1,7 +1,7 @@
 // Dev-only: steps actions at a fixed frame rate and lays the frames out as a contact sheet, so motion
 // can be judged like an animator's spacing chart (scripts/film.mjs takes the picture).
 //   film.html?a=wave,hop&fps=30&every=2&cell=0.42&onion=1
-// a      comma list of actions; name:json-args allowed (hop, wave:{"text":""})
+// a      comma list of actions; name:json-args allowed (hop, wave:{"text":""}); a leading < faces him left
 // fps    simulation step (10 = the idle rate on a real desktop)
 // every  draw every Nth frame;  max  frames per row (default 28)
 // onion  also draw all frames of each action stacked in one cell (arcs and spacing at a glance)
@@ -40,7 +40,8 @@ const snap = (svg: SVGSVGElement) => {
   return s;
 };
 
-for (const item of list) {
+for (const entry of list) {
+  const left = entry.startsWith("<"), item = left ? entry.slice(1) : entry;
   const [name, json] = item.includes(":") ? [item.slice(0, item.indexOf(":")), item.slice(item.indexOf(":") + 1)] : [item, ""];
   const live = document.getElementById("live")!;
   live.innerHTML = "";
@@ -51,6 +52,7 @@ for (const item of list) {
   const dt = 1 / fps;
   const tick = (b as any).tick.bind(b);
   b.time = 10; // past start-up
+  if (left) b.facing = -1;
   void b.play("idle", undefined, { force: true });
   for (let t = 0; t < lead; t += dt) tick(dt);
   void b.play(name, json ? JSON.parse(json) : undefined, { force: true });

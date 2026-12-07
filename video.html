@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Deskbud video</title>
+    <style>
+      html, body { margin: 0; background: #f6f1e7; }
+      #slide { position: relative; width: 1280px; height: 720px; overflow: hidden; background: #f6f1e7; color: #161313;
+        font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+      #copy { position: absolute; left: 72px; top: 0; bottom: 0; width: 470px; display: flex; flex-direction: column; justify-content: center; }
+      #kicker { font: 700 15px/1 "Segoe UI", system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: #8a6d3b; margin-bottom: 18px; }
+      #head { font-weight: 750; font-size: 52px; line-height: 1.06; letter-spacing: -.02em; margin: 0 0 26px; min-height: 166px; }
+      #now { font-size: 24px; line-height: 1.4; color: #4a4440; min-height: 68px; }
+      #now b { color: #161313; font-weight: 650; }
+      #now .tag { display: inline-block; font: 700 14px/1 "Segoe UI", sans-serif; letter-spacing: .06em; text-transform: uppercase;
+        background: #161313; color: #f6f1e7; padding: 6px 9px; border-radius: 6px; margin-right: 10px; vertical-align: 3px; }
+      .fade { transition: opacity .28s ease, transform .28s ease; }
+      .fade.out { opacity: 0; transform: translateY(8px); }
+      #brand { position: absolute; left: 72px; bottom: 38px; display: flex; align-items: center; gap: 10px;
+        font: 650 18px/1 "Segoe UI", system-ui, sans-serif; color: #161313; }
+      #brand img { width: 30px; height: 30px; }
+      #brand small { font-weight: 500; color: #7a726b; font-size: 16px; }
+      #desk { position: absolute; left: 590px; top: 40px; width: 630px; height: 626px; border-radius: 22px; overflow: hidden;
+        background: #cfdcf3; border: 2px solid #161313; box-shadow: 10px 10px 0 #161313; }
+      #taskbar { position: absolute; left: 0; right: 0; bottom: 0; height: 52px; background: #eef2f9; border-top: 1px solid #c3cde0;
+        display: flex; align-items: center; justify-content: center; gap: 10px; }
+      #taskbar i { width: 30px; height: 30px; border-radius: 8px; background: #d3dbea; }
+      #taskbar i:first-child { background: #7aa2e8; }
+      #clock { position: absolute; right: 18px; bottom: 0; height: 52px; display: flex; align-items: center; font: 600 14px "Segoe UI", sans-serif; color: #3b4357; }
+      .win { position: absolute; border-radius: 12px; overflow: hidden; box-shadow: 0 10px 30px rgba(30,40,70,.18); border: 1px solid #b9c4d8; }
+      .win .bar { height: 30px; display: flex; align-items: center; gap: 7px; padding: 0 12px; font: 600 13px "Segoe UI", sans-serif; }
+      .win .bar u { width: 10px; height: 10px; border-radius: 50%; background: #c8cfdb; text-decoration: none; }
+      .term { background: #1f2330; color: #d7dbe6; }
+      .term .bar { background: #2a2f3e; color: #aab1c3; }
+      .term pre { margin: 0; padding: 12px 16px; font: 13.5px/1.6 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; min-height: 200px; }
+      .term .ok { color: #7fd99a; } .term .dim { color: #7d8598; } .term .q { color: #f2c46d; }
+      .term .cur { display: inline-block; width: 8px; height: 15px; background: #d7dbe6; vertical-align: -2px; animation: blink 1s steps(1) infinite; }
+      @keyframes blink { 50% { opacity: 0; } }
+      #stage { position: absolute; transform-origin: 0 0; }
+      .bubble-btns button.pressed { transform: scale(.93); filter: brightness(1.35); }
+    </style>
+  </head>
+  <body>
+    <!-- Dev-only: the Product Hunt video (npm run video → marketing/deskbud-claude.mp4 / .gif). Not part of the app build. -->
+    <div id="slide">
+      <div id="copy"><div id="kicker">Claude Code, on Windows</div><h1 id="head" class="fade"></h1><div id="now" class="fade"></div></div>
+      <div id="brand"><img src="/src-tauri/icons/128x128@2x.png" alt="" />Deskbud <small>· free &amp; open source for Windows</small></div>
+      <div id="desk">
+        <div class="win term" style="left:22px;top:22px;width:400px"><div class="bar"><u></u><u></u><u></u>&nbsp;Terminal · api</div><pre id="term"></pre></div>
+        <div id="stage"><div id="flash"></div></div>
+        <div id="taskbar"><i></i><i></i><i></i><i></i><i></i></div>
+        <div id="clock">10:24</div>
+      </div>
+    </div>
+    <script type="module" src="/src/dev/video.ts"></script>
+  </body>
+</html>

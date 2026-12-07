@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Buddy, Action } from "../buddy";
 import { bump, clamp, easeInOut, easeOutBack, rand, seg } from "../pose";
-import { armsUp, gait, gaitPlanted, handToMouth, holdFront, holdSign, sit, typing } from "./util";
+import { armsUp, gait, gaitPlanted, handToMouth, holdFront, picket, sit, typing } from "./util";
 import { CX, GROUND } from "../rig";
 import { typeTaps } from "./play";
 
@@ -148,15 +148,14 @@ export function registerWork(b: Buddy) {
   }));
 
   b.register("holdSign", (a: { text: string; dur?: number; say?: string }): Action => ({
-    name: "holdSign", dur: a.dur ?? 6, fps: "mid", priority: 4, scene: "sign",
+    name: "holdSign", dur: a.dur ?? 6, fps: "mid", priority: 4,
     enter(b) { b.rig.setSceneText(a.text); if (a.say) b.say?.(a.say, { ms: (a.dur ?? 6) * 1000 }); },
     update(b, t, _dt, p) {
       b.rig.setSceneText(a.text);
-      const bob = Math.sin(t * 5) * 4;
-      holdSign(p, bob);
-      p.y = -Math.abs(Math.sin(t * 5)) * 3;
-      p.mouth = "open"; p.eyeMode = "normal";
-      p.lookY = -0.1;
+      const k = picket(p, t, a.dur ?? 6);
+      // eyes on you first, then the face reacts beside the sign (Wile E. Coyote's rule)
+      p.mouth = t < 0.3 ? "o" : "open"; p.eyeMode = t > 0.3 && t < 0.42 ? "wide" : "normal";
+      p.lookY = -0.1 * k;
     },
   }));
 
@@ -188,8 +187,7 @@ export function registerWork(b: Buddy) {
     name: "heavyBox", dur: 6, fps: "mid", priority: 2, scene: "box",
     enter(b) { b.say?.(`Memory at ${a?.mem ?? 90}%! This is heavy 📦`, { ms: 3200 }); },
     update(b, t, dt, p) {
-      holdSign(p, Math.sin(t * 10) * 3);
-      p.aL1 = 46; p.aR1 = 46;
+      p.aL1 = 46; p.aR1 = 46; p.aL2 = -10; p.aR2 = -10;
       p.sy = 0.95 + Math.sin(t * 10) * 0.015; p.rot = Math.sin(t * 3) * 3;
       p.lL1 = 8; p.lR1 = -8; p.lL2 = 18 + Math.sin(t * 10) * 4; p.lR2 = 18 - Math.sin(t * 10) * 4;
       p.mouth = "wavy"; p.eyeMode = "squint";

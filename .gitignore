@@ -3,6 +3,7 @@ node_modules/
 
 # frontend build output
 dist/
+site-dist/
 *.tsbuildinfo
 
 # Tauri / Rust build output
@@ -29,3 +30,13 @@ desktop.ini
 
 # local Claude Code settings
 .claude/settings.local.json
+
+# the website, kept local for now
+site.html
+site.vite.config.ts
+site-public/
+src/site/
+scripts/site-shot.mjs
+scripts/site-deploy.mjs
+scripts/site-test.mjs
+vercel.json

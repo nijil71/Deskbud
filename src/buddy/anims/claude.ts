@@ -7,7 +7,7 @@ import type { Buddy, Action, Fps } from "../buddy";
 import type { Pose } from "../pose";
 import type { Act } from "../../services/claude";
 import { easeInOut, rand, seg } from "../pose";
-import { holdFront, holdSign, sit, typing, handToMouth, gait } from "./util";
+import { holdFront, picket, sit, typing, handToMouth, gait } from "./util";
 import { CX, GROUND } from "../rig";
 
 /** What the action reads each frame: the session's activity, or null when he should stop. */
@@ -152,12 +152,12 @@ const STYLES: Record<Shown, Style> = {
     p.head = 5; p.pupilX = 0.6; p.mouth = "tongue";
   } },
   // waiting for you: holds up "Your turn", looks at you, taps his foot; a little hop now and then
-  wait: { look: 1, scene: "sign", pose(b, t, _dt, p) {
+  wait: { look: 1, pose(b, t, _dt, p) {
     b.rig.setSceneText("Your turn");
-    holdSign(p, Math.sin(t * 2) * 2);
+    picket(p, t);
     p.lR2 = Math.max(0, Math.sin(t * 4)) * 10;
     const hop = t % 7 > 6.5 ? Math.sin(((t % 7) - 6.5) / 0.5 * Math.PI) : 0;
-    p.y = -hop * 10;
+    p.y -= hop * 10;
     p.mouth = hop > 0 ? "open" : "smile"; p.lookY = -0.05;
   } },
 };

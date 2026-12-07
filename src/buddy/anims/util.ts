@@ -1,5 +1,6 @@
 // Reusable body-language building blocks for actions.
 import type { Pose } from "../pose";
+import { env, leave, seg, snapIn } from "../pose";
 import { SIT_Y } from "../rig";
 import { LEG, legIK, footAt, hipBob } from "../legs";
 
@@ -68,11 +69,32 @@ export function holdFront(p: Pose, k = 1) {
   p.aR1 = 8 + (-48 - 8) * k; p.aR2 = 6 + (-62 - 6) * k;
 }
 
-/** Hands at chest-height to the sides holding a sign. */
-export function holdSign(p: Pose, bob = 0) {
-  // hands grip the sign's lower corners, clear of the text
-  p.aL1 = 44 + bob; p.aL2 = -10;
-  p.aR1 = 44 + bob; p.aR2 = -10;
+/** Holding a sign on a stick up beside his head (right hand), from key poses: a dip (anticipation),
+ *  a snap up with a stretch that recoils, then a moving hold where the free hand presents the sign
+ *  ("look!") and every few seconds a quick pump that sets the board wobbling (the rig lags it behind
+ *  the fist). Lowers it again in the last 0.4 s when `dur` is finite. Returns how raised it is (0..1). */
+export function picket(p: Pose, t: number, dur = Infinity) {
+  const dip = env(t, 0, 0.12, 0.14, 0.3);                 // anticipation: down and in
+  const up = snapIn(seg(t, 0.14, 0.36));                  // the raise
+  const down = Number.isFinite(dur) ? leave(seg(t, dur - 0.4, dur)) : 0;
+  const k = up * (1 - down);
+  // the sign comes into view once the fist is up by his hair, as if pulled from behind his head
+  // (in front of his chest it's the old placard-round-the-neck look, even for a frame)
+  p.propR = k > 0.82 && down < 0.04 ? "picket" : "";
+  // a pump every 2.6 s once the sign is up: a quick lift and drop (the board keeps wobbling after)
+  const tp = t - 1.4, pump = tp > 0 ? env(tp % 2.6, 0, 0.09, 0.15, 0.34) : 0;
+  p.aR1 = 8 - 22 * dip + (106 - 8) * k + 9 * pump * k;
+  p.aR2 = 6 + (14 - 6) * k - 6 * pump * k;
+  // the free hand, 0.08 s behind: out to the side, palm up, presenting it (no twinned arms)
+  const kL = snapIn(seg(t, 0.22, 0.46)) * (1 - down);
+  p.aL1 = 8 + (52 - 8) * kL; p.aL2 = 6 + (-58 - 6) * kL;
+  // body: crouch on the dip, stretch tall on the raise, recoil, settle; a lean away from the sign
+  const stretch = env(t, 0.14, 0.3, 0.3, 0.55);
+  p.sy = 1 - 0.05 * dip + 0.05 * stretch * (1 - down) + 0.012 * pump * k;
+  p.y = 3 * dip - 5 * stretch * (1 - down);
+  p.rot = -3 * k;
+  p.head = -4 * k;
+  return k;
 }
 
 /** Arms raised: the rig stretches them and tucks them behind the head, so the hands

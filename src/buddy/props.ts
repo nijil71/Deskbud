@@ -49,6 +49,16 @@ export const HAND_PROPS: Record<string, Prop> = {
     <rect x="-8" y="-25" width="12" height="6" rx="2" ${I}/>
     <circle cx="0" cy="-9" r="7.5" ${P} stroke="var(--ink)" stroke-width="2.5"/>
     <circle cx="0" cy="-9" r="3.5" ${I}/></g>` },
+  // A sign on a stick, raised beside his head (holdSign): it used to be a board held across his
+  // tiny torso, which read as a placard hung round his neck. The fist is drawn again over the stick
+  // so he grips it; .sign-face is flipped back by the rig when he faces left, so the words never mirror.
+  picket: { upright: true, lift: 24, svg: `
+    <rect x="-2.6" y="-34" width="5.2" height="42" rx="2" fill="#d9a066" ${S} stroke-width="2.2"/>
+    <circle r="5.6" class="hand"/>
+    <g class="sign-face" transform="translate(0,-56)">
+      <rect x="-39" y="-22" width="78" height="44" rx="6" ${P} ${S}/>
+      <text class="sign-text" x="0" y="5" font-size="14" text-anchor="middle" font-weight="800" fill="var(--ink)"></text>
+    </g>` },
   // the canopy clears his tallest hair spike (it used to sit low enough for the spikes to poke through)
   umbrella: { upright: true, lift: 78, svg: `
     <path d="M0 0 L-42 -212" ${S} stroke-width="3"/>
@@ -129,9 +139,6 @@ export const SCENE: Record<string, string> = {
     <rect x="-30" y="-52" width="60" height="44" rx="3" fill="#d8b07a" stroke="var(--ink)" stroke-width="3.2"/>
     <path d="M-30 -40 h60 M0 -52 v12" stroke="var(--ink)" stroke-width="2.4"/>
     <text x="0" y="-18" font-size="13" text-anchor="middle" font-weight="800" fill="var(--ink)">RAM</text>`,
-  sign: `
-    <rect x="-46" y="-48" width="92" height="44" rx="6" fill="var(--paper)" stroke="var(--ink)" stroke-width="3.2"/>
-    <text class="sign-text" x="0" y="-21" font-size="14" text-anchor="middle" font-weight="800" fill="var(--ink)"></text>`,
   scarf: `
     <path d="M-22 -2 q22 12 44 0 l0 9 q-22 12 -44 0z" fill="var(--accent)" stroke="var(--ink)" stroke-width="3"/>
     <path d="M10 6 l4 24 l10 -2 l-4 -22z" fill="var(--accent)" stroke="var(--ink)" stroke-width="3"/>`,

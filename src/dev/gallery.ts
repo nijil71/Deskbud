@@ -10,6 +10,8 @@ const { registerCore } = await import("../buddy/anims/core");
 const { registerLife } = await import("../buddy/anims/life");
 const { registerWork } = await import("../buddy/anims/work");
 const { registerPlay } = await import("../buddy/anims/play");
+const { registerClaude } = await import("../buddy/anims/claude");
+const { Helpers } = await import("../ui/helpers");
 const { Overlay } = await import("../ui/overlay");
 const { CX, GROUND } = await import("../buddy/rig");
 const { icon } = await import("../shared/icons");
@@ -28,6 +30,8 @@ interface Slide {
   ring?: [number, string];   // focus ring: fraction done, label
   wait?: number;             // ms into the animation to take the picture
   lift?: number;             // raise a tall bubble clear of his head (buddy px)
+  helpers?: { key: string; project: string; state: "working" | "waiting" | "done"; act: string; win: number }[];
+  tag?: number;              // show this helper's name tag, as on hover
 }
 
 const term = (x: number, y: number, wd: number, body: string, title = "Terminal") =>
@@ -48,7 +52,8 @@ const cal = `<div style="padding:14px 16px;font:600 14px Segoe UI;color:#4b5468;
 const TOOLS = ["Claude Code alerts", "Allow / Deny", "Plan usage", "Page me from scripts", "Loose ends", "Meeting Join",
   "Pause music for calls", "Meeting hush", "Keep Teams green", "Focus guard", "Background noise", "Copy text (OCR)",
   "Convert files", "Who's using this file", "Shelf", "Weekly timesheets", "Launcher", "Clipboard history",
-  "Keep on top", "Pin a screenshot", "Save videos", "Sticky notes"];
+  "Keep on top", "Pin a screenshot", "Watch Claude work", "GitHub alerts", "Dev servers", "App updates",
+  "Text shortcuts", "Brightness"];
 
 const SLIDES: Slide[] = [
   {
@@ -59,6 +64,22 @@ const SLIDES: Slide[] = [
     x: 400, anim: "holdSign", args: { text: "Claude!", dur: 60 },
     say: "🔐 Claude wants to use <b>Bash</b> in <b>api</b><br><small>npm test</small>",
     buttons: [{ label: "Allow", primary: true }, { label: "Deny" }, { label: "In terminal" }],
+  },
+  {
+    kicker: "Claude Code, while it works",
+    head: "See what Claude is doing at a glance",
+    sub: "He types while it edits, hammers while it builds and shakes a flask while tests run. <b>Every other session gets a little helper</b> at his feet that jumps when it needs you. Click one to go to its window.",
+    props: term(24, 24, 380, `<span class="dim">&gt;</span> add a retry to the upload job
+
+<span class="ok">●</span> Reading src/upload.ts
+<span class="ok">●</span> Editing src/upload.ts
+  <span class="dim">+ 18 lines</span>`, "Terminal · api"),
+    x: 410, anim: "claudeWork", args: { act: "edit" }, wait: 2200,
+    helpers: [
+      { key: "a", project: "website", state: "working", act: "test", win: 1 },
+      { key: "b", project: "billing", state: "waiting", act: "think", win: 2 },
+      { key: "c", project: "docs", state: "done", act: "think", win: 3 },
+    ], tag: 1,
   },
   {
     kicker: "Claude Code",
@@ -75,6 +96,19 @@ const SLIDES: Slide[] = [
     props: term(20, 24, 430, `<span class="dim">$</span> npm run build &amp;&amp; deskbud --page "Build done"\n<span class="ok">✓</span> built in 41s\n\n<span class="dim">$</span> deskbud --ask "Deploy to prod?" \\\n    --yes Deploy --no Wait\n  <span class="dim">waiting for your answer…</span>`, "Terminal · release"),
     x: 410, anim: "holdSign", args: { text: "Question!", dur: 60 },
     say: "❓ Deploy to prod?", buttons: [{ label: "Deploy", primary: true }, { label: "Wait" }],
+  },
+  {
+    kicker: "GitHub and dev servers",
+    head: "Hear about your PR without refreshing",
+    sub: "He tells you when a pull request is <b>approved, gets changes or is merged</b>, and when checks fail, at a good moment, never mid-call. <b>Dev servers</b> shows what's on which port: open it, or stop the one in your way.",
+    props: term(24, 24, 400, `<span class="dim">$</span> git push -u origin feature/retry
+<span class="ok">✓</span> pushed, PR #214 opened
+
+<span class="dim">$</span> npm run dev
+  VITE ready on <b>:5173</b>`, "Terminal · api"),
+    x: 410, anim: "holdSign", args: { text: "CI ✗", dur: 60 },
+    say: "❌ Checks failed on <b>#214 Add a retry to the upload job</b><br><small>api</small>",
+    buttons: [{ label: "Open", primary: true }, { label: "OK" }],
   },
   {
     kicker: "End of the day",
@@ -119,8 +153,8 @@ const SLIDES: Slide[] = [
   },
   {
     kicker: "Free and open source",
-    head: "One buddy, 20+ tools",
-    sub: "Right-click him for everything. Free, MIT-licensed, no account, under 2 MB.",
+    head: "One buddy, 25+ tools",
+    sub: "Right-click him for everything. Free, MIT-licensed, no account, 1.9 MB.",
     pills: TOOLS,
     x: 300, anim: "wave", wait: 900,
     say: "Right-click me for everything 👋",
@@ -147,14 +181,21 @@ stage.style.left = `${X - CX * SCALE}px`;
 stage.style.top = `${DESK_H - BAR - GROUND * SCALE}px`;
 
 const b = new Buddy(stage);
-registerCore(b); registerLife(b); registerWork(b); registerPlay(b);
+registerCore(b); registerLife(b); registerWork(b); registerPlay(b); registerClaude(b);
 await b.world.init();
 const ui = new Overlay(stage, b);
 b.start();
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 await sleep(400);
-void b.play(s.anim, s.args, { force: true });
+// "Claude at work" reads the session from a getter, like the brain hands it over
+const args = s.anim === "claudeWork" ? { get: () => ({ key: "lead", state: "working", act: (s.args as any).act, actAt: Date.now() }) } : s.args;
+void b.play(s.anim, args, { force: true });
+if (s.helpers) {
+  const h = new Helpers(stage, ui);
+  h.update(s.helpers as any, () => {});
+  if (s.tag !== undefined) (stage.querySelectorAll(".helper .h-tag")[s.tag] as HTMLElement).style.opacity = "1";
+}
 if (s.ring) ui.setRing(true, s.ring[0], s.ring[1]);
 await sleep(250);
 if (s.say) ui.say(s.say, { html: true, ms: 0, buttons: s.buttons?.map((x) => ({ ...x, fn: () => {} })) ?? [{ label: "", fn: () => {} }] });

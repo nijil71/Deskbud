@@ -76,7 +76,7 @@ const PARAM: Partial<Record<Mouth, [number, number, number]>> = {
 
 // ------------------------------------------------------------------ the rig
 
-interface Limb { path: SVGElement; hand: SVGElement; prop: SVGElement; propId: string; ox: number; oy: number; l1: number; l2: number; layer: "front" | "back" | "under"; halo: SVGElement; }
+interface Limb { path: SVGElement; hand: SVGElement; prop: SVGElement; propId: string; ox: number; oy: number; l1: number; l2: number; layer: "front" | "back" | "back-sign"; halo: SVGElement; hpx: number; hpy: number; }
 /** A face shape re-drawn through the deformer each frame, keeping 3 hand-drawn boil variants. */
 interface Soft { el: SVGElement; v: Pt[][]; kind: "blob" | "stroke"; hair: number; dy?: number }
 
@@ -126,15 +126,16 @@ export class Rig {
   private arms: Limb[] = [];
   private armBack!: SVGElement;   // raised arms go behind the head
   private armFront!: SVGElement;
-  private armUnder!: SVGElement;  // arms behind a held scene (the sign), hands still in front
   private boilers: { el: SVGElement; d: string[] }[] = [];
   private boilI = 0;
-  private cur = { eye: "", mouth: "", hat: "", scene: "", sceneText: "", param: true };
+  private cur = { eye: "", mouth: "", hat: "", scene: "", param: true };
   // secondary motion
   private tuftSpr = [new Spring(0, 90, 7), new Spring(0, 110, 8), new Spring(0, 95, 7)];
   private tuftTip = [new Spring(0, 55, 5), new Spring(0, 65, 5.5), new Spring(0, 58, 5)]; // looser: the tips lag
   private earSpr = new Spring(0, 140, 9);
   private glassSpr = new Spring(0, 160, 14);
+  /** a held sign's board, swinging behind the fist (soft and underdamped: it wobbles to rest) */
+  private signSwing = new Spring(0, 110, 7);
   private jelly = new Spring(0, 380, 11);     // head squash (+) / stretch (−)
   private hairX = new Spring(0, 55, 6);      // hair lag (px at the top of the hair)
   private hairY = new Spring(0, 75, 7);
@@ -190,7 +191,6 @@ export class Rig {
     this.chinShade = el("ellipse", { cx: 0, cy: -39, rx: 15, ry: 4.5, fill: "#000", opacity: 0.16 }, this.torso);
     el("path", { d: "M-7 -40 Q0 -33 7 -40", class: "ln thin" }, this.torso);
     el("path", { d: "M-22 -4 H22", class: "ln", "stroke-width": 5 }, this.torso);
-    this.armUnder = el("g", {}, this.torso);
     this.sceneG = el("g", { class: "scene" }, this.torso);
 
     // head
@@ -299,7 +299,7 @@ export class Rig {
       const hand = el("g", {}, this.armFront);
       el("circle", { r: 5.6, class: "hand" }, hand);
       const prop = el("g", {}, hand);
-      this.arms.push({ path, hand, prop, propId: "", ox, oy: -36, l1: 16, l2: 15, layer: "front", halo });
+      this.arms.push({ path, hand, prop, propId: "", ox, oy: -36, l1: 16, l2: 15, layer: "front", halo, hpx: 0, hpy: 0 });
     }
   }
 
@@ -309,15 +309,26 @@ export class Rig {
     for (const b of this.boilers) b.el.setAttribute("d", b.d[this.boilI]);
   }
 
+  private signWant = "";
+  /** The words on the sign he's holding (holdSign). Kept until the sign is next in his hand. */
   setSceneText(text: string) {
-    if (this.cur.sceneText === text) return;
-    this.cur.sceneText = text;
-    const t = this.sceneG.querySelector<SVGTextElement>(".sign-text");
-    if (!t) return;
-    // fit the 92 px sign: one line if it fits, else two lines split near the middle, then shrink
-    const MAXW = 80;
+    if (this.signWant === text) return;
+    this.signWant = text;
+    this.drawSign();
+  }
+
+  private drawSign(fresh = false) {
+    const t = this.svg.querySelector<SVGTextElement>(".prop-picket .sign-text");
+    if (!t || (!fresh && t.dataset.t === this.signWant)) return;
+    const text = this.signWant;
+    t.dataset.t = text;
+    // fit the 78 px board: one line if it fits, else two lines split near the middle, then shrink
+    const MAXW = 66;
     t.removeAttribute("font-size");
+    t.removeAttribute("dy");
     t.textContent = text;
+    // a lone symbol (📅, 💧, ⌨️) is the whole message: print it big
+    if ([...text.replace(/️/g, "")].length <= 2 && !/[A-Za-z0-9]/.test(text)) { t.setAttribute("font-size", "26"); t.setAttribute("dy", "4"); return; }
     const w1 = t.getComputedTextLength?.() ?? 0;
     if (w1 <= MAXW) return;
     const words = text.split(" ");
@@ -331,20 +342,17 @@ export class Rig {
       lines = [words.slice(0, best).join(" "), words.slice(best).join(" ")];
     }
     t.textContent = "";
-    // the text's baseline is y=-21; two smaller lines sit at -27 / -15, clear of the chin and the hands
     const two = lines.length > 1;
-    const y0 = two ? -6 : 0;
-    if (two) t.setAttribute("font-size", "12");
+    if (two) t.setAttribute("font-size", "12.5");
     lines.forEach((ln, i) => {
       const s = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
       s.setAttribute("x", "0");
-      s.setAttribute("dy", i === 0 ? String(y0) : "12");
+      s.setAttribute("dy", i === 0 ? (two ? "-6" : "0") : "13");
       s.textContent = ln;
       t.appendChild(s);
     });
     const widest = Math.max(...Array.from(t.children).map((s) => (s as SVGTextContentElement).getComputedTextLength?.() ?? 0));
-    const maxw = two ? 64 : MAXW; // the bottom line runs between the hands
-    if (widest > maxw) t.setAttribute("font-size", String(Math.max(8, Math.floor((two ? 12 : 14) * (maxw / widest)))));
+    if (widest > MAXW) t.setAttribute("font-size", String(Math.max(8, Math.floor((two ? 12.5 : 14) * (MAXW / widest)))));
   }
 
   /** Approximate hit box of the character (window CSS px). */
@@ -465,12 +473,12 @@ export class Rig {
         ex += (bex - ex) * raise; ey += (bey - ey) * raise;
         hx += (bhx - hx) * raise; hy += (bhy - hy) * raise;
       }
-      // raised arms tuck behind the head; holding the sign, the arms go behind it and only the
-      // hands grip its front corners (otherwise the arm lines cross out the text: "C|aud|e!")
-      const layer = raise > 0.5 ? "back" : this.cur.scene === "sign" ? "under" : "front";
+      // raised arms tuck behind the head; a held sign stays in front of it (only the arm goes behind)
+      const pid = props[i];
+      const layer = raise > 0.5 ? (pid === "picket" ? "back-sign" : "back") : "front";
       if (layer !== A.layer) {
         A.layer = layer;
-        const g = layer === "back" ? this.armBack : layer === "under" ? this.armUnder : this.armFront;
+        const g = layer === "front" ? this.armFront : this.armBack;
         g.appendChild(A.halo); // the outline travels with its arm, just behind it
         g.appendChild(A.path);
         (layer === "back" ? this.armBack : this.armFront).appendChild(A.hand);
@@ -478,17 +486,24 @@ export class Rig {
       const cx = ex + (ex - (sx + hx) / 2) * 0.5, cy = ey + (ey - (sy + hy) / 2) * 0.5;
       A.path.setAttribute("d", `M${f(sx)} ${f(sy)}Q${f(cx)} ${f(cy)} ${f(hx)} ${f(hy)}`);
       A.hand.setAttribute("transform", `translate(${f(hx)},${f(hy)})`);
-      const pid = props[i];
       if (pid !== A.propId) {
         A.propId = pid;
         const pr = HAND_PROPS[pid];
         A.prop.innerHTML = pr ? pr.svg : "";
         A.prop.setAttribute("class", `prop prop-${pid}`);
+        if (pid === "picket") this.drawSign(true);
       }
+      // the sign's board lags the fist: it swings against the hand's motion and wobbles to rest
+      const sdt0 = Math.max(dt, 1 / 120);
+      const vx = (hx - A.hpx) / sdt0, vy = (hy - A.hpy) / sdt0;
+      A.hpx = hx; A.hpy = hy;
+      let swing = 0;
+      if (pid === "picket") swing = this.signSwing.step(clamp(-vx * 0.06 * side + vy * 0.035, -16, 16), dt);
       if (pid && HAND_PROPS[pid]) {
         const upright = HAND_PROPS[pid].upright;
-        const deg = upright ? -p.torso : (t2 * 180) / Math.PI + 180;
+        const deg = (upright ? -p.torso : (t2 * 180) / Math.PI + 180) + swing;
         A.prop.setAttribute("transform", `rotate(${f(deg)}) scale(${side < 0 ? -1 : 1},1)`);
+        if (pid === "picket") A.prop.querySelector(".sign-face")?.setAttribute("transform", `translate(0,-56) scale(${(side < 0 ? -1 : 1) * (p.face < 0 ? -1 : 1)},1)`);
       }
     });
 
@@ -659,7 +674,6 @@ export class Rig {
   setScene(id: string) {
     if (id === this.cur.scene) return;
     this.cur.scene = id;
-    this.cur.sceneText = "";
     this.sceneG.innerHTML = SCENE[id] || "";
   }
 }
