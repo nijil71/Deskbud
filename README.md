@@ -59,6 +59,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 - **Self-care reminders.** Water, stretching, 20-20-20 eye breaks and posture, each on its own schedule and only while you're at the desk. They wait for a natural pause, so they don't land mid-sentence.
 - **Smoother calls.** During a call he turns down OneDrive, game launchers, builds and other background hogs (Windows' Efficiency mode), and gives them their speed back afterwards. Your music pauses when the call starts and plays again when it ends.
 - **Meeting warnings with a Join button.** He reads your calendar (classic Outlook just works; Google, iCloud and the new Outlook through a calendar link) and holds up a sign 5 minutes and 1 minute before each meeting, with **Join** for Teams, Zoom and Meet links. Or quick-add "14:30 Standup".
+- **Start-of-day brief.** When your day starts: the meetings ahead and how long you'll be in calls, your longest free stretch, GitHub things waiting for you and repos with unpushed work, in one bubble. Right-click → **Today's brief** any time.
 - **A shelf for files.** Drop files on him to hold them, then drag them back out onto any folder, email or chat when you need them.
 - **Convert files.** Images, audio, video and documents. The original is never overwritten.
 - **Copy text from anything.** Select an area of the screen and its text goes to your clipboard. Works offline.

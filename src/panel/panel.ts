@@ -239,6 +239,10 @@ function reminders() {
       <p class="muted">I hold up a sign 5 min and 1 min before each meeting, with a <b>Join</b> button when it has a Teams, Zoom, Meet or Webex link. Meetings you declined, cancelled ones and "free" time are skipped. Reminders wait until after a meeting that's about to start.</p>
     </section>
     <section class="card">
+      <h3>${icon("coffee")} Start-of-day brief</h3>
+      <div class="setting"><span class="grow">Brief me when my day starts<small>Early in each working day, one bubble: the meetings ahead and how long you'll be in calls, your longest free stretch, GitHub things waiting for you, repos with unpushed work, and the weather. Right-click → Today's brief shows it any time.</small></span><label class="switch"><input type="checkbox" id="brf" ${S.brief ? "checked" : ""}><i></i></label></div>
+    </section>
+    <section class="card">
       <h3>Meeting countdown</h3>
       <div class="row gap">
         <input type="time" id="mt" aria-label="Meeting time" value="${nextHalfHour()}">
@@ -252,6 +256,7 @@ function reminders() {
   $$("[data-every]").forEach((s) => ((s as HTMLSelectElement).onchange = () => { R[s.dataset.every as keyof typeof R].every = +(s as HTMLSelectElement).value; save(); }));
   $$("[data-on]").forEach((c) => ((c as HTMLInputElement).onchange = () => { R[c.dataset.on as keyof typeof R].on = (c as HTMLInputElement).checked; save(); }));
   $$("[data-test]").forEach((b) => (b.onclick = () => lab("__remind", b.dataset.test)));
+  $<HTMLInputElement>("#brf").onchange = (e) => { S.brief = (e.target as HTMLInputElement).checked; save(); };
   $("#madd").onclick = () => {
     const t = $<HTMLInputElement>("#mt").value, n = $<HTMLInputElement>("#mn").value.trim() || "Meeting";
     if (!t) return;

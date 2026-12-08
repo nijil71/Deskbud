@@ -34,6 +34,7 @@ import { LINES, CHANCE } from "./lines.data";
 import { Diary, recall } from "./diary";
 import type { ClaudeNow } from "./anims/claude";
 import { Calendar, upcoming, joinMeeting, type Upcoming } from "../services/calendar";
+import { buildBrief, countGh, type BriefIn } from "../services/brief";
 
 export interface Presence { idleMs: number; locked: boolean; fullscreen: boolean; inCall: boolean; keepalive: boolean; inHours: boolean; }
 export interface SysStats { cpu: number; mem: number; hasBattery: boolean; battery: number; charging: boolean; }
@@ -122,6 +123,9 @@ export class Brain {
   /** repos with work that only exists on this PC (refreshed every half hour in work hours) */
   loose: Repo[] = [];
   private looseAt = 0;
+  /** set by main.ts: GitHub's to-do list (null while it's on but hasn't looked yet) and its bubble */
+  briefHooks: { gh: () => { note: string }[] | null; showGh: () => void } | null = null;
+  private bootAt = Date.now();
   /** meeting hush: background programs turned down for the call you're in */
   hushed: string[] = [];
   private hushOn = false;
@@ -914,13 +918,20 @@ export class Brain {
     const lunchMin = this.mem.m.lunchMin ?? mealGuess(sh);
     const mins = d.getHours() * 60 + d.getMinutes();
     const meal = mealWord(lunchMin);
-    if (ph === "start" && this.mem.once("morning")) { if (this.voice.allow("morning")) this.morning(); return; }
+    // start-of-day brief: once the calendar (and GitHub) have answered, early in a working day
+    const briefDue = this.briefDue(d, ph);
+    if (briefDue && this.briefReady(now) && this.voice.allow("brief")) {
+      this.mem.once("brief"); this.mem.once("morning");
+      void this.showBrief(false);
+      return;
+    }
+    if (ph === "start" && !briefDue && this.mem.once("morning")) { if (this.voice.allow("morning")) this.morning(); return; }
     if (mins >= lunchMin - 5 && mins < lunchMin + 45 && this.mem.once("lunch")) {
       if (this.voice.allow("lunch")) this.b.play("holdSign", { text: `${meal}? 🍜`, dur: 5, say: this.mem.m.lunchMin != null ? `Your usual ${meal.toLowerCase()} time!` : `Don't skip your ${meal.toLowerCase()}!` });
       return;
     }
     // standup notes from your last working day, early in your shift
-    if ((ph === "start" || ph === "early") && this.s.activity.on && this.activity.previous() && this.mem.once("standup")) {
+    if ((ph === "start" || ph === "early") && !briefDue && this.s.activity.on && this.activity.previous() && this.mem.once("standup")) {
       if (this.voice.allow("standup")) this.offerStandup();
       return;
     }
@@ -1016,6 +1027,77 @@ export class Brain {
 
   private async morning() {
     await this.b.play("coffee", { text: `${greetWord()}${this.s.userName ? ", " + this.s.userName : ""}! Shift's starting ☕${this.weather ? "  " + weatherText(this.weather, this.s.weather.unit) : ""}` });
+  }
+
+  /** The brief hasn't been shown today, and it's early in one of your working days. */
+  private briefDue(d: Date, ph = phase(this.shift, d)) {
+    return this.s.brief && !this.voice.muted("brief") && (ph === "start" || ph === "early") && !!this.s.keep.days[d.getDay()] && this.mem.m.done.brief !== today();
+  }
+
+  /** The calendar has answered, GitHub too if it's on (or it's taking too long), and the launch greeting is over. */
+  private briefReady(now: number) {
+    if (now - this.bootAt < 60_000) return false;
+    if (now - this.bootAt > 4 * 60_000) return true;
+    return this.calendar.at > 0 && (!this.s.github.on || this.briefHooks?.gh() != null);
+  }
+
+  /** What's ahead in the rest of your shift, in one bubble. `asked`: from the menu, right now. */
+  async showBrief(asked: boolean) {
+    if (this.s.looseEnds.on) await this.checkLoose(false);
+    const now = Date.now(), L = shiftLen(this.shift) / 60, since = sinceStart(this.shift);
+    // after your shift: the rest of today
+    const midnight = new Date(); midnight.setHours(24, 0, 0, 0);
+    const shiftEnd = since > L ? midnight.getTime() : now + (L - since) * 3_600_000;
+    const cal = this.calendar;
+    const todo = this.s.github.on ? this.briefHooks?.gh() ?? null : null;
+    const w = this.weather && now - this.weather.at < 3 * 3_600_000 ? this.weather : null;
+    const input: BriefIn = {
+      now, shiftEnd,
+      calendar: cal.sources.some((x) => x.ok) ? "ok" : cal.newOutlook ? "new" : "none",
+      meetings: this.meetings(now).map((m) => ({ title: m.title, at: m.at, end: m.end, url: m.url })),
+      gh: todo ? countGh(todo) : null,
+      loose: this.s.looseEnds.on ? this.loose.length : 0,
+      // the row has its own icon: drop the emoji in front
+      weather: w ? weatherText(w, this.s.weather.unit).replace(/^S+s+/, "") : "",
+      weatherIcon: w?.kind,
+    };
+    const rows = buildBrief(input, clock);
+    const prev = this.s.activity.on ? this.activity.previous() : null;
+    const notes = prev ? standup(prev, this.isYesterday(prev.day) ? "Yesterday" : "Last time") : "";
+    if (!asked && notes) this.mem.once("standup"); // its button is in the brief: no second bubble for it
+
+    const name = this.s.userName ? `, ${escHtml(this.s.userName)}` : "";
+    const rowHtml = rows.map((r, i) => {
+      const role = r.act ? ` role="button" tabindex="0"` : "";
+      const note = r.note ? `<em>${escHtml(r.note)}</em>` : "";
+      const go = r.act ? icon("chevR", "i ie brief-go") : "";
+      return `<div class="shelf-row${r.act ? "" : " still"}" data-i="${i}"${role}>${icon(r.icon, `i ie ie-${r.icon}`)}<span>${escHtml(r.text)}${note}</span>${go}</div>`;
+    }).join("");
+    const html = `<div class="shelf brief"><small>${greetWord()}${name}! ${asked ? "The rest of your day" : "Here's your day"}</small>${rowHtml}</div>`;
+    const act = (a: string | undefined) => {
+      const next = this.nextMeeting();
+      if (a === "calendar") void invoke("open_panel", { tab: "reminders" });
+      else if (a === "join" && next) this.joinButton(next).fn();
+      else if (a === "github") this.briefHooks?.showGh();
+      else if (a === "loose") this.showLoose(true);
+    };
+    if (!asked) this.b.play("coffee", { text: `${greetWord()}! ☕` }, { force: true });
+    setTimeout(() => this.voice.say("brief", html, {
+      html: true, ms: 0,
+      prio: asked ? PRIO.you : PRIO.low, once: asked,
+      // wired each time it's on screen (it may wait its turn)
+      onShow: (el) => el.querySelectorAll<HTMLElement>(".brief .shelf-row:not(.still)").forEach((row) => {
+        const go = (e: Event) => { e.stopPropagation(); this.voice.engaged("brief"); act(rows[+row.dataset.i!]?.act); };
+        row.addEventListener("click", go);
+        row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(e); } });
+      }),
+      buttons: [
+        // a meeting that's on or about to start: Join comes first
+        ...(rows.some((r) => r.act === "join") ? [{ label: "Join", primary: true, fn: () => { this.voice.engaged("brief"); act("join"); } }] : []),
+        { label: "Got it", primary: !rows.some((r) => r.act === "join"), fn: () => {} },
+        ...(notes ? [{ label: "Copy standup", fn: () => { this.voice.engaged("brief"); invoke("clip_set", { text: notes }).catch(() => {}); this.ui.say("Standup notes copied 📋", { ms: 2000 }); } }] : []),
+      ],
+    }), asked ? 0 : 1600);
   }
 
   /** On launch: a greeting that knows how long we've been apart. */

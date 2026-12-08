@@ -380,6 +380,7 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ["launcher", { label: "Launcher…", icon: "rocket", fn: panel("launcher"), tip: "Open apps, folders and sites. Ctrl+Alt+Space from anywhere" }],
     ["reminders", { label: "Reminders…", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns" }],
     ["day", { label: "My day…", icon: "comic", fn: panel("day"), tip: "Your day as a comic, standup notes and the weekly report" }],
+    ["brief", { label: "Today's brief", icon: "calendar", fn: () => void brain.showBrief(true), tip: "Meetings ahead, your longest free stretch, GitHub and loose ends" }],
     ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")), tip: "The weather where you are (set your city in Settings)" }],
     ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")), tip: "A story from Hacker News" }],
     ["nap", { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }), tip: asleep ? "Wake him up" : "He naps until you wake him" }],
@@ -927,6 +928,7 @@ function helpTry(act: string) {
   if (act === "pinsnip") return pinSnip();
   if (act === "noise") { brain.toggleNoise(); return ui.refreshMenu(); }
   if (act === "weather") return void brain.showWeather();
+  if (act === "brief") return void brain.showBrief(true);
   if (act === "focus") return brain.focus.running ? ui.say("A focus round is already running 🎧", { ms: 2500 }) : brain.focus.cmd("start", 25);
 }
 
@@ -1003,6 +1005,8 @@ async function boot() {
     tell: tellGitHub,
     changed: () => ui.refreshMenu(),
   });
+  // the start-of-day brief counts what's waiting on GitHub (null until the first look, so it can wait for it)
+  brain.briefHooks = { gh: () => (github?.snap || github?.error ? github.todo : null), showGh: showGitHub };
   const UPD_KEY = "deskbud.appUpdates";
   updates = new AppUpdateWatch({
     on: () => menuShows(settings.menu, "updates"),

@@ -77,6 +77,8 @@ export class Calendar {
   events: CalEvent[] = [];
   sources: CalSource[] = [];
   at = 0;
+  /** classic Outlook is switched on, but only the new Outlook is here: it has no COM, so its meetings can't be read */
+  newOutlook = false;
   private outlookEvents: CalEvent[] = [];
   private linkEvents = new Map<string, CalEvent[]>();
   private outlookAt = 0;
@@ -98,7 +100,7 @@ export class Calendar {
   settingsChanged() {
     const links = new Set(this.cfg().links);
     for (const u of [...this.linkEvents.keys()]) if (!links.has(u)) { this.linkEvents.delete(u); this.linkAt.delete(u); }
-    if (!this.cfg().outlook) this.outlookEvents = [];
+    if (!this.cfg().outlook) { this.outlookEvents = []; this.newOutlook = false; }
     void this.refresh();
   }
 
@@ -114,12 +116,13 @@ export class Calendar {
         if (force || now - this.outlookAt > OUTLOOK_EVERY) {
           this.outlookAt = now;
           const r = (await invoke<{ status: string; data: string } | null>("calendar_outlook", { days: 2 }).catch((e) => ({ status: "error", data: String(e) }))) ?? { status: "error", data: "" };
+          this.newOutlook = r.status === "new";
           if (r.status === "ok") {
             try { this.outlookEvents = fromOutlook(JSON.parse(r.data)); this.outlookNote = ""; }
             catch { this.outlookNote = "Outlook's answer couldn't be read"; }
           } else {
             // keep the last good list if Outlook was just closed for a moment
-            this.outlookNote = r.status === "closed" ? "Outlook isn't open" : r.status === "new" ? "The new Outlook can't share its calendar this way. Add its calendar link below" : r.data || "Couldn't read Outlook";
+            this.outlookNote = r.status === "closed" ? "Outlook isn't open" : r.status === "new" ? "The new Outlook can't share its calendar this way" : r.data || "Couldn't read Outlook";
             if (r.status !== "closed") this.outlookEvents = [];
           }
         }

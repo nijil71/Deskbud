@@ -16,6 +16,7 @@ export const MENU_ITEMS = [
   { id: "reminders", label: "Reminders", icon: "clock", on: false },
   { id: "noise", label: "Background noise", icon: "volume", on: true, hint: "Brown noise, rain or waves, any time" },
   { id: "day", label: "My day", icon: "comic", on: true },
+  { id: "brief", label: "Today's brief", icon: "calendar", on: true, hint: "Meetings ahead, your longest free stretch, GitHub and loose ends" },
   { id: "launcher", label: "Launcher", icon: "rocket", on: true },
   { id: "nap", label: "Nap / Wake up", icon: "moon", on: true },
   { id: "surprise", label: "Surprise me", icon: "dice", on: true },

@@ -56,6 +56,9 @@ export interface Settings {
   /** GitHub alerts through the GitHub CLI (your own sign-in): your pull requests, reviews waiting
    *  for you, checks on the main branch of the repos you work in (the loose-ends folders) */
   github: { on: boolean };
+  /** start-of-day brief: early in your shift, one bubble with the meetings ahead, the longest free
+   *  stretch, GitHub things waiting, loose ends and the weather (services/brief.ts) */
+  brief: boolean;
   /** sing along: while a song plays he shows its lyrics in time, from LRCLIB (sends the song's
    *  title and artist there, so it's off until you switch it on) */
   singAlong: boolean;
@@ -151,6 +154,7 @@ export const DEFAULTS: Settings = {
   looseEnds: { on: true, folders: [] },
   snippets: { on: false, list: SNIPPET_DEFAULTS.map((s) => ({ ...s })) },
   github: { on: false },
+  brief: true,
   singAlong: false,
   hearing: true,
   appUpdates: { skip: {} },

@@ -309,6 +309,14 @@ html, body {
 /* app updates: rows aren't dragged; × skips that version (a real button, 24 px to hit) */
 .bubble:has(.upd), .bubble:has(.bri) { max-width: 270px; }
 .shelf-row.upd { cursor: default; }
+/* the start-of-day brief: rows that open something, and rows that only say something; notes may wrap */
+.bubble:has(.brief) { max-width: 290px; }
+.brief .shelf-row { cursor: pointer; }
+.brief .shelf-row.still { cursor: default; }
+.brief .shelf-row.still:hover { border-color: transparent; background: none; }
+.brief .shelf-row span { white-space: normal; }
+.brief .brief-go { opacity: .4; }
+.brief .shelf-row:hover .brief-go { opacity: .8; }
 /* the progress of an app update: a bar that fills, or slides while there's no number */
 .upd-prog { position: relative; height: 6px; margin: 6px 0 3px; border-radius: 3px; background: rgba(127,127,127,.22); overflow: hidden; }
 .upd-prog i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: var(--ui-ink); transform-origin: 0 50%; transition: transform .3s linear; }
