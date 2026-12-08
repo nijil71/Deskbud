@@ -38,7 +38,11 @@ const view = document.getElementById("view")!;
 // Tabs render asynchronously and re-render often, so this follows the DOM rather than each template.
 function nameFields(root: ParentNode) {
   root.querySelectorAll<HTMLInputElement>("input, select, textarea").forEach((f) => {
-    if (f.type === "hidden" || f.getAttribute("aria-label") || f.getAttribute("aria-labelledby") || f.labels?.length) return;
+    // on/off switches are checkboxes a screen reader should call switches
+    if (f.type === "checkbox" && f.parentElement?.classList.contains("switch")) f.setAttribute("role", "switch");
+    // a <label> around it only counts if it has words (a switch's label holds just its drawing)
+    const labelled = [...(f.labels ?? [])].some((l) => l.textContent?.trim());
+    if (f.type === "hidden" || f.getAttribute("aria-label") || f.getAttribute("aria-labelledby") || labelled) return;
     const row = f.closest(".setting");
     const own = row?.querySelector(":scope > .grow") ?? row?.querySelector(":scope > span:not(.ico)");
     const text = own ? [...own.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent).join(" ").trim() : "";
@@ -54,7 +58,14 @@ document.getElementById("close")!.onclick = () => win.close();
 document.getElementById("helpBtn")!.innerHTML = icon("book");
 document.getElementById("helpBtn")!.onclick = () => show("help");
 document.getElementById("min")!.onclick = () => win.minimize();
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") win.close(); });
+// Esc in a field leaves the field (and keeps what you typed); Esc anywhere else, or in the
+// launcher (where Esc means "never mind", like any launcher), closes the panel
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented) return;
+  const t = e.target as HTMLElement;
+  if (current !== "launcher" && t.matches("input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select, [contenteditable]:not([contenteditable=false])")) { t.blur(); return; }
+  win.close();
+});
 document.addEventListener("contextmenu", (e) => { if (!(e.target as HTMLElement).closest("input,textarea")) e.preventDefault(); });
 
 const TABS = [
@@ -94,7 +105,9 @@ function show(tab: Tab | "week") {
   current = TABS.some((t) => t[0] === tab) ? tab : "focus";
   cleanup.forEach((f) => f()); cleanup = [];
   renderTabs();
-  view.classList.remove("enter"); void view.offsetWidth; view.classList.add("enter");
+  // a quick rise when you switch tabs; none for the launcher, which you open with a hotkey to type into
+  view.classList.remove("enter");
+  if (current !== "launcher") { void view.offsetWidth; view.classList.add("enter"); }
   ({ focus, reminders, notes, news, day, clipboard, launcher, settings, help, lab: labTab } as Record<Tab, () => void>)[current]();
 }
 
@@ -814,6 +827,11 @@ async function settings() {
   const mutedN = Object.keys(mem.muted).length;
   const bday = S.birthday && /^\d{2}-\d{2}$/.test(S.birthday) ? `${new Date().getFullYear()}-${S.birthday}` : "";
   view.innerHTML = `
+    <input id="sq" class="search sq" type="search" placeholder="Search settings…" aria-label="Search settings" autocomplete="off">
+    <p class="muted sq-none" hidden>Nothing matches. Try a shorter word, or look in Help.</p>
+
+    <div class="sgroup" data-g="you">
+      <h2 class="sg-h">You</h2>
     <section class="card buddy-card">
       <h3>${icon("user")} You & your buddy</h3>
       <div class="stats">
@@ -825,12 +843,15 @@ async function settings() {
         <span class="row gap"><input type="time" id="ks" aria-label="Work hours start" value="${tm(K.startMin)}"> – <input type="time" id="kn" aria-label="Work hours end" value="${tm(K.endMin)}"></span></div>
       <div class="setting"><span class="grow">Your name<small>Used in greetings. Stays on this PC.</small></span><input id="un" placeholder="optional" value="${esc(S.userName)}" style="width:150px"></div>
       <div class="setting"><span class="grow">Birthday<small>Expect a party</small></span><input type="date" id="bd" value="${bday}"></div>
-      <div class="setting"><span class="grow">Mode</span>
-        <span class="seg">${(["work", "chill", "quiet"] as const).map((m) => `<button class="segb ${S.mode === m ? "on" : ""}" data-mode="${m}">${m === "work" ? icon("briefcase") + " Work" : m === "chill" ? icon("sparkles") + " Chill" : icon("mute") + " Quiet"}</button>`).join("")}</span></div>
-      <p class="muted">Work: calm, stays on the taskbar, at most 2 unprompted bubbles an hour. Chill: full personality, climbs windows, up to 5. Quiet: sits still and stays silent (meetings and keep-alive still work).</p>
+      <div class="setting"><span class="grow">How much he speaks up</span>
+        <span class="seg" role="radiogroup" aria-label="Mode">${(["chill", "work", "quiet"] as const).map((m) => `<button class="segb ${S.mode === m ? "on" : ""}" data-mode="${m}" role="radio" aria-checked="${S.mode === m}">${m === "work" ? icon("briefcase") + " Work" : m === "chill" ? icon("sparkles") + " Chill" : icon("mute") + " Quiet"}</button>`).join("")}</span></div>
+      <p class="muted">Chill: full personality, chats more, climbs windows, up to 5 bubbles of his own an hour. Work: calm, stays on the taskbar, at most 2. Quiet: sits still, no chatter or reminders. In every mode meetings and Claude asking for you get through, and keep-alive keeps working. Right-click him for Quiet for 1 hour.</p>
       ${mutedN ? `<div class="setting"><span class="grow">Muted suggestions<small>${mutedN} kind${mutedN > 1 ? "s" : ""} of suggestion you waved away twice</small></span><button class="btn" id="unmute">Unmute all</button></div>` : ""}
     </section>
+    </div>
 
+    <div class="sgroup" data-g="calls">
+      <h2 class="sg-h">Calls & sound</h2>
     <section class="card">
       <h3><span class="live"></span> Keep Teams green</h3>
       <div class="setting"><span class="grow">Keep me Available while I step away<small>Your buddy nudges the mouse (1 px) + taps an invisible F15 key before Teams marks you Away.</small></span><label class="switch"><input type="checkbox" id="ke" ${K.enabled ? "checked" : ""}><i></i></label></div>
@@ -851,7 +872,15 @@ async function settings() {
     </section>
 
     <section class="card">
-      <h3>${icon("palette")} Look & personality</h3>
+      <h3>${icon("headphones")} Look after my hearing</h3>
+      <div class="setting"><span class="grow">Look after my hearing<small>Counts how loud and how long sound goes into your headphones (not speakers), against the WHO's safe amount of 80 dB for 40 hours a week, and says so when it's too much. It reads Windows' volume meter: nothing is recorded or sent. The level is an estimate, since every headset is different.${hearWeek()}</small></span><label class="switch"><input type="checkbox" id="hear" ${S.hearing ? "checked" : ""}><i></i></label></div>
+    </section>
+    </div>
+
+    <div class="sgroup" data-g="buddy">
+      <h2 class="sg-h">Your buddy</h2>
+    <section class="card">
+      <h3>${icon("palette")} His look</h3>
       <div class="skins">
         ${(["ink", "night", "color"] as const).map((s) => `<button class="skin ${S.skin === s ? "on" : ""}" data-skin="${s}"><i class="sk-${s}"></i>${s === "ink" ? "Ink" : s === "night" ? "Night" : "Color"}</button>`).join("")}
       </div>
@@ -859,21 +888,30 @@ async function settings() {
         ${[["auto", "Automatic"], ["none", "None"], ["cap", "Cap"], ["headphones", "Headphones"], ["sunglasses", "Sunglasses"], ["crown", "Crown"], ["party", "Party hat"]].map(([v, l]) => `<option value="${v}" ${S.accessory === v ? "selected" : ""}>${l}</option>`).join("")}
       </select></div>
       <div class="setting"><span class="grow">Size</span><input type="range" id="sz" min="0.7" max="1.4" step="0.05" value="${S.size}"></div>
-      <div class="setting"><span class="grow">Chattiness</span><select id="ch">
-        ${[["quiet", "Quiet"], ["normal", "Normal"], ["chatty", "Chatty"]].map(([v, l]) => `<option value="${v}" ${S.chatter === v ? "selected" : ""}>${l}</option>`).join("")}
-      </select></div>
       <div class="setting"><span class="grow">Smooth movement<small>He moves inside a see-through window that covers his screen, instead of the window moving with him. Walking and climbing look smoother. Turn off if anything looks odd.</small></span><label class="switch"><input type="checkbox" id="smv" ${S.smoothMove ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Dance to music<small>When a song plays (Spotify, Apple Music, YouTube…), he dances to its beat, in a style that fits the song. To find the beat he listens to your PC's sound output while music plays; it's analysed in memory and never recorded, stored or sent. Never during calls.</small></span><label class="switch"><input type="checkbox" id="dnc" ${S.dance ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Sing along<small>While a song plays he shows its words in time, line by line. The lyrics come from LRCLIB, a free lyrics site, so the song's title and artist are sent there. Not during calls, focus rounds or Quiet mode, and never over something he's telling you.</small></span><label class="switch"><input type="checkbox" id="sing" ${S.singAlong ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Look after my hearing<small>Counts how loud and how long sound goes into your headphones (not speakers), against the WHO's safe amount of 80 dB for 40 hours a week, and says so when it's too much. It reads Windows' volume meter: nothing is recorded or sent. The level is an estimate, since every headset is different.${hearWeek()}</small></span><label class="switch"><input type="checkbox" id="hear" ${S.hearing ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Outline<small>A thin light edge around his hair, arms and legs, so he stays visible on dark wallpapers. You won't notice it on light ones.</small></span><label class="switch"><input type="checkbox" id="outl" ${S.outline ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Roam around & climb windows</span><label class="switch"><input type="checkbox" id="ro" ${S.roam ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Daily life<small>He gets bored, curious, lonely or tired, and does something about it: a coffee by the clock, a book in his favourite spot, a wander, a visit to your window, a nap. His favourite spot is where you pet him most. Off: he just picks little things at random.</small></span><label class="switch"><input type="checkbox" id="life" ${S.life ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Hide during fullscreen & presentations</span><label class="switch"><input type="checkbox" id="hf" ${S.hideFullscreen ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Hide from screen sharing<small>People in your call, recordings and screenshots won't see him. You still will. Turn off to record or screenshot him.</small></span><label class="switch"><input type="checkbox" id="hcap" ${S.hideFromCapture ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Do not disturb<small>No chatter or reminders. Keep-alive still works.</small></span><label class="switch"><input type="checkbox" id="dnd" ${S.dnd ? "checked" : ""}><i></i></label></div>
     </section>
 
+    <section class="card">
+      <h3>${icon("hand")} What he gets up to</h3>
+      <div class="setting"><span class="grow">Roam around & climb windows</span><label class="switch"><input type="checkbox" id="ro" ${S.roam ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Daily life<small>He gets bored, curious, lonely or tired, and does something about it: a coffee by the clock, a book in his favourite spot, a wander, a visit to your window, a nap. His favourite spot is where you pet him most. Off: he just picks little things at random.</small></span><label class="switch"><input type="checkbox" id="life" ${S.life ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Dance to music<small>When a song plays (Spotify, Apple Music, YouTube…), he dances to its beat, in a style that fits the song. To find the beat he listens to your PC's sound output while music plays; it's analysed in memory and never recorded, stored or sent. Never during calls.</small></span><label class="switch"><input type="checkbox" id="dnc" ${S.dance ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Sing along<small>While a song plays he shows its words in time, line by line. The lyrics come from LRCLIB, a free lyrics site, so the song's title and artist are sent there. Not during calls, focus rounds or Quiet mode, and never over something he's telling you.</small></span><label class="switch"><input type="checkbox" id="sing" ${S.singAlong ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Cursor games<small>Wiggle the cursor near him and he chases it; rest it above his head and he jumps for it; high fives when you come back.</small></span><label class="switch"><input type="checkbox" id="pcur" ${S.play.cursor ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Type along with me<small>He types on his little laptop in rhythm with you. Only counts keystrokes, never which keys, and nothing is stored.</small></span><label class="switch"><input type="checkbox" id="ptyp" ${S.play.typing ? "checked" : ""}><i></i></label></div>
+      <p class="muted">Also try: click his hair, glasses, nose, tummy or feet · drop a file, folder, link or text on him.</p>
+    </section>
+
+    <section class="card">
+      <h3>${icon("cloud")} Weather</h3>
+      <div class="row gap"><input id="wc" class="grow" placeholder="Your city" value="${esc(S.weather.city)}"><select id="wu" aria-label="Temperature unit"><option value="c" ${S.weather.unit === "c" ? "selected" : ""}>°C</option><option value="f" ${S.weather.unit === "f" ? "selected" : ""}>°F</option></select><button class="btn" id="wf">Set</button></div>
+      <p class="muted">Uses Open-Meteo (free, no account). Only the city name / coordinates are sent.</p>
+    </section>
+    </div>
+
+    <div class="sgroup" data-g="tools">
+      <h2 class="sg-h">Shortcuts</h2>
     <section class="card">
       <h3>${icon("pointer")} Right-click menu</h3>
       <p class="muted">Choose what's in the list when you right-click your buddy. Focus, Note, Snip, the mode picker and the switches are always there.</p>
@@ -888,7 +926,10 @@ async function settings() {
       <p class="muted">Start shortcuts with a symbol like <code>;</code> so they never go off inside normal words. In the text, <code>{date}</code>, <code>{time}</code> and <code>{clipboard}</code> fill themselves in. Text with line breaks is pasted, and your clipboard is put back after.</p>
       <p class="muted warn" id="snwarn"></p>
     </section>
+    </div>
 
+    <div class="sgroup" data-g="dev">
+      <h2 class="sg-h">For developers</h2>
     <section class="card">
       <h3>${icon("laptop")} Claude Code</h3>
       <div class="setting"><span class="grow">Tell me when Claude finishes or needs me<small>Only for tasks longer than about 25 s, or when Claude is waiting for you. Right-click your buddy to see which sessions are working. This adds six small hooks to ~/.claude/settings.json (a backup is kept).</small></span><label class="switch"><input type="checkbox" id="cch" ${ccOn ? "checked" : ""}><i></i></label></div>
@@ -915,34 +956,51 @@ async function settings() {
       <div class="cmd"><code id="cmdAsk">${esc(`$a = & "${exe}" --ask "Deploy to prod?" --yes Deploy --no Wait`)}</code><button class="mini" data-copy="cmdAsk" title="Copy">${icon("copy")}</button></div>
       <p class="muted">PowerShell shown. Capture the output (<code>$a = …</code>, or <code>a=$(…)</code> in bash) so the shell waits for your answer.</p>
     </section>
+    </div>
 
+    <div class="sgroup" data-g="app">
+      <h2 class="sg-h">App</h2>
     <section class="card">
-      <h3>${icon("hand")} Play with me</h3>
-      <div class="setting"><span class="grow">Cursor games<small>Wiggle the cursor near him and he chases it; rest it above his head and he jumps for it; high fives when you come back.</small></span><label class="switch"><input type="checkbox" id="pcur" ${S.play.cursor ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Type along with me<small>He types on his little laptop in rhythm with you. Only counts keystrokes, never which keys, and nothing is stored.</small></span><label class="switch"><input type="checkbox" id="ptyp" ${S.play.typing ? "checked" : ""}><i></i></label></div>
-      <p class="muted">Also try: click his hair, glasses, nose, tummy or feet · drop a file, folder, link or text on him.</p>
-    </section>
-
-    <section class="card">
-      <h3>${icon("cloud")} Weather</h3>
-      <div class="row gap"><input id="wc" class="grow" placeholder="Your city" value="${esc(S.weather.city)}"><select id="wu" aria-label="Temperature unit"><option value="c" ${S.weather.unit === "c" ? "selected" : ""}>°C</option><option value="f" ${S.weather.unit === "f" ? "selected" : ""}>°F</option></select><button class="btn" id="wf">Set</button></div>
-      <p class="muted">Uses Open-Meteo (free, no account). Only the city name / coordinates are sent.</p>
-    </section>
-
-    <section class="card">
-      <h3>${icon("monitor")} App</h3>
+      <h3>${icon("monitor")} App & privacy</h3>
       <div class="setting"><span class="grow">Start with Windows</span><label class="switch"><input type="checkbox" id="as" ${auto ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd> mutes your microphone<small>Mutes it in Windows, so every app hears silence (Teams, Zoom, the browser). A red tag shows next to your buddy while it's muted.</small></span><label class="switch"><input type="checkbox" id="mich" ${S.micHotkey ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> keeps a window on top<small>The window you're in stays above all others, handy for a call, a calculator or notes. Press it again to let go.</small></span><label class="switch"><input type="checkbox" id="pinh" ${S.pinHotkey ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Hide during fullscreen & presentations</span><label class="switch"><input type="checkbox" id="hf" ${S.hideFullscreen ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Hide from screen sharing<small>People in your call, recordings and screenshots won't see him. You still will. Turn off to record or screenshot him.</small></span><label class="switch"><input type="checkbox" id="hcap" ${S.hideFromCapture ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Check for updates<small>About twice a day, asks GitHub whether a newer version exists.</small></span><label class="switch"><input type="checkbox" id="upd" ${S.updates.check ? "checked" : ""}><i></i></label></div>
       <div class="setting ${S.updates.check ? "" : "dim"}" id="updAutoRow"><span class="grow">Install updates automatically<small>Downloads the new version in the background, checks it against the release's checksum, and installs it next time your PC is locked or you've been away 10 minutes (never during a call or focus round). It takes a few seconds; settings and notes are kept. Off: you get a Download button instead.</small></span><label class="switch"><input type="checkbox" id="updAuto" ${S.updates.auto ? "checked" : ""}><i></i></label></div>
       <div class="row gap"><button class="btn" id="summon">Bring buddy here</button><button class="btn" id="openlab">${icon("film")} Animation lab</button><span class="grow"></span><button class="btn danger" id="quit">Quit Deskbud</button></div>
-    </section>`;
+    </section>
+    </div>`;
+
+  // search: every word has to appear in a card's title or in one of its rows (hints included);
+  // a card whose title matches shows whole, otherwise only its matching rows
+  const sq = $<HTMLInputElement>("#sq");
+  const norm = (t: string) => t.toLowerCase().replace(/\s+/g, " ");
+  sq.oninput = () => {
+    const words = norm(sq.value).trim().split(" ").filter(Boolean);
+    const has = (t: string) => words.every((w) => norm(t).includes(w));
+    let any = false;
+    $$(".sgroup").forEach((g) => {
+      let gAny = false;
+      g.querySelectorAll<HTMLElement>(".card").forEach((c) => {
+        const rows = [...c.querySelectorAll<HTMLElement>(".setting")];
+        const whole = !words.length || has(c.querySelector("h3")?.textContent ?? "") || has(g.querySelector(".sg-h")?.textContent ?? "");
+        let hit = whole;
+        rows.forEach((r) => { const m = whole || has(r.textContent ?? ""); r.hidden = !m; hit ||= m; });
+        if (!hit && has(c.textContent ?? "")) { hit = true; rows.forEach((r) => (r.hidden = false)); }
+        c.hidden = !hit; gAny ||= hit;
+      });
+      g.hidden = !gAny; any ||= gAny;
+    });
+    $<HTMLElement>(".sq-none").hidden = any;
+  };
+  sq.onkeydown = (e) => { if (e.key === "Escape" && sq.value) { e.stopPropagation(); sq.value = ""; sq.dispatchEvent(new Event("input")); } };
 
   $("#openlab").onclick = () => show("lab");
   $<HTMLInputElement>("#un").onchange = (e) => { S.userName = (e.target as HTMLInputElement).value.trim().slice(0, 30); save(); toast("Nice to meet you!"); };
   $<HTMLInputElement>("#bd").onchange = (e) => { const v = (e.target as HTMLInputElement).value; S.birthday = v ? v.slice(5) : ""; save(); };
-  $$(".segb").forEach((b) => (b.onclick = () => { S.mode = b.dataset.mode as Settings["mode"]; S.shhUntil = 0; $$(".segb").forEach((x) => x.classList.toggle("on", x === b)); save(); }));
+  $$(".segb").forEach((b) => (b.onclick = () => { S.mode = b.dataset.mode as Settings["mode"]; S.shhUntil = 0; $$(".segb").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); }); save(); }));
   const um = document.getElementById("unmute");
   if (um) um.onclick = async () => { const m = await loadMemory(); m.muted = {}; m.dismissed = {}; await saveMemory(m); toast("All suggestions unmuted"); settings(); };
   const chk = (id: string, f: (v: boolean) => void) => ($<HTMLInputElement>(id).onchange = (e) => { f((e.target as HTMLInputElement).checked); save(); });
@@ -967,7 +1025,6 @@ async function settings() {
   $$(".skin").forEach((b) => (b.onclick = () => { S.skin = b.dataset.skin as Settings["skin"]; $$(".skin").forEach((x) => x.classList.toggle("on", x === b)); save(); }));
   sel("#acc", (v) => (S.accessory = v as Settings["accessory"]));
   $<HTMLInputElement>("#sz").onchange = (e) => { S.size = +(e.target as HTMLInputElement).value; save(); };
-  sel("#ch", (v) => (S.chatter = v as Settings["chatter"]));
   chk("#ro", (v) => (S.roam = v));
   chk("#life", (v) => (S.life = v));
   chk("#smv", (v) => (S.smoothMove = v));
@@ -977,7 +1034,6 @@ async function settings() {
   chk("#hear", (v) => (S.hearing = v));
   chk("#hf", (v) => (S.hideFullscreen = v));
   chk("#hcap", (v) => (S.hideFromCapture = v));
-  chk("#dnd", (v) => (S.dnd = v));
   $<HTMLInputElement>("#cch").onchange = async (e) => {
     const el = e.target as HTMLInputElement, msg = $("#cchMsg");
     try {
@@ -1220,7 +1276,7 @@ function watchWork() {
     if (!$("#ws")) return;
     $("#ws-state").textContent = WS_LABEL[w.state] ?? w.state;
     $("#ws-for").textContent = ` for ${ago(w.since)}`;
-    const sc = $("#ws-score"); sc.style.width = `${Math.round(w.score * 100)}%`; sc.dataset.lvl = w.score >= 0.6 ? "hi" : w.score >= 0.3 ? "mid" : "lo";
+    const sc = $("#ws-score"); sc.style.transform = `scaleX(${Math.max(0, Math.min(1, w.score))})`; sc.dataset.lvl = w.score >= 0.6 ? "hi" : w.score >= 0.3 ? "mid" : "lo";
     $("#ws-why").textContent = `${w.why}${w.anchor ? ` · on ${w.anchor.replace(/^[a-z]+:/, "")}` : ""}`;
     $("#ws-f").innerHTML = [
       [f.kpm5.toFixed(0), "keys/min"], [`${Math.round(f.corr5 * 100)}%`, "corrections"], [`${f.active10}/10`, "typing min"],

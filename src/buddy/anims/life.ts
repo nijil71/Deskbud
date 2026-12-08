@@ -319,17 +319,50 @@ export function registerLife(b: Buddy) {
     return {
       name: "poke", dur: 1.6, fps: "high", priority: 4,
       enter(b) { const hc = b.headPos(); b.fx.emit(kind === "huh" ? "q" : "bang", hc.x + 52, hc.y - 80, { vy: -30, life: 0.9 }); },
-      update(_b, t, _dt, p) {
+      update(b, t, _dt, p) {
         if (kind === "startle") {
-          const k = bump(seg(t, 0, 0.5));
-          p.y = -k * 26; p.sy = 1 + k * 0.1; armsUp(p, k, 40); p.eyeMode = t < 0.9 ? "wide" : "normal"; p.mouth = t < 0.9 ? "open" : "smile";
-          p.lL2 = k * 30; p.lR2 = k * 30;
+          // a flinch (anticipation, small and quick: it's a surprise), a jump on a gravity arc with the
+          // arms flung up one after the other, a squash on landing that recoils, a wide-eyed hold,
+          // then a relieved exhale
+          const T0 = 0.08, AIR = 0.32;
+          const flinch = env(t, 0, 0.04, 0.06, 0.1);
+          const u = (t - T0) / AIR, air = u > 0 && u < 1 ? arc(u) : 0;
+          const l = t - T0 - AIR, sq = l > 0 ? Math.exp(-l * 13) * Math.cos(l * 20) * 0.12 : 0, sqk = Math.max(0, sq) / 0.12;
+          const phew = env(t, 1.0, 1.14, 1.28, 1.55);
+          p.y = -air * 26 + 2 * flinch;
+          p.sy = 1 - 0.08 * flinch + (u > 0 && u < 1 ? 0.08 * Math.abs(1 - 2 * u) : 0) - sq - 0.03 * phew;
+          p.sx = 1 / Math.sqrt(p.sy);
+          p.headY = 3 * flinch; p.head = 6 * flinch - 2 * air + 4 * phew;
+          // arms: the left flies up first and wider, the right 0.08 s later (never twinned)
+          const kL = env(t, 0.04, 0.16, 0.55, 0.95), kR = env(t, 0.12, 0.24, 0.62, 1.02);
+          p.aL1 = 8 + (126 - 8) * kL; p.aL2 = 6 + (18 - 6) * kL;
+          p.aR1 = 8 + (110 - 8) * kR; p.aR2 = 6 + (46 - 6) * kR;
+          p.lL2 = 30 * air + 20 * sqk; p.lR2 = 24 * air + 20 * sqk; p.lL1 = -8 * air; p.lR1 = 10 * air;
+          p.eyeMode = t < 0.95 ? "wide" : "normal";
+          p.mouth = t < 0.9 ? "open" : phew > 0.2 ? "o" : "smile";
         } else if (kind === "giggle") {
-          p.eyeMode = "happy"; p.mouth = "grin"; p.rot = Math.sin(t * 24) * 3 * (1 - t / 1.6); p.blush = 0.5;
-          handToMouth(p, "R", bump(t / 1.6));
+          // three shrugs, each snapped in and held a beat (a shake this fast is a blur at 10 fps),
+          // a hand over the mouth, the other hand to the belly a beat later
+          p.eyeMode = "happy"; p.mouth = "grin"; p.blush = 0.5 * env(t, 0, 0.15, 1.3, 1.6);
+          let sh = 0, side = 0;
+          for (let i = 0; i < 3; i++) {
+            const s = 0.15 + i * 0.3, k = env(t, s, s + 0.07, s + 0.15, s + 0.27) * (1 - i * 0.2);
+            sh += k; side += k * (i % 2 ? -1 : 1);
+          }
+          p.sy = 1 + 0.03 * sh; p.sx = 1 / Math.sqrt(p.sy);
+          p.headY = -2 * sh; p.head = 5 * side; p.rot = 2 * side;
+          handToMouth(p, "R", env(t, 0, 0.18, 1.2, 1.5));
+          const kL = env(t, 0.08, 0.26, 1.15, 1.5);
+          p.aL1 = 8 - 36 * kL; p.aL2 = 6 - 58 * kL;
         } else {
-          p.head = 14 * bump(t / 1.6); p.eyeMode = "normal"; p.mouth = "o"; p.pupilY = -0.3;
-          p.aR1 = 8 + 50 * bump(t / 1.6); p.aR2 = 60 * bump(t / 1.6);
+          // "huh?": the eyes go first, a blink, then the head tilts and holds; a hand comes up to
+          // the chin a beat behind the head
+          if (t > 0.08 && t < 0.13) b.blinkNow();
+          const eye = env(t, 0, 0.06, 1.2, 1.4), tilt = env(t, 0.08, 0.22, 1.2, 1.55), hand = env(t, 0.16, 0.34, 1.15, 1.55);
+          p.pupilY = -0.4 * eye; p.pupilX = 0.35 * eye;
+          p.head = 14 * tilt; p.lookY = -0.12 * tilt; p.rot = -1.5 * tilt;
+          p.eyeMode = "normal"; p.mouth = tilt > 0.5 ? "flat" : "o";
+          p.aR1 = 8 + 50 * hand; p.aR2 = 6 + 58 * hand;
         }
       },
     };

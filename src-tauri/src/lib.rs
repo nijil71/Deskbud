@@ -1129,7 +1129,8 @@ fn clipboard_worker(app: AppHandle, st: Arc<Shared>) {
 
 fn build_tray(app: &AppHandle, st: &Arc<Shared>) -> tauri::Result<()> {
     let keep = CheckMenuItem::with_id(app, "keep", "Keep Teams green", true, true, None::<&str>)?;
-    let dnd = CheckMenuItem::with_id(app, "dnd", "Do not disturb", true, false, None::<&str>)?;
+    // the same Quiet as the mode picker in his menu (it used to be a separate "Do not disturb")
+    let dnd = CheckMenuItem::with_id(app, "dnd", "Quiet mode", true, false, None::<&str>)?;
     let hide = MenuItem::with_id(app, "hide", "Hide buddy", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
@@ -1143,8 +1144,8 @@ fn build_tray(app: &AppHandle, st: &Arc<Shared>) -> tauri::Result<()> {
             &MenuItem::with_id(app, "launcher", "Launcher (Ctrl+Alt+Space)", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &hide,
-            &MenuItem::with_id(app, "shh", "Shh for 1 hour", true, None::<&str>)?,
             &dnd,
+            &MenuItem::with_id(app, "shh", "Quiet for 1 hour", true, None::<&str>)?,
             &MenuItem::with_id(app, "settings", "Settings && looks", true, None::<&str>)?,
             &MenuItem::with_id(app, "help", "Help && tour", true, None::<&str>)?,
             &MenuItem::with_id(app, "lab", "Animation lab", true, None::<&str>)?,

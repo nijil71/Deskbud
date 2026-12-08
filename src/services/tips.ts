@@ -3,6 +3,7 @@
 //  • spoken through Voice (hourly budget, natural pauses, never in calls or Quiet mode)
 //  • waving tips away twice mutes them all (Voice's usual rule, key "tips")
 //  • only for things you haven't found yourself (each trigger checks)
+import { PRIO } from "../ui/prio.ts";
 import type { Voice } from "../buddy/voice";
 import type { Remember } from "../buddy/memory";
 import type { Settings } from "../shared/settings";
@@ -43,7 +44,7 @@ export class Tips {
     this.mem.once(`tip:${id}`, "ever");
     this.mem.once("tip-day");
     this.voice.auto("tips", `💡 ${text}`, {
-      html: true, ms: button ? 0 : 9000,
+      html: true, ms: button ? 0 : 9000, prio: PRIO.low, once: true,
       buttons: button ? [{ label: button.label, primary: true, fn: button.fn }, { label: "Got it", fn: () => {} }] : undefined,
     });
   }

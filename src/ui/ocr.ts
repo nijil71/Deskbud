@@ -1,6 +1,7 @@
 // "Copy text" from a snip or an image: Windows' built-in OCR (src-tauri/src/ocr.rs) reads it, the
 // text goes on the clipboard (and into clipboard history), and the buddy shows what he read.
 // A QR code in the picture is decoded instead, and a link in it can be opened right away.
+import { PRIO } from "./prio.ts";
 import { invoke } from "@tauri-apps/api/core";
 import type { Buddy } from "../buddy/buddy";
 import type { Overlay } from "./overlay";
@@ -25,7 +26,7 @@ async function run(b: Buddy, ui: Overlay, read: () => Promise<Reading>, waitMsg:
       const link = /^https?:\/\/\S+$/i.test(text);
       const shown = esc(text.length > 120 ? text.slice(0, 119) + "…" : text);
       ui.say(`🔳 QR code${link ? " link" : ""} copied<br><small>${shown}</small>`, {
-        html: true, ms: link ? 0 : 6000,
+        html: true, ms: link ? 0 : 6000, prio: PRIO.you, once: true,
         buttons: link ? [{ label: "Open", primary: true, fn: () => { invoke("shell_open", { target: text }).catch(() => {}); } }, { label: "OK", fn: () => {} }] : undefined,
       });
       return;

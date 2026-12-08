@@ -306,7 +306,7 @@ test("inbox: permission requests step aside when you're away or already at the t
   assert.equal(stepAside({ idleMs: 60_000, locked: false, category: "code" }), false, "editor open but not looking at it");
 });
 
-import { assignDeep, DEFAULTS } from "../src/shared/settings.ts";
+import { assignDeep, DEFAULTS, migrate } from "../src/shared/settings.ts";
 
 test("settings: an echo of our own save doesn't orphan the work-hours editor (friend's bug)", () => {
   // the panel: S loaded, Settings tab open with K = S.keep
@@ -430,4 +430,20 @@ test("waiting sound: a chime plays once; music gives up after 3 min; off, hushed
   const u = new WaitAlarm();
   u.wait("s1", 0, 0);
   assert.equal(u.decide(WAIT_SOUND_AFTER, 0, "chime", false).play, "chime", "window unknown: still nudges");
+});
+
+test("old Do not disturb becomes Quiet mode; Chattiness is folded into the mode", () => {
+  const fresh = () => structuredClone(DEFAULTS);
+  // DND on in Work mode: now Quiet, and switching Quiet off goes back to Work
+  const a = migrate({ ...fresh(), mode: "work", dnd: true, chatter: "chatty" } as any, { dnd: true, chatter: "chatty" });
+  assert.equal(a.mode, "quiet");
+  assert.equal(a.modeBefore, "work");
+  assert.ok(!("dnd" in a) && !("chatter" in a), "old fields are dropped");
+  // DND on in Chill: back to Chill afterwards
+  assert.equal(migrate({ ...fresh(), mode: "chill" } as any, { dnd: true }).modeBefore, "chill");
+  // DND off: nothing changes
+  const c = migrate({ ...fresh(), mode: "chill" }, { dnd: false });
+  assert.equal(c.mode, "chill");
+  // already Quiet: stays Quiet, remembers the default to go back to
+  assert.equal(migrate({ ...fresh(), mode: "quiet" } as any, { dnd: true }).mode, "quiet");
 });

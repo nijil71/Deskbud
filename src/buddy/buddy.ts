@@ -15,6 +15,14 @@ export interface SayOpts {
   buttons?: { label: string; fn: () => void; primary?: boolean }[];
   html?: boolean;
   key?: string;                    // which suggestion this is (for dismiss tracking)
+  /** How much it matters, for bubbles with buttons (see PRIO in ui/overlay.ts). A bubble with buttons
+   *  only takes the place of one that matters as much or less; the one it moves aside comes back after. */
+  prio?: number;
+  /** Runs each time the bubble is put on screen, with the bubble: wire up rows and sliders here, not
+   *  after say(), so a bubble that waited its turn (or came back) still works. */
+  onShow?: (el: HTMLElement) => void;
+  /** Don't bring it back if something more important takes its place (a list you opened yourself). */
+  once?: boolean;
 }
 
 export interface Action {

@@ -29,11 +29,14 @@ export interface Settings {
   skin: "ink" | "night" | "color";
   accessory: "auto" | "none" | "cap" | "headphones" | "crown" | "sunglasses" | "party";
   size: number;             // 0.8 .. 1.3
-  chatter: "quiet" | "normal" | "chatty";
-  /** work: calm, stays on the taskbar, 2 unprompted bubbles/h · chill: full personality,
-   *  5/h · quiet: sits still, no bubbles or reminders (meetings & keep-alive still work) */
+  /** The one control for how much he speaks up (it replaced "Do not disturb" and "Chattiness"):
+   *  chill: full personality, chatty, 5 unprompted bubbles/h · work: calm, stays on the taskbar, 2/h ·
+   *  quiet: sits still, no chatter or reminders. In every mode, meetings and things waiting for your
+   *  answer (Claude asking, a question from a script) still get through, and keep-alive still works. */
   mode: "work" | "chill" | "quiet";
-  shhUntil: number;         // epoch ms; "shh for 1 hour"
+  /** the mode to go back to when Quiet is switched off from the tray */
+  modeBefore: "work" | "chill";
+  shhUntil: number;         // epoch ms; Quiet for a while ("Quiet for 1 hour"), then back to `mode`
   userName: string;
   birthday: string;         // "MM-DD" or 
   roam: boolean;            // walk around / climb windows
@@ -43,7 +46,6 @@ export interface Settings {
   hideFullscreen: boolean;
   /** invisible in screen shares, recordings and screenshots (still visible on your own screen) */
   hideFromCapture: boolean;
-  dnd: boolean;
   reminders: { water: Reminder; stretch: Reminder; eyes: Reminder; posture: Reminder };
   focus: { work: number; short: number; long: number; rounds: number };
   /** end-of-day loose ends: repos with uncommitted / unpushed work (recent Claude Code folders + these) */
@@ -123,8 +125,8 @@ export const DEFAULTS: Settings = {
   skin: "ink",
   accessory: "auto",
   size: 1,
-  chatter: "normal",
   mode: "work",
+  modeBefore: "work",
   shhUntil: 0,
   userName: "",
   birthday: "",
@@ -132,7 +134,6 @@ export const DEFAULTS: Settings = {
   life: true,
   hideFullscreen: true,
   hideFromCapture: true,
-  dnd: false,
   reminders: {
     water: { on: true, every: 60 },
     stretch: { on: true, every: 50 },
@@ -196,7 +197,17 @@ function merge<T>(base: T, over: any): T {
 export async function loadSettings(): Promise<Settings> {
   const s = await store();
   const raw = await s.get<any>("settings");
-  return merge(DEFAULTS, raw);
+  return migrate(merge(DEFAULTS, raw), raw);
+}
+
+/** Settings saved by older versions, in today's terms. "Do not disturb" was Quiet mode under another
+ *  name: it becomes Quiet (and switching Quiet off goes back to the mode you had). "Chattiness" is now
+ *  part of the mode, so it's dropped. */
+export function migrate(v: Settings, raw: any): Settings {
+  const o = v as any;
+  if (raw?.dnd === true && v.mode !== "quiet") { v.modeBefore = v.mode; v.mode = "quiet"; }
+  delete o.dnd; delete o.chatter;
+  return v;
 }
 
 export async function saveSettings(v: Settings) {

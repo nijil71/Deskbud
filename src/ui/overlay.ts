@@ -1,4 +1,5 @@
 // HTML overlay above the SVG: speech bubbles, right-click menu, focus ring, badge.
+import { PRIO } from "./prio.ts";
 import { invoke } from "@tauri-apps/api/core";
 import type { Buddy, SayOpts } from "../buddy/buddy";
 import { icon, iconize } from "../shared/icons";
@@ -7,7 +8,10 @@ import { HAND_PROPS } from "../buddy/props";
 
 const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-interface Queued { text: string; opts: SayOpts; }
+interface Queued { text: string; opts: SayOpts; at: number; }
+
+export { PRIO };
+const STALE = 20 * 60_000; // a bubble that waited this long is out of date: dropped
 
 /** A quick button beside his head. `on` set = a switch (filled when on); `alert` = red; `badge` = a count. */
 export interface Chip { icon: string; label: string; fn: () => void; on?: boolean; alert?: boolean; badge?: string; alt?: () => void;
@@ -38,7 +42,8 @@ export class Overlay {
   private bh = 0; // bubble height, so tall bubbles slide down instead of leaving the window
   menuOpen = false;
   currentKey = "";   // suggestion key of the visible bubble ("" = you asked for it)
-  quiet = false; // DND: suppress non-essential bubbles
+  /** what's on screen now, so it can come back if something more important takes its place */
+  private current: Queued | null = null;
   /** other clickable bits beside the buddy (e.g. the shelf's box); counted while they have class "show" */
   hitExtras: HTMLElement[] = [];
 
@@ -170,11 +175,42 @@ export class Overlay {
 
   /** Show a speech bubble. Important messages (with buttons) aren't replaced by chatter. */
   say = (text: string, opts: SayOpts = {}) => {
-    if (this.quiet && !opts.buttons) return;
-    if (this.sticky && !opts.buttons) {
-      if (this.queue.length < 3) this.queue.push({ text, opts });
-      return;
+    const entry: Queued = { text, opts, at: Date.now() };
+    const prio = (o: SayOpts) => o.prio ?? PRIO.normal;
+    if (this.sticky && this.bubbleVisible && this.current) {
+      const cur = this.current.opts;
+      const sameKey = !!opts.key && opts.key === cur.key;
+      // chatter never covers buttons; it waits (a few at most, they go stale anyway)
+      if (!opts.buttons?.length && !sameKey) {
+        if (this.queue.filter((q) => !q.opts.buttons?.length).length < 3) this.enqueue(entry);
+        return;
+      }
+      // the same bubble again (an update to it) replaces itself; something that matters less waits
+      if (!sameKey && prio(opts) < prio(cur)) { this.enqueue(entry); return; }
+      // something that matters as much or more: this one steps aside and comes back after
+      if (!sameKey && !cur.once) this.enqueue(this.current, true);
     }
+    this.show(entry);
+  };
+
+  /** Put a bubble in line: highest priority first, then oldest. `front` puts it ahead of its equals. */
+  private enqueue(q: Queued, front = false) {
+    const p = q.opts.prio ?? PRIO.normal;
+    this.queue = this.queue.filter((x) => !(q.opts.key && x.opts.key === q.opts.key));
+    let i = this.queue.findIndex((x) => (x.opts.prio ?? PRIO.normal) < p || (front && (x.opts.prio ?? PRIO.normal) === p));
+    if (i < 0) i = this.queue.length;
+    this.queue.splice(i, 0, q);
+    if (this.queue.length > 8) this.queue.length = 8;
+  }
+
+  /** Take a bubble back, wherever it is: on screen (hidden) or waiting in line (removed). */
+  drop(key: string) {
+    this.queue = this.queue.filter((q) => q.opts.key !== key);
+    if (this.bubbleVisible && this.currentKey === key) this.hideBubble();
+  }
+
+  private show({ text, opts, at }: Queued) {
+    this.current = { text, opts, at };
     this.sayCount++;
     clearTimeout(this.hideTimer);
     this.currentKey = opts.key ?? "";
@@ -208,6 +244,7 @@ export class Overlay {
     this.bw = this.bubble.offsetWidth * z;
     this.bz = z;
     if (!opts.thought) this.b.talk?.(text);
+    opts.onShow?.(this.bubble);
     this.pos = { x: -1, y: -1, tx: 0 };
     this.place();
     const ms = opts.ms ?? (opts.buttons ? 0 : Math.min(7000, 1800 + text.length * 55));
@@ -216,16 +253,21 @@ export class Overlay {
   };
 
   hideBubble() {
+    const was = this.bubbleVisible;
     clearTimeout(this.hideTimer);
     this.hideAt = 0;
     this.hovering = false;
     this.b.talkUntil = 0;
     this.bubble.classList.remove("show");
     this.sticky = false;
+    this.current = null;
     clearTimeout(this.stayTimer);
     this.b.stayPut(false);
+    if (!was) return; // already hidden: the next one, if any, is on its way
+    const now = Date.now();
+    this.queue = this.queue.filter((q) => now - q.at < STALE);
     const next = this.queue.shift();
-    if (next) setTimeout(() => this.say(next.text, next.opts), 350);
+    if (next) setTimeout(() => { if (this.bubbleVisible && this.sticky) this.enqueue(next, true); else this.show(next); }, 350);
   }
 
   get bubbleVisible() { return this.bubble.classList.contains("show"); }
@@ -306,6 +348,9 @@ export class Overlay {
     void this.menu.offsetWidth; // restart pop animation
     this.menu.classList.add("show");
     this.menuOpen = true;
+    // the quick buttons beside his head step back while the menu is open: the menu has the same
+    // switches, and when it opens on his left they'd sit on top of it
+    this.chipBox?.classList.add("under-menu");
     this.b.held = false;
     void this.b.play("menuHold", undefined, { force: true }); // stay put while the menu is open…
     this.b.held = true; // …whatever else asks for his attention meanwhile
@@ -344,6 +389,7 @@ export class Overlay {
     this.hideTip();
     const hadFocus = this.menuFocused;
     this.menuOpen = false;
+    this.chipBox?.classList.remove("under-menu");
     this.menuFocused = false;
     this.build = null;
     if (hadFocus && restore) invoke("menu_focus", { take: false }).catch(() => {});
@@ -488,9 +534,10 @@ export class Overlay {
     // everything else, compact
     const list = group("ml", "More");
     M.items.forEach((it, k) => {
-      const e = item("ml-b", list, `${icon(it.icon)}<span>${it.label}</span>`, it.label, `item${k}`);
+      const e = item(`ml-b${it.expands ? " ml-more" : ""}`, list, `${icon(it.icon)}<span>${it.label}</span>`, it.label, `item${k}`);
       if (it.tip) { e.dataset.tip = it.tip; e.setAttribute("aria-description", it.tip); }
-      e.onclick = act(it);
+      if (it.expands) { e.setAttribute("aria-expanded", "false"); e.onclick = (ev) => { ev.stopPropagation(); it.fn(); }; }
+      else e.onclick = act(it);
     });
 
     div("msep", m);
@@ -696,7 +743,8 @@ export class Overlay {
     const rs: DOMRect[] = [];
     if (this.menuOpen) rs.push(this.menu.getBoundingClientRect());
     if (this.bubbleVisible && this.sticky) rs.push(this.bubble.getBoundingClientRect());
-    for (const el of this.hitExtras) if (el.classList.contains("show")) rs.push(el.getBoundingClientRect());
+    // (quick buttons hidden under the open menu don't take clicks: the screen behind them does)
+    for (const el of this.hitExtras) if (el.classList.contains("show") && !el.closest(".under-menu")) rs.push(el.getBoundingClientRect());
     if (!rs.length) return null;
     // relative to the buddy's box (it may sit anywhere inside a monitor-sized window)
     const hr = this.host.getBoundingClientRect(), scale = hr.width / W || 1;
@@ -706,7 +754,9 @@ export class Overlay {
   }
 }
 
-export interface MenuAct { label: string; icon: string; fn: () => void; hint?: string; accent?: boolean; /** hover text for the compact list */ tip?: string; }
+export interface MenuAct { label: string; icon: string; fn: () => void; hint?: string; accent?: boolean; /** hover text for the compact list */ tip?: string;
+  /** opens more of the menu in place ("More…"): the menu stays open */
+  expands?: boolean; }
 export interface MenuModel {
   title: string;
   status: string;

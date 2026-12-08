@@ -7,6 +7,7 @@
 // Paths only: nothing is copied or moved until you drop it somewhere, and then it's a copy, so the
 // originals stay put. Held items are kept in deskbud.json across restarts; files you've since moved
 // or deleted drop off by themselves.
+import { PRIO } from "./prio.ts";
 import { invoke } from "@tauri-apps/api/core";
 import type { Buddy } from "../buddy/buddy";
 import type { Overlay } from "./overlay";
@@ -155,13 +156,17 @@ export class Shelf {
     const more = list.length > 8 ? `<small>and ${list.length - 8} more (drag “All” to take everything)</small>` : "";
     const all = list.length > 1 ? `<div class="shelf-row shelf-all" data-i="all">${ic("box")}<span>All ${list.length}</span></div>` : "";
     this.ui.say(`<div class="shelf"><small>Drag out to drop anywhere · click to open</small>${rows}${more}${all}</div>`, {
-      html: true, ms: 0, key: "shelf",
+      html: true, ms: 0, key: "shelf", prio: PRIO.you, once: true, onShow: (el) => this.wireRows(el, list),
       buttons: [
         { label: "Done", primary: true, fn: () => {} },
         { label: "Clear", fn: () => { void this.done(this.list().map((e) => e.path)).then(() => this.ui.say("Shelf cleared 🧹", { ms: 1800 })); } },
       ],
     });
-    this.ui.bubble.querySelectorAll<HTMLElement>(".shelf-row").forEach((row) => {
+  }
+
+  /** The rows of the shelf bubble: drag one out, click to open, × to take it off. */
+  private wireRows(el: HTMLElement, list: Entry[]) {
+    el.querySelectorAll<HTMLElement>(".shelf-row").forEach((row) => {
       const pick = () => row.dataset.i === "all" ? list.map((e) => e.path) : [list[+row.dataset.i!].path];
       this.wireDrag(row, pick, (e) => {
         if ((e.target as HTMLElement).closest(".shelf-x")) {

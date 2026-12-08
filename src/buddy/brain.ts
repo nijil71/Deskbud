@@ -1,6 +1,7 @@
 // Decides what the buddy does: mood- and context-aware idle behaviour, reactions to
 // what you're doing (apps, music, calls, system load), reminders, meetings, and
 // memories — all filtered through Voice so it never becomes annoying.
+import { PRIO } from "../ui/prio.ts";
 import { invoke } from "@tauri-apps/api/core";
 import type { Buddy } from "./buddy";
 import type { Overlay } from "../ui/overlay";
@@ -544,7 +545,7 @@ export class Brain {
 
   async shh(minutes = 60, quiet = false) {
     await patchSettings((s) => { s.shhUntil = Date.now() + minutes * 60_000; });
-    this.b.play("shh", quiet ? { text: "" } : { text: `🤐 Shh for ${minutes === 60 ? "an hour" : minutes + " min"}. Meetings still get through.` }, { force: true });
+    this.b.play("shh", quiet ? { text: "" } : { text: `🤐 Quiet for ${minutes === 60 ? "an hour" : minutes + " min"}. Meetings and Claude still get through.` }, { force: true });
   }
 
   async unshh(quiet = false) {
@@ -752,10 +753,10 @@ export class Brain {
     return { ...f, favNow: !!this.song && this.song.slice(0, 80) === f.favSong };
   }
 
-  /** Pick a line for this moment, if he's in the mood to talk and one fits. Settings → chatter
-   *  sets how likely (quiet: never), and every line still spends the hourly bubble budget. */
+  /** Pick a line for this moment, if he's in the mood to talk and one fits. The mode sets how likely
+   *  (chill: chattier, quiet: never), and every line still spends the hourly bubble budget. */
   private lineFor(concept: string, extra?: Facts) {
-    const talk = { quiet: 0, normal: 1, chatty: 1.5 }[this.s.chatter] ?? 1;
+    const talk = { quiet: 0, work: 1, chill: 1.5 }[this.voice.mode] ?? 1;
     if (Math.random() >= (CHANCE[concept] ?? 0.5) * talk) return null;
     return this.lines.pick(concept, this.lineFacts(extra));
   }
@@ -936,6 +937,7 @@ export class Brain {
       if (this.voice.allow("friday")) {
         this.b.play("holdNote", { text: "Your week ✓" }, { force: true });
         setTimeout(() => this.voice.say("friday", recap, {
+          prio: PRIO.low,
           buttons: [
             { label: "Show week", primary: true, fn: () => { this.voice.engaged("friday"); invoke("open_panel", { tab: "week" }); } },
             { label: "Nice", fn: () => {} },
@@ -952,8 +954,8 @@ export class Brain {
     // Hacker News: every 20–40 min, a big story, one about your interests, or a random pick
     if (this.s.news.on && now - this.newsAt > this.newsGap) { this.newsAt = now; this.newsGap = rand(20, 40) * 60_000; void this.checkNews(); return; }
 
-    // chatter (frequency from settings; budget from mode)
-    const every = { quiet: Infinity, normal: 12 * 60_000, chatty: 5 * 60_000 }[this.s.chatter];
+    // chatter: how often and how many both come from the mode
+    const every = { quiet: Infinity, work: 12 * 60_000, chill: 5 * 60_000 }[this.voice.mode];
     if (Number.isFinite(every) && this.cooldown("quip", every * rand(0.8, 1.4))) {
       // half the time, something he remembers (if anything fits), otherwise everyday chatter
       if (!(Math.random() < 0.5 && this.autoLine("recall"))) this.autoLine("quip");
@@ -1005,8 +1007,9 @@ export class Brain {
       this.b.play("celebrate", { text: pick(["Nice! 🎉", "Proud of you!", "That's the spirit!"]) });
     };
     const buttons = [{ label: "Done ✓", primary: true, fn: done }, { label: "Snooze", fn: snooze }];
-    if (kind === "water") { this.b.play("drink", { text: "Water break! 💧" }, { force: true }); setTimeout(() => this.voice.say(key, "Have a glass of water?", { buttons }), 5200); }
-    if (kind === "stretch") { this.b.play("breakTime", { text: "Stand up & stretch! 🙆" }, { force: true }); setTimeout(() => this.voice.say(key, "Did you stretch?", { buttons }), 5200); }
+    const opts = { buttons, prio: PRIO.low };
+    if (kind === "water") { this.b.play("drink", { text: "Water break! 💧" }, { force: true }); setTimeout(() => this.voice.say(key, "Have a glass of water?", opts), 5200); }
+    if (kind === "stretch") { this.b.play("breakTime", { text: "Stand up & stretch! 🙆" }, { force: true }); setTimeout(() => this.voice.say(key, "Did you stretch?", opts), 5200); }
     if (kind === "eyes") this.b.play("eyeBreak", { secs: 20 }, { force: true });
     if (kind === "posture") this.b.play("posture", undefined, { force: true });
   }
@@ -1069,18 +1072,18 @@ export class Brain {
       fire("5", mins <= 5 && mins > 1.2, () => {
         chime();
         this.b.play("holdSign", { text: "5 min!", dur: 7 }, { force: true });
-        this.ui.say(`📅 <b>${escHtml(m.title)}</b> starts in 5 minutes`, { html: true, buttons: [this.joinButton(m), { label: "OK", fn: () => {} }] });
+        this.ui.say(`📅 <b>${escHtml(m.title)}</b> starts in 5 minutes`, { html: true, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), { label: "OK", fn: () => {} }] });
       });
       fire("1", mins <= 1.2 && mins > 0, () => {
         chime();
         this.b.play("holdSign", { text: "1 min!", dur: 6 }, { force: true });
-        this.ui.say(`📅 <b>${escHtml(m.title)}</b> in 1 minute!`, { html: true, ms: m.url ? 0 : 8000, buttons: m.url ? [this.joinButton(m), { label: "OK", fn: () => {} }] : undefined });
+        this.ui.say(`📅 <b>${escHtml(m.title)}</b> in 1 minute!`, { html: true, ms: m.url ? 0 : 8000, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: m.url ? [this.joinButton(m), { label: "OK", fn: () => {} }] : undefined });
       });
       fire("0", mins <= 0 && mins > -2, () => {
         if (this.presence.inCall) return; // already in it
         if (!m.url) { this.b.play("wave", { text: `"${m.title}" is starting now 🎬` }, { force: true }); return; }
         this.b.play("wave", undefined, { force: true });
-        this.ui.say(`🎬 <b>${escHtml(m.title)}</b> is starting now`, { html: true, ms: 60_000, buttons: [this.joinButton(m), { label: "Skip", fn: () => {} }] });
+        this.ui.say(`🎬 <b>${escHtml(m.title)}</b> is starting now`, { html: true, ms: 60_000, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), { label: "Skip", fn: () => {} }] });
       });
     }
   }
@@ -1092,7 +1095,7 @@ export class Brain {
     const t = new Date(m.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     const mins = Math.round((m.at - Date.now()) / 60_000);
     const when = mins <= 0 ? "started" : mins < 60 ? `in ${mins} min` : `at ${t}`;
-    this.ui.say(`📅 <b>${escHtml(m.title)}</b><br><small>${t} · ${when}</small>`, { html: true, ms: 0, buttons: [this.joinButton(m), { label: "OK", fn: () => {} }] });
+    this.ui.say(`📅 <b>${escHtml(m.title)}</b><br><small>${t} · ${when}</small>`, { html: true, ms: 0, prio: PRIO.you, once: true, buttons: [this.joinButton(m), { label: "OK", fn: () => {} }] });
   }
 
   // ------------------------------------------------------------------ focus
@@ -1132,6 +1135,7 @@ export class Brain {
       chime("up");
       this.ui.setRing(false);
       this.voice.say("focus-again", "Break's over. Ready for another round?", {
+        prio: PRIO.focus,
         buttons: [
           { label: "Start focus", primary: true, fn: () => { this.voice.engaged("focus-again"); this.focus.cmd("start"); } },
           { label: "Not now", fn: () => { this.voice.dismissed("focus-again"); } },
@@ -1234,18 +1238,21 @@ export class Brain {
       `<div class="shelf-row" data-i="${i}" title="${esc(r.path)}">${icon("folder", "i ie ie-folder")}<span>${esc(r.name)}<em>${esc(looseText(r))}</em></span></div>`).join("");
     const more = this.loose.length > 5 ? `<small>and ${this.loose.length - 5} more</small>` : "";
     if (!asked) this.b.play("holdSign", { text: "Loose ends?", dur: 4 }, { force: true });
+    const list = [...this.loose];
     this.ui.say(`<div class="shelf"><small>${asked ? "Work that's only on this PC" : "Before you go: work that's only on this PC"} · click to open</small>${rows}${more}</div>`, {
       html: true, ms: 0, key: "loose",
+      // you asked: now; at wrap-up time: like any other heads-up
+      prio: asked ? PRIO.you : PRIO.normal, once: asked,
+      // wired each time it's on screen (it may wait its turn)
+      onShow: (el) => el.querySelectorAll<HTMLElement>(".shelf-row").forEach((row) => row.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void invoke<boolean>("shell_open", { target: list[+row.dataset.i!].path });
+      })),
       buttons: [
         { label: "Got it", primary: true, fn: () => {} },
         ...(asked ? [] : [{ label: "Remind me in 30 min", fn: () => { setTimeout(() => void this.checkLoose(true), 30 * 60_000); } }]),
       ],
     });
-    const list = [...this.loose];
-    this.ui.bubble.querySelectorAll<HTMLElement>(".shelf-row").forEach((row) => row.addEventListener("click", (e) => {
-      e.stopPropagation();
-      void invoke<boolean>("shell_open", { target: list[+row.dataset.i!].path });
-    }));
   }
 
   // ------------------------------------------------------------------ dancing to music
@@ -1308,7 +1315,7 @@ export class Brain {
     this.headsUpFor = st.endsAt;
     const left = st.remaining > 50_000 ? "about a minute" : "a few seconds";
     this.voice.say("focus-heads-up", `Break in ${left}. Finish your thought ✍️`, {
-      ms: 9000,
+      ms: 9000, prio: PRIO.focus, once: true,
       buttons: [
         { label: "+5 min", primary: true, fn: () => { this.focus.cmd("extend", 5); this.headsUpFor = this.focus.s.endsAt; this.ui.say("5 more minutes ⏳", { ms: 1800 }); } },
         { label: "OK", fn: () => {} },
@@ -1387,7 +1394,7 @@ export class Brain {
       `<b>${esc(what)}</b> will still be there at the break.<br><small>${left} min to go${on}</small>`,
       `Hey, focus round! ${left} min left${on}.<br><small>${esc(what)} can wait 🙂</small>`,
     ]), {
-      html: true, ms: 0, key: "guard",
+      html: true, ms: 0, key: "guard", prio: PRIO.focus, once: true,
       buttons: [
         { label: "Back to work", primary: true, fn: () => this.backToWork() },
         { label: "5 more min", fn: () => this.guard.snooze(what, 5 * 60_000, Date.now()) },
@@ -1421,6 +1428,7 @@ export class Brain {
     const text = standup(prev, this.isYesterday(prev.day) ? "Yesterday" : "Last time");
     this.b.play("holdNote", { text: "Standup notes ✓" }, { force: true });
     setTimeout(() => this.voice.say("standup", "I wrote your standup notes from yesterday 📝", {
+      prio: PRIO.low,
       buttons: [
         { label: "Copy", primary: true, fn: () => { invoke("clip_set", { text }).catch(() => {}); this.ui.say("Copied! Paste away 📋", { ms: 2000 }); } },
         { label: "Show", fn: () => invoke("open_panel", { tab: "day" }) },
@@ -1431,6 +1439,7 @@ export class Brain {
   offerComic() {
     this.b.play("doodle", undefined, { force: true });
     setTimeout(() => this.voice.say("comic", "I drew a comic of your day ✏️", {
+      prio: PRIO.low,
       buttons: [
         { label: "Show me", primary: true, fn: () => invoke("open_panel", { tab: "day" }) },
         { label: "Later", fn: () => {} },
@@ -1470,7 +1479,7 @@ export class Brain {
     const kw = matches(st.title, this.s.news.keywords);
     // the bubble pops exactly when he lowers the paper to tell you
     this.b.play("news", { onPeek: () => this.voice.say("news", this.storyHtml(st, kw ? `About ${kw} on Hacker News` : big ? "Big on Hacker News" : pick(["Spotted on Hacker News", "Fun read from HN", "Hacker News is talking about"])),
-      { html: true, ms: 20_000, buttons: this.storyButtons(st) }) }, { force: true });
+      { html: true, ms: 20_000, prio: PRIO.low, once: true, buttons: this.storyButtons(st) }) }, { force: true });
   }
 
   /** You asked: buddy reads the paper, then you can flip through stories in the bubble. */
@@ -1488,12 +1497,13 @@ export class Brain {
     this.mem.m.newsSeen[st.id] = Date.now();
     const feed = { top: "Top", best: "Best", show: "Show HN", ask: "Ask HN", new: "Newest" }[this.s.news.feed];
     const next = { label: "Next ›", fn: () => { this.newsIdx++; this.b.pose.pupilX = 0.8; this.browseNews(); } };
-    this.ui.say(this.storyHtml(st, `${feed} on HN · ${(this.newsIdx % n) + 1}/${n}`), { html: true, ms: 45_000, buttons: [...this.storyButtons(st), next] });
+    this.ui.say(this.storyHtml(st, `${feed} on HN · ${(this.newsIdx % n) + 1}/${n}`), { html: true, ms: 45_000, key: "!news", prio: PRIO.you, once: true, buttons: [...this.storyButtons(st), next] });
   }
 
   async showWeather() {
     if (this.s.weather.lat == null) {
       this.ui.say("Tell me your city in Settings and I'll check the weather ⛅", {
+        prio: PRIO.you, once: true,
         buttons: [{ label: "Settings", primary: true, fn: () => invoke("open_panel", { tab: "settings" }) }],
       });
       return;

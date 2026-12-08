@@ -3,6 +3,7 @@
 //   tool → it ran a tool (so it's past any permission prompt)        end → the session closed
 // He only speaks up when it's useful: a task that ran a while, or Claude waiting on you.
 // (No "you're in your editor" check: Claude Code often runs inside VS Code, so that hid everything.)
+import { PRIO } from "../ui/prio.ts";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { WaitMusic, waitChime, type WaitSound } from "./waitsound.ts";
@@ -38,7 +39,8 @@ export const ACT_WORDS: Record<Act, string> = {
 interface Ctx {
   b: Buddy;
   ui: Overlay;
-  dnd: () => boolean;
+  /** Quiet mode (or Quiet for a while): "finished" waits for you to look; "needs you" still comes */
+  quiet: () => boolean;
   /** the session count changed (refresh the open menu) */
   changed?: () => void;
   /** sessions whose permission request is already in the buddy's bubble (inbox.ts): no second alert */
@@ -245,23 +247,23 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
     if (label !== last) { last = label; c.changed?.(); }
     refresh();
     c.onActivity?.();
-    if (!r || c.dnd()) return;
+    if (!r || (r.kind === "done" && c.quiet())) return;
     if (r.kind === "needs" && c.asking?.().has(e.session)) return;
     const where = e.project ? ` in <b>${esc(e.project)}</b>` : "";
     const win = w.windowOf(key);
     const go = win ? [{ label: "Go to it", primary: true, fn: () => { alarm.ack(key); goToSession(c.ui, win); } }] : [];
     if (r.kind === "done") {
       c.b.play("celebrate", undefined, { force: true });
-      c.ui.say(`✅ Claude finished${where}<br><small>took ${fmtDur(r.dur ?? 0)}</small>`, { html: true, ms: 12_000, buttons: go.length ? [...go, { label: "OK", fn: () => alarm.ack(key) }] : undefined });
+      c.ui.say(`✅ Claude finished${where}<br><small>took ${fmtDur(r.dur ?? 0)}</small>`, { html: true, ms: 12_000, key: `!claude:${key}`, prio: PRIO.low, buttons: go.length ? [...go, { label: "OK", fn: () => alarm.ack(key) }] : undefined });
     } else {
       c.b.play("holdSign", { text: "Claude!", dur: 3.5 }, { force: true });
       const msg = e.message && !/waiting for your input/i.test(e.message) ? `<br><small>${esc(e.message.slice(0, 120))}</small>` : "";
-      c.ui.say(`🔔 Claude needs you${where}${msg}`, { html: true, ms: 0, buttons: [...go, { label: "OK", primary: !go.length, fn: () => alarm.ack(key) }] });
+      c.ui.say(`🔔 Claude needs you${where}${msg}`, { html: true, ms: 0, key: `!claude:${key}`, prio: PRIO.ask, buttons: [...go, { label: "OK", primary: !go.length, fn: () => alarm.ack(key) }] });
     }
   });
   // the waiting sound: checked every 2 s
   setInterval(() => {
-    const d = alarm.decide(Date.now(), c.fg?.() ?? 0, c.sound?.() ?? "off", c.dnd() || !!c.hush?.());
+    const d = alarm.decide(Date.now(), c.fg?.() ?? 0, c.sound?.() ?? "off", !!c.hush?.());
     if (d.play === "chime") waitChime();
     if (d.play === "music") music.start(); else if (music.playing) music.stop();
   }, 2000);

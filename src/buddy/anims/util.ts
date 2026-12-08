@@ -101,7 +101,8 @@ export function picket(p: Pose, t: number, dur = Infinity) {
  *  pop out beside the ears ("banzai"). spread opens them a little wider. */
 export function armsUp(p: Pose, k = 1, spread = 0) {
   const a1 = 118 + spread * 0.15, a2 = 34;
-  p.aL1 = 8 + (a1 - 8) * k; p.aL2 = 6 + (a2 - 6) * k;
+  // not twins: the left a touch lower with its elbow more bent, so the pose doesn't read as a mirror image
+  p.aL1 = 8 + (a1 - 8 - 7) * k; p.aL2 = 6 + (a2 + 9 - 6) * k;
   p.aR1 = 8 + (a1 - 8) * k; p.aR2 = 6 + (a2 - 6) * k;
 }
 

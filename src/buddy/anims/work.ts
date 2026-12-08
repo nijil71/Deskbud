@@ -1,7 +1,7 @@
 // Useful stuff: keep-alive nudge, focus, reminders, system reactions, utilities.
 import { invoke } from "@tauri-apps/api/core";
 import type { Buddy, Action } from "../buddy";
-import { bump, clamp, easeInOut, easeOutBack, rand, seg } from "../pose";
+import { bump, clamp, easeInOut, easeOutBack, env, rand, seg } from "../pose";
 import { armsUp, gait, gaitPlanted, handToMouth, holdFront, picket, sit, typing } from "./util";
 import { CX, GROUND } from "../rig";
 import { typeTaps } from "./play";
@@ -108,13 +108,21 @@ export function registerWork(b: Buddy) {
     enter(b) { b.say?.(a?.text ?? "Water break! 💧", { ms: 4800 }); },
     update(b, t, dt, p) {
       p.propR = "bottle";
-      const k = bump(seg(t, 0.8, 3.6));
-      handToMouth(p, "R", Math.min(1, k * 1.3));
-      p.head = -14 * k; p.lookY = -0.4 * k;
-      p.mouth = k > 0.4 ? "sip" : "smile"; p.eyeMode = k > 0.4 ? "closed" : "happy";
-      p.aL1 = 30 * k + 8;
-      if (k > 0.5 && every(t, dt, 0.35)) b.fx.emit("drop", CX + 8, 190, { vx: rand(-20, 20), vy: -40, g: 300, life: 0.7 });
-      if (t > 3.8 && t < 3.85) b.fx.emit("sweat", CX - 46, 205, { vy: -20, life: 0.8 });
+      // key poses: the bottle snaps up to the mouth and holds; the head tips back a beat after the hand;
+      // two swallows you can see; then the bottle comes down and an "ahh". The free hand goes to his
+      // hip a beat behind the drinking hand.
+      const reach = env(t, 0.5, 0.82, 3.0, 3.45), tip = env(t, 0.6, 0.95, 2.95, 3.4);
+      const gulp = env(t, 1.45, 1.53, 1.58, 1.75) + env(t, 2.2, 2.28, 2.33, 2.5);
+      const ahh = env(t, 3.4, 3.55, 3.95, 4.5);
+      handToMouth(p, "R", reach);
+      p.head = -16 * tip + 3 * ahh; p.lookY = -0.45 * tip; p.headY = 1.6 * gulp;
+      p.sy = 1 + 0.03 * ahh - 0.012 * gulp; p.sx = 1 / Math.sqrt(p.sy);
+      p.mouth = reach > 0.6 ? "sip" : ahh > 0.25 ? "open" : "smile";
+      p.eyeMode = tip > 0.5 ? "closed" : "happy";
+      const kL = env(t, 0.58, 0.9, 3.08, 3.55);
+      p.aL1 = 8 + 30 * kL; p.aL2 = 6 - 50 * kL;
+      if (tip > 0.8 && every(t, dt, 0.4)) b.fx.emit("drop", CX + 8, 190, { vx: rand(-20, 20), vy: -40, g: 300, life: 0.7 });
+      if (t > 3.5 && t < 3.55) b.fx.emit("sweat", CX - 46, 205, { vy: -20, life: 0.8 });
     },
   }));
 
@@ -140,10 +148,14 @@ export function registerWork(b: Buddy) {
     name: "posture", dur: 4, fps: "mid", priority: 3,
     enter(b) { b.say?.("Posture check! Sit tall 🪑", { ms: 3600 }); },
     update(_b, t, _dt, p) {
-      const slouch = 1 - easeOutBack(seg(t, 0.8, 1.4));
-      p.torso = 7 * slouch; p.head = 9 * slouch; p.sy = 1 - 0.06 * slouch; p.hipY = 3 * slouch;
+      // slouch (sinks in and holds), sit up tall with a stretch that recoils, then a thumbs-up a beat later
+      const slouch = env(t, 0, 0.35, 0.8, 1.05);
+      const tall = env(t, 0.85, 1.1, 3.4, 3.9), pop = env(t, 0.85, 1.0, 1.0, 1.25);
+      const thumb = env(t, 1.15, 1.35, 3.3, 3.75);
+      p.torso = 7 * slouch; p.head = 9 * slouch - 2 * pop; p.hipY = 3 * slouch;
+      p.sy = 1 - 0.06 * slouch + 0.03 * tall + 0.02 * pop; p.sx = 1 / Math.sqrt(p.sy);
       p.eyeMode = slouch > 0.5 ? "sad" : "happy"; p.mouth = slouch > 0.5 ? "frown" : "smile";
-      if (slouch < 0.5) { p.sy = 1.04; p.aR1 = 78; p.aR2 = 74; }
+      p.aR1 = 8 + 70 * thumb; p.aR2 = 6 + 68 * thumb;
     },
   }));
 

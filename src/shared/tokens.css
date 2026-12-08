@@ -1,0 +1,33 @@
+/* Deskbud's design tokens: one palette and one type scale for every surface he draws outside his own
+   body: the right-click menu, speech bubbles, the panel, pinned screenshots. style.css and panel.css
+   map their own names onto these, so a colour or size is changed here once and the menu, the bubbles
+   and the panel stay one product. (His body's colours come from the skin, not from here.) */
+:root {
+  /* ink on warm paper */
+  --t-ink: #1d1a1a;
+  --t-paper: #fffdf8;
+  --t-bg: #f7f3ec;          /* the panel behind its cards */
+  --t-soft: #e9e2d6;        /* quiet fills: hover, tracks, chips */
+  --t-muted: #6b6560;       /* secondary text: 5.4:1 on paper */
+
+  /* meaning */
+  --t-green: #2f9e5a;       /* on, done, keeping you Available (white text on it: 3.4:1, bold only) */
+  --t-accent: #2f7de1;      /* focus rings, links */
+  --t-red: #e5484d;         /* alerts, the focus ring's timer */
+  --t-red-ink: #c4272d;     /* red text: 4.5:1 on paper */
+  --t-amber: #f2a33a;       /* getting close (plan usage) */
+
+  /* type: five steps. Everything else is a rounding error that made the panel feel unplanned. */
+  --fs-1: 10.5px;           /* captions, badges, hints under tiles */
+  --fs-2: 11.5px;           /* secondary rows, chips, buttons in bubbles */
+  --fs-3: 12.5px;           /* body: menu items, bubbles, settings */
+  --fs-4: 14px;             /* card titles */
+  --fs-5: 18px;             /* the panel's big numbers */
+
+  /* corners */
+  --r-1: 8px;               /* buttons, rows */
+  --r-2: 12px;              /* tiles, chips groups */
+  --r-3: 16px;              /* bubbles, the menu, cards */
+}
+/* Light only: his menu and bubbles sit on your wallpaper and stay paper-white in dark mode, like a
+   sticky note. The panel is a window of its own and switches to dark in panel.css. */

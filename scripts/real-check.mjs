@@ -124,8 +124,10 @@ async function cleanup() {
 try {
   console.log("Building the debug app…");
   // from src-tauri, so cargo picks up src-tauri/.cargo/config.toml (the build folder outside OneDrive)
+  // CARGO_TARGET_DIR wins over the config (a folder of its own when the editor's rust-analyzer holds
+  // the shared debug build's DLLs open: LNK1104)
   execFileSync("cargo", ["build"], { cwd: join(ROOT, "src-tauri"), stdio: ["ignore", "ignore", "inherit"] });
-  const target = readFileSync(join(ROOT, "src-tauri", ".cargo", "config.toml"), "utf8").match(/target-dir\s*=\s*"([^"]+)"/)?.[1] ?? join(ROOT, "src-tauri", "target");
+  const target = process.env.CARGO_TARGET_DIR || (readFileSync(join(ROOT, "src-tauri", ".cargo", "config.toml"), "utf8").match(/target-dir\s*=\s*"([^"]+)"/)?.[1] ?? join(ROOT, "src-tauri", "target"));
   const exe = join(target, "debug", "deskbud.exe");
 
   for (const p of wasRunning) kill(p.pid);
@@ -402,6 +404,15 @@ $f.Controls.Add($t); $f.Add_Shown({ $f.Activate(); $t.Focus() }); [void]$f.ShowD
         const a = await panel.js(AUDIT("body"));
         for (const k of Object.keys(a)) if (a[k].length) check(`settings a11y (${t}): ${k}`, false, a[k].slice(0, 4).join(" | "));
       }
+      const cut = await panel.js(`[...document.querySelectorAll("nav button em")].filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > innerWidth).map((e) => e.textContent)`);
+      check("settings: every tab label shows whole (Reminders too)", !cut.length, cut.join(", "));
+      await panel.js(`[...document.querySelectorAll("nav button")].find((b) => /Settings/.test(b.textContent)).click()`); await sleep(500);
+      const sq = await panel.js(`(() => { const q = document.querySelector("#sq"); q.value = "hearing"; q.dispatchEvent(new Event("input"));
+        const vis = (sel) => [...document.querySelectorAll(sel)].filter((e) => e.offsetParent).length;
+        const r = { cards: vis(".card"), rows: vis(".setting") }; q.value = "zzqx"; q.dispatchEvent(new Event("input"));
+        r.none = !document.querySelector(".sq-none").hidden; q.value = ""; q.dispatchEvent(new Event("input")); r.all = vis(".card"); return r; })()`);
+      check("settings: search narrows to what you typed", sq.cards >= 1 && sq.cards <= 2 && sq.rows <= 3 && sq.none && sq.all > 10, JSON.stringify(sq));
+      check("settings: grouped by task", (await panel.js(`document.querySelectorAll(".sgroup").length`)) >= 5);
       check("settings: no script errors", panel.errors.length === 0, panel.errors.slice(0, 3).join(" | "));
       await panel.js("window.close()").catch(() => {});
       panel.close();
@@ -424,8 +435,8 @@ $f.Controls.Add($t); $f.Add_Shown({ $f.Activate(); $t.Focus() }); [void]$f.ShowD
     for (let i = 0; i < 90 && !n; i++) { await sleep(1000); n = await main.js("__app.updates.pending.length"); }
     const err = await main.js("__app.updates.error");
     check("app updates: winget's list arrives", n > 0, err ? `error: ${err}` : `${n} waiting`);
-    const inMenu = await main.js(`JSON.stringify(__app.menuModel()).includes("App updates · ${n}")`).catch(() => false);
-    check("app updates: the menu shows App updates · n", inMenu);
+    const inMenu = await main.js(`JSON.stringify(__app.menuModel()).includes("Updates · ${n}")`).catch(() => false);
+    check("app updates: the menu shows Updates · n", inMenu);
     if (n) {
       await main.js("__app.ui.hideBubble(); __app.showUpdates()"); await sleep(600);
       const rows = await main.js(`[...document.querySelectorAll(".shelf-row.upd")].map((r) => r.textContent)`);
@@ -614,6 +625,76 @@ $f.Controls.Add($t); $f.Add_Shown({ $f.Activate(); $t.Focus() }); [void]$f.ShowD
       if (a && b) check(`hint: column ${col + 1} looks the same with the menu on either side`, a.w === b.w && a.h === b.h && a.mz === b.mz && Math.abs(a.dy - b.dy) <= 2 && Math.abs(a.dx - b.dx) <= 2, `right ${a.w}×${a.h} dx ${a.dx} dy ${a.dy} mz ${a.mz} · left ${b.w}×${b.h} dx ${b.dx} dy ${b.dy} mz ${b.mz}`);
     }
     await main.js(`(() => { __app.ui.closeMenu(); const w = __app.buddy.world; w.stageMode = ${smooth0}; w.applyPosition(true); })()`);
+  }
+
+  // ---- 18. bubbles take turns by how much they matter; a long command scrolls; the menu's More…
+  if (want(18)) {
+    await settle();
+    // a reminder can't cover something waiting for your answer: it waits, then comes back
+    await main.js(`(() => { window.__rc.q = []; const P = { ask: 5, low: 1, meeting: 4 };
+      __app.ui.say("Claude asks (test)", { key: "!rc-ask", prio: P.ask, buttons: [{ label: "Deny", fn: () => window.__rc.q.push("ask") }] });
+      __app.ui.say("Water? (test)", { key: "rc-low", prio: P.low, onShow: (el) => { window.__rc.q.push("shown-low"); el.querySelector(".bubble-btns button")?.setAttribute("data-rc", "low"); }, buttons: [{ label: "Done", fn: () => window.__rc.q.push("low") }] });
+    })()`);
+    await sleep(500);
+    check("turns: a reminder doesn't cover Claude asking", await main.js(`__app.ui.currentKey === "!rc-ask"`), await main.js("__app.ui.currentKey"));
+    let at = await elAt(".bubble-btns button");
+    if (at) { await real({ c: "click", x: at.x, y: at.y }); await sleep(900); }
+    check("turns: answered, the reminder that waited comes back", await main.js(`__app.ui.currentKey === "rc-low" && __app.ui.bubbleVisible`), await main.js("__app.ui.currentKey"));
+    check("turns: a bubble that waited is wired up when it shows (onShow ran)", await main.js(`window.__rc.q.includes("shown-low") && !!document.querySelector('[data-rc="low"]')`));
+    // something more important comes: the reminder steps aside and comes back after
+    await main.js(`__app.ui.say("Standup in 5 min (test)", { key: "!rc-meet", prio: 4, buttons: [{ label: "OK", fn: () => window.__rc.q.push("meet") }] })`);
+    await sleep(500);
+    check("turns: a meeting takes the place of a reminder", await main.js(`__app.ui.currentKey === "!rc-meet"`));
+    at = await elAt(".bubble-btns button");
+    if (at) { await real({ c: "click", x: at.x, y: at.y }); await sleep(900); }
+    check("turns: the reminder it moved aside comes back, still clickable", await main.js(`__app.ui.currentKey === "rc-low"`));
+    at = await elAt(".bubble-btns button");
+    if (at) { await real({ c: "click", x: at.x, y: at.y }); await sleep(500); }
+    check("turns: each button answered once, in order", JSON.stringify(await main.js("window.__rc.q.filter((x) => !x.startsWith('shown'))")) === JSON.stringify(["ask", "meet", "low"]), JSON.stringify(await main.js("window.__rc.q")));
+
+    // the permission bubble's command: all of it, scrolled with the real wheel instead of cut off
+    await settle();
+    const cmd = "cd repo && " + "npm run step && ".repeat(40) + "rm -rf build";
+    await main.js(`__app.ui.say('🔐 Claude wants to use <b>Bash</b><code class="perm">' + ${JSON.stringify(cmd)} + '</code>', { html: true, ms: 0, key: "!rc-perm", buttons: [{ label: "Allow", fn: () => {} }, { label: "Deny", fn: () => {} }] })`);
+    await sleep(600);
+    const code = await main.js(`(() => { const c = document.querySelector(".bubble code.perm"); return { text: c.textContent.length, sh: c.scrollHeight, ch: c.clientHeight, top: c.scrollTop, ov: getComputedStyle(c).overflowY }; })()`);
+    check("perm: the whole command is in the bubble", code.text === cmd.length, `${code.text} of ${cmd.length} chars`);
+    check("perm: a long command scrolls (nothing hidden for good)", code.ov === "auto" && code.sh > code.ch, JSON.stringify(code));
+    const c = await elAt(".bubble code.perm");
+    await real({ c: "move", x: c.x, y: c.y }); await sleep(200);
+    for (let i = 0; i < 6; i++) { await real({ c: "wheel", d: -120 }); await sleep(60); }
+    await sleep(300);
+    const after = await main.js(`document.querySelector(".bubble code.perm").scrollTop`);
+    check("perm: the real mouse wheel scrolls to the end of it", after > 0, `scrollTop ${after}`);
+    const bb = await main.js(`(() => { const r = document.querySelector(".bubble").getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; })()`);
+    await main.shot("perm-bubble", { x: bb.x - 8, y: bb.y - 8, width: bb.width + 16, height: bb.height + 16 });
+    check("perm: no button is pre-highlighted", await main.js(`!document.querySelector(".bubble-btns button.primary")`));
+    await settle();
+
+    // the menu: the rest of the list waits behind More…, which opens in place with a real click
+    const b = await body();
+    await real({ c: "click", x: b.x, y: b.y, b: "right" }); await sleep(700);
+    const n0 = await main.js(`document.querySelectorAll(".menu .ml-b").length`);
+    check("menu: the quick buttons beside him step out of the menu's way", await main.js(`(() => { const c = document.querySelector(".chips"); return !c || !c.querySelector(".show") || getComputedStyle(c).visibility === "hidden"; })()`));
+    const more = await elAt(".menu .ml-more");
+    if (!more) note("menu: no More… (every list entry fits, or few are switched on)");
+    else {
+      const h0 = await main.js(`document.querySelector(".menu").getBoundingClientRect().height`);
+      await real({ c: "click", x: more.x, y: more.y }); await sleep(500);
+      const n1 = await main.js(`document.querySelectorAll(".menu .ml-b").length`);
+      const cut = await main.js(`[...document.querySelectorAll(".menu button span")].filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent)`);
+      check("menu: no label is cut off (with live counts like Updates · 18)", cut.length === 0, cut.join(" | "));
+      check("menu: More… opens the rest in place (the menu stays open)", (await main.js("__app.ui.menuOpen")) && n1 > n0 && !(await main.js(`!!document.querySelector(".menu .ml-more")`)), `${n0} → ${n1} rows`);
+      const m = await main.js(`(() => { const r = document.querySelector("[role=menu]").getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+      note(`menu: ${Math.round(h0)} px tall, ${Math.round(m.h)} px with More… open`);
+      await main.shot("menu-more", { x: m.x - 8, y: m.y - 8, width: m.w + 16, height: m.h + 16 });
+      await real({ c: "key", vk: VK.esc }); await sleep(400);
+      await real({ c: "click", x: b.x, y: b.y, b: "right" }); await sleep(700);
+      check("menu: opens short again next time", await main.js(`!!document.querySelector(".menu .ml-more")`));
+      await real({ c: "key", vk: VK.esc }); await sleep(400);
+    }
+    const seg = await main.js(`[...document.querySelectorAll(".menu .mseg-b")].map((e) => e.dataset.label)`);
+    check("menu: modes read as one scale, Chill · Work · Quiet", JSON.stringify(seg) === JSON.stringify(["Chill", "Work", "Quiet"]), JSON.stringify(seg));
   }
 
   check("whole run: no script errors in the buddy", main.errors.length === 0, main.errors.slice(0, 3).join(" | "));

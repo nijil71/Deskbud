@@ -4,6 +4,7 @@
 //   ask  → your two buttons; the answer goes back to the waiting command
 //   perm → Allow / Deny / Answer in terminal; anything but Allow/Deny lets Claude ask in the terminal
 // One at a time; the rest wait their turn. Right-click shows "Answer: …" if a bubble got covered.
+import { PRIO } from "../ui/prio.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Buddy } from "../buddy/buddy";
@@ -13,7 +14,7 @@ export interface InboxItem {
   kind: "page" | "ask" | "perm" | "cancel";
   id: string;
   text?: string; from?: string; yes?: string; no?: string;
-  tool?: string; detail?: string; project?: string; session?: string;
+  tool?: string; detail?: string; cut?: boolean; project?: string; session?: string;
   ts: number;
 }
 
@@ -69,7 +70,9 @@ export async function setupInbox(c: Ctx) {
     invoke("inbox_answer", { id: it.id, answer: a }).catch(() => {});
     next(it.id);
   };
-  const next = (id: string) => { if (q.done(id)) { c.ui.hideBubble(); setTimeout(show, 400); } c.changed?.(); };
+  // its own key, so taking one back never hides some other bubble, and one waiting in line can be dropped
+  const key = (id: string) => `!inbox:${id}`;
+  const next = (id: string) => { c.ui.drop(key(id)); if (q.done(id)) setTimeout(show, 400); c.changed?.(); };
 
   function show() {
     const it = q.head;
@@ -78,12 +81,12 @@ export async function setupInbox(c: Ctx) {
     if (it.kind === "page") {
       c.chime();
       c.b.play("holdSign", { text: short(it.text ?? "", 22), dur: 6 }, { force: true });
-      c.ui.say(`📟 ${from}<b>${esc(it.text ?? "")}</b>`, { html: true, ms: 0, buttons: [{ label: "Got it", primary: true, fn: () => answer(it, "yes") }] });
+      c.ui.say(`📟 ${from}<b>${esc(it.text ?? "")}</b>`, { html: true, ms: 0, key: key(it.id), prio: PRIO.ask, buttons: [{ label: "Got it", primary: true, fn: () => answer(it, "yes") }] });
     } else if (it.kind === "ask") {
       c.chime();
       c.b.play("holdSign", { text: "Question!", dur: 3 }, { force: true });
       c.ui.say(`❓ ${from}${esc(it.text ?? "")}`, {
-        html: true, ms: 0,
+        html: true, ms: 0, key: key(it.id), prio: PRIO.ask,
         buttons: [
           { label: esc(it.yes || "Yes"), primary: true, fn: () => answer(it, "yes") },
           { label: esc(it.no || "No"), fn: () => answer(it, "no") },
@@ -95,22 +98,24 @@ export async function setupInbox(c: Ctx) {
       c.chime();
       c.b.play("holdSign", { text: "Claude asks", dur: 3 }, { force: true });
       const where = it.project ? ` in <b>${esc(it.project)}</b>` : "";
-      const detail = it.detail ? `<br><code class="perm">${esc(short(it.detail, 160))}</code>` : "";
-      c.ui.say(`🔐 Claude wants to use <b>${esc(it.tool ?? "a tool")}</b>${where}${detail}`, {
-        html: true, ms: 0,
-        buttons: [
-          { label: "Allow", primary: true, fn: () => answer(it, "yes") },
-          { label: "Deny", fn: () => answer(it, "no") },
-          { label: "In terminal", fn: () => answer(it, "dismiss") },
-        ],
-      });
+      // the whole command, never cut short: the part that matters is often at the end (… && rm -rf x).
+      // It scrolls if it's long. Too long even for that: no Allow here, answer it in the terminal.
+      const detail = it.detail ? `<code class="perm" tabindex="-1">${esc(it.detail)}</code>` : "";
+      const cut = it.cut ? `<small class="perm-cut">Too long to show in full. Check it in the terminal.</small>` : "";
+      // no button is the highlighted default: allowing should be a choice you read, not a reflex
+      const buttons = [
+        ...(it.cut ? [] : [{ label: "Allow", fn: () => answer(it, "yes") }]),
+        { label: "Deny", fn: () => answer(it, "no") },
+        { label: "In terminal", fn: () => answer(it, "dismiss") },
+      ];
+      c.ui.say(`🔐 Claude wants to use <b>${esc(it.tool ?? "a tool")}</b>${where}${detail}${cut}`, { html: true, ms: 0, key: key(it.id), prio: PRIO.ask, buttons });
     }
   }
 
   await listen<InboxItem>("inbox", ({ payload }) => {
     const wasHead = q.head?.id;
     const headChanged = q.add(payload);
-    if (payload.kind === "cancel" && wasHead === payload.id) { c.ui.hideBubble(); setTimeout(show, 400); }
+    if (payload.kind === "cancel") { c.ui.drop(key(payload.id)); if (wasHead === payload.id) setTimeout(show, 400); }
     else if (headChanged) show();
     c.changed?.();
   });

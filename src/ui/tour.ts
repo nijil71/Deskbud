@@ -1,6 +1,7 @@
 // The first-run tour: a few short bubbles, each with him acting it out. Offered on the first day
 // (and from Help / the tray any time). Clicking the bubble away, or anything important popping up
 // (a meeting, Claude), ends it quietly.
+import { PRIO } from "./prio.ts";
 import type { Buddy } from "../buddy/buddy";
 import type { Overlay } from "./overlay";
 
@@ -20,7 +21,7 @@ function step(ui: Overlay, text: string, buttons: { label: string; primary?: boo
   return new Promise((done) => {
     let settled = false;
     const finish = (v: string) => { if (!settled) { settled = true; clearInterval(watch); done(v); } };
-    ui.say(text, { html: true, ms: 0, key: "!tour", buttons: buttons.map((b) => ({ label: b.label, primary: b.primary, fn: () => { b.fn?.(); finish(b.v); } })) });
+    ui.say(text, { html: true, ms: 0, key: "!tour", once: true, buttons: buttons.map((b) => ({ label: b.label, primary: b.primary, fn: () => { b.fn?.(); finish(b.v); } })) });
     const shown = ui.sayCount;
     // replaced by something else, or clicked away: the tour ends
     const watch = window.setInterval(() => {

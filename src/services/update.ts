@@ -7,6 +7,7 @@
 //     next time you step away (or when you click "Update now"), and he's back a few seconds later.
 //     Copies that can't update themselves (MSI installs) and people who switched it off get a
 //     "Download" button that opens the release page instead. Turn checks off in Settings → App.
+import { PRIO } from "../ui/prio.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import type { Buddy } from "../buddy/buddy";
@@ -110,13 +111,13 @@ export async function checkForUpdate(b: Buddy, ui: Overlay, manual = false) {
   b.play("holdSign", { text: `v${u.version}!`, dur: 4 }, { force: true });
   if (local) {
     ui.say(`🎁 <b>Update available: v${esc(local.version)}</b><br><small>You're on v${esc(local.current)}. Takes a few seconds, then I'll be right back.</small>`, {
-      html: true, ms: 0,
+      html: true, ms: 0, key: "!update", prio: PRIO.low,
       buttons: [{ label: "Update", primary: true, fn: () => void install(b, ui, local) }, later],
     });
   } else if (remote) {
     const why = fetchFailed?.version === remote.version ? `I couldn't download it myself (${esc(fetchFailed.error).slice(0, 90)}). ` : "";
     ui.say(`🎁 <b>New version: v${esc(remote.version)}</b><br><small>You're on v${esc(remote.current)}. ${why}Download the installer and run it; your settings and notes are kept.</small>`, {
-      html: true, ms: 0,
+      html: true, ms: 0, key: "!update", prio: PRIO.low,
       buttons: [{ label: "Download", primary: true, fn: () => { offered = ""; void invoke("shell_open", { target: remote.url }); } }, later],
     });
   }
@@ -127,7 +128,7 @@ function announceReady(b: Buddy, ui: Overlay, r: Ready) {
   offered = r.version;
   b.play("holdSign", { text: `v${r.version}!`, dur: 4 }, { force: true });
   ui.say(`🎁 <b>v${esc(r.version)} is ready</b><br><small>I'll install it next time you step away. It takes a few seconds and I'll be right back, with your settings and notes.</small>`, {
-    html: true, ms: 0,
+    html: true, ms: 0, key: "!update", prio: PRIO.low,
     buttons: [
       { label: "Update now", primary: true, fn: () => void installReady(b, ui, true) },
       { label: "What's new", fn: () => void invoke("shell_open", { target: r.url }) },
@@ -172,7 +173,7 @@ async function afterUpdate(b: Buddy, ui: Overlay) {
   setTimeout(() => {
     b.play("celebrate", undefined, { force: true });
     ui.say(`✨ <b>I updated myself to v${esc(now)}</b>`, {
-      html: true, ms: 12_000,
+      html: true, ms: 12_000, prio: PRIO.low, once: true,
       buttons: [{ label: "What's new", primary: true, fn: () => void invoke("shell_open", { target: `https://github.com/${REPO}/releases/tag/v${now}` }) }, { label: "OK", fn: () => {} }],
     });
   }, 6000);

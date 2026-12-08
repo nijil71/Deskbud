@@ -36,7 +36,7 @@ import { forgetHistory } from "./services/activity";
 import { Brain, type Presence, type SysStats, type Fg, type Media } from "./buddy/brain";
 import { Voice } from "./buddy/voice";
 import { Remember } from "./buddy/memory";
-import { Overlay, type MenuModel, type MenuAct } from "./ui/overlay";
+import { Overlay, PRIO, type MenuModel, type MenuAct } from "./ui/overlay";
 import { W, H, CX, GROUND } from "./buddy/rig";
 import { greetWord } from "./shared/shift";
 import { repairPlan, movingOnPurpose } from "./buddy/repair";
@@ -197,6 +197,7 @@ svg.addEventListener("pointerup", (e) => {
 
 svg.addEventListener("contextmenu", (e) => {
   e.preventDefault();
+  menuMore = false; // the menu opens short each time
   // right-click again = close (the pointerdown just before this may already have closed it)
   if (ui.menuOpen || performance.now() - ui.menuClosedAt < 300) { ui.closeMenu(); return; }
   const r = stage.getBoundingClientRect(), sc = r.width / W || 1;
@@ -239,7 +240,7 @@ function menuModel(): MenuModel {
   const status = f.running
     ? `${f.s.phase === "work" ? "Focus" : "Break"} ${f.s.paused ? "paused" : "on"} · ${mmss(f.s.paused ? f.s.remaining : f.s.endsAt - Date.now())}`
     : shushed ? `Quiet until ${until(settings.shhUntil)}`
-    : keepOn ? "Keeping you green" : "Keep-alive is off";
+    : keepOn ? "Keeping you green" : "Keep Teams green is off";
 
   // meeting hush: only during a call, and only when it's on in Settings
   const hushRow = voice.inCall && settings.hush.on && (brain.hushed.length > 0 || brain.hushSkipped);
@@ -267,9 +268,10 @@ function menuModel(): MenuModel {
     items: menuItems(panel, oops, asleep),
     seg: {
       value: settings.mode,
+      // one scale, loudest to quietest (it's also what Do not disturb and Chattiness used to be)
       options: [
-        { value: "work", label: "Work", icon: "briefcase" },
         { value: "chill", label: "Chill", icon: "sparkles" },
+        { value: "work", label: "Work", icon: "briefcase" },
         { value: "quiet", label: "Quiet", icon: "mute" },
       ],
       pick: (v) => brain.setMode(v as Settings["mode"], true).catch(oops("change mode")),
@@ -281,12 +283,12 @@ function menuModel(): MenuModel {
         fn: () => patchSettings((s) => { s.keep.enabled = !keepOn; }).catch(oops("change keep-alive")),
       },
       {
-        label: "Pause chatter for 1 hour", short: "Quiet 1 h", icon: "zzz", on: shushed,
-        hint: shushed ? `Until ${until(settings.shhUntil)}; meetings get through` : "No bubbles; meetings get through",
+        label: "Quiet for 1 hour", short: "Quiet 1 h", icon: "zzz", on: shushed,
+        hint: shushed ? `Until ${until(settings.shhUntil)}; meetings and Claude still get through` : "Quiet mode for an hour; meetings and Claude still get through",
         fn: () => (shushed ? brain.unshh(true) : brain.shh(60, true)).catch(oops("change quiet time")),
       },
       ...(hushRow ? [{
-        label: "Turn down background apps", short: "Calm apps", icon: "leaf", on: !brain.hushSkipped,
+        label: "Meeting hush: background apps turned down", short: "Meeting hush", icon: "leaf", on: !brain.hushSkipped,
         hint: brain.hushSkipped ? "Not during this call" : `${brain.hushed.slice(0, 2).map((e) => e.replace(/\.exe$/i, "")).join(", ")}${brain.hushed.length > 2 ? ` +${brain.hushed.length - 2}` : ""} on low power`,
         fn: () => { brain.skipHush(!brain.hushSkipped); ui.refreshMenu(); },
       }] : []),
@@ -359,11 +361,17 @@ function menuAlerts(): MenuAct[] {
   return all.filter((a): a is MenuAct => !!a);
 }
 
+/** The list shows these first; the rest of what you switched on waits behind "More…", so the menu
+ *  stays short (the live ones, like Dev servers, only appear while they have something). */
+const MENU_FIRST: MenuItemId[] = ["ports", "updates", "bright", "copytext", "pinsnip", "day", "launcher"];
+/** "More…" was opened (until the menu closes) */
+let menuMore = false;
+
 /** The list section: the entries you switched on in Settings → Right-click menu. "…" = opens more. */
 function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (e: unknown) => void, asleep: boolean): MenuAct[] {
   const all: [MenuItemId, MenuAct][] = [
     ...(devPorts.length ? [["ports", { label: `Dev servers · ${devPorts.length}`, icon: "plug", fn: showPorts, tip: "What's running on which port. Open it, or stop the one in your way" }]] as [MenuItemId, MenuAct][] : []),
-    ...(updates?.pending.length ? [["updates", { label: `App updates · ${updates.pending.length}`, icon: "download", fn: () => showUpdates(), tip: "Apps with a newer version. Update them from here" }]] as [MenuItemId, MenuAct][] : []),
+    ...(updates?.pending.length ? [["updates", { label: `Updates · ${updates.pending.length}`, icon: "download", fn: () => showUpdates(), tip: "Apps with a newer version. Update them from here" }]] as [MenuItemId, MenuAct][] : []),
     // only with a second screen: on a laptop alone, Windows' own slider already does this
     ...(brain.multiScreen ? [["bright", { label: "Brightness…", icon: "sun", fn: () => void showBrightness(), tip: "Every screen's brightness, external monitors too" }]] as [MenuItemId, MenuAct][] : []),
     ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
@@ -378,7 +386,14 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ["surprise", { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }), tip: "A random trick" }],
     ["lab", { label: "Animation lab…", icon: "film", fn: panel("lab"), tip: "Play any of his animations" }],
   ];
-  return all.filter(([id]) => menuShows(settings.menu, id)).map(([, it]) => it);
+  const shown = all.filter(([id]) => menuShows(settings.menu, id));
+  const first = shown.filter(([id]) => MENU_FIRST.includes(id)), rest = shown.filter(([id]) => !MENU_FIRST.includes(id));
+  // one leftover isn't worth a "More…" row of its own
+  if (menuMore || rest.length <= 1) return [...first, ...rest].map(([, it]) => it);
+  return [...first.map(([, it]) => it), {
+    label: `More (${rest.length})…`, icon: "dots", expands: true, tip: rest.map(([, it]) => it.label.replace(/…$/, "")).join(", "),
+    fn: () => { menuMore = true; ui.refreshMenu(); },
+  }];
 }
 
 const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -400,16 +415,19 @@ function showPorts() {
   const rows = list.map((l, i) =>
     `<div class="shelf-row" data-i="${i}" title="Open http://localhost:${l.port}">${icon("plug", "i ie")}<span>${escHtml(portName(l))}<em>:${l.port}${l.project ? ` · ${escHtml(l.project)}` : ""}${l.local ? "" : " · open to your network"}</em></span><button class="port-stop" data-stop="${i}" title="Stop ${escHtml(portName(l))}">Stop</button></div>`).join("");
   const more = devPorts.length > 6 ? `<small>and ${devPorts.length - 6} more (type a port in the launcher)</small>` : "";
-  ui.say(`<div class="shelf"><small>Running on this PC · click one to open it</small>${rows}${more}</div>`, { html: true, ms: 20_000, key: "!ports", buttons: [{ label: "Done", fn: () => {} }] });
-  // a bubble with buttons is part of his hit box, so the rows and Stop can be clicked
-  ui.bubble.querySelectorAll<HTMLElement>(".shelf-row").forEach((row) => row.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const l = list[+row.dataset.i!];
-    const stop = (e.target as HTMLElement).closest("[data-stop]");
-    ui.hideBubble(); // or the answer would wait behind this bubble
-    if (stop) void stopPort(l);
-    else void invoke("shell_open", { target: `http://localhost:${l.port}` });
-  }));
+  // wired each time it's on screen (it may wait its turn, or come back after something more important)
+  const wire = (el: HTMLElement) => {
+    // a bubble with buttons is part of his hit box, so the rows and Stop can be clicked
+    el.querySelectorAll<HTMLElement>(".shelf-row").forEach((row) => row.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const l = list[+row.dataset.i!];
+      const stop = (e.target as HTMLElement).closest("[data-stop]");
+      ui.hideBubble(); // or the answer would wait behind this bubble
+      if (stop) void stopPort(l);
+      else void invoke("shell_open", { target: `http://localhost:${l.port}` });
+    }));
+  };
+  ui.say(`<div class="shelf"><small>Running on this PC · click one to open it</small>${rows}${more}</div>`, { html: true, ms: 20_000, key: "!ports", buttons: [{ label: "Done", fn: () => {} }], prio: PRIO.you, once: true, onShow: wire });
 }
 
 async function stopPort(l: Listener) {
@@ -445,25 +463,28 @@ function showUpdates(page = 0) {
     + (page > 0 ? `<button class="port-stop" data-page="${page - 1}" aria-label="Previous updates">Back</button>` : "")
     + (page < pages - 1 ? `<button class="port-stop" data-page="${page + 1}" aria-label="More updates">Next ${Math.min(PER, list.length - last)}</button>` : "")
     + `</div>` : "";
+  // wired each time it's on screen (it may wait its turn, or come back after something more important)
+  const wire = (el: HTMLElement) => {
+    el.querySelectorAll<HTMLElement>("[data-up],[data-skip]").forEach((b) => b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      ui.hideBubble();
+      if (b.dataset.up) void runUpdates([shown[+b.dataset.up]]);
+      else {
+        const u = shown[+b.dataset.skip!];
+        patchSettings((s) => { s.appUpdates.skip[u.id] = u.available; })
+          .then(() => { ui.refreshMenu(); ui.say(`OK, I'll skip ${escHtml(appName(u))} ${escHtml(u.available)}`, { ms: 2200 }); })
+          .catch(() => {});
+      }
+    }));
+    el.querySelectorAll<HTMLElement>("[data-page]").forEach((b) => b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      showUpdates(+b.dataset.page!);
+    }));
+  };
   ui.say(`<div class="shelf"><small>Updates waiting · some may ask for admin rights</small>${rows}${more}</div>`, {
-    html: true, ms: 30_000, key: "!updates",
+    html: true, ms: 30_000, key: "!updates", prio: PRIO.you, once: true, onShow: wire,
     buttons: [{ label: list.length > 1 ? `Update all ${list.length}` : "Update", primary: true, fn: () => void runUpdates(list) }, { label: "Done", fn: () => {} }],
   });
-  ui.bubble.querySelectorAll<HTMLElement>("[data-up],[data-skip]").forEach((b) => b.addEventListener("click", (e) => {
-    e.stopPropagation();
-    ui.hideBubble();
-    if (b.dataset.up) void runUpdates([shown[+b.dataset.up]]);
-    else {
-      const u = shown[+b.dataset.skip!];
-      patchSettings((s) => { s.appUpdates.skip[u.id] = u.available; })
-        .then(() => { ui.refreshMenu(); ui.say(`OK, I'll skip ${escHtml(appName(u))} ${escHtml(u.available)}`, { ms: 2200 }); })
-        .catch(() => {});
-    }
-  }));
-  ui.bubble.querySelectorAll<HTMLElement>("[data-page]").forEach((b) => b.addEventListener("click", (e) => {
-    e.stopPropagation();
-    showUpdates(+b.dataset.page!);
-  }));
 }
 
 interface UpdProgress { stage: "download" | "verify" | "install"; pct: number | null; size: string | null }
@@ -483,7 +504,7 @@ function updHtml() {
   const words = !p ? "Starting…" : `${STAGE[p.stage]}${pct !== null ? ` · ${pct}%` : "…"}${p.size ? ` · ${escHtml(p.size)}` : ""}`;
   // no number (checking, or an installer that doesn't say): the bar slides instead
   return `Updating <b>${escHtml(updNow)}</b>${updOf ? ` <small>(${updOf})</small>` : ""} 🔧`
-    + `<div class="upd-prog${pct === null ? " busy" : ""}"><i style="width:${pct ?? 0}%"></i></div><small class="upd-stage">${words}</small>`;
+    + `<div class="upd-prog${pct === null ? " busy" : ""}"><i style="transform:scaleX(${(pct ?? 0) / 100})"></i></div><small class="upd-stage">${words}</small>`;
 }
 
 /** Show (or bring back) the progress bubble. */
@@ -500,7 +521,11 @@ function onUpdProgress(p: UpdProgress) {
     if (bar && words) {
       const tmp = document.createElement("div");
       tmp.innerHTML = updHtml();
-      bar.replaceWith(tmp.querySelector(".upd-prog")!);
+      const fresh = tmp.querySelector<HTMLElement>(".upd-prog")!;
+      // same kind of bar: move its fill, so it glides; from sliding to a number (or back): swap it
+      const fill = bar.querySelector<HTMLElement>("i");
+      if (fill && bar.className === fresh.className) fill.style.transform = fresh.querySelector<HTMLElement>("i")!.style.transform;
+      else bar.replaceWith(fresh);
       words.replaceWith(tmp.querySelector(".upd-stage")!);
     }
   }
@@ -536,7 +561,7 @@ async function runUpdates(list: AppUpdate[]) {
 
 /** A new batch of updates, at a good moment (at most once every 20 hours). */
 function tellUpdates(news: AppUpdate[]) {
-  ui.say(`${escHtml(updatesLine(news))} ⬆️`, { html: true, ms: 20_000, key: "!updates", buttons: [{ label: "Show", primary: true, fn: () => showUpdates() }, { label: "Not now", fn: () => {} }] });
+  ui.say(`${escHtml(updatesLine(news))} ⬆️`, { html: true, ms: 20_000, key: "!updates-new", prio: PRIO.low, once: true, buttons: [{ label: "Show", primary: true, fn: () => showUpdates() }, { label: "Not now", fn: () => {} }] });
 }
 
 // ---------------------------------------------------------------- brightness (every screen)
@@ -570,8 +595,7 @@ async function showBrightness() {
     `<label class="bri-row">${icon("sun", "i ie")}<span>${escHtml(s.name)}</span>`
     + `<input type="range" min="0" max="100" step="5" value="${s.level}" data-i="${i}" aria-label="${escHtml(s.name)} brightness"><b>${s.level}%</b></label>`).join("");
   const off = list.filter((s) => s.level === null).map((s) => `<small>${escHtml(s.name)}: can't be set (DDC/CI is off in its menu)</small>`).join("");
-  ui.say(`<div class="shelf bri"><small>Brightness</small>${rows}${off}</div>`, { html: true, ms: 60_000, key: "!bright", buttons: [{ label: "Done", fn: () => {} }] });
-  ui.bubble.querySelectorAll<HTMLInputElement>(".bri-row input").forEach((r) => {
+  const wire = (el: HTMLElement) => el.querySelectorAll<HTMLInputElement>(".bri-row input").forEach((r) => {
     const s = can[+r.dataset.i!];
     const out = r.nextElementSibling as HTMLElement;
     const apply = () => { out.textContent = `${r.value}%`; sendBright(s.id, +r.value); };
@@ -580,6 +604,7 @@ async function showBrightness() {
     // the wheel works too (the buddy window doesn't take the keyboard)
     r.addEventListener("wheel", (e) => { e.preventDefault(); r.value = String(Math.max(0, Math.min(100, +r.value + (e.deltaY < 0 ? 5 : -5)))); apply(); }, { passive: false });
   });
+  ui.say(`<div class="shelf bri"><small>Brightness</small>${rows}${off}</div>`, { html: true, ms: 60_000, key: "!bright", prio: PRIO.you, once: true, onShow: wire, buttons: [{ label: "Done", fn: () => {} }] });
 }
 
 // ---------------------------------------------------------------- sing along (lyrics in time)
@@ -594,8 +619,8 @@ let singBusy = false;
 /** LRCLIB couldn't be reached: not before this (performance.now()) */
 let singRetryAt = 0;
 
-const maySing = () => settings.singAlong && !voice.inCall && !brain.focus.working && voice.mode !== "quiet" && !voice.shushed
-  && !settings.dnd && !brain.presence.locked && !ui.menuOpen && !buddy.hidden;
+const maySing = () => settings.singAlong && !voice.inCall && !brain.focus.working && voice.mode !== "quiet"
+  && !brain.presence.locked && !ui.menuOpen && !buddy.hidden;
 
 // ---------------------------------------------------------------- quick buttons beside his head
 // Each one shows only while it's useful, and does its thing in one click (no menu, no Settings).
@@ -665,7 +690,7 @@ function showFocusControls() {
   const brk = f.s.phase !== "work";
   const left = f.s.paused ? f.s.remaining : f.s.endsAt - Date.now();
   ui.say(`${brk ? "Break" : f.s.task ? escHtml(f.s.task) : "Focus"}: ${mmss(left)} left${f.s.paused ? " (paused)" : ""}`, {
-    html: true, ms: 12_000, key: "!focus",
+    html: true, ms: 12_000, key: "!focus", prio: PRIO.you, once: true,
     buttons: [
       f.s.paused ? { label: "Resume", primary: true, fn: () => f.cmd("resume") } : { label: "Pause", primary: true, fn: () => f.cmd("pause") },
       { label: "+5 min", fn: () => { f.cmd("extend", 5); ui.say("5 more minutes ⏳", { ms: 1800 }); } },
@@ -680,7 +705,7 @@ function showHearing() {
   const lvl = recentLevel(hear);
   const pct = Math.round(hear.dose * 100);
   ui.say(`About ${Math.round(lvl.db)} dB right now 🎧<br><small>This week: ${hoursText(hear.secs / 3600)} of headphones, ${pct}% of the safe amount${lvl.db > SAFE_DB ? `. At this level it lasts ${hoursText(hoursAllowed(lvl.db))}` : ""}.</small>`, {
-    html: true, ms: 15_000, key: "!hearing",
+    html: true, ms: 15_000, key: "!hearing", prio: PRIO.you, once: true,
     buttons: [{ label: "Turn it down", primary: true, fn: () => {
       invoke<number>("hearing_turn_down", { by: 0.15 }).then((v) => ui.say(`Turned down to ${Math.round(v * 100)}% 🎧`, { ms: 2500 })).catch((e) => ui.say(`${escHtml(String(e))} 😕`, { ms: 3000 }));
     } }, { label: "OK", fn: () => {} }],
@@ -777,7 +802,7 @@ function tellHearing(w: Warn) {
     ? "Your ears have had a week's worth of loud headphone sound 🎧<br><small>The WHO's safe amount is 80 dB for 40 hours a week. Keep it quieter until Monday?</small>"
     : `That's loud for headphones 🎧<br><small>About ${w.db} dB: at this level a week's safe listening is used up in ${hoursText(w.hours)}.</small>`;
   ui.say(text, {
-    html: true, ms: 30_000, key: "!hearing",
+    html: true, ms: 30_000, key: "!hearing-warn", prio: PRIO.low,
     buttons: [{ label: "Turn it down", primary: true, fn: () => {
       invoke<number>("hearing_turn_down", { by: 0.15 }).then((v) => ui.say(`Turned down to ${Math.round(v * 100)}% 🎧`, { ms: 2500 })).catch((e) => ui.say(`${escHtml(String(e))} 😕`, { ms: 3000 }));
     } }, { label: "OK", fn: () => {} }],
@@ -790,7 +815,7 @@ function tellGitHub(a: GhAlert) {
   if (t.good) buddy.play("celebrate", undefined, { force: true });
   else buddy.play("holdSign", { text: t.sign, dur: 3.5 }, { force: true });
   const open = a.url.startsWith("https://github.com/") ? [{ label: "Open", primary: true, fn: () => void invoke("shell_open", { target: a.url }) }] : [];
-  ui.say(t.html, { html: true, ms: 20_000, key: "!github", buttons: [...open, { label: "OK", fn: () => {} }] });
+  ui.say(t.html, { html: true, ms: 20_000, key: `!gh:${a.url}`, prio: PRIO.normal, buttons: [...open, { label: "OK", fn: () => {} }] });
 }
 
 /** Right-click → GitHub · n: what's waiting for you, click one to open it. */
@@ -800,13 +825,13 @@ function showGitHub() {
   const list = todo.slice(0, 6);
   const rows = list.map((t, i) => `<div class="shelf-row" data-i="${i}" title="${escHtml(t.url)}">${icon(t.icon, "i ie")}<span>${escHtml(t.text)}<em>${escHtml(t.note)}</em></span></div>`).join("");
   const more = todo.length > 6 ? `<small>and ${todo.length - 6} more</small>` : "";
-  ui.say(`<div class="shelf"><small>Waiting for you on GitHub · click to open</small>${rows}${more}</div>`, { html: true, ms: 20_000, key: "!github", buttons: [{ label: "Done", fn: () => {} }] });
-  ui.bubble.querySelectorAll<HTMLElement>(".shelf-row").forEach((row) => row.addEventListener("click", (e) => {
+  const wire = (el: HTMLElement) => el.querySelectorAll<HTMLElement>(".shelf-row").forEach((row) => row.addEventListener("click", (e) => {
     e.stopPropagation();
     ui.hideBubble();
     const url = list[+row.dataset.i!].url;
     if (url.startsWith("https://github.com/")) void invoke("shell_open", { target: url });
   }));
+  ui.say(`<div class="shelf"><small>Waiting for you on GitHub · click to open</small>${rows}${more}</div>`, { html: true, ms: 20_000, key: "!github", prio: PRIO.you, once: true, onShow: wire, buttons: [{ label: "Done", fn: () => {} }] });
 }
 
 /** Snip an area of the screen; it opens as a small window floating above everything. */
@@ -839,7 +864,7 @@ function showClaudeSessions() {
   const go = list.filter((s) => s.win).slice(0, 3).map((s) => ({
     label: `Go to ${(s.project || "Claude").slice(0, 16)}`, primary: s.state === "waiting", fn: () => goToSession(ui, s.win!),
   }));
-  ui.say(rows.join("<br>"), { html: true, ms: go.length ? 15_000 : 10_000, buttons: go.length ? go : undefined });
+  ui.say(rows.join("<br>"), { html: true, ms: go.length ? 15_000 : 10_000, prio: PRIO.you, once: true, buttons: go.length ? go : undefined });
 }
 
 let micMuted = false;
@@ -993,7 +1018,7 @@ async function boot() {
   });
   claude = await setupClaude({
     b: buddy, ui,
-    dnd: () => settings.dnd,
+    quiet: () => voice.mode === "quiet",
     changed: () => ui.refreshMenu(),
     asking: () => inbox?.permSessions() ?? new Set(),
     fg: () => brain.fgId,
@@ -1021,7 +1046,7 @@ async function boot() {
     const url = e.payload;
     if (!isVideoLink(url)) return;
     copiedVideo = url;
-    if (offeredLinks.has(url) || settings.dnd || voice.inCall || voice.muted("dl-offer")) return;
+    if (offeredLinks.has(url) || voice.mode === "quiet" || voice.inCall || voice.muted("dl-offer")) return;
     offeredLinks.add(url);
     void offerDownload(buddy, ui, url, { notNow: () => voice.dismissed("dl-offer") });
   });
@@ -1058,7 +1083,7 @@ async function boot() {
   };
   await listen<boolean>("keepalive-toggled", (e) => {
     patchSettings((s) => { s.keep.enabled = e.payload; });
-    ui.say(e.payload ? "Keep-alive on. I'll keep you green 🟢" : "Keep-alive off. Teams may show Away.", { ms: 2600 });
+    ui.say(e.payload ? "Keep Teams green: on. I'll keep you green 🟢" : "Keep Teams green: off. Teams may show Away.", { ms: 2600 });
   });
   await listen<string>("tray", (e) => {
     if (e.payload === "summon") {
@@ -1066,7 +1091,10 @@ async function boot() {
       if (buddy.world.fx < m.work.x || buddy.world.fx > m.work.x + m.work.w) buddy.world.fx = m.work.x + m.work.w / 2;
       buddy.play("wave", { text: greeting() }, { force: true });
     }
-    if (e.payload === "dnd") patchSettings((s) => { s.dnd = !s.dnd; });
+    // the tray's "Quiet mode": on, or back to the mode you had
+    if (e.payload === "dnd") patchSettings((s) => {
+      if (s.mode === "quiet") { s.mode = s.modeBefore ?? "work"; s.shhUntil = 0; } else { s.modeBefore = s.mode; s.mode = "quiet"; }
+    });
     if (e.payload === "shh") voice.shushed ? brain.unshh() : brain.shh(60);
     if (e.payload === "update") void checkForUpdate(buddy, ui, true);
     if (e.payload === "tour") void tour(false);
@@ -1104,7 +1132,7 @@ async function boot() {
     brain.setSettings(s);
     if (keepChanged) pushKeepalive(s);
     invoke("set_typing", { on: s.play.typing }).catch(() => {});
-    invoke("set_dnd", { on: s.dnd });
+    invoke("set_dnd", { on: s.mode === "quiet" });
     invoke("set_capture_hidden", { hidden: s.hideFromCapture }).catch(() => {});
     invoke("set_plain_paste", { on: s.plainPaste }).catch((e) => console.warn("plain paste hotkey:", e));
     invoke("set_mic_hotkey", { on: s.micHotkey }).catch((e) => console.warn("mic hotkey:", e));

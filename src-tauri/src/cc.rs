@@ -287,12 +287,18 @@ fn perm_request(input: &str, id: &str, ts: u64) -> Value {
         .or_else(|| pick("query"))
         .or_else(|| pick("description"))
         .unwrap_or_default();
-    let detail: String = detail.chars().take(400).collect();
+    // the whole thing, so what you allow is what you saw; only a huge one is cut, and says so
+    // (the bubble then offers no Allow: that one is answered in the terminal)
+    const MAX: usize = 4000;
+    let cut = detail.chars().count() > MAX;
+    let detail: String = detail.chars().take(MAX).collect();
     let project = v["cwd"].as_str().map(|c| project_name(Path::new(c))).unwrap_or_default();
-    json!({
+    let mut out = json!({
         "kind": "perm", "id": id, "tool": tool, "detail": detail, "project": project,
         "session": v["session_id"].as_str().unwrap_or(""), "ts": ts,
-    })
+    });
+    if cut { out["cut"] = json!(true); }
+    out
 }
 
 /// The hook's stdout for an answer, or None to let Claude Code ask in the terminal.
@@ -795,6 +801,14 @@ mod tests {
         assert_eq!(v, json!({"kind":"perm","id":"p1","tool":"Bash","detail":"rm -rf node_modules","project":"demo","session":"s9","ts":7}));
         assert!(!v.to_string().contains("SECRET"));
         assert_eq!(perm_request(r#"{"tool_name":"Edit","tool_input":{"file_path":"C:/a/b.rs"}}"#, "p2", 0)["detail"], "C:/a/b.rs");
+        // long commands come whole (the dangerous part is often at the end); only a huge one is cut, and flagged
+        let long = format!("cd x && {} && rm -rf build", "echo hi && ".repeat(60));
+        let v = perm_request(&json!({"tool_name":"Bash","tool_input":{"command":long}}).to_string(), "p3", 0);
+        assert_eq!(v["detail"], long.as_str());
+        assert!(v.get("cut").is_none());
+        let huge = "a".repeat(5000);
+        let v = perm_request(&json!({"tool_name":"Bash","tool_input":{"command":huge}}).to_string(), "p4", 0);
+        assert_eq!(v["cut"], true);
         assert_eq!(perm_output(Some("yes")).unwrap()["hookSpecificOutput"]["decision"]["behavior"], "allow");
         let deny = perm_output(Some("no")).unwrap();
         assert_eq!(deny["hookSpecificOutput"]["hookEventName"], "PermissionRequest");

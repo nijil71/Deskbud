@@ -6,6 +6,7 @@
 //   any file or folder → "Hold it" on the shelf (Shift-drop shelves straight away), see ./shelf.ts
 //   any convertible file → "Convert" to another format (jpg→png, mov→mp4, wav→mp3, docx→pdf…), see src-tauri/src/convert.rs
 // File paths come from WebView2 via postMessageWithAdditionalObjects (see src-tauri/src/input.rs).
+import { PRIO } from "./prio.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Buddy } from "../buddy/buddy";
@@ -123,7 +124,7 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
     : targets.missing ? [btn("Convert…", () => explainMissing(ui, d.name, targets.missing!))] : [];
   const holdBtn = d.paths.length && shelf ? [btn("Hold it", () => void shelf!.add(holdable(d)))] : [];
   const fileBtns = (name: string) => d.path ? [...lockBtn, btn("Pin to launcher", () => pin(ui, name, d.path!), !lockBtn.length), btn("Open", () => open(ui, d.path!)), ...holdBtn, ...convertBtn] : [];
-  const say = (html: string, buttons: ReturnType<typeof btn>[], ms = 9000) => ui.say(html, { html: true, buttons: buttons.length ? buttons : undefined, ms: buttons.length ? 0 : ms });
+  const say = (html: string, buttons: ReturnType<typeof btn>[], ms = 9000) => ui.say(html, { html: true, prio: PRIO.you, once: true, buttons: buttons.length ? buttons : undefined, ms: buttons.length ? 0 : ms });
 
   switch (d.kind) {
     case "folder": {
@@ -207,6 +208,7 @@ function showLockers(ui: Overlay, d: Dropped, lockers: Locker[]) {
   const closable = lockers.filter((x) => x.exe !== "explorer.exe");
   ui.say(`${who}<br><small>Closing asks nicely, so it can still offer to save your work.</small>`, {
     html: true, ms: 0,
+    prio: PRIO.you, once: true,
     buttons: [
       { label: `Switch to ${short(l.name, 18)}`, primary: true, fn: () => { invoke<boolean>("app_focus", { pid: l.pid }).then((ok) => { if (!ok) ui.say("It has no window I can show 😕", { ms: 3000 }); }); } },
       { label: closable.length > 1 ? "Ask them to close" : `Ask ${short(closable[0].name, 16)} to close`, fn: () => void askClose(ui, d, closable) },
@@ -246,6 +248,7 @@ function explainMissing(ui: Overlay, name: string, tool: string) {
   const verb = tool === "yt-dlp" ? "save videos" : `convert <b>${esc(short(name, 28))}</b>`;
   ui.say(`To ${verb} I need a free tool called <b>${esc(tool)}</b>.<br><small>I can install it for you${BIG[tool] ?? ""}.</small>`, {
     html: true, ms: 0,
+    prio: PRIO.you, once: true,
     buttons: [
       { label: "Install it", primary: true, fn: () => void installTool(ui, tool) },
       { label: "Copy command", fn: () => { invoke("clip_set", { text: cmd }).catch(() => {}); ui.say("Copied! Paste it in a terminal 📋", { ms: 2500 }); } },
@@ -266,6 +269,7 @@ async function installTool(ui: Overlay, tool: string) {
     const cmd = INSTALL[tool] ?? "";
     ui.say(`Couldn't install ${esc(tool)} 😕<br><small>${esc(short(String(e), 140))}</small>`, {
       html: true, ms: 0,
+      prio: PRIO.you, once: true,
       buttons: [
         { label: "Copy command", primary: true, fn: () => { invoke("clip_set", { text: cmd }).catch(() => {}); ui.say("Copied! Paste it in a terminal 📋", { ms: 2500 }); } },
         { label: "OK", fn: () => {} },
@@ -281,6 +285,7 @@ function offerConvert(b: Buddy, ui: Overlay, d: Dropped, formats: string[]) {
   const what = batch.length > 1 ? `${batch.length} .${ext} files` : esc(short(d.name, 28));
   ui.say(`${ic("box")} Turn <b>${what}</b> into…`, {
     html: true, ms: 0,
+    prio: PRIO.you, once: true,
     buttons: [
       ...formats.map((f, i) => ({ label: f.toUpperCase(), primary: i === 0, fn: () => runConvert(b, ui, batch.length ? batch : [d.path!], f) })),
       { label: "Cancel", fn: () => {} },
@@ -315,6 +320,7 @@ async function runConvert(b: Buddy, ui: Overlay, paths: string[], to: string) {
   b.play("celebrate", undefined, { force: true });
   ui.say(`${ic("faceSmile")} Done! <b>${head}</b>${fails}<br><small>Saved next to the original</small>`, {
     html: true, ms: 0,
+    prio: PRIO.you, once: true,
     buttons: [
       ...(done.length === 1 ? [{ label: "Open", primary: true, fn: () => open(ui, last) }] : []),
       { label: "Show in folder", primary: done.length > 1, fn: () => { invoke("reveal_file", { path: last }).catch(() => {}); } },
@@ -333,6 +339,7 @@ export async function offerDownload(b: Buddy, ui: Overlay, url: string, auto?: {
   if (auto && ui.bubbleVisible) return; // never push aside something already showing
   ui.say(`${ic("film")} Download <b>${esc(short(name, 34))}</b>?`, {
     html: true, ms: auto ? 9000 : 0,
+    prio: auto ? PRIO.low : PRIO.you, once: true,
     buttons: [
       { label: "Video", primary: true, fn: () => void download(b, ui, url, false) },
       { label: "MP3", fn: () => void download(b, ui, url, true) },
@@ -358,6 +365,7 @@ async function download(b: Buddy, ui: Overlay, url: string, audio: boolean) {
     b.play("celebrate", undefined, { force: true });
     ui.say(`${ic("download")} Saved to Downloads<br><small>${esc(short(baseName(path), 46))}</small>`, {
       html: true, ms: 0,
+      prio: PRIO.you, once: true,
       buttons: [
         { label: audio ? "Play" : "Watch", primary: true, fn: () => open(ui, path) },
         { label: "Show in folder", fn: () => { invoke("reveal_file", { path }).catch(() => {}); } },

@@ -16,9 +16,10 @@ export const HAND_PROPS: Record<string, Prop> = {
     <path d="M7 -12 q7 0 7 5 q0 5 -7 5" fill="none" ${S}/>
     <path d="M-7 -12 h12" ${S} stroke-width="1.6" opacity=".5"/>` },
   bottle: { upright: true, svg: `
-    <rect x="-6" y="-26" width="12" height="28" rx="4" ${A} ${S}/>
-    <rect x="-3.5" y="-31" width="7" height="6" rx="1.5" ${I}/>
-    <path d="M-6 -14 h12" ${S} stroke-width="1.8"/>` },
+    <rect x="-8" y="-32" width="16" height="36" rx="5" ${A} ${S}/>
+    <rect x="-4.5" y="-39" width="9" height="7" rx="2" ${I}/>
+    <path d="M-8 -17 h16" ${S} stroke-width="2"/>
+    <path d="M-3.5 -27 v14" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".55"/>` },
   book: { upright: true, svg: `
     <path d="M0 -20 q-12 -4 -22 0 v24 q10 -4 22 0z" ${P} ${S}/>
     <path d="M0 -20 q12 -4 22 0 v24 q-10 -4 -22 0z" ${P} ${S}/>

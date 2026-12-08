@@ -3,7 +3,7 @@
 //  • a budget of unprompted bubbles per hour, set by the mode (quiet 0 · work 2 · chill 5)
 //  • only at natural breakpoints: never while you're typing or in a call
 //  • a suggestion you wave away twice is muted for good
-//  • "shh for 1 hour" silences everything that isn't a meeting
+//  • "Quiet for 1 hour" is Quiet mode for a while: only meetings and things waiting for your answer
 // Anything you trigger yourself (clicking, the menu) bypasses all of this.
 import type { Overlay } from "../ui/overlay";
 import type { SayOpts } from "./buddy";
@@ -22,7 +22,7 @@ export class Voice {
   constructor(private ui: Overlay, public s: Settings, public mem: Memory, private save: () => void) {}
 
   get mode(): Settings["mode"] {
-    if (this.s.dnd || Date.now() < this.s.shhUntil) return "quiet";
+    if (Date.now() < this.s.shhUntil) return "quiet";
     return this.s.mode;
   }
   get shushed() { return Date.now() < this.s.shhUntil; }

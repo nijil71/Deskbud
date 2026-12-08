@@ -47,7 +47,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 | Convert a file | Drop it on him and press **Convert…** |
 | Copy text from the screen | Right-click → **Copy text**, then select an area |
 | Focus for 10, 15, 45… minutes | **Right-click** → pick a length under the Focus tile |
-| Make him quiet | Right-click → **Shh for an hour**, or set Mode to **Quiet** in Settings |
+| Make him quiet | Right-click → **Quiet 1 h**, or pick **Quiet** in the mode picker (right-click or Settings) |
 
 ## What he does
 
@@ -109,7 +109,7 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 | Update check | About twice a day | GitHub (asks for the latest release) | Settings → App → Check for updates |
 | Update download | When there's a new version | GitHub (the release's installer and checksum file) | Settings → App → Install updates automatically |
 | Calendar link | Every 15 minutes, only if you add one | The calendar service the link is from (Outlook, Google, iCloud) | Reminders → Calendar (remove the link) |
-| Sing along | Once per song, only if you switch it on | [LRCLIB](https://lrclib.net) (the song's title and artist) | Settings → Look & personality → Sing along |
+| Sing along | Once per song, only if you switch it on | [LRCLIB](https://lrclib.net) (the song's title and artist) | Settings → What he gets up to → Sing along |
 | App updates | A few minutes after start, then every 6 hours | Microsoft's winget catalogue, through winget itself (the same check `winget upgrade` makes); updates download only when you click Update | Settings → Right-click menu → App updates |
 | Video downloads | Only when you click Video or MP3 | The video site, through yt-dlp | Don't click it |
 | GitHub alerts | Every 3 minutes, only if you switch them on | GitHub, through the GitHub CLI with your own sign-in (your pull requests, reviews asked of you, and the main branch of repos you work in here) | Settings → GitHub |
@@ -136,7 +136,7 @@ Settings → **My work hours**. The default is Monday–Friday, 09:00–18:00. Y
 
 ### He's too chatty / I'm in a meeting
 
-Right-click → **Shh for an hour** silences him. For good, set **Mode** to **Work** (calm) or **Quiet** (no bubbles or reminders at all) in Settings. He also goes quiet by himself when your microphone is in use.
+Right-click → **Quiet 1 h** silences him for an hour. For good, pick a mode: **Chill** (full personality), **Work** (calm) or **Quiet** (no chatter or reminders; meetings and Claude asking for you still get through). It's in his right-click menu, in Settings, and **Quiet mode** is in the tray. He also goes quiet by himself when your microphone is in use.
 
 ### How do I uninstall?
 

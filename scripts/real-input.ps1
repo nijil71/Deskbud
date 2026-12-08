@@ -69,7 +69,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
       }
       "down" { [RI]::Mouse(0x2) }
       "up" { [RI]::Mouse(0x4) }
-      "wheel" { [RI]::Mouse(0x800, [uint32]([int]$m.d -band 0xffffffff)) }
+      "wheel" { [RI]::Mouse(0x800, [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$m.d), 0)) } # a negative delta (scroll down) as the DWORD Windows expects
       "key" { [RI]::Key([uint16]$m.vk, $false); Start-Sleep -Milliseconds 20; [RI]::Key([uint16]$m.vk, $true) }
       "type" { foreach ($ch in $m.text.ToCharArray()) { [RI]::Press($ch); Start-Sleep -Milliseconds 40 } }
       "vkeys" {

@@ -328,8 +328,19 @@ export function registerCore(b: Buddy) {
   // ------------------------------------------------------------ turn & idle on the spot
   b.register("turn", (): Action => ({
     name: "turn", dur: 0.4, fps: "high", priority: 1,
-    enter(b) { b.facing = -b.facing; },
-    update(_b, t, _dt, p) { p.y = -bump(t / 0.4) * 6; p.lL2 = 20 * bump(t / 0.4); p.lR2 = 20 * bump(t / 0.4); },
+    // a blink as the head swings round (it hides the flip), a little dip, a hop on a gravity arc and
+    // a small landing squash; legs not twinned
+    enter(b) { b.blinkNow(); b.facing = -b.facing; },
+    update(_b, t, _dt, p) {
+      const dip = env(t, 0, 0.06, 0.07, 0.13);
+      const u = seg(t, 0.09, 0.29), air = t > 0.09 && t < 0.29 ? arc(u) : 0;
+      const l = t - 0.29, sq = l > 0 ? Math.exp(-l * 14) * Math.cos(l * 22) * 0.06 : 0;
+      p.y = -air * 8 + 2 * dip;
+      p.sy = 1 - 0.06 * dip + 0.04 * air - sq; p.sx = 1 / Math.sqrt(p.sy);
+      p.lL2 = 22 * dip + 18 * air; p.lR2 = 22 * dip + 13 * air;
+      p.aL1 = 8 + 12 * air; p.aR1 = 8 + 7 * air;
+      p.head = 3 * dip - 2 * air;
+    },
   }));
 
   // ------------------------------------------------------------ peek from screen edge
