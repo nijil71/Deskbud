@@ -101,6 +101,8 @@ export interface Settings {
   menu: Record<string, boolean>;
   /** Ctrl+Alt+V pastes the clipboard as plain text (off for layouts where AltGr+V types a character) */
   plainPaste: boolean;
+  /** smart clipboard: a word about what you copied (a JWT's expiry, a timestamp, a colour, JSON…), services/insight.ts */
+  smartClip: boolean;
   /** Ctrl+Alt+M mutes / unmutes the microphone for every app */
   micHotkey: boolean;
   /** Ctrl+Alt+T keeps the window you're in above all others (press again to undo) */
@@ -179,6 +181,7 @@ export const DEFAULTS: Settings = {
   updates: { check: true, auto: true },
   menu: { ...MENU_DEFAULTS },
   plainPaste: true,
+  smartClip: true,
   micHotkey: true,
   pinHotkey: true,
   smoothMove: true,

@@ -15,6 +15,7 @@ import { rhythm } from "./services/rhythm";
 import { offerDownload, setupDrop } from "./ui/drop";
 import { Shelf } from "./ui/shelf";
 import { isVideoLink } from "./shared/links";
+import { describe as describeClip, type Insight } from "./services/insight";
 import { checkForUpdate, startUpdateChecks } from "./services/update";
 import { setupClaude, countLabel, fmtDur, goToSession, ACT_WORDS, type ClaudeWatcher } from "./services/claude";
 import { setupInbox } from "./services/inbox";
@@ -932,6 +933,39 @@ function helpTry(act: string) {
   if (act === "focus") return brain.focus.running ? ui.say("A focus round is already running 🎧", { ms: 2500 }) : brain.focus.cmd("start", 25);
 }
 
+// ------------------------------------------------------------------ smart clipboard
+
+let insightAt = 0, insightLast = "";
+
+/** You copied a token, timestamp, colour, JSON or encoded text: say what it is, with its buttons. Never in a
+ *  call or Quiet mode, never over a bubble that's telling you something else, and not twice for the same copy. */
+function showInsight(i: Insight) {
+  const now = Date.now(), sig = JSON.stringify(i);
+  if (!settings.smartClip || voice.mode === "quiet" || voice.inCall || buddy.hidden) return;
+  if (sig === insightLast && now - insightAt < 60_000) return;
+  if (ui.bubbleVisible && !ui.currentKey.startsWith("clip-")) return;
+  // a copied video link gets its download offer instead
+  if (i.kind === "urlEncoded" && isVideoLink(i.preview)) return;
+  const when = (ms: number) => new Date(ms).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  const v = describeClip(i, now, when);
+  if (!v || voice.muted(v.key)) return;
+  insightAt = now; insightLast = sig;
+  const sw = v.swatch ? `<span class="ins-sw" style="background:${v.swatch}"></span>` : "";
+  const html = `<div class="ins">${sw || icon(v.icon, "i")}<span><b>${escHtml(v.title)}</b><small>${escHtml(v.note)}</small></span></div>`;
+  ui.say(html, {
+    html: true, key: v.key, ms: v.acts.length ? 9000 : 6000, prio: PRIO.normal,
+    buttons: v.acts.map((a) => ({
+      label: a.label,
+      fn: () => {
+        const done = "copy" in a ? invoke<boolean>("clip_set", { text: a.copy }).then((ok) => { if (!ok) throw new Error("Couldn't write to the clipboard"); })
+          : invoke("clip_transform", { op: a.op });
+        void done.then(() => ui.say(`${"copy" in a ? "Copied" : a.op === "decode" ? "Decoded and copied" : "Done, on your clipboard"} ✓`, { ms: 1800 }))
+          .catch((e) => ui.say(escHtml(String(e)), { ms: 3000 }));
+      },
+    })),
+  });
+}
+
 // ------------------------------------------------------------------ boot
 
 async function boot() {
@@ -1045,6 +1079,8 @@ async function boot() {
   await listen("nudge-done", () => brain.onNudgeDone());
   await listen<SysStats>("sysmon", (e) => brain.onSysmon(e.payload));
   await listen<string>("clipboard", (e) => { copiedVideo = ""; brain.onClipboard(e.payload); tips?.onCopy(); });
+  // Smart clipboard: a word about what you copied (src-tauri/src/insight.rs recognises it)
+  await listen<Insight>("clipboard-insight", (e) => showInsight(e.payload));
   // You copied a video link: offer to download it (once per link; "Not now" twice turns this off).
   await listen<string>("clipboard-link", (e) => {
     const url = e.payload;

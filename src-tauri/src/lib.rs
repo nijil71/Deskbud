@@ -10,6 +10,7 @@ mod expand;
 mod gh;
 mod hush;
 mod inbox;
+mod insight;
 mod input;
 mod locks;
 mod loose;
@@ -200,6 +201,25 @@ fn clip_set(st: St, text: String) -> bool {
         c.push_front(text);
     }
     ok
+}
+
+/// Smart clipboard's buttons: prettify / minify JSON, decode URL-encoded text, right on the clipboard.
+#[tauri::command]
+fn clip_transform(st: St, op: String) -> Result<(), String> {
+    let (text, flags) = win::clipboard_text().ok_or("The clipboard has no text now")?;
+    if clip::is_private(&text, flags) {
+        return Err("That looks private, so I left it alone".into());
+    }
+    let out = insight::transform(&text, &op).ok_or("That doesn't work on what's on the clipboard now")?;
+    if !win::set_clipboard_text(&out) {
+        return Err("Couldn't write to the clipboard".into());
+    }
+    st.clip_skip_seq.store(win::clipboard_seq(), Ordering::Relaxed);
+    let mut c = st.clip.lock().unwrap();
+    c.retain(|s| s != &out);
+    c.push_front(out);
+    c.truncate(30);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1104,6 +1124,13 @@ fn clipboard_worker(app: AppHandle, st: Arc<Shared>) {
             if text.trim().is_empty() {
                 continue;
             }
+            // Smart clipboard: what it is (a JWT's times, a timestamp, a colour, JSON…), never from a
+            // password manager. A credential-looking copy can only say a JWT's times (insight.rs).
+            if !flags.private() {
+                if let Some(i) = insight::analyze(&text, clip::looks_secret(&text)) {
+                    let _ = app.emit_to("main", "clipboard-insight", i);
+                }
+            }
             // Passwords and keys: not in history, no reaction, no download offer. Don't log it either.
             if clip::is_private(&text, flags) {
                 continue;
@@ -1291,6 +1318,7 @@ pub fn run() {
             mic_mute,
             mic_muted,
             clip_set,
+            clip_transform,
             clip_remove,
             shell_open,
             convert_targets,

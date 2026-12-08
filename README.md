@@ -64,6 +64,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 - **Convert files.** Images, audio, video and documents. The original is never overwritten.
 - **Copy text from anything.** Select an area of the screen and its text goes to your clipboard. Works offline.
 - **Save videos.** Copy a YouTube, Vimeo, X, Instagram, TikTok or Reddit link and he offers to save the video or an MP3.
+- **Smart clipboard.** Copy a login token and he tells you when it expires; a timestamp, and you see it in your time; a colour code, and you get a swatch; minified JSON, and one click prettifies it.
 - **Sticky notes, clipboard history and a quick launcher.**
 - **Text shortcuts.** Type `;addr` in any app and it becomes your address. Your own shortcuts for signatures, replies and anything you type often; `{date}` and `{clipboard}` fill themselves in.
 - **Weekly time reports.** Hours per day, what you worked on, calls and focus rounds, compared with last week. Copy a timesheet as a table or save it as CSV. All from a private diary that never leaves your PC.

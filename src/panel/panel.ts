@@ -409,8 +409,10 @@ async function clipboard() {
   view.innerHTML = `
     <div class="row gap"><input id="cq" class="grow" placeholder="Search clipboard history…"><button class="btn" id="cc" title="Clears recent copies; pinned clips stay">Clear recent</button></div>
     <ul class="list clips" id="cl"></ul>
-    <div class="setting"><span class="grow"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>V</kbd> pastes as plain text<small>Pastes what you copied without its fonts, colours or links. Turn off if AltGr+V types a character on your keyboard.</small></span><label class="switch"><input type="checkbox" id="pp" ${S.plainPaste ? "checked" : ""}><i></i></label></div>`;
+    <div class="setting"><span class="grow"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>V</kbd> pastes as plain text<small>Pastes what you copied without its fonts, colours or links. Turn off if AltGr+V types a character on your keyboard.</small></span><label class="switch"><input type="checkbox" id="pp" ${S.plainPaste ? "checked" : ""}><i></i></label></div>
+    <div class="setting"><span class="grow">Smart clipboard<small>When you copy a token, a timestamp, a colour, JSON or encoded text, I say what it is: when a token expires, what time a timestamp is here, the colour as a swatch, with buttons to prettify JSON or decode text. It all happens on this PC; a token itself is never shown or stored. Click a note away twice and that kind stops.</small></span><label class="switch"><input type="checkbox" id="scl" ${S.smartClip ? "checked" : ""}><i></i></label></div>`;
   $<HTMLInputElement>("#pp").onchange = (e) => { S.plainPaste = (e.target as HTMLInputElement).checked; save(); };
+  $<HTMLInputElement>("#scl").onchange = (e) => { S.smartClip = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#cq").oninput = (e) => { q = (e.target as HTMLInputElement).value; draw(); };
   $("#cc").onclick = async () => { await invoke("clip_remove", { text: null }); draw(); };
   $<HTMLInputElement>("#cq").focus();

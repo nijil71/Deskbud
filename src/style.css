@@ -315,6 +315,12 @@ html, body {
 .brief .shelf-row.still { cursor: default; }
 .brief .shelf-row.still:hover { border-color: transparent; background: none; }
 .brief .shelf-row span { white-space: normal; }
+/* smart clipboard: an icon (or a colour swatch), then what it is */
+.ins { display: flex; align-items: center; gap: 8px; max-width: 250px; }
+.ins > span { min-width: 0; display: flex; flex-direction: column; }
+.ins small { opacity: .7; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ins .i { flex: none; }
+.ins-sw { flex: none; width: 26px; height: 26px; border-radius: 7px; border: 1.5px solid var(--ui-line); background-image: none; }
 .brief .brief-go { opacity: .4; }
 .brief .shelf-row:hover .brief-go { opacity: .8; }
 /* the progress of an app update: a bar that fills, or slides while there's no number */

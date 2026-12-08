@@ -160,7 +160,9 @@ header button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline
 .clips .pin[aria-pressed="true"] { opacity: 1; color: var(--accent); }
 .clips li.pinned { border-color: color-mix(in srgb, var(--accent) 35%, var(--soft)); }
 #cl + .setting { margin-top: 12px; }
-.clips pre { margin: 0; flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; font: 12px/1.4 "Cascadia Mono", Consolas, monospace; max-height: 74px; overflow: hidden; }
+.clips pre { margin: 0; flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; font: 12px/1.4 "Cascadia Mono", Consolas, monospace; overflow: hidden;
+  /* whole lines only: a pixel cap cut the last line in half */
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
 .search { width: 100%; font-size: var(--fs-4); padding: 10px 12px; margin-top: 6px; }
 .launch .ico { font-size: var(--fs-5); width: 24px; text-align: center; }
 
