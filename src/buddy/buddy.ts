@@ -470,6 +470,8 @@ export class Buddy {
 
   /** Send the current hit box (screen physical) to Rust for click-through. */
   private lastHit = "";
+  private lastHitAt = 0;
+  /** Resent every second even when unchanged: Rust lets clicks through if it stops hearing from us. */
   syncHitbox(extra?: DOMRect | null, lock = false) {
     const b = this.rig.bbox(this.pose);
     let x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h;
@@ -478,8 +480,10 @@ export class Buddy {
     const s = this.world.scale;
     const hb = { x: Math.round(o.x + x0 * s), y: Math.round(o.y + y0 * s), w: Math.round((x1 - x0) * s), h: Math.round((y1 - y0) * s), lock };
     const key = `${hb.x},${hb.y},${hb.w},${hb.h},${lock}`;
-    if (key === this.lastHit) return;
+    const now = performance.now();
+    if (key === this.lastHit && now - this.lastHitAt < 1000) return;
     this.lastHit = key;
+    this.lastHitAt = now;
     invoke("set_hitbox", hb).catch(() => {});
   }
 }

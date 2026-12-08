@@ -128,8 +128,25 @@ svg.addEventListener("pointerdown", async (e) => {
   down = d;
   const [cx, cy] = await invoke<[number, number]>("get_cursor");
   Object.assign(d, { x: cx, y: cy, offX: buddy.world.fx - cx, offY: buddy.world.fy - cy });
-  buddy.syncHitbox(null, true);
+  // released while we waited (a quick click on a busy PC): don't lock the screen after the fact
+  if (down === d) buddy.syncHitbox(null, true);
 });
+
+// Windows can take the press away without a pointerup: a popup stealing focus, Alt+Tab, Win+L,
+// touch or pen gestures. Without this, `down` stayed set and his window, which covers his whole
+// screen, kept catching every click there.
+function cancelPress() {
+  if (!down && !buddy.dragging) return;
+  down = null;
+  if (buddy.dragging) {
+    buddy.dragging = false;
+    buddy.world.launch(0, 0);
+    buddy.play("airborne", undefined, { force: true });
+  }
+  buddy.syncHitbox(ui.interactiveRect(), ui.menuOpen);
+}
+svg.addEventListener("pointercancel", cancelPress);
+svg.addEventListener("lostpointercapture", () => { if (down) cancelPress(); });
 
 svg.addEventListener("pointermove", (e) => {
   if (down) {
@@ -160,9 +177,9 @@ function startDrag() {
 }
 
 svg.addEventListener("pointerup", (e) => {
-  svg.releasePointerCapture(e.pointerId);
   const wasDown = down;
-  down = null;
+  down = null; // before releasing: lostpointercapture must see a finished press, not a cancelled one
+  svg.releasePointerCapture(e.pointerId);
   if (buddy.dragging) {
     buddy.dragging = false;
     // throw velocity from the last ~80ms of samples

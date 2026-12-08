@@ -80,7 +80,16 @@ struct HitBox {
     w: f64,
     h: f64,
     lock: bool, // force interactive (dragging, menu open)
+    /// when the page last sent it (it resends every second). See HIT_STALE.
+    at: Option<Instant>,
 }
+
+/// With Smooth movement, the main window covers his whole screen. If the page stops sending its
+/// hit box (stalled or crashed renderer, e.g. while Windows pages heavily on low memory), the last
+/// box, possibly with `lock`, would keep catching every click on that screen. That's how the laptop
+/// screen stopped taking clicks on 2026-12-08 while the external one kept working. Past this,
+/// the window lets every click through until the page is back.
+const HIT_STALE: Duration = Duration::from_secs(3);
 
 pub struct Shared {
     keep: Mutex<KeepCfg>,
@@ -110,7 +119,7 @@ fn set_window_rect(app: AppHandle, x: i32, y: i32, w: i32, h: i32) -> bool {
 
 #[tauri::command]
 fn set_hitbox(st: St, x: f64, y: f64, w: f64, h: f64, lock: bool) {
-    *st.hit.lock().unwrap() = HitBox { x, y, w, h, lock };
+    *st.hit.lock().unwrap() = HitBox { x, y, w, h, lock, at: Some(Instant::now()) };
 }
 
 #[tauri::command]
@@ -985,8 +994,9 @@ fn cursor_worker(app: AppHandle, st: Arc<Shared>) {
             }
             let inside = {
                 let h = st.hit.lock().unwrap();
-                h.lock
-                    || (x as f64 >= h.x && x as f64 <= h.x + h.w && y as f64 >= h.y && y as f64 <= h.y + h.h)
+                let fresh = h.at.is_some_and(|t| t.elapsed() < HIT_STALE);
+                fresh
+                    && (h.lock || (x as f64 >= h.x && x as f64 <= h.x + h.w && y as f64 >= h.y && y as f64 <= h.y + h.h))
             };
             if ignoring != Some(!inside) {
                 if let Some(w) = app.get_webview_window("main") {
