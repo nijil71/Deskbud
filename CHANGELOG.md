@@ -5,6 +5,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## 1.0.19 - 2026-12-09
+
+### Added
+- Alerts on my phone (Settings → Alerts on my phone). Link your own Telegram bot and get a message when the laptop's battery runs low: at 20%, at 10%, and a last one just before Windows puts the laptop to sleep. You can also get one when the charger is unplugged or the battery is full. Messages go from your PC straight to your bot, with no Deskbud server in between.
+- While you're away from the desk (PC locked, or untouched for 2 minutes), your phone also hears when Claude finishes or needs you. It gets `deskbud --page` messages, and `deskbud --ask` questions with their buttons; your tap answers the script. You can allow or deny Claude's permission requests from your phone too (off by default). Claude waits up to 10 minutes, and if you come back first the request moves to his bubble.
+- Start-of-day brief. Early in each working day, one bubble shows what's ahead: your meetings and time in calls, your longest free stretch, GitHub things waiting for you, repos with unpushed work, and the weather, with Copy standup. Right-click → Today's brief shows it any time.
+- Smart clipboard. Copy a token (JWT), a timestamp, a colour, JSON or URL-encoded text and he says what it is, with buttons to prettify, minify or decode it. A token's contents never leave your PC.
+
+### Changed
+- One Quiet mode. Chill · Work · Quiet replaces Do not disturb and Chattiness, in the menu, Settings and tray. Your old settings carry over.
+- Bubbles take turns by how much they matter. A reminder waits behind Claude asking or a meeting, then comes back, still clickable.
+- Claude's permission bubble shows the whole command and scrolls. It has no Allow button when the command had to be cut, and no button is highlighted in advance.
+- The right-click menu opens short, with More… for the rest. Settings are grouped by task and have a search.
+- The poke, drink and turn animations are redone, with a bigger bottle.
+
+### Fixed
+- Opening his menu, Settings or a snip no longer opens the menu bar of the app you were in (Notepad's menu, Office's key tips), so your next keystroke lands in your text.
+- With Smooth movement on, his screen no longer stays stuck catching every click after a cancelled press (Alt+Tab, Win+L, touch).
+- Clipboard history no longer cuts its last line in half.
+
 ## 1.0.18 - 2026-12-07
 
 ### Added
