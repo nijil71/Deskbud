@@ -888,6 +888,36 @@ pub fn send_ctrl_v() {
     unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) };
 }
 
+/// Put one of our windows in front, with the keyboard. Windows lets an app in the background take
+/// the foreground only right after it got input, so when it refuses, the known way in is a keystroke.
+/// tao's set_focus does that with a bare Alt tap, and the Alt goes to the app you were in: Win11
+/// Notepad opens its menu bar on it and Office shows its key tips, so when you come back the menu
+/// has the keyboard, not your text, and the next paste goes nowhere (found 2026-12-09, 2 tries in 3).
+/// Here Alt carries a do-nothing key (0xE8, unassigned), so no app takes it as an Alt tap.
+/// Call it before set_focus: once we're in front, set_focus skips its own trick.
+pub fn bring_to_front(hwnd: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+    const VK_MENU: u16 = 0x12;
+    const VK_NOTHING: u16 = 0xE8;
+    let h = HWND(hwnd as *mut c_void);
+    unsafe {
+        if GetForegroundWindow() == h || SetForegroundWindow(h).as_bool() {
+            return true;
+        }
+        let seq = [vk_input(VK_MENU, false), vk_input(VK_NOTHING, false), vk_input(VK_NOTHING, true), vk_input(VK_MENU, true)];
+        SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
+        SetForegroundWindow(h).as_bool()
+    }
+}
+
+/// bring_to_front for a Tauri window, then its keyboard focus (into the page).
+pub fn focus_ours(w: &tauri::WebviewWindow) {
+    if let Ok(h) = w.hwnd() {
+        bring_to_front(h.0 as isize);
+    }
+    let _ = w.set_focus();
+}
+
 // ---------------------------------------------------------------- microphone mute
 
 /// Mute or unmute the default microphone (both the "communications" and the "default" device, which

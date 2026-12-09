@@ -1310,5 +1310,6 @@ function watchWork() {
   show(hash || "focus");
   listen<string>("tab", (e) => show(e.payload as Tab));
   await win.show();
-  await win.setFocus();
+  // in front without tao's stray Alt into the app you were in (win.rs bring_to_front)
+  await invoke("focus_me").catch(() => win.setFocus());
 })();

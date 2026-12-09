@@ -638,12 +638,19 @@ fn menu_focus(app: AppHandle, take: bool) -> bool {
         if prev != 0 {
             MENU_PREV.store(prev, Ordering::SeqCst);
         }
-        let _ = w.set_focus();
+        win::focus_ours(&w);
         win::foreground_hwnd() == ours
     } else {
         let prev = MENU_PREV.swap(0, Ordering::SeqCst);
         prev != 0 && win::foreground_hwnd() == ours && locks::focus_window(prev)
     }
+}
+
+/// The calling window to the front with the keyboard (the panel when it opens). Not the JS
+/// setFocus: that's tao's, which can tap a stray Alt into the app you were in (win::bring_to_front).
+#[tauri::command]
+fn focus_me(window: tauri::WebviewWindow) {
+    win::focus_ours(&window);
 }
 
 /// Bring a window back to the front by its handle (focus guard: "Back to work").
@@ -868,7 +875,7 @@ fn open_panel_inner(app: &AppHandle, tab: &str) {
         let _ = app.emit_to("panel", "tab", tab.to_string());
         let _ = w.unminimize();
         let _ = w.show();
-        let _ = w.set_focus();
+        win::focus_ours(&w);
         return;
     }
     // Build on a worker thread: from the tray/hotkey handlers (main thread) or a
@@ -1269,6 +1276,7 @@ pub fn run() {
         .manage(shared.clone())
         .manage(pin::Pins::default())
         .invoke_handler(tauri::generate_handler![
+            focus_me,
             ports_list,
             port_stop,
             app_updates,

@@ -102,7 +102,7 @@ pub fn open(app: &AppHandle, path: PathBuf, temp: bool) -> Result<(), String> {
     let _ = win.set_size(PhysicalSize::new(w, h));
     let _ = win.set_position(PhysicalPosition::new(x, y));
     let _ = win.show();
-    let _ = win.set_focus();
+    crate::win::focus_ours(&win); // not set_focus alone: its stray Alt (win::bring_to_front)
     let (app2, label2) = (app.clone(), label.clone());
     win.on_window_event(move |e| {
         if let tauri::WindowEvent::Destroyed = e {
