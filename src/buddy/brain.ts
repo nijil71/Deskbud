@@ -36,7 +36,7 @@ import type { ClaudeNow } from "./anims/claude";
 import { Calendar, upcoming, joinMeeting, type Upcoming } from "../services/calendar";
 import { buildBrief, countGh, type BriefIn } from "../services/brief";
 
-export interface Presence { idleMs: number; locked: boolean; fullscreen: boolean; inCall: boolean; keepalive: boolean; inHours: boolean; }
+export interface Presence { idleMs: number; youIdleMs?: number; locked: boolean; fullscreen: boolean; inCall: boolean; keepalive: boolean; inHours: boolean; }
 export interface SysStats { cpu: number; mem: number; hasBattery: boolean; battery: number; charging: boolean; }
 export interface Fg { id: number; title: string; exe: string; rect: { x: number; y: number; w: number; h: number }; }
 export interface Media { title: string; artist: string; playing: boolean; app: string; }

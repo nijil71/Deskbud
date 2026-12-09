@@ -16,6 +16,7 @@ mod locks;
 mod loose;
 mod media;
 mod net;
+mod notify;
 mod ocr;
 mod pin;
 mod ports;
@@ -109,6 +110,48 @@ pub struct Shared {
 type St<'a> = tauri::State<'a, Arc<Shared>>;
 
 // ------------------------------------------------------------------ commands
+
+/// Alerts on my phone (Telegram): see notify.rs.
+#[tauri::command]
+fn tg_status() -> notify::Status {
+    notify::status()
+}
+
+#[tauri::command]
+async fn tg_connect(token: String) -> Result<notify::Connect, String> {
+    tauri::async_runtime::spawn_blocking(move || notify::connect(&token)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn tg_link_wait() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(notify::link_wait).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn tg_cancel() {
+    notify::cancel_link();
+}
+
+#[tauri::command]
+fn tg_set(opts: notify::Options) -> Result<(), String> {
+    notify::set_options(opts)
+}
+
+/// Claude finished ("done") or needs you ("needs"): also to your phone while you're away.
+#[tauri::command]
+fn tg_claude(kind: String, project: String, dur: u64, message: String) {
+    notify::claude(&kind, &project, dur, &message);
+}
+
+#[tauri::command]
+async fn tg_test() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(notify::test).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn tg_unlink() -> Result<(), String> {
+    notify::unlink()
+}
 
 /// Place the buddy window (screen physical px) in one SetWindowPos: position and size together.
 #[tauri::command]
@@ -403,7 +446,9 @@ fn inbox_answer(id: String, answer: String) -> Result<(), String> {
     if !matches!(answer.as_str(), "yes" | "no" | "dismiss") {
         return Err("bad answer".into());
     }
-    inbox::answer(&id, &answer)
+    inbox::answer(&id, &answer)?;
+    notify::answered_at_desk(&id, &answer);
+    Ok(())
 }
 
 #[tauri::command]
@@ -910,6 +955,8 @@ fn open_panel_inner(app: &AppHandle, tab: &str) {
 #[serde(rename_all = "camelCase")]
 struct Presence {
     idle_ms: u64,
+    /// like idle_ms, but keep-alive's own nudges don't reset it (only the phone features use it)
+    you_idle_ms: u64,
     locked: bool,
     fullscreen: bool,
     in_call: bool,
@@ -929,7 +976,10 @@ fn presence_worker(app: AppHandle, st: Arc<Shared>) {
             tick += 1;
 
             let idle_ms = win::idle_ms();
+            // the same, minus keep-alive's own nudges: for the phone alerts' "away" only
+            let you_idle_ms = win::your_idle_ms();
             let locked = win::is_locked();
+            notify::set_presence(you_idle_ms, locked);
             let fullscreen = !locked && win::is_fullscreen_busy();
             // Registry scan is cheap but no need every second.
             let in_call = if pending.is_none() || tick % 5 == 0 { win::mic_in_use() } else { last_call };
@@ -939,7 +989,7 @@ fn presence_worker(app: AppHandle, st: Arc<Shared>) {
 
             let _ = app.emit(
                 "presence",
-                Presence { idle_ms, locked, fullscreen, in_call, keepalive: cfg.enabled, in_hours },
+                Presence { idle_ms, you_idle_ms, locked, fullscreen, in_call, keepalive: cfg.enabled, in_hours },
             );
 
             let should = cfg.enabled
@@ -1047,6 +1097,7 @@ fn sysmon_worker(app: AppHandle) {
         loop {
             std::thread::sleep(Duration::from_secs(5));
             let (has_battery, battery, charging) = win::battery();
+            notify::battery_tick(has_battery, battery, charging);
             let _ = app.emit(
                 "sysmon",
                 SysStats { cpu: cpu.sample(), mem: win::mem_load(), has_battery, battery, charging },
@@ -1277,6 +1328,14 @@ pub fn run() {
         .manage(pin::Pins::default())
         .invoke_handler(tauri::generate_handler![
             focus_me,
+            tg_status,
+            tg_connect,
+            tg_link_wait,
+            tg_cancel,
+            tg_set,
+            tg_claude,
+            tg_test,
+            tg_unlink,
             ports_list,
             port_stop,
             app_updates,

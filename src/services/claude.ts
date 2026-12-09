@@ -247,8 +247,12 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
     if (label !== last) { last = label; c.changed?.(); }
     refresh();
     c.onActivity?.();
-    if (!r || (r.kind === "done" && c.quiet())) return;
+    if (!r) return;
     if (r.kind === "needs" && c.asking?.().has(e.session)) return;
+    // away from the desk: your phone too, if you linked one (notify.rs decides; Quiet mode is about the desk)
+    const note = r.kind === "needs" && e.message && !/waiting for your input/i.test(e.message) ? e.message : "";
+    invoke("tg_claude", { kind: r.kind, project: e.project ?? "", dur: Math.round(r.dur ?? 0), message: note }).catch(() => {});
+    if (r.kind === "done" && c.quiet()) return;
     const where = e.project ? ` in <b>${esc(e.project)}</b>` : "";
     const win = w.windowOf(key);
     const go = win ? [{ label: "Go to it", primary: true, fn: () => { alarm.ack(key); goToSession(c.ui, win); } }] : [];

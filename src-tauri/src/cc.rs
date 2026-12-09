@@ -270,8 +270,10 @@ fn set_usage_at(path: &Path, prev_path: &Path, on: bool) -> Result<(), String> {
 
 const PERM_EVENT: &str = "PermissionRequest";
 /// How long the bubble waits; the hook's own timeout is a little longer so we always reply first.
+/// Sent to your phone (you're away, notify.rs): up to PERM_PHONE_WAIT, then the terminal asks.
 const PERM_WAIT: Duration = Duration::from_secs(60);
-const PERM_HOOK_TIMEOUT: u64 = 75;
+pub const PERM_PHONE_WAIT: Duration = Duration::from_secs(10 * 60);
+const PERM_HOOK_TIMEOUT: u64 = 630;
 
 /// What the bubble shows for a permission request: the tool and the one thing that matters about it.
 fn perm_request(input: &str, id: &str, ts: u64) -> Value {
@@ -319,7 +321,7 @@ fn perm_hook(input: &str) {
     if crate::inbox::post(&perm_request(input, &id, now_ms())).is_err() {
         return;
     }
-    let got = crate::inbox::wait_answer(&id, PERM_WAIT);
+    let got = crate::inbox::wait_answer_or_phone(&id, PERM_WAIT, PERM_PHONE_WAIT);
     if got.is_none() {
         let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": id, "ts": now_ms() }));
     }
@@ -672,6 +674,13 @@ fn upgrade_hooks_at(path: &Path) {
     if n > 0 && (n < EVENTS.len() || sync_pre) {
         let _ = set_hooks_at(path, true);
     }
+    // approvals from a build whose hook gave up before your phone could answer
+    let old_perm = root["hooks"][PERM_EVENT].as_array().is_some_and(|l| {
+        l.iter().filter(|e| is_ours(e)).any(|e| e["hooks"][0]["timeout"] != json!(PERM_HOOK_TIMEOUT))
+    });
+    if old_perm {
+        let _ = set_approvals_at(path, true);
+    }
     // connected before plan usage existed: it comes along (once; switching it off sticks)
     if n > 0 && path == settings_path().unwrap_or_default().as_path() {
         let _ = auto_usage_at(path, &prev_status_file(), &usage_off_file());
@@ -832,7 +841,7 @@ mod tests {
         let list = v["hooks"]["PermissionRequest"].as_array().unwrap();
         assert_eq!(list.len(), 2, "theirs kept, ours once");
         assert!(list[1]["hooks"][0]["command"].as_str().unwrap().ends_with("--cc perm"));
-        assert_eq!(list[1]["hooks"][0]["timeout"], 75);
+        assert_eq!(list[1]["hooks"][0]["timeout"], PERM_HOOK_TIMEOUT);
         set_hooks_at(&p, false).unwrap();
         assert_eq!(read_settings(&p)["hooks"]["PermissionRequest"], json!([theirs]));
     }

@@ -26,6 +26,24 @@ fn inbox_file() -> PathBuf {
 fn answer_file(id: &str) -> PathBuf {
     dir().join("answers").join(format!("{id}.txt"))
 }
+/// Present while a request was also sent to your phone (notify.rs): its hook may wait longer.
+fn phone_file(id: &str) -> PathBuf {
+    dir().join("answers").join(format!("{id}.phone"))
+}
+
+pub fn mark_phone(id: &str, on: bool) {
+    if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return;
+    }
+    let p = phone_file(id);
+    if on {
+        let _ = std::fs::create_dir_all(dir().join("answers"));
+        let _ = std::fs::write(p, "");
+    } else {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
 fn alive_file() -> PathBuf {
     dir().join("alive")
 }
@@ -56,19 +74,33 @@ pub fn buddy_running() -> bool {
 
 /// Wait for the buddy's answer to request `id`: Some("yes" | "no" | "dismiss"), None on timeout.
 pub fn wait_answer(id: &str, timeout: Duration) -> Option<String> {
+    wait_answer_or_phone(id, timeout, timeout)
+}
+
+/// Like wait_answer, but up to `phone` instead of `timeout` once the request went to your phone.
+pub fn wait_answer_or_phone(id: &str, timeout: Duration, phone: Duration) -> Option<String> {
     let path = answer_file(id);
     let start = Instant::now();
-    while start.elapsed() < timeout {
+    let mut limit = timeout;
+    let found = loop {
+        if start.elapsed() >= limit {
+            if limit < phone && phone_file(id).exists() {
+                limit = phone;
+                continue;
+            }
+            break None;
+        }
         if let Ok(s) = std::fs::read_to_string(&path) {
             let _ = std::fs::remove_file(&path);
-            return Some(s.trim().to_string());
+            break Some(s.trim().to_string());
         }
         std::thread::sleep(Duration::from_millis(200));
         if start.elapsed().as_secs() % 10 == 0 && !buddy_running() {
-            return None; // he quit while we were waiting
+            break None; // he quit while we were waiting
         }
-    }
-    None
+    };
+    mark_phone(id, false);
+    found
 }
 
 /// The buddy answered (called from the UI).
@@ -221,7 +253,9 @@ pub fn worker(app: AppHandle) {
             let done = buf.rfind('\n').map(|i| i + 1).unwrap_or(0);
             pos += done as u64;
             for l in buf[..done].lines() {
-                if let Ok(v) = serde_json::from_str::<Value>(l) {
+                if let Ok(mut v) = serde_json::from_str::<Value>(l) {
+                    // away: also to your phone (marks it `phone`, so the buddy holds it for you)
+                    crate::notify::inbox_item(&mut v);
                     let _ = app.emit_to("main", "inbox", v);
                 }
             }
@@ -262,5 +296,27 @@ mod tests {
         assert!(!answer_file(&id).exists(), "consumed");
         assert!(answer("../evil", "yes").is_err());
         assert!(answer("", "yes").is_err());
+    }
+
+    #[test]
+    fn a_request_on_your_phone_waits_longer() {
+        // not on the phone: gives up at the short limit
+        let id = new_id() + "a";
+        let t = Instant::now();
+        assert_eq!(wait_answer_or_phone(&id, Duration::from_millis(300), Duration::from_secs(5)), None);
+        assert!(t.elapsed() < Duration::from_secs(2));
+        // on the phone: an answer after the short limit still arrives, and the mark is cleared
+        // (the wait gives up if the buddy isn't running: look alive, as he does)
+        let _ = std::fs::create_dir_all(dir());
+        let _ = std::fs::write(alive_file(), now_ms().to_string());
+        let id = new_id() + "b";
+        mark_phone(&id, true);
+        let id2 = id.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(900));
+            answer(&id2, "no").unwrap();
+        });
+        assert_eq!(wait_answer_or_phone(&id, Duration::from_millis(300), Duration::from_secs(5)).as_deref(), Some("no"));
+        assert!(!phone_file(&id).exists());
     }
 }

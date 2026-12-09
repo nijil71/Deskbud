@@ -52,6 +52,33 @@ pub fn idle_ms() -> u64 {
     }
 }
 
+// Keep-alive's nudge (nudge_input) is input as far as Windows is concerned: it resets the idle
+// time, which is the point (Teams reads it). Everything that wants to know whether *you* are
+// here uses your_idle_ms, which skips over input that came from our own nudge.
+static NUDGE_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static YOURS_AT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The tick of your last input, given Windows' last input `last`, our last nudge and the previous
+/// answer. Input within 1.5 s after a nudge is ours, not yours. Pure (unit-tested).
+fn yours_at(last: u32, nudge: u32, prev: u32) -> u32 {
+    let ours = nudge != 0 && last.wrapping_sub(nudge) < 1500;
+    if ours && prev != 0 { prev } else { last }
+}
+
+/// Like idle_ms, but keep-alive's own nudges don't count as you being back.
+pub fn your_idle_ms() -> u64 {
+    use std::sync::atomic::Ordering::Relaxed;
+    unsafe {
+        let mut lii = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        if !GetLastInputInfo(&mut lii).as_bool() {
+            return 0;
+        }
+        let at = yours_at(lii.dwTime, NUDGE_AT.load(Relaxed), YOURS_AT.load(Relaxed));
+        YOURS_AT.store(at, Relaxed);
+        GetTickCount().wrapping_sub(at) as u64
+    }
+}
+
 /// True when the workstation is locked (input desktop isn't switchable to).
 pub fn is_locked() -> bool {
     unsafe {
@@ -190,6 +217,7 @@ fn key(up: bool) -> INPUT {
 /// Both reset the system idle timer that Teams uses to decide "Away".
 pub fn nudge_input() {
     unsafe {
+        NUDGE_AT.store(GetTickCount().max(1), std::sync::atomic::Ordering::Relaxed);
         let seq = [mouse(1, 0), mouse(-1, 0), key(false), key(true)];
         SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
     }
@@ -460,6 +488,35 @@ pub fn battery() -> (bool, u8, bool) {
         let has = s.BatteryFlag != 128 && s.BatteryFlag != 255;
         let pct = if s.BatteryLifePercent == 255 { 100 } else { s.BatteryLifePercent };
         (has, pct, s.ACLineStatus == 1)
+    }
+}
+
+/// Windows' own estimate of how long the battery lasts, in seconds (None while charging or unknown).
+pub fn battery_secs() -> Option<u32> {
+    unsafe {
+        let mut s = SYSTEM_POWER_STATUS::default();
+        GetSystemPowerStatus(&mut s).ok()?;
+        (s.ACLineStatus != 1 && s.BatteryLifeTime != u32::MAX && s.BatteryLifeTime > 0).then_some(s.BatteryLifeTime)
+    }
+}
+
+/// The battery level (%) at which Windows takes its critical action (sleep, hibernate or shut
+/// down) on battery, from the active power plan. Apps get no warning when that happens.
+pub fn critical_battery_pct() -> Option<u8> {
+    use windows::core::GUID;
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::System::Power::{PowerGetActiveScheme, PowerReadDCValueIndex};
+    const SUB_BATTERY: GUID = GUID::from_u128(0xe73a048d_bf27_4f12_9731_8b2076e8891f);
+    const BATLEVELCRIT: GUID = GUID::from_u128(0x9a66d8d7_4ff7_4ef9_b5a2_5a326ca2a469);
+    unsafe {
+        let mut scheme: *mut GUID = std::ptr::null_mut();
+        if PowerGetActiveScheme(None, &mut scheme).is_err() || scheme.is_null() {
+            return None;
+        }
+        let mut v = 0u32;
+        let r = PowerReadDCValueIndex(None, Some(scheme), Some(&SUB_BATTERY), Some(&BATLEVELCRIT), &mut v);
+        let _ = LocalFree(Some(HLOCAL(scheme as *mut c_void)));
+        (r == 0 && v <= 50).then_some(v as u8)
     }
 }
 
@@ -1194,5 +1251,26 @@ mod mic_tests {
     #[ignore]
     fn reads_mic_state() {
         println!("MIC muted = {:?}", super::mic_muted());
+    }
+}
+
+#[cfg(test)]
+mod idle_tests {
+    use super::yours_at;
+
+    #[test]
+    fn keepalive_nudges_are_not_you() {
+        // you last touched it at 1000; we nudged at 200000 and Windows saw input at 200005
+        assert_eq!(yours_at(200_005, 200_000, 1000), 1000);
+        // you came back later: that's you
+        assert_eq!(yours_at(260_000, 200_000, 1000), 260_000);
+        // input before our nudge (no nudge since): yours
+        assert_eq!(yours_at(150_000, 200_000, 1000), 150_000);
+        // never nudged
+        assert_eq!(yours_at(5000, 0, 1000), 5000);
+        // first look, and it happens to be a nudge: nothing better to go on
+        assert_eq!(yours_at(200_005, 200_000, 0), 200_005);
+        // GetTickCount wraps after 49.7 days
+        assert_eq!(yours_at(3, u32::MAX - 10, 77), 77);
     }
 }

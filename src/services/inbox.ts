@@ -3,6 +3,9 @@
 //   page → he holds up a red sign until you click "Got it"
 //   ask  → your two buttons; the answer goes back to the waiting command
 //   perm → Allow / Deny / Answer in terminal; anything but Allow/Deny lets Claude ask in the terminal
+// While you're away, notify.rs also sends them to your phone and marks them `phone`. A permission
+// request marked so is held (not passed to the terminal) until you answer on the phone or come
+// back; then it shows here as usual. A tap on the phone arrives as a "cancel" that drops it here.
 // One at a time; the rest wait their turn. Right-click shows "Answer: …" if a bubble got covered.
 import { PRIO } from "../ui/prio.ts";
 import { invoke } from "@tauri-apps/api/core";
@@ -16,6 +19,10 @@ export interface InboxItem {
   text?: string; from?: string; yes?: string; no?: string;
   tool?: string; detail?: string; cut?: boolean; project?: string; session?: string;
   ts: number;
+  /** also sent to your phone (you were away) */
+  phone?: boolean;
+  /** held for the phone, and you've come back: show it, don't hold it again */
+  back?: boolean;
 }
 
 /** Waiting items in arrival order; the first one is on screen. */
@@ -57,7 +64,7 @@ interface Ctx {
   b: Buddy;
   ui: Overlay;
   /** where you are right now (for stepAside) */
-  where: () => { idleMs: number; locked: boolean; category: string };
+  where: () => { idleMs: number; youIdleMs: number; locked: boolean; category: string };
   /** the queue changed (refresh the open menu) */
   changed?: () => void;
   /** a little sound when something arrives */
@@ -66,6 +73,8 @@ interface Ctx {
 
 export async function setupInbox(c: Ctx) {
   const q = new InboxQueue();
+  // permission requests waiting on your phone while you're away
+  const held = new Map<string, InboxItem>();
   const answer = (it: InboxItem, a: "yes" | "no" | "dismiss") => {
     invoke("inbox_answer", { id: it.id, answer: a }).catch(() => {});
     next(it.id);
@@ -94,7 +103,10 @@ export async function setupInbox(c: Ctx) {
       });
     } else if (it.kind === "perm") {
       // away, or already looking at Claude: let the terminal prompt appear right away
-      if (stepAside(c.where())) { answer(it, "dismiss"); return; }
+      if (stepAside(c.where())) {
+        if (it.phone && !it.back) { held.set(it.id, it); next(it.id); return; }
+        answer(it, "dismiss"); return;
+      }
       c.chime();
       c.b.play("holdSign", { text: "Claude asks", dur: 3 }, { force: true });
       const where = it.project ? ` in <b>${esc(it.project)}</b>` : "";
@@ -115,15 +127,26 @@ export async function setupInbox(c: Ctx) {
   await listen<InboxItem>("inbox", ({ payload }) => {
     const wasHead = q.head?.id;
     const headChanged = q.add(payload);
-    if (payload.kind === "cancel") { c.ui.drop(key(payload.id)); if (wasHead === payload.id) setTimeout(show, 400); }
+    if (payload.kind === "cancel") { held.delete(payload.id); c.ui.drop(key(payload.id)); if (wasHead === payload.id) setTimeout(show, 400); }
     else if (headChanged) show();
     c.changed?.();
   });
+
+  // back at the desk: requests held for the phone come here (or go to the terminal, if you're in it)
+  setInterval(() => {
+    if (!held.size) return;
+    const w = c.where();
+    // youIdleMs: a keep-alive nudge isn't you coming back
+    if (w.locked || w.youIdleMs > 10_000) return;
+    for (const it of held.values()) { it.back = true; if (q.add(it)) show(); }
+    held.clear();
+    c.changed?.();
+  }, 2000);
 
   return {
     /** "Answer: …" in the right-click menu when something is waiting */
     pending: () => q.head ? (q.head.kind === "perm" ? `Claude asks: ${q.head.tool ?? "permission"}` : short(q.head.text ?? "", 28)) : "",
     reshow: show,
-    permSessions: () => q.permSessions(),
+    permSessions: () => new Set([...q.permSessions(), ...[...held.values()].flatMap((x) => (x.session ? [x.session] : []))]),
   };
 }

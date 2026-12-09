@@ -1043,7 +1043,7 @@ async function boot() {
 
   inbox = await setupInbox({
     b: buddy, ui,
-    where: () => ({ idleMs: brain.presence.idleMs, locked: brain.presence.locked, category: brain.category }),
+    where: () => ({ idleMs: brain.presence.idleMs, youIdleMs: brain.presence.youIdleMs ?? brain.presence.idleMs, locked: brain.presence.locked, category: brain.category }),
     changed: () => ui.refreshMenu(),
     chime: () => chime("up"),
   });

@@ -965,6 +965,15 @@ async function settings() {
     </section>
     </div>
 
+    <div class="sgroup" data-g="phone">
+      <h2 class="sg-h">Your phone</h2>
+    <section class="card">
+      <h3>${icon("phone")} Alerts on my phone</h3>
+      <p class="muted">Battery running low, Claude finishing or asking, a script paging you: get it as a Telegram message when you're away from your desk, and answer with a tap. It goes from this PC straight to your own Telegram bot; Deskbud has no server in between.</p>
+      <div id="tg"><p class="muted">Checking…</p></div>
+    </section>
+    </div>
+
     <div class="sgroup" data-g="app">
       <h2 class="sg-h">App</h2>
     <section class="card">
@@ -1075,6 +1084,7 @@ async function settings() {
   $$<HTMLInputElement>(".menu-it").forEach((el) => (el.onchange = () => { S.menu = { ...S.menu, [el.dataset.id!]: el.checked }; save(); }));
   bindSnippets();
   bindGitHub();
+  bindTelegram();
   chk("#pcur", (v) => (S.play.cursor = v));
   chk("#ptyp", (v) => (S.play.typing = v));
   sel("#wu", (v) => (S.weather.unit = v as "c" | "f"));
@@ -1143,6 +1153,77 @@ function bindSnippets() {
     rows[rows.length - 1]?.select();
   };
   draw();
+}
+
+/** Settings → Alerts on my phone: link your own Telegram bot, then pick what it tells you. */
+type TgStatus = { linked: boolean; bot: string; low: boolean; unplug: boolean; full: boolean; claude: boolean; inbox: boolean; approvals: boolean; error: string; levels: number[]; hasBattery: boolean };
+function bindTelegram() {
+  const box = $("#tg");
+  const pcts = (l: number[]) => l.map((n) => `${n}%`).join(", ").replace(/, ([^,]*)$/, " and $1");
+  const sw = (id: string, on: boolean) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><i></i></label>`;
+  const render = async () => {
+    if (!box.isConnected) return;
+    const t = await invoke<TgStatus>("tg_status").catch(() => null);
+    if (!t) { box.innerHTML = `<p class="muted warn">Couldn't read the alert settings.</p>`; return; }
+    const apOn = await invoke<boolean>("claude_approvals_status").catch(() => false);
+    if (!t.linked) {
+      box.innerHTML = `
+        <ol class="muted steps">
+          <li>In Telegram, open <a href="#" id="tgbf">@BotFather</a>, send <code>/newbot</code>, give it any name, and copy the token it gives you.</li>
+          <li>Paste the token here and press Connect.</li>
+          <li>Open the link I show you and press <b>Start</b>. That chat is where alerts go.</li>
+        </ol>
+        <div class="row gap"><input id="tgtok" class="grow" type="password" placeholder="Bot token, like 123456789:AAH…" autocomplete="off" spellcheck="false"><button class="btn primary" id="tgcon">Connect</button></div>
+        <p class="muted warn">${esc(t.error)}</p>`;
+      $("#tgbf").onclick = (e) => { e.preventDefault(); void invoke("shell_open", { target: "https://t.me/BotFather" }); };
+      const go = async () => {
+        const i = $<HTMLInputElement>("#tgtok"), b = $<HTMLButtonElement>("#tgcon");
+        if (!i.value.trim()) return toast("Paste the token from @BotFather");
+        b.disabled = true; b.textContent = "Checking…";
+        try { wait(await invoke<{ bot: string; url: string }>("tg_connect", { token: i.value })); }
+        catch (e) { toast(String(e).slice(0, 120)); b.disabled = false; b.textContent = "Connect"; }
+      };
+      $("#tgcon").onclick = () => void go();
+      $<HTMLInputElement>("#tgtok").onkeydown = (e) => { if (e.key === "Enter") void go(); };
+      return;
+    }
+    box.innerHTML = `
+      <div class="setting"><span class="grow">Sending to <b>@${esc(t.bot)}</b></span><span class="row gap"><button class="btn" id="tgtest">Send a test</button><button class="btn danger" id="tgun">Unlink</button></span></div>
+      ${t.hasBattery ? "" : `<p class="muted">This PC has no battery, so there's nothing to warn you about yet.</p>`}
+      <div class="setting"><span class="grow">Battery low<small>At ${pcts(t.levels)} while not charging. The last one comes just before Windows puts the laptop to sleep, because nothing can be sent after that.</small></span>${sw("tglow", t.low)}</div>
+      <div class="setting"><span class="grow">Charger unplugged<small>At most once every 10 minutes.</small></span>${sw("tgunp", t.unplug)}</div>
+      <div class="setting"><span class="grow">Fully charged<small>Sent silently, so your phone doesn't buzz.</small></span>${sw("tgfull", t.full)}</div>
+      <h4 class="sub-h">While I'm away from the desk</h4>
+      <p class="muted">Away means the PC is locked or you haven't touched it for 2 minutes. At the desk, he tells you himself as usual.</p>
+      <div class="setting"><span class="grow">Claude Code finished or needs me<small>Long tasks finishing, and Claude waiting for you. Needs Settings → Claude Code connected.</small></span>${sw("tgcl", t.claude)}</div>
+      <div class="setting"><span class="grow">Pages and questions from scripts<small><code>deskbud --page</code> arrives as a message; <code>deskbud --ask</code> comes with its two buttons, and your tap answers the script.</small></span>${sw("tginb", t.inbox)}</div>
+      <div class="setting ${apOn ? "" : "dim"}"><span class="grow">Allow or deny Claude's requests from my phone<small>${apOn ? "" : "Turn on Settings → Claude Code → Allow or deny Claude's requests from my bubble first. "}You see the whole command with Allow, Deny and In terminal. Only taps from your own Telegram chat count. Claude waits up to 10 minutes for you, then asks in the terminal as usual; if you come back first, the request moves to his bubble.</small></span>${sw("tgap", t.approvals)}</div>
+      <p class="muted warn">${esc(t.error)}</p>
+      <p class="muted">The laptop has to be on and online to send. If it's offline, I send the alert when it's back, unless that's more than 15 minutes later or you've plugged in since. The token is kept encrypted on this PC only.</p>`;
+    const on = (id: string) => $<HTMLInputElement>(id).checked;
+    const opts = () => invoke("tg_set", { opts: { low: on("#tglow"), unplug: on("#tgunp"), full: on("#tgfull"), claude: on("#tgcl"), inbox: on("#tginb"), approvals: on("#tgap") } }).catch((e) => toast(String(e)));
+    ["#tglow", "#tgunp", "#tgfull", "#tgcl", "#tginb", "#tgap"].forEach((id) => ($<HTMLInputElement>(id).onchange = () => void opts()));
+    $("#tgtest").onclick = async () => {
+      const b = $<HTMLButtonElement>("#tgtest");
+      b.disabled = true;
+      try { await invoke("tg_test"); toast("Sent. Check your phone"); } catch (e) { toast(String(e).slice(0, 120)); }
+      void render();
+    };
+    $("#tgun").onclick = async () => { await invoke("tg_unlink").catch(() => {}); toast("Telegram unlinked"); void render(); };
+  };
+  const wait = (c: { bot: string; url: string }) => {
+    box.innerHTML = `
+      <div class="setting"><span class="grow">Now open <b>@${esc(c.bot)}</b> and press Start<small>Waiting for you… This link works once, for 10 minutes. On your phone? Copy it and send it to yourself, or open it in Telegram on this PC.</small></span></div>
+      <div class="cmd"><code id="tglink">${esc(c.url)}</code><button class="mini" id="tgcopy" title="Copy">${icon("copy")}</button></div>
+      <div class="row gap"><button class="btn primary" id="tgopen">Open in Telegram</button><button class="btn" id="tgcancel">Cancel</button></div>`;
+    $("#tgopen").onclick = () => void invoke("shell_open", { target: c.url });
+    $("#tgcopy").onclick = () => invoke("clip_set", { text: c.url }).then(() => toast("Copied"));
+    $("#tgcancel").onclick = () => { void invoke("tg_cancel"); void render(); };
+    invoke<string>("tg_link_wait")
+      .then((bot) => { toast(`Linked to @${bot}`); void render(); })
+      .catch((e) => { if (String(e) !== "cancelled") { toast(String(e).slice(0, 120)); void render(); } });
+  };
+  void render();
 }
 
 /** Settings → GitHub: on/off, and whether the GitHub CLI is installed and signed in. */

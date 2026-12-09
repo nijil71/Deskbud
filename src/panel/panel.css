@@ -296,6 +296,10 @@ input.full { width: 100%; box-sizing: border-box; margin-top: 4px; }
 @media (prefers-reduced-motion: reduce) { .ws-meter i { transition: none; } }
 
 /* "page me from scripts" commands */
+.steps { margin: 4px 0 10px; padding-left: 20px; }
+.sub-h { margin: 14px 0 2px; font-size: var(--fs-3); font-weight: 700; }
+.sub-h + .muted { margin-top: 0; }
+.steps li { margin: 3px 0; }
 .cmd { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
 .cmd code { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 8px; background: var(--bg); border: 2px solid var(--soft); font: 11px/1.4 ui-monospace, "Cascadia Code", Consolas, monospace; overflow-x: auto; white-space: nowrap; }
 p.muted code { font: 11px ui-monospace, "Cascadia Code", Consolas, monospace; }

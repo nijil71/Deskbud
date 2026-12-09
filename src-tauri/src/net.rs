@@ -78,6 +78,31 @@ pub fn get(url: &str, max: usize, timeout: Duration) -> Result<Vec<u8>, String> 
     Ok(out)
 }
 
+/// POST a JSON body to an https:// URL. Returns the HTTP status and the body, whatever the status
+/// (APIs like Telegram's explain their errors in the body). Err only when there was no answer.
+pub fn post_json(url: &str, json: &str, timeout: Duration) -> Result<(u16, String), String> {
+    use windows::Storage::Streams::UnicodeEncoding;
+    use windows::Web::Http::HttpStringContent;
+    if !url.starts_with("https://") {
+        return Err("Only https:// links are supported".into());
+    }
+    com();
+    let deadline = Instant::now() + timeout;
+    let filter = HttpBaseProtocolFilter::new().map_err(|e| e.message().to_string())?;
+    if let Ok(cc) = filter.CacheControl() {
+        let _ = cc.SetReadBehavior(HttpCacheReadBehavior::NoCache);
+    }
+    let client = HttpClient::Create(&filter).map_err(|e| e.message().to_string())?;
+    let uri = Uri::CreateUri(&HSTRING::from(url)).map_err(|_| "That doesn't look like a valid link".to_string())?;
+    let body = HttpStringContent::CreateFromStringWithEncodingAndMediaType(&HSTRING::from(json), UnicodeEncoding::Utf8, &HSTRING::from("application/json"))
+        .map_err(|e| e.message().to_string())?;
+    let resp = wait!(client.PostAsync(&uri, &body).map_err(|e| e.message().to_string())?, deadline);
+    let code = resp.StatusCode().map(|c| c.0 as u16).unwrap_or(0);
+    let content = resp.Content().map_err(|e| e.message().to_string())?;
+    let text = wait!(content.ReadAsStringAsync().map_err(|e| e.message().to_string())?, deadline);
+    Ok((code, text.to_string()))
+}
+
 /// How big the file at this link is, from the server's Content-Length. Reads only the headers,
 /// then closes the connection, so nothing is downloaded. (A GET, not a HEAD: some download hosts
 /// refuse HEAD.)
