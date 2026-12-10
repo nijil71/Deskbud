@@ -166,7 +166,7 @@ export class Brain {
       ctx: () => ({
         energy: b.mood.e, valence: b.mood.v,
         mode: this.voice.mode === "chill" ? "chill" : "work",
-        roam: this.s.roam, onWindow: b.world.surface.kind === "window", multiScreen: this.multiScreen,
+        roam: this.s.roam, onWindow: b.world.surface.kind === "window", multiScreen: this.roamScreens,
         music: b.musicOn, app: this.category, phase: phase(this.shift),
         urges: this.senses.urges(),
       }),
@@ -406,7 +406,7 @@ export class Brain {
       [3 + (glum ? 2 : 0), () => [onWin ? "sit" : "idle", { dur: rand(6, 16) }]],
       [roam && !onWin ? 2 * (0.6 + e) : 0.4, () => ["walk", { x: rand(lo, hi), maxT: 12 }]],
       // two screens: now and then, go and see what's happening on the other one
-      [roam && !onWin && this.multiScreen && Date.now() - (this.last.screen ?? 0) > 20 * 60_000 ? 0.6 : 0,
+      [roam && !onWin && this.roamScreens && Date.now() - (this.last.screen ?? 0) > 20 * 60_000 ? 0.6 : 0,
         () => { setTimeout(() => void this.visitScreen(), 0); return ["lookAround"]; }],
       [1.2 + (glum ? 1.5 : 0) + (1 - e), () => ["sit", { dur: rand(10, 22) }]],
       [0.9, () => ["lookAround"]],
@@ -460,6 +460,8 @@ export class Brain {
   private attn: { mon: Mon | null; since: number } = { mon: null, since: 0 };
 
   get multiScreen() { return this.b.world.monitors.length > 1; }
+  /** May he go to another screen on his own? (Settings → Stay on one screen.) */
+  get roamScreens() { return this.multiScreen && !this.s.oneScreen; }
 
   /** Walk to the next screen (or duck out and pop up there if the screens aren't side by side).
    *  `to`: a specific screen; otherwise the nearest neighbour. */
@@ -496,7 +498,7 @@ export class Brain {
   /** You've been working on the other screen for a while: go where you are. */
   private maybeFollowYou() {
     const b = this.b, w = b.world, a = this.attn, now = Date.now();
-    if (!this.multiScreen || !a.mon || this.away || this.hiddenByFullscreen || this.voice.mode === "quiet" || this.focus.working) return;
+    if (!this.roamScreens || !a.mon || this.away || this.hiddenByFullscreen || this.voice.mode === "quiet" || this.focus.working) return;
     if (now - a.since < 90_000 || now - (this.last.screen ?? 0) < 10 * 60_000) return;
     if (sameMon(w.monitorAt(w.fx), a.mon) || b.actionName === "sleep") return;
     void this.visitScreen(a.mon);
@@ -741,7 +743,7 @@ export class Brain {
       coffees: t.coffee ?? 0, naps: t.nap ?? 0, reads: t.read ?? 0, explores: t.explore ?? 0, visits: t.visit ?? 0, plays: t.play ?? 0,
       pets: S.count("pet", dayMs), tossed: S.count("tossed", dayMs), covered: S.count("covered", dayMs),
       stuckTimes: S.count("stuck", dayMs), storms: S.count("switchStorm", dayMs),
-      onWindow: b.world.surface.kind === "window", multiScreen: this.multiScreen,
+      onWindow: b.world.surface.kind === "window", multiScreen: this.roamScreens,
       ...this.recalled(d.getTime()),
       ...extra,
     };

@@ -902,6 +902,7 @@ async function settings() {
     <section class="card">
       <h3>${icon("hand")} What he gets up to</h3>
       <div class="setting"><span class="grow">Roam around & climb windows</span><label class="switch"><input type="checkbox" id="ro" ${S.roam ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Stay on one screen<small>With more than one monitor, he stays on the screen he's on: no wandering over and no following you. Drag him to another screen and he stays there instead.</small></span><label class="switch"><input type="checkbox" id="one" ${S.oneScreen ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Daily life<small>He gets bored, curious, lonely or tired, and does something about it: a coffee by the clock, a book in his favourite spot, a wander, a visit to your window, a nap. His favourite spot is where you pet him most. Off: he just picks little things at random.</small></span><label class="switch"><input type="checkbox" id="life" ${S.life ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Dance to music<small>When a song plays (Spotify, Apple Music, YouTube…), he dances to its beat, in a style that fits the song. To find the beat he listens to your PC's sound output while music plays; it's analysed in memory and never recorded, stored or sent. Never during calls.</small></span><label class="switch"><input type="checkbox" id="dnc" ${S.dance ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Sing along<small>While a song plays he shows its words in time, line by line. The lyrics come from LRCLIB, a free lyrics site, so the song's title and artist are sent there. Not during calls, focus rounds or Quiet mode, and never over something he's telling you.</small></span><label class="switch"><input type="checkbox" id="sing" ${S.singAlong ? "checked" : ""}><i></i></label></div>
@@ -1042,6 +1043,7 @@ async function settings() {
   sel("#acc", (v) => (S.accessory = v as Settings["accessory"]));
   $<HTMLInputElement>("#sz").onchange = (e) => { S.size = +(e.target as HTMLInputElement).value; save(); };
   chk("#ro", (v) => (S.roam = v));
+  chk("#one", (v) => (S.oneScreen = v));
   chk("#life", (v) => (S.life = v));
   chk("#smv", (v) => (S.smoothMove = v));
   chk("#outl", (v) => (S.outline = v));

@@ -40,6 +40,7 @@ export interface Settings {
   userName: string;
   birthday: string;         // "MM-DD" or 
   roam: boolean;            // walk around / climb windows
+  oneScreen: boolean;       // never goes to another monitor on his own (dragging him there still works)
   /** daily life: needs (fun, company, curiosity, rest) drive what he does, as little routines at
    *  places on your desktop. Off = the older moment-to-moment random picks. */
   life: boolean;
@@ -136,6 +137,7 @@ export const DEFAULTS: Settings = {
   userName: "",
   birthday: "",
   roam: true,
+  oneScreen: false,
   life: true,
   hideFullscreen: true,
   hideFromCapture: true,
