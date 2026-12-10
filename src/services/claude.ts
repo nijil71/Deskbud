@@ -143,6 +143,9 @@ export class ClaudeWatcher {
 
   get working() { return this.started.size; }
 
+  /** When a session last finished (0: none yet). */
+  get lastStopAt() { return Math.max(0, ...this.stoppedAt.values()); }
+
   /** Live sessions, the ones waiting for you first. Forgets sessions silent for 3 h. */
   sessions(now = Date.now()): ClaudeSession[] {
     for (const [k, s] of this.live) if (now - s.seen > STALE_MS) this.live.delete(k);
@@ -249,9 +252,12 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
     c.onActivity?.();
     if (!r) return;
     if (r.kind === "needs" && c.asking?.().has(e.session)) return;
-    // away from the desk: your phone too, if you linked one (notify.rs decides; Quiet mode is about the desk)
-    const note = r.kind === "needs" && e.message && !/waiting for your input/i.test(e.message) ? e.message : "";
-    invoke("tg_claude", { kind: r.kind, project: e.project ?? "", dur: Math.round(r.dur ?? 0), message: note }).catch(() => {});
+    // away from the desk: your phone too, if you linked one (notify.rs decides; Quiet mode is about
+    // the desk). "Finished" goes from cc.rs itself, so a restart of this window can't lose it.
+    if (r.kind === "needs") {
+      const note = e.message && !/waiting for your input/i.test(e.message) ? e.message : "";
+      invoke("tg_claude", { kind: r.kind, project: e.project ?? "", dur: 0, message: note }).catch(() => {});
+    }
     if (r.kind === "done" && c.quiet()) return;
     const where = e.project ? ` in <b>${esc(e.project)}</b>` : "";
     const win = w.windowOf(key);

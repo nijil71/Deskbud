@@ -122,10 +122,12 @@ export class Shelf {
     if (kept.length !== this.items.length) { this.items = kept; await this.save(); }
   }
 
-  async add(add: { path: string; dir: boolean }[]) {
+  /** `quiet`: no bubble of its own (the caller says something). */
+  async add(add: { path: string; dir: boolean }[], quiet = false) {
     if (!add.length) return;
     this.items = shelve(this.items, add, Date.now());
     await this.save();
+    if (quiet) return;
     const n = add.length;
     this.b.play("holdUp", { prop: "box", dur: 2 }, { force: true });
     this.ui.say(`${ic("box")} Holding ${n === 1 ? `<b>${esc(short(baseName(add[0].path), 30))}</b>` : `${n} things`} for you.<br><small>Drag the box at my feet onto any app when you need ${n === 1 ? "it" : "them"}.</small>`, { html: true, ms: 4500 });

@@ -348,14 +348,19 @@ pub fn hook_main(event: &str) {
     }
     let mut raw = Vec::new();
     let _ = std::io::stdin().take(1 << 20).read_to_end(&mut raw);
-    let line = event_line(event, &String::from_utf8_lossy(&raw), now_ms());
+    let input = String::from_utf8_lossy(&raw);
+    let line = event_line(event, &input, now_ms());
     let path = events_file();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(f, "{line}");
+        // one write, so two hooks at once (the background pre-tool hook and the next one) can't
+        // interleave their lines; `writeln!` writes in pieces
+        let _ = f.write_all(format!("{line}\n").as_bytes());
     }
+    // what it's doing, in words, for "/claude" on your phone (only while that's switched on)
+    crate::ccnow::record(event, &input);
 }
 
 /// The one line we store per hook call. Only what the buddy shows: no prompts, no transcripts.
@@ -468,21 +473,117 @@ fn console_window() -> isize {
 
 /// The repo's folder name (Claude's cwd moves into subfolders like src-tauri\target\debug);
 /// falls back to the cwd's own name outside a git repo.
-fn project_name(cwd: &Path) -> String {
+pub(crate) fn project_name(cwd: &Path) -> String {
     let root = cwd.ancestors().find(|d| d.join(".git").exists()).unwrap_or(cwd);
     root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// Tail the events file and forward new lines to the UI.
+/// A task shorter than this isn't worth a message (the buddy's own bubble uses the same, claude.ts).
+const LONG_TASK_MS: u64 = 25_000;
+/// A prompt after this long without a word from its session starts a new task (an interrupted
+/// task never says Stop).
+const TASK_GAP_MS: u64 = 10 * 60_000;
+/// Finished while Deskbud wasn't running: still worth telling you up to this long after.
+const MISSED_MS: u64 = 15 * 60_000;
+
+/// Which sessions are mid-task, from the events in order. "Claude finished" goes to your phone
+/// from here, not from the buddy window, so a restart in between (an update installing while
+/// you're away) doesn't lose it. Pure (unit-tested).
+#[derive(Default)]
+pub struct Tasks {
+    /// session → (when its task began, project)
+    open: std::collections::HashMap<String, (u64, String)>,
+    /// session → when it was last heard from
+    last: std::collections::HashMap<String, u64>,
+}
+
+impl Tasks {
+    /// Some((project, how long it took)) when a task long enough to tell you about just finished.
+    pub fn step(&mut self, v: &Value) -> Option<(String, u64)> {
+        let project = v["project"].as_str().unwrap_or("").to_string();
+        let session = v["session"].as_str().unwrap_or("");
+        let key = if session.is_empty() { project.clone() } else { session.to_string() };
+        let ts = v["ts"].as_u64().unwrap_or(0);
+        let quiet = self.last.insert(key.clone(), ts).is_none_or(|l| ts.saturating_sub(l) > TASK_GAP_MS);
+        match v["event"].as_str()? {
+            "prompt" => {
+                // a follow-up typed while it works is part of the same task
+                if quiet || !self.open.contains_key(&key) {
+                    self.open.insert(key, (ts, project));
+                }
+                None
+            }
+            "stop" => {
+                let (t0, p) = self.open.remove(&key)?;
+                let took = ts.saturating_sub(t0);
+                (took >= LONG_TASK_MS).then(|| (if project.is_empty() { p } else { project }, took))
+            }
+            "end" => {
+                self.open.remove(&key);
+                self.last.remove(&key);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Nothing mid-task (forgetting any begun 6+ hours ago): the file can start over.
+    fn idle(&mut self, now: u64) -> bool {
+        self.open.retain(|_, (t0, _)| now.saturating_sub(*t0) < 6 * 3600_000);
+        self.last.retain(|_, l| now.saturating_sub(*l) < 6 * 3600_000);
+        self.open.is_empty()
+    }
+}
+
+/// How far the running buddy has read the events file, so the next start knows what came in
+/// while it wasn't running.
+fn pos_file() -> PathBuf {
+    events_file().with_extension("pos")
+}
+
+fn save_pos(p: u64) {
+    let _ = std::fs::write(pos_file(), p.to_string());
+}
+
+/// Complete lines in `buf` (each with its end offset in it); a half-written last one is left.
+fn lines(buf: &[u8]) -> Vec<(&[u8], usize)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    while let Some(i) = buf[start..].iter().position(|b| *b == b'\n') {
+        let end = start + i + 1;
+        out.push((&buf[start..end], end));
+        start = end;
+    }
+    out
+}
+
+/// Tail the events file and forward new lines to the UI; tell your phone when a long task ends.
 pub fn worker(app: AppHandle) {
     std::thread::spawn(move || {
         let path = events_file();
-        // Start at the end (old events are stale); trim the file if it has grown big.
-        let mut pos = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        if pos > 512 * 1024 {
-            let _ = std::fs::write(&path, b"");
+        let saved: Option<u64> = std::fs::read_to_string(pos_file()).ok().and_then(|s| s.trim().parse().ok());
+        let mut tasks = Tasks::default();
+        // What's there already: gone through to know which tasks are open (not sent to the UI:
+        // it's old news there). Lines after where the last run stopped came in while Deskbud
+        // wasn't running; a long task that finished then still goes to your phone.
+        let all = std::fs::read(&path).unwrap_or_default();
+        let mut pos = 0u64;
+        for (line, end) in lines(&all) {
+            let missed = saved.is_some_and(|s| pos >= s);
+            pos = end as u64;
+            let Ok(v) = serde_json::from_slice::<Value>(line) else { continue };
+            if let Some((project, took)) = tasks.step(&v) {
+                let ts = v["ts"].as_u64().unwrap_or(0);
+                if missed && now_ms().saturating_sub(ts) < MISSED_MS {
+                    crate::notify::claude_done(&project, took, Some(ts));
+                }
+            }
+        }
+        // big, and nothing mid-task: start it over
+        if pos > 512 * 1024 && tasks.idle(now_ms()) && std::fs::write(&path, b"").is_ok() {
             pos = 0;
         }
+        save_pos(pos);
         loop {
             std::thread::sleep(Duration::from_millis(400));
             let Ok(len) = std::fs::metadata(&path).map(|m| m.len()) else { continue };
@@ -490,11 +591,13 @@ pub fn worker(app: AppHandle) {
                 pos = 0; // truncated
             }
             if len == pos {
-                // Everything read and the file is big (PostToolUse fires a lot): start it over.
-                if len > 1024 * 1024 {
+                // Everything read and the file is big (PostToolUse fires a lot): start it over,
+                // unless a task is open (its start would be lost for the next run).
+                if len > 1024 * 1024 && tasks.idle(now_ms()) {
                     if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&path) {
                         if f.metadata().map(|m| m.len()).ok() == Some(len) && f.set_len(0).is_ok() {
                             pos = 0;
+                            save_pos(0);
                         }
                     }
                 }
@@ -504,17 +607,23 @@ pub fn worker(app: AppHandle) {
             if f.seek(SeekFrom::Start(pos)).is_err() {
                 continue;
             }
-            let mut buf = String::new();
-            if f.take(len - pos).read_to_string(&mut buf).is_err() {
+            let mut buf = Vec::new();
+            if f.take(len - pos).read_to_end(&mut buf).is_err() {
                 continue;
             }
             // Only consume complete lines; a half-written one is picked up next round.
-            let done = buf.rfind('\n').map(|i| i + 1).unwrap_or(0);
-            pos += done as u64;
-            for l in buf[..done].lines() {
-                if let Ok(v) = serde_json::from_str::<Value>(l) {
-                    let _ = app.emit_to("main", "claude-event", v);
+            let mut done = 0;
+            for (line, end) in lines(&buf) {
+                done = end;
+                let Ok(v) = serde_json::from_slice::<Value>(line) else { continue };
+                if let Some((project, took)) = tasks.step(&v) {
+                    crate::notify::claude_done(&project, took, None);
                 }
+                let _ = app.emit_to("main", "claude-event", v);
+            }
+            if done > 0 {
+                pos += done as u64;
+                save_pos(pos);
             }
         }
     });
@@ -772,6 +881,54 @@ mod tests {
         assert_eq!(v, json!({"event":"notify","project":"proj-demo","session":"t1","message":"Needs permission","ts":5}));
         assert_eq!(event_line("tool", input, 5)["win"], 0, "not looked up for every tool call");
         assert!(!v.to_string().contains("SECRET"));
+    }
+
+    #[test]
+    fn long_tasks_finishing_are_told_once_with_their_real_length() {
+        let e = |event: &str, session: &str, ts: u64| json!({ "event": event, "project": "Deskbud", "session": session, "ts": ts });
+        let mut t = Tasks::default();
+        assert_eq!(t.step(&e("prompt", "a", 0)), None);
+        assert_eq!(t.step(&e("pre", "a", 60_000)), None);
+        // a follow-up typed while it works doesn't restart the clock
+        assert_eq!(t.step(&e("prompt", "a", 120_000)), None);
+        assert_eq!(t.step(&e("stop", "a", 1_800_000)), Some(("Deskbud".into(), 1_800_000)));
+        // a second Stop for the same task says nothing
+        assert_eq!(t.step(&e("stop", "a", 1_900_000)), None);
+        // short ones aren't worth a message
+        t.step(&e("prompt", "a", 2_000_000));
+        assert_eq!(t.step(&e("stop", "a", 2_010_000)), None);
+        // interrupted (no Stop), then a new prompt much later: that's a new task
+        t.step(&e("prompt", "a", 3_000_000));
+        t.step(&e("prompt", "a", 3_000_000 + TASK_GAP_MS + 1));
+        assert_eq!(t.step(&e("stop", "a", 3_000_000 + TASK_GAP_MS + 31_000)), Some(("Deskbud".into(), 30_999)));
+        // sessions are counted apart, and one that ends is forgotten
+        t.step(&e("prompt", "b", 0));
+        t.step(&e("end", "b", 10));
+        assert_eq!(t.step(&e("stop", "b", 60_000)), None);
+        assert!(t.idle(60_000));
+        t.step(&e("prompt", "c", 60_000));
+        assert!(!t.idle(70_000), "a task is open");
+        assert!(t.idle(60_000 + 6 * 3600_000), "forgotten after 6 h");
+    }
+
+    #[test]
+    fn a_restart_mid_task_still_knows_when_it_started() {
+        // the buddy restarts (an update) between the prompt and the stop: going through the file
+        // again on start finds the prompt, so the stop that comes in later still counts
+        let file = [
+            json!({ "event": "prompt", "project": "Deskbud", "session": "s", "ts": 1_000 }).to_string(),
+            "{\"event\":\"pre\",{garbled by two writers".to_string(),
+            json!({ "event": "pre", "project": "Deskbud", "session": "s", "act": "build", "ts": 5_000 }).to_string(),
+        ]
+        .join("\n")
+            + "\n";
+        let mut t = Tasks::default();
+        let got: Vec<_> = lines(file.as_bytes()).into_iter().filter_map(|(l, _)| serde_json::from_slice::<Value>(l).ok()).filter_map(|v| t.step(&v)).collect();
+        assert!(got.is_empty());
+        let stop = json!({ "event": "stop", "project": "Deskbud", "session": "s", "ts": 1_891_000 });
+        assert_eq!(t.step(&stop), Some(("Deskbud".into(), 1_890_000)));
+        // a half-written last line isn't taken
+        assert_eq!(lines(b"{\"a\":1}\n{\"b\"").len(), 1);
     }
 
     #[test]

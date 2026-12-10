@@ -103,6 +103,65 @@ pub fn post_json(url: &str, json: &str, timeout: Duration) -> Result<(u16, Strin
     Ok((code, text.to_string()))
 }
 
+/// A multipart/form-data body: text fields, then one file. Returns (boundary, body).
+pub fn multipart(fields: &[(&str, String)], file_field: &str, file_name: &str, data: &[u8]) -> (String, Vec<u8>) {
+    // a boundary that can't be in the file: random enough, and checked
+    let mut n = 0u64;
+    let boundary = loop {
+        let b = format!("----deskbud{:016x}{n}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0));
+        if !data.windows(b.len()).any(|w| w == b.as_bytes()) {
+            break b;
+        }
+        n += 1;
+    };
+    // quotes and line breaks would end the header early
+    let name: String = file_name.chars().map(|c| if c == '"' || c.is_control() { '_' } else { c }).collect();
+    let mut body = Vec::with_capacity(data.len() + 512);
+    for (k, v) in fields {
+        body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n").as_bytes());
+    }
+    body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes());
+    body.extend_from_slice(data);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    (boundary, body)
+}
+
+/// POST a file as multipart/form-data (a Telegram upload). Like post_json: the status and body
+/// whatever the status, Err only when there was no answer.
+pub fn post_file(url: &str, fields: &[(&str, String)], file_field: &str, file_name: &str, data: &[u8], timeout: Duration) -> Result<(u16, String), String> {
+    use windows::Storage::Streams::DataWriter;
+    use windows::Web::Http::Headers::HttpMediaTypeHeaderValue;
+    use windows::Web::Http::{HttpBufferContent, IHttpContent};
+    use windows::core::Interface;
+    if !url.starts_with("https://") {
+        return Err("Only https:// links are supported".into());
+    }
+    com();
+    let deadline = Instant::now() + timeout;
+    let (boundary, body) = multipart(fields, file_field, file_name, data);
+    let e = |e: windows::core::Error| e.message().to_string();
+    let w = DataWriter::new().map_err(e)?;
+    w.WriteBytes(&body).map_err(e)?;
+    let buf = w.DetachBuffer().map_err(e)?;
+    let content = HttpBufferContent::CreateFromBuffer(&buf).map_err(e)?;
+    content
+        .Headers()
+        .map_err(e)?
+        .SetContentType(&HttpMediaTypeHeaderValue::Parse(&HSTRING::from(format!("multipart/form-data; boundary={boundary}"))).map_err(e)?)
+        .map_err(e)?;
+    let filter = HttpBaseProtocolFilter::new().map_err(e)?;
+    if let Ok(cc) = filter.CacheControl() {
+        let _ = cc.SetReadBehavior(HttpCacheReadBehavior::NoCache);
+    }
+    let client = HttpClient::Create(&filter).map_err(e)?;
+    let uri = Uri::CreateUri(&HSTRING::from(url)).map_err(|_| "That doesn't look like a valid link".to_string())?;
+    let content: IHttpContent = content.cast().map_err(e)?;
+    let resp = wait!(client.PostAsync(&uri, &content).map_err(e)?, deadline);
+    let code = resp.StatusCode().map(|c| c.0 as u16).unwrap_or(0);
+    let text = wait!(resp.Content().map_err(e)?.ReadAsStringAsync().map_err(e)?, deadline);
+    Ok((code, text.to_string()))
+}
+
 /// How big the file at this link is, from the server's Content-Length. Reads only the headers,
 /// then closes the connection, so nothing is downloaded. (A GET, not a HEAD: some download hosts
 /// refuse HEAD.)
@@ -144,6 +203,15 @@ pub fn sha256(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multipart_body_has_fields_file_and_end() {
+        let (b, body) = multipart(&[("chat_id", "42".into())], "document", "a \"b\".txt", b"hi\r\n");
+        let s = String::from_utf8(body).unwrap();
+        assert!(s.starts_with(&format!("--{b}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n42\r\n")), "{s}");
+        assert!(s.contains("name=\"document\"; filename=\"a _b_.txt\"\r\n"), "{s}");
+        assert!(s.ends_with(&format!("\r\n\r\nhi\r\n\r\n--{b}--\r\n")), "{s}");
+    }
 
     #[test]
     fn sha256_matches_known_values() {

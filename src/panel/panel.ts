@@ -1,8 +1,9 @@
-// Panel window: focus timer, reminders & meetings, notes, clipboard, launcher, settings, animation lab.
+// Panel window: focus timer, reminders & meetings, notes, clipboard, phone, launcher, settings, animation lab.
 import "./panel.css";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { enable as autoOn, disable as autoOff, isEnabled as autoIs } from "@tauri-apps/plugin-autostart";
 import {
   loadSettings, saveSettings, loadNotes, saveNotes, uid, today, onSettings, loadMemory, saveMemory, assignDeep, HUSH_DEFAULTS,
@@ -22,6 +23,7 @@ import { HELP, searchHelp } from "../shared/help";
 import { abbrProblem, hiddenShortcuts } from "../services/snippets";
 import { devServers, portName, portQuery, type Listener } from "../services/ports";
 import { weekKey } from "../services/hearing";
+import { addPhoneLog, loadPhoneLog, removePhoneLog, clearPhoneLog, PHONE_LOG_EVENT } from "../shared/phonelog";
 
 /** " This week: 23% of the safe amount." (what the buddy has counted, same storage as his window) */
 function hearWeek(): string {
@@ -70,7 +72,7 @@ document.addEventListener("contextmenu", (e) => { if (!(e.target as HTMLElement)
 
 const TABS = [
   ["focus", "headphones", "Focus"], ["reminders", "clock", "Reminders"], ["notes", "note", "Notes"], ["news", "news", "News"], ["day", "comic", "My day"],
-  ["clipboard", "clipboard", "Clipboard"], ["launcher", "rocket", "Launcher"], ["settings", "gear", "Settings"], ["help", "book", "Help"], ["lab", "film", "Lab"],
+  ["clipboard", "clipboard", "Clipboard"], ["phone", "phone", "Phone"], ["launcher", "rocket", "Launcher"], ["settings", "gear", "Settings"], ["help", "book", "Help"], ["lab", "film", "Lab"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -98,6 +100,8 @@ function renderTabs() {
   tabsEl.innerHTML = TABS.filter(([id]) => (id !== "lab" && id !== "help") || current === id).map(([id, ic, label]) =>
     `<button data-tab="${id}" class="${id === current ? "on" : ""}" title="${label}"><span>${icon(ic)}</span><em>${label}</em></button>`).join("");
   tabsEl.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = () => show(b.dataset.tab as Tab)));
+  // a narrow window scrolls the tabs: keep the open one in sight
+  tabsEl.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 function show(tab: Tab | "week") {
@@ -108,7 +112,7 @@ function show(tab: Tab | "week") {
   // a quick rise when you switch tabs; none for the launcher, which you open with a hotkey to type into
   view.classList.remove("enter");
   if (current !== "launcher") { void view.offsetWidth; view.classList.add("enter"); }
-  ({ focus, reminders, notes, news, day, clipboard, launcher, settings, help, lab: labTab } as Record<Tab, () => void>)[current]();
+  ({ focus, reminders, notes, news, day, clipboard, phone, launcher, settings, help, lab: labTab } as Record<Tab, () => void>)[current]();
 }
 
 // ------------------------------------------------------------------ Focus
@@ -418,6 +422,300 @@ async function clipboard() {
   $<HTMLInputElement>("#cq").focus();
   listen("clipboard", () => draw()).then((u) => cleanup.push(u));
   draw();
+}
+
+// ------------------------------------------------------------------ Phone: text, links and files to your phone (Telegram)
+
+type PhoneFile = { path: string; name: string; size: number; state: "ready" | "sending" | "sent" | "error" | "skip"; note: string };
+const PHONE_MAX_OUT = 50 * 1024 * 1024; // notify.rs MAX_OUT: Telegram's limit for a bot's uploads
+const PHONE_MAX_TEXT = 4000;            // notify.rs send_note: longer goes as a .txt file
+// kept while you switch tabs, and while files are still going
+let phoneDraft = "";
+let phoneFiles: PhoneFile[] = [];
+let phoneFilesBusy = false;
+let phoneTextBusy = false;
+let phoneTextErr = "";
+let phoneRedrawText: (() => void) | null = null;
+/** set while the Phone tab is open: redraw the file list, take dropped paths, show a drag over the window */
+let phoneDrawFiles: (() => void) | null = null;
+let phoneTake: ((paths: string[]) => void) | null = null;
+let phoneDragging: ((on: boolean) => void) | null = null;
+
+const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+const isUrl = (t: string) => /^https?:\/\/\S+$/i.test(t.trim());
+const whenAgo = (ts: number) => {
+  const s = Math.max(0, (Date.now() - ts) / 1000);
+  if (s < 45) return "just now";
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
+  if (s < 12 * 3600) return `${Math.round(s / 3600)} h ago`;
+  const d = new Date(ts);
+  return `${d.toLocaleDateString([], { day: "numeric", month: "short" })}, ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+};
+
+/** Paths (a drop, the Open dialog, "Use again") to the list: what can't go says why, at once. */
+async function phoneQueue(paths: string[]) {
+  const have = new Set(phoneFiles.map((f) => f.path.toLowerCase()));
+  const fresh = [...new Set(paths)].filter((p) => !have.has(p.toLowerCase()));
+  if (!fresh.length) return;
+  const infos = await invoke<{ path: string; name: string; size: number; dir: boolean; exists: boolean }[]>("file_infos", { paths: fresh }).catch(() => []);
+  for (const i of infos) {
+    const f: PhoneFile = { path: i.path, name: i.name, size: i.size, state: "ready", note: "" };
+    if (!i.exists) Object.assign(f, { state: "skip", note: "Can't find it any more" });
+    else if (i.dir) Object.assign(f, { size: 0, state: "skip", note: "A folder: zip it first (right-click → Compress to ZIP), then add the zip" });
+    else if (i.size === 0) Object.assign(f, { state: "skip", note: "Empty file: nothing to send" });
+    else if (i.size > PHONE_MAX_OUT) Object.assign(f, { state: "skip", note: `Too big: Telegram lets a bot send files up to 50 MB` });
+    phoneFiles.push(f);
+  }
+  phoneDrawFiles?.();
+}
+
+/** Send what's ready (and retry what failed), one file at a time so each shows how it went. */
+async function phoneSendFiles() {
+  if (phoneFilesBusy) return;
+  const todo = phoneFiles.filter((f) => f.state === "ready" || f.state === "error");
+  if (!todo.length) return;
+  phoneFilesBusy = true;
+  let ok = 0, bad = 0;
+  for (const f of todo) {
+    if (!phoneFiles.includes(f)) continue; // removed meanwhile
+    f.state = "sending"; f.note = ""; phoneDrawFiles?.();
+    try {
+      await invoke("tg_send_files", { paths: [f.path] });
+      f.state = "sent"; ok++;
+      addPhoneLog([{ dir: "out", kind: "file", path: f.path, name: f.name, size: f.size }]);
+    } catch (e) {
+      f.state = "error"; f.note = String(e); bad++;
+    }
+    phoneDrawFiles?.();
+  }
+  phoneFilesBusy = false;
+  phoneDrawFiles?.();
+  if (!bad) {
+    toast(ok > 1 ? `${ok} files on your phone` : "On your phone");
+    // the sent ones leave the list after a moment (unless something new is going)
+    setTimeout(() => { if (!phoneFilesBusy) { phoneFiles = phoneFiles.filter((f) => f.state !== "sent"); phoneDrawFiles?.(); } }, 2500);
+  } else toast(ok ? `Sent ${ok}, ${bad} didn't go` : bad > 1 ? `${bad} files didn't go` : "That didn't go");
+}
+
+async function phone() {
+  const t = await invoke<TgStatus>("tg_status").catch(() => null);
+  if (current !== "phone") return; // switched tabs while loading
+  if (!t) { view.innerHTML = `<section class="card"><p class="muted warn">Couldn't read the phone settings.</p></section>`; return; }
+  if (!t.linked) {
+    view.innerHTML = `
+      <section class="card ph-empty">
+        <div class="ph-hero">${icon("phone")}</div>
+        <h3>Send things to your phone</h3>
+        <p class="muted">Text, links, photos and files go from this PC to your phone through a Telegram bot of your own, with no server in between. Whatever you send the bot comes back here. Setting it up takes about a minute.</p>
+        <button class="btn primary" id="phgo">Set up in Settings</button>
+      </section>`;
+    $("#phgo").onclick = () => openTelegramSettings();
+    return;
+  }
+  view.innerHTML = `
+    <section class="card ph-head">
+      <div class="setting first"><span class="ico">${icon("phone")}</span><span class="grow">Sending to <b>@${esc(t.bot)}</b><small>Your own Telegram bot. Open it on your phone to see what you send.</small></span><button class="btn" id="phset">Settings</button></div>
+      <div class="setting"><span class="grow">Receive from my phone<small>Send <b>@${esc(t.bot)}</b> a photo, file, link or text and it comes here: files to Downloads and his shelf, text and links in his bubble.</small></span><label class="switch"><input type="checkbox" id="phho" ${t.handoff ? "checked" : ""}><i></i></label></div>
+      <p class="muted warn">${esc(t.error)}</p>
+    </section>
+    <section class="card">
+      <h3 class="ph-h">${icon("send")} Text or a link</h3>
+      <textarea id="phtext" rows="4" placeholder="Type or paste anything: a note, a link, an address, a code…"></textarea>
+      <div class="row gap">
+        <button class="btn" id="phpaste" title="Paste the last thing you copied">${icon("clipboard")}Paste</button>
+        <span class="grow ph-count" id="phcount" aria-live="polite"></span>
+        <button class="btn primary" id="phsend">${icon("send")}Send</button>
+      </div>
+      <p class="muted" id="phthint"></p>
+    </section>
+    <section class="card">
+      <h3 class="ph-h">${icon("upload")} Files and photos</h3>
+      <button class="ph-drop" id="phdrop" type="button">
+        <span class="ph-drop-ic">${icon("upload")}</span>
+        <b>Drop files here, or choose them</b>
+        <small>Up to 50 MB each. Photos go as files, so they keep full quality.</small>
+      </button>
+      <ul class="list ph-files" id="phfiles"></ul>
+      <div class="row gap ph-fbar" id="phfbar"><span class="grow muted" id="phfsum"></span><button class="btn" id="phfclear">Clear</button><button class="btn primary" id="phfsend">${icon("send")}Send</button></div>
+    </section>
+    <section class="card">
+      <div class="row"><h3 class="grow ph-h">Recent</h3><button class="btn ph-small" id="phlclear">Clear</button></div>
+      <ul class="list ph-log" id="phlog"></ul>
+    </section>`;
+
+  // ---- receiving switch (the rest of the alert options stay as they are)
+  $("#phset").onclick = () => openTelegramSettings();
+  $<HTMLInputElement>("#phho").onchange = async (e) => {
+    const el = e.target as HTMLInputElement;
+    const { low, unplug, full, claude, inbox, approvals } = t;
+    try {
+      await invoke("tg_set", { opts: { low, unplug, full, claude, inbox, approvals, handoff: el.checked, status: t.status } });
+      t.handoff = el.checked;
+      toast(el.checked ? "Your phone can send things here" : "Not receiving from your phone");
+    } catch (err) { el.checked = !el.checked; toast(String(err).slice(0, 120)); }
+  };
+
+  // ---- text
+  const ta = $<HTMLTextAreaElement>("#phtext"), sendB = $<HTMLButtonElement>("#phsend"), hint = $("#phthint"), count = $("#phcount");
+  ta.value = phoneDraft;
+  const drawText = () => {
+    const v = ta.value.trim(), n = [...v].length, long = n > PHONE_MAX_TEXT;
+    count.textContent = n > PHONE_MAX_TEXT * 0.75 ? `${n.toLocaleString()} / ${PHONE_MAX_TEXT.toLocaleString()}` : "";
+    count.classList.toggle("over", long);
+    sendB.disabled = !n || phoneTextBusy;
+    sendB.innerHTML = phoneTextBusy ? "Sending…" : `${icon("send")}${long ? "Send as a file" : "Send"}`;
+    hint.classList.toggle("warn", !!phoneTextErr);
+    hint.innerHTML = phoneTextErr ? esc(phoneTextErr)
+      : long ? "Too long for one Telegram message, so it goes as a .txt file you can open on your phone."
+        : `<kbd>Ctrl</kbd> + <kbd>Enter</kbd> sends. ${isUrl(v) ? "A link opens on your phone with one tap." : "Long-press it on your phone to copy."}`;
+  };
+  const sendText = async () => {
+    const v = ta.value.trim();
+    if (!v || phoneTextBusy) return;
+    phoneTextBusy = true; phoneTextErr = ""; drawText();
+    try {
+      await invoke([...v].length > PHONE_MAX_TEXT ? "tg_send_text_file" : "tg_send_note", { text: v });
+      addPhoneLog([{ dir: "out", kind: "text", text: v }]);
+      // cleared only if you didn't change it while it was going (the tab may have been reopened)
+      if (phoneDraft.trim() === v) phoneDraft = "";
+      const box = view.querySelector<HTMLTextAreaElement>("#phtext");
+      if (box && box.value.trim() === v) box.value = "";
+      toast("On your phone");
+    } catch (e) { phoneTextErr = String(e); toast("That didn't go"); }
+    phoneTextBusy = false;
+    phoneRedrawText?.();
+  };
+  ta.oninput = () => { phoneDraft = ta.value; phoneTextErr = ""; drawText(); };
+  ta.onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void sendText(); } };
+  sendB.onclick = () => void sendText();
+  $("#phpaste").onclick = async () => {
+    const last = (await invoke<string[]>("clip_history").catch(() => [] as string[]))[0]
+      ?? await navigator.clipboard.readText().catch(() => "");
+    if (!last) { toast("Nothing copied yet"); return; }
+    ta.focus();
+    ta.setRangeText(last, ta.selectionStart, ta.selectionEnd, "end");
+    ta.dispatchEvent(new Event("input"));
+  };
+  phoneRedrawText = drawText;
+  drawText();
+  if (!phoneDraft) ta.focus();
+
+  // ---- files
+  const drop = $<HTMLButtonElement>("#phdrop");
+  const choose = async () => {
+    const paths = await invoke<string[]>("pick_files", { title: "Send to your phone" }).catch(() => [] as string[]);
+    if (paths.length) await phoneQueue(paths);
+  };
+  drop.onclick = () => void choose();
+  phoneDrawFiles = () => {
+    const ul = $("#phfiles");
+    if (!ul) return;
+    const stateText = (f: PhoneFile) => f.state === "sending" ? "Sending…" : f.state === "sent" ? "On your phone" : f.note || fmtSize(f.size);
+    ul.innerHTML = phoneFiles.map((f, i) => `
+      <li class="ph-file ${f.state}" data-i="${i}">
+        <span class="ico">${icon(f.state === "sent" ? "check" : f.state === "error" || f.state === "skip" ? "alert" : "note")}</span>
+        <span class="grow"><span class="ph-name" title="${esc(f.path)}">${esc(f.name)}</span><small title="${esc(stateText(f))}">${f.state === "ready" || f.state === "sending" || f.state === "sent" ? esc(stateText(f)) : `${f.size ? fmtSize(f.size) + " · " : ""}${esc(f.note)}`}</small></span>
+        ${f.state === "sending" ? `<span class="ph-spin" aria-label="Sending"></span>` : `<button class="mini" data-rm="${i}" title="Remove" ${phoneFilesBusy && f.state !== "skip" && f.state !== "sent" ? "disabled" : ""}>${icon("x")}</button>`}
+      </li>`).join("");
+    ul.querySelectorAll<HTMLButtonElement>("[data-rm]").forEach((b) => (b.onclick = () => { phoneFiles.splice(+b.dataset.rm!, 1); phoneDrawFiles?.(); }));
+    const go = phoneFiles.filter((f) => f.state === "ready" || f.state === "error");
+    const bytes = go.reduce((s, f) => s + f.size, 0);
+    $("#phfbar").hidden = !phoneFiles.length;
+    const failed = go.some((f) => f.state === "error");
+    $("#phfsum").textContent = phoneFilesBusy ? `Sending ${phoneFiles.filter((f) => f.state === "sent").length + 1} of ${phoneFiles.filter((f) => f.state !== "skip").length}…`
+      : go.length ? `${go.length} ${go.length > 1 ? "files" : "file"} · ${fmtSize(bytes)}` : "";
+    const sb = $<HTMLButtonElement>("#phfsend");
+    sb.disabled = phoneFilesBusy || !go.length;
+    sb.innerHTML = phoneFilesBusy ? "Sending…" : `${icon(failed ? "refresh" : "send")}${failed ? "Try again" : go.length > 1 ? `Send ${go.length}` : "Send"}`;
+    $<HTMLButtonElement>("#phfclear").disabled = phoneFilesBusy;
+  };
+  $("#phfsend").onclick = () => void phoneSendFiles();
+  $("#phfclear").onclick = () => { if (!phoneFilesBusy) { phoneFiles = []; phoneDrawFiles?.(); } };
+  phoneTake = (paths) => void phoneQueue(paths);
+  phoneDragging = (on) => drop.classList.toggle("over", on);
+  phoneDrawFiles();
+
+  // ---- recent, both ways
+  const drawLog = () => {
+    const ul = $("#phlog");
+    if (!ul || !ta.isConnected) return; // a listener outliving this render
+    const list = loadPhoneLog();
+    $<HTMLButtonElement>("#phlclear").hidden = !list.length;
+    if (!list.length) {
+      ul.innerHTML = `<li class="empty">What you send to your phone, and what it sends here, shows up here.</li>`;
+      return;
+    }
+    ul.innerHTML = list.map((it) => {
+      const out = it.dir === "out", link = it.kind === "text" && isUrl(it.text ?? "");
+      const what = it.kind === "file"
+        ? `<span class="ph-name" title="${esc(it.path ?? "")}">${esc(it.name ?? "File")}</span>${it.text ? `<span class="ph-text">“${esc(it.text)}”</span>` : ""}`
+        : `<span class="ph-text${link ? " link" : ""}">${esc((it.text ?? "").slice(0, 600))}</span>`;
+      const acts = it.kind === "text"
+        ? [`<button class="mini" data-act="copy" title="Copy">${icon("copy")}</button>`,
+          link ? `<button class="mini" data-act="open" title="Open">${icon("external")}</button>` : "",
+          out ? `<button class="mini" data-act="again" title="Put it back in the box above to send again">${icon("repeat")}</button>` : ""]
+        : [!out ? `<button class="mini" data-act="open" title="Open">${icon("external")}</button>` : "",
+          `<button class="mini" data-act="reveal" title="Show in folder">${icon("folder")}</button>`,
+          out ? `<button class="mini" data-act="again" title="Add it to the files above to send again">${icon("repeat")}</button>` : ""];
+      return `
+        <li class="ph-item ${it.dir}" data-id="${esc(it.id)}">
+          <span class="ico" title="${out ? "To your phone" : "From your phone"}">${icon(out ? "send" : "download")}</span>
+          <span class="grow">${what}<small>${out ? "To phone" : "From phone"} · ${whenAgo(it.ts)}${it.size ? ` · ${fmtSize(it.size)}` : ""}</small></span>
+          <span class="ph-acts">${acts.join("")}<button class="mini" data-act="rm" title="Remove from the list">${icon("x")}</button></span>
+        </li>`;
+    }).join("");
+    ul.querySelectorAll<HTMLButtonElement>("[data-act]").forEach((b) => (b.onclick = async () => {
+      const it = list.find((x) => x.id === b.closest<HTMLElement>("li")!.dataset.id);
+      if (!it) return;
+      switch (b.dataset.act) {
+        case "copy": await invoke("clip_set", { text: it.text ?? "" }).catch(() => {}); toast("Copied"); break;
+        case "open": {
+          const ok = await invoke<boolean>("shell_open", { target: it.kind === "file" ? it.path : it.text?.trim() }).catch(() => false);
+          if (!ok) toast(it.kind === "file" ? "Can't open it: was it moved or deleted?" : "Couldn't open that");
+          break;
+        }
+        case "reveal": {
+          const ok = await invoke<boolean>("reveal_file", { path: it.path }).catch(() => false);
+          if (!ok) toast("Can't find it: was it moved or deleted?");
+          break;
+        }
+        case "again":
+          if (it.kind === "text") {
+            ta.value = it.text ?? ""; phoneDraft = ta.value; phoneTextErr = ""; drawText();
+            ta.scrollIntoView({ block: "center", behavior: "smooth" }); ta.focus();
+          } else if (it.path) {
+            await phoneQueue([it.path]);
+            drop.scrollIntoView({ block: "center", behavior: "smooth" });
+          }
+          break;
+        case "rm": removePhoneLog(it.id); drawLog(); break;
+      }
+    }));
+  };
+  $("#phlclear").onclick = () => { clearPhoneLog(); drawLog(); };
+  drawLog();
+  // this window's sends, what arrives from your phone (written by his window), and the times going stale
+  const redraw = () => drawLog();
+  window.addEventListener(PHONE_LOG_EVENT, redraw);
+  listen(PHONE_LOG_EVENT, redraw).then((u) => cleanup.push(u));
+  const tick = window.setInterval(drawLog, 60_000);
+  cleanup.push(() => {
+    window.removeEventListener(PHONE_LOG_EVENT, redraw);
+    clearInterval(tick);
+    phoneDrawFiles = phoneTake = phoneDragging = phoneRedrawText = null;
+  });
+}
+
+/** Settings, scrolled to "Alerts on my phone". */
+function openTelegramSettings() {
+  show("settings");
+  const t0 = Date.now();
+  const find = () => {
+    const el = view.querySelector("#tg");
+    if (el) (el.closest(".card") ?? el).scrollIntoView({ block: "start" });
+    else if (Date.now() - t0 < 2000 && current === "settings") requestAnimationFrame(find);
+  };
+  requestAnimationFrame(find);
 }
 
 // ------------------------------------------------------------------ My day: comic + standup + diary
@@ -1158,7 +1456,7 @@ function bindSnippets() {
 }
 
 /** Settings → Alerts on my phone: link your own Telegram bot, then pick what it tells you. */
-type TgStatus = { linked: boolean; bot: string; low: boolean; unplug: boolean; full: boolean; claude: boolean; inbox: boolean; approvals: boolean; error: string; levels: number[]; hasBattery: boolean };
+type TgStatus = { linked: boolean; bot: string; low: boolean; unplug: boolean; full: boolean; claude: boolean; inbox: boolean; approvals: boolean; handoff: boolean; status: boolean; error: string; levels: number[]; hasBattery: boolean };
 function bindTelegram() {
   const box = $("#tg");
   const pcts = (l: number[]) => l.map((n) => `${n}%`).join(", ").replace(/, ([^,]*)$/, " and $1");
@@ -1167,7 +1465,7 @@ function bindTelegram() {
     if (!box.isConnected) return;
     const t = await invoke<TgStatus>("tg_status").catch(() => null);
     if (!t) { box.innerHTML = `<p class="muted warn">Couldn't read the alert settings.</p>`; return; }
-    const apOn = await invoke<boolean>("claude_approvals_status").catch(() => false);
+    const [apOn, ccOn] = await Promise.all([invoke<boolean>("claude_approvals_status").catch(() => false), invoke<boolean>("claude_hooks_status").catch(() => false)]);
     if (!t.linked) {
       box.innerHTML = `
         <ol class="muted steps">
@@ -1200,11 +1498,14 @@ function bindTelegram() {
       <div class="setting"><span class="grow">Claude Code finished or needs me<small>Long tasks finishing, and Claude waiting for you. Needs Settings → Claude Code connected.</small></span>${sw("tgcl", t.claude)}</div>
       <div class="setting"><span class="grow">Pages and questions from scripts<small><code>deskbud --page</code> arrives as a message; <code>deskbud --ask</code> comes with its two buttons, and your tap answers the script.</small></span>${sw("tginb", t.inbox)}</div>
       <div class="setting ${apOn ? "" : "dim"}"><span class="grow">Allow or deny Claude's requests from my phone<small>${apOn ? "" : "Turn on Settings → Claude Code → Allow or deny Claude's requests from my bubble first. "}You see the whole command with Allow, Deny and In terminal. Only taps from your own Telegram chat count. Claude waits up to 10 minutes for you, then asks in the terminal as usual; if you come back first, the request moves to his bubble.</small></span>${sw("tgap", t.approvals)}</div>
+      <h4 class="sub-h">Between my phone and this PC</h4>
+      <div class="setting"><span class="grow">Send things to this PC from my phone<small>Send <b>@${esc(t.bot)}</b> a photo, a file, a link or some text. Photos and files (up to 20 MB, Telegram's limit for bots) are saved to Downloads and put on his shelf; text and links show in his bubble with Copy and Open. A 👌 on your message means it arrived. The other way: the <b>Phone</b> tab, or drop a file, link or text on him and press <b>To phone</b> (files up to 50 MB). While this is on, Deskbud keeps one quiet connection to Telegram open.</small></span>${sw("tgho", t.handoff)}</div>
+      <div class="setting"><span class="grow">Answer /claude with what Claude is doing<small>${ccOn ? "" : "Connect Claude Code first (Settings → Claude Code). "}Send <b>@${esc(t.bot)}</b> <code>/claude</code> any time: each session's task, the step it's on right now (the command it's running, the file it's editing, what it's searching for), its plan and the last thing it said, with a Refresh button. Commands go with passwords and tokens masked as best I can. The details are kept on this PC only while this is on, and go through Telegram only when you ask.</small></span>${sw("tgcs", t.status)}</div>
       <p class="muted warn">${esc(t.error)}</p>
       <p class="muted">The laptop has to be on and online to send. If it's offline, I send the alert when it's back, unless that's more than 15 minutes later or you've plugged in since. The token is kept encrypted on this PC only.</p>`;
     const on = (id: string) => $<HTMLInputElement>(id).checked;
-    const opts = () => invoke("tg_set", { opts: { low: on("#tglow"), unplug: on("#tgunp"), full: on("#tgfull"), claude: on("#tgcl"), inbox: on("#tginb"), approvals: on("#tgap") } }).catch((e) => toast(String(e)));
-    ["#tglow", "#tgunp", "#tgfull", "#tgcl", "#tginb", "#tgap"].forEach((id) => ($<HTMLInputElement>(id).onchange = () => void opts()));
+    const opts = () => invoke("tg_set", { opts: { low: on("#tglow"), unplug: on("#tgunp"), full: on("#tgfull"), claude: on("#tgcl"), inbox: on("#tginb"), approvals: on("#tgap"), handoff: on("#tgho"), status: on("#tgcs") } }).catch((e) => toast(String(e)));
+    ["#tglow", "#tgunp", "#tgfull", "#tgcl", "#tginb", "#tgap", "#tgho", "#tgcs"].forEach((id) => ($<HTMLInputElement>(id).onchange = () => void opts()));
     $("#tgtest").onclick = async () => {
       const b = $<HTMLButtonElement>("#tgtest");
       b.disabled = true;
@@ -1392,6 +1693,13 @@ function watchWork() {
   const hash = location.hash.slice(1) as Tab;
   show(hash || "focus");
   listen<string>("tab", (e) => show(e.payload as Tab));
+  // files dropped on the panel: to the Phone tab's list while it's open (Tauri's drop gives real paths)
+  void getCurrentWebview().onDragDropEvent((e) => {
+    const p = e.payload;
+    if (p.type === "enter" || p.type === "over") phoneDragging?.(true);
+    else if (p.type === "leave") phoneDragging?.(false);
+    else { phoneDragging?.(false); if (p.paths.length) phoneTake?.(p.paths); }
+  }).catch(() => {});
   await win.show();
   // in front without tao's stray Alt into the app you were in (win.rs bring_to_front)
   await invoke("focus_me").catch(() => win.setFocus());

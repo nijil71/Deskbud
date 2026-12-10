@@ -4,6 +4,7 @@
 //   link → save to the launcher, open · text snippet → save as a sticky note
 //   image → "Copy text" (OCR) · video link → download MP4 / MP3 (yt-dlp)
 //   any file or folder → "Hold it" on the shelf (Shift-drop shelves straight away), see ./shelf.ts
+//   files, links, text → "To phone" when Telegram is linked with the handoff on (src/services/phone.ts)
 //   any convertible file → "Convert" to another format (jpg→png, mov→mp4, wav→mp3, docx→pdf…), see src-tauri/src/convert.rs
 // File paths come from WebView2 via postMessageWithAdditionalObjects (see src-tauri/src/input.rs).
 import { PRIO } from "./prio.ts";
@@ -17,6 +18,7 @@ import { loadNotes, patchSettings, saveNotes, uid } from "../shared/settings";
 import { icon } from "../shared/icons";
 import { ocrFile } from "./ocr";
 import type { Shelf } from "./shelf";
+import { phoneReady, sendFilesToPhone, sendNoteToPhone } from "../services/phone";
 
 const ic = (n: string) => icon(n, `i ie ie-${n}`);
 
@@ -75,11 +77,12 @@ export async function setupDrop(b: Buddy, ui: Overlay, onTouch: () => void, s?: 
     // Shift-drop: straight onto the shelf, no questions
     if (e.shiftKey && shelf && d.paths.length) { void shelf.add(holdable(d)); return; }
     const isFile = !!d.path && d.kind !== "folder";
-    const [targets, lockers] = await Promise.all([
+    const [targets, lockers, phone] = await Promise.all([
       isFile ? convertTargets(d.path!) : NO_TARGETS,
       isFile ? invoke<Locker[]>("file_lockers", { paths: d.paths.slice(0, 50) }).catch(() => [] as Locker[]) : [] as Locker[],
+      phoneReady(),
     ]);
-    react(b, ui, d, targets, lockers);
+    react(b, ui, d, targets, lockers, phone);
   });
 }
 
@@ -113,7 +116,7 @@ async function pin(ui: Overlay, name: string, target: string) {
 const open = (ui: Overlay, target: string) =>
   invoke<boolean>("shell_open", { target }).then((ok) => { if (!ok) ui.say("Couldn't open that 😕", { ms: 2500 }); }).catch(() => ui.say("Couldn't open that 😕", { ms: 2500 }));
 
-function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Locker[] = []) {
+function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Locker[] = [], phone = false) {
   // a file some program has open: say who, and offer to sort it out
   const inUse = lockers.length ? `<br><small>${ic("eye")} Open in <b>${esc(short(lockers.map((l) => l.name).join(", "), 40))}</b></small>` : "";
   const more = (d.more > 0 ? `<br><small>+ ${d.more} more</small>` : "") + inUse;
@@ -123,7 +126,9 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
     ? [btn("Convert…", () => offerConvert(b, ui, d, targets.formats))]
     : targets.missing ? [btn("Convert…", () => explainMissing(ui, d.name, targets.missing!))] : [];
   const holdBtn = d.paths.length && shelf ? [btn("Hold it", () => void shelf!.add(holdable(d)))] : [];
-  const fileBtns = (name: string) => d.path ? [...lockBtn, btn("Pin to launcher", () => pin(ui, name, d.path!), !lockBtn.length), btn("Open", () => open(ui, d.path!)), ...holdBtn, ...convertBtn] : [];
+  // folders can't go (Telegram takes files); the host says so if one is among several
+  const phoneBtn = phone && d.paths.length && d.kind !== "folder" ? [btn("To phone", () => void sendFilesToPhone(b, ui, d.paths))] : [];
+  const fileBtns = (name: string) => d.path ? [...lockBtn, btn("Pin to launcher", () => pin(ui, name, d.path!), !lockBtn.length), btn("Open", () => open(ui, d.path!)), ...holdBtn, ...phoneBtn, ...convertBtn] : [];
   const say = (html: string, buttons: ReturnType<typeof btn>[], ms = 9000) => ui.say(html, { html: true, prio: PRIO.you, once: true, buttons: buttons.length ? buttons : undefined, ms: buttons.length ? 0 : ms });
 
   switch (d.kind) {
@@ -140,7 +145,7 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
       const imgBtns = d.path ? [
         ...lockBtn,
         btn("Pin to screen", () => { invoke("pin_image", { path: d.path }).catch((e) => ui.say(`${esc(String(e))} 😕`, { html: true, ms: 3500 })); }, !lockBtn.length),
-        btn("Open", () => open(ui, d.path!)), ...holdBtn, ...convertBtn, btn("Copy text", () => void ocrFile(b, ui, d.path!)),
+        btn("Open", () => open(ui, d.path!)), ...holdBtn, ...phoneBtn, ...convertBtn, btn("Copy text", () => void ocrFile(b, ui, d.path!)),
       ] : [];
       say(`${pick(["Ooh, nice picture!", "Look what you gave me!", "Framing this one!"])} ${ic("camera")}<br><small>${esc(short(d.name, 34))} · ${fmtBytes(d.size ?? 0)}</small>${more}`, imgBtns);
       break;
@@ -162,7 +167,8 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
     }
     case "link": {
       b.play("holdUp", { prop: "link", dur: 3 }, { force: true });
-      const linkBtns = [btn("Save to launcher", () => pin(ui, d.name, d.url!), true), btn("Open", () => open(ui, d.url!))];
+      const linkBtns = [btn("Save to launcher", () => pin(ui, d.name, d.url!), true), btn("Open", () => open(ui, d.url!)),
+        ...(phone ? [btn("To phone", () => void sendNoteToPhone(b, ui, d.url!))] : [])];
       if (isVideoLink(d.url!)) {
         invoke<boolean>("ytdlp_available").catch(() => false).then((ok) => say(
           `${ic("film")} <b>${esc(short(d.name, 34))}</b><br>Download it, or save it for later?`,
@@ -182,6 +188,7 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
           await saveNotes([{ id: uid(), text: short(t, 2000), color: "#fff4a8", ts: Date.now() }, ...list]);
           b.play("holdNote", { text: short(t.replace(/\s+/g, " "), 40) }, { force: true });
         }, true),
+        ...(phone ? [btn("To phone", () => void sendNoteToPhone(b, ui, t))] : []),
         btn("Nope", () => ui.hideBubble()),
       ]);
       break;

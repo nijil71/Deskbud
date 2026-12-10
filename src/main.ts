@@ -19,6 +19,7 @@ import { describe as describeClip, type Insight } from "./services/insight";
 import { checkForUpdate, startUpdateChecks } from "./services/update";
 import { setupClaude, countLabel, fmtDur, goToSession, ACT_WORDS, type ClaudeWatcher } from "./services/claude";
 import { setupInbox } from "./services/inbox";
+import { setupPhone, phoneLinked } from "./services/phone";
 import { GitHubWatch } from "./services/ghwatch";
 import { alertText, type GhAlert } from "./services/github";
 import { devServers, portName, type Listener } from "./services/ports";
@@ -381,7 +382,7 @@ function menuAlerts(): MenuAct[] {
 
 /** The list shows these first; the rest of what you switched on waits behind "More…", so the menu
  *  stays short (the live ones, like Dev servers, only appear while they have something). */
-const MENU_FIRST: MenuItemId[] = ["ports", "updates", "bright", "copytext", "pinsnip", "day", "launcher"];
+const MENU_FIRST: MenuItemId[] = ["ports", "updates", "bright", "copytext", "pinsnip", "phone", "day", "launcher"];
 /** "More…" was opened (until the menu closes) */
 let menuMore = false;
 
@@ -394,6 +395,7 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ...(brain.multiScreen ? [["bright", { label: "Brightness…", icon: "sun", fn: () => void showBrightness(), tip: "Every screen's brightness, external monitors too" }]] as [MenuItemId, MenuAct][] : []),
     ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
     ["pinsnip", { label: "Pin a snip…", icon: "monitor", fn: pinSnip, tip: "Snip an area and keep it floating on top. Ctrl+Alt+T keeps any window on top" }],
+    ...(phoneLinked() ? [["phone", { label: "Phone…", icon: "phone", fn: panel("phone"), tip: "Send text, links and files to your phone, and see what came from it" }]] as [MenuItemId, MenuAct][] : []),
     ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: "Your last 30 copies. Ctrl+Alt+V pastes as plain text" }],
     ["launcher", { label: "Launcher…", icon: "rocket", fn: panel("launcher"), tip: "Open apps, folders and sites. Ctrl+Alt+Space from anywhere" }],
     ["reminders", { label: "Reminders…", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns" }],
@@ -1028,8 +1030,16 @@ async function boot() {
   }, 1000);
   await shelf.load().catch((e) => console.error("shelf", e));
   await setupDrop(buddy, ui, () => brain.onPoke(0.04), shelf);
+  await setupPhone({
+    b: buddy, ui, shelf,
+    present: () => !brain.presence.locked && (brain.presence.youIdleMs ?? brain.presence.idleMs) < 2 * 60_000,
+    download: (url) => void offerDownload(buddy, ui, url),
+  });
   // a downloaded update installs when the PC is locked or you've been away 10+ minutes
-  startUpdateChecks(buddy, ui, () => ({ away: brain.presence.locked || brain.awayMs >= 10 * 60_000, busy: voice.inCall || brain.focus.running }));
+  // …but not while Claude Code is mid-task (restarting then would miss the end of it), nor in the
+  // minute after one finishes (its message to your phone may still be going)
+  const claudeBusy = () => !!claude && (claude.sessions().some((s) => s.state === "working" && Date.now() - s.seen < 5 * 60_000) || Date.now() - claude.lastStopAt < 60_000);
+  startUpdateChecks(buddy, ui, () => ({ away: brain.presence.locked || brain.awayMs >= 10 * 60_000, busy: voice.inCall || brain.focus.running || claudeBusy() }));
   brain.calendar.onChange = () => ui.refreshMenu();
   await brain.calendar.start();
   // Microphone: Ctrl+Alt+M (Rust) or the menu switch toggles it; a poll catches changes made elsewhere.

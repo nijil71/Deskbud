@@ -2,6 +2,7 @@ mod backup;
 mod beat;
 mod calendar;
 mod cc;
+mod ccnow;
 mod clip;
 mod convert;
 mod dl;
@@ -151,6 +152,63 @@ async fn tg_test() -> Result<(), String> {
 #[tauri::command]
 fn tg_unlink() -> Result<(), String> {
     notify::unlink()
+}
+
+/// Phone handoff, PC → phone: files (dropped on him) and text or links.
+#[tauri::command]
+async fn tg_send_files(paths: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || notify::send_files(&paths)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn tg_send_note(text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || notify::send_note(&text)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn tg_send_text_file(text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || notify::send_text_file(&text)).await.map_err(|e| e.to_string())?
+}
+
+/// The Windows "Open" dialog (several files), over the panel. Empty when cancelled.
+#[tauri::command]
+async fn pick_files(app: AppHandle, title: String) -> Vec<String> {
+    let owner = app.get_webview_window("panel").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    // COM single-threaded on a thread of its own (pool threads may already be multithreaded)
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(win::pick_files(owner, &title));
+    });
+    tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or_default()).await.unwrap_or_default()
+}
+
+#[derive(Serialize)]
+struct FileInfo {
+    path: String,
+    name: String,
+    size: u64,
+    dir: bool,
+    exists: bool,
+}
+
+/// Name, size and kind of each path (the Phone tab's list, before anything is sent).
+#[tauri::command]
+fn file_infos(paths: Vec<String>) -> Vec<FileInfo> {
+    paths
+        .into_iter()
+        .map(|p| {
+            let path = std::path::Path::new(&p);
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.clone());
+            let md = std::fs::metadata(path).ok();
+            FileInfo {
+                size: md.as_ref().map(|m| m.len()).unwrap_or(0),
+                dir: md.as_ref().is_some_and(|m| m.is_dir()),
+                exists: md.is_some(),
+                name,
+                path: p,
+            }
+        })
+        .collect()
 }
 
 /// Place the buddy window (screen physical px) in one SetWindowPos: position and size together.
@@ -1336,6 +1394,11 @@ pub fn run() {
             tg_claude,
             tg_test,
             tg_unlink,
+            tg_send_files,
+            tg_send_note,
+            tg_send_text_file,
+            pick_files,
+            file_infos,
             ports_list,
             port_stop,
             app_updates,
@@ -1482,6 +1545,7 @@ pub fn run() {
             input::hook_drop_paths(&handle);
             cc::upgrade_hooks();
             cc::worker(handle.clone());
+            notify::start(handle.clone());
             inbox::worker(handle.clone());
             Ok(())
         })

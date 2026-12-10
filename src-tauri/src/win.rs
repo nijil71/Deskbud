@@ -1274,3 +1274,42 @@ mod idle_tests {
         assert_eq!(yours_at(3, u32::MAX - 10, 77), 77);
     }
 }
+
+/// The Windows "Open" dialog for picking several files, over `owner` (0 = no owner). Blocks until
+/// it closes; empty when cancelled. Runs COM single-threaded, so call it on a thread of its own.
+pub fn pick_files(owner: isize, title: &str) -> Vec<String> {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, SIGDN_FILESYSPATH,
+    };
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let run = || -> windows::core::Result<Vec<String>> {
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            d.SetOptions(d.GetOptions()? | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM)?;
+            d.SetTitle(&HSTRING::from(title))?;
+            // an error here is "cancelled"
+            d.Show((owner != 0).then(|| HWND(owner as *mut c_void)))?;
+            let items = d.GetResults()?;
+            let mut out = Vec::new();
+            for i in 0..items.GetCount()? {
+                let p = items.GetItemAt(i)?.GetDisplayName(SIGDN_FILESYSPATH)?;
+                if let Ok(s) = p.to_string() {
+                    if !s.is_empty() {
+                        out.push(s);
+                    }
+                }
+                CoTaskMemFree(Some(p.0 as *const c_void));
+            }
+            Ok(out)
+        };
+        let out = run().unwrap_or_default();
+        if init.is_ok() {
+            CoUninitialize();
+        }
+        out
+    }
+}

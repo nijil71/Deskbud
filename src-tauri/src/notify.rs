@@ -44,6 +44,12 @@ struct Cfg {
     /// Claude's permission requests, with Allow / Deny (while away)
     #[serde(default)]
     approvals: bool,
+    /// phone ↔ PC: what you send the bot comes to the PC, and "Send to phone" goes the other way
+    #[serde(default = "yes")]
+    handoff: bool,
+    /// "/claude" answers with what each Claude Code session is doing (ccnow.rs)
+    #[serde(default)]
+    status: bool,
 }
 
 fn yes() -> bool {
@@ -59,6 +65,10 @@ pub struct Options {
     claude: bool,
     inbox: bool,
     approvals: bool,
+    handoff: bool,
+    /// left out: stays as it is
+    #[serde(default)]
+    status: Option<bool>,
 }
 
 fn cfg_file() -> std::path::PathBuf {
@@ -360,6 +370,8 @@ pub struct Status {
     claude: bool,
     inbox: bool,
     approvals: bool,
+    handoff: bool,
+    status: bool,
     error: String,
     levels: Vec<u8>,
     has_battery: bool,
@@ -376,6 +388,8 @@ pub fn status() -> Status {
         claude: c.as_ref().is_some_and(|c| c.claude),
         inbox: c.as_ref().is_some_and(|c| c.inbox),
         approvals: c.as_ref().is_some_and(|c| c.approvals),
+        handoff: c.as_ref().is_some_and(|c| c.handoff),
+        status: c.as_ref().is_some_and(|c| c.status),
         error: LAST_ERR.lock().unwrap().clone(),
         levels: levels(crit()),
         has_battery: crate::win::battery().0,
@@ -425,9 +439,14 @@ pub fn link_wait() -> Result<String, String> {
         let ups = match api(&token, "getUpdates", body, 30) {
             Ok(v) => v,
             // a webhook is set on this bot (used elsewhere before): updates can't be polled until it's gone
-            Err(e) if e.code == 409 && !unhooked => {
-                unhooked = true;
-                let _ = api(&token, "deleteWebhook", json!({}), 15);
+            // (or the phone listener's last request is still open: it stops while a link is pending)
+            Err(e) if e.code == 409 => {
+                if !unhooked {
+                    unhooked = true;
+                    let _ = api(&token, "deleteWebhook", json!({}), 15);
+                } else {
+                    std::thread::sleep(Duration::from_secs(2));
+                }
                 continue;
             }
             Err(e) if e.code == 0 => {
@@ -466,6 +485,8 @@ pub fn link_wait() -> Result<String, String> {
             claude: keep.as_ref().is_none_or(|o| o.claude),
             inbox: keep.as_ref().is_none_or(|o| o.inbox),
             approvals: keep.as_ref().is_some_and(|o| o.approvals),
+            handoff: keep.as_ref().is_none_or(|o| o.handoff),
+            status: keep.as_ref().is_some_and(|o| o.status),
         };
         set_cfg(Some(c.clone()))?;
         *PENDING.lock().unwrap() = None;
@@ -484,8 +505,29 @@ pub fn cancel_link() {
 
 pub fn set_options(o: Options) -> Result<(), String> {
     let mut c = cfg().ok_or("Link Telegram first")?;
-    (c.low, c.unplug, c.full, c.claude, c.inbox, c.approvals) = (o.low, o.unplug, o.full, o.claude, o.inbox, o.approvals);
-    set_cfg(Some(c))
+    let was = c.status;
+    (c.low, c.unplug, c.full, c.claude, c.inbox, c.approvals, c.handoff) = (o.low, o.unplug, o.full, o.claude, o.inbox, o.approvals, o.handoff);
+    if let Some(s) = o.status {
+        c.status = s;
+    }
+    set_cfg(Some(c.clone()))?;
+    if c.status != was {
+        crate::ccnow::set_enabled(c.status);
+        bot_commands(&c);
+    }
+    Ok(())
+}
+
+/// "/claude" in the bot's command menu while it answers it.
+fn bot_commands(c: &Cfg) {
+    let c = c.clone();
+    std::thread::spawn(move || {
+        let _ = if c.status {
+            api(&c.token, "setMyCommands", json!({ "commands": [{ "command": "claude", "description": "What Claude Code is doing right now" }] }), 20)
+        } else {
+            api(&c.token, "deleteMyCommands", json!({}), 20)
+        };
+    });
 }
 
 pub fn test() -> Result<(), String> {
@@ -500,6 +542,7 @@ pub fn test() -> Result<(), String> {
 pub fn unlink() -> Result<(), String> {
     cancel_link();
     set_err("");
+    crate::ccnow::set_enabled(false);
     set_cfg(None)
 }
 
@@ -507,6 +550,8 @@ pub fn unlink() -> Result<(), String> {
 
 static IDLE_MS: AtomicU64 = AtomicU64::new(0);
 static LOCKED: AtomicBool = AtomicBool::new(false);
+/// The presence worker has said at least once (until then, "away" isn't known yet).
+static PRESENCE_KNOWN: AtomicBool = AtomicBool::new(false);
 /// The same "away" as the buddy's: past this, a bubble would go unseen.
 const AWAY_MS: u64 = 2 * 60_000;
 
@@ -514,6 +559,7 @@ const AWAY_MS: u64 = 2 * 60_000;
 pub fn set_presence(idle_ms: u64, locked: bool) {
     IDLE_MS.store(idle_ms, Ordering::Relaxed);
     LOCKED.store(locked, Ordering::Relaxed);
+    PRESENCE_KNOWN.store(true, Ordering::Relaxed);
 }
 
 fn away() -> bool {
@@ -548,7 +594,6 @@ enum Op {
     Cancel(String),
     Desk(String, String),
     Callback(Value),
-    Text(String),
 }
 
 fn ops() -> &'static Sender<Op> {
@@ -572,11 +617,6 @@ fn ops() -> &'static Sender<Op> {
                         }
                     }
                     Op::Callback(q) => on_callback(&c, &q),
-                    Op::Text(t) => {
-                        if let Err(e) = send_text(&c, &t, false) {
-                            set_err(&explain(&e));
-                        }
-                    }
                 }
             }
         });
@@ -697,6 +737,17 @@ fn on_callback(c: &Cfg, q: &Value) {
     if q["from"]["id"].as_i64() != Some(c.chat) {
         return reply("That's not yours to answer");
     }
+    if q["data"].as_str() == Some(STATUS_CB) {
+        if !c.status {
+            return reply("That's switched off on the PC");
+        }
+        let Some(m) = q["message"]["message_id"].as_i64() else { return reply("") };
+        return match send_status(c, Some(m)) {
+            Ok(()) => reply("Updated"),
+            Err(e) if e.desc.contains("not modified") => reply("Nothing new yet"),
+            Err(e) => reply(&explain(&e)),
+        };
+    }
     let Some((ans, id)) = q["data"].as_str().and_then(parse_cb) else { return reply("") };
     let Some(a) = take_ask(id) else {
         reply("Already answered");
@@ -718,30 +769,46 @@ fn on_callback(c: &Cfg, q: &Value) {
     finish(c, &a, &format!("📱 {l}"));
 }
 
-/// Long-polls for button taps, only while a question is open.
+/// Long-polls Telegram for button taps (while a question is open) and, with the phone handoff or
+/// "/claude" on, for what you send the bot. Pauses while a new link is being made (that polls on its own).
 fn poller() {
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
         std::thread::spawn(|| {
-            let mut offset: Option<i64> = None;
+            let mut offset: Option<(String, i64)> = None;
             loop {
-                let Some(c) = cfg().filter(|_| !ASKS.lock().unwrap().is_empty()) else {
+                let Some(c) = cfg().filter(|c| (c.handoff || c.status || !ASKS.lock().unwrap().is_empty()) && PENDING.lock().unwrap().is_none()) else {
                     std::thread::sleep(Duration::from_secs(1));
                     continue;
                 };
-                let mut body = json!({ "timeout": 20, "allowed_updates": ["callback_query"] });
-                if let Some(o) = offset {
-                    body["offset"] = o.into();
+                // where the last run stopped (updates are kept by Telegram for 24 h, so a photo sent
+                // while the laptop was off arrives once it's back); per bot, a new token starts over
+                let bot_id = c.token.split(':').next().unwrap_or_default().to_string();
+                if offset.as_ref().is_none_or(|o| o.0 != bot_id) {
+                    offset = Some((bot_id.clone(), load_offset(&bot_id).unwrap_or(0)));
                 }
-                match api(&c.token, "getUpdates", body, 35) {
+                let messages = c.handoff || c.status;
+                let kinds = if messages { json!(["callback_query", "message"]) } else { json!(["callback_query"]) };
+                let mut body = json!({ "timeout": 25, "allowed_updates": kinds });
+                if let Some((_, o)) = offset.as_ref().filter(|o| o.1 > 0) {
+                    body["offset"] = (*o).into();
+                }
+                match api(&c.token, "getUpdates", body, 40) {
                     Ok(ups) => {
+                        let mut next = None;
                         for u in ups.as_array().into_iter().flatten() {
                             if let Some(id) = u["update_id"].as_i64() {
-                                offset = Some(id + 1);
+                                next = Some(id + 1);
                             }
                             if u["callback_query"].is_object() {
                                 let _ = ops().send(Op::Callback(u["callback_query"].clone()));
+                            } else if u["message"].is_object() && messages {
+                                let _ = incoming().send(u["message"].clone());
                             }
+                        }
+                        if let Some(n) = next {
+                            offset = Some((bot_id.clone(), n));
+                            save_offset(&bot_id, n);
                         }
                     }
                     Err(e) => std::thread::sleep(Duration::from_secs(if e.code == 0 || e.code == 409 { 3 } else { 10 })),
@@ -749,6 +816,274 @@ fn poller() {
             }
         });
     });
+}
+
+fn offset_file() -> std::path::PathBuf {
+    cfg_file().with_file_name("telegram-offset.txt")
+}
+
+/// "<bot id> <next update id>": not secret (the bot id is the public part of the token).
+fn load_offset(bot: &str) -> Option<i64> {
+    let s = std::fs::read_to_string(offset_file()).ok()?;
+    let (b, n) = s.trim().split_once(' ')?;
+    (b == bot).then(|| n.parse().ok()).flatten()
+}
+
+fn save_offset(bot: &str, n: i64) {
+    let _ = std::fs::write(offset_file(), format!("{bot} {n}"));
+}
+
+/// Start listening (from setup): needed for the phone handoff before any question is asked.
+pub fn start(app: tauri::AppHandle) {
+    let _ = APP.set(app);
+    // the hooks read the switch from a file: keep it in step (and its menu entry)
+    let c = cfg();
+    crate::ccnow::set_enabled(c.as_ref().is_some_and(|c| c.status));
+    if let Some(c) = c.filter(|c| c.status) {
+        bot_commands(&c);
+    }
+    poller();
+}
+
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+// ---------------------------------------------------------------- phone → PC
+
+/// The biggest file a bot may download (Bot API getFile) and upload (sendDocument).
+const MAX_IN: u64 = 20 * 1024 * 1024;
+const MAX_OUT: u64 = 50 * 1024 * 1024;
+
+#[derive(Debug, PartialEq)]
+struct PhoneFile {
+    id: String,
+    name: String,
+    size: u64,
+    image: bool,
+}
+
+/// The file in a message you sent the bot, if any, with a name to save it under. `stamp` names the
+/// ones Telegram sends without a name (photos, voice notes): "2026-12-10 14.32.05".
+fn phone_file(m: &Value, stamp: &str) -> Option<PhoneFile> {
+    let pick = |v: &Value, default: String, image: bool| -> Option<PhoneFile> {
+        let id = v["file_id"].as_str()?.to_string();
+        let name = v["file_name"].as_str().map(str::to_string).filter(|n| !n.trim().is_empty()).unwrap_or(default);
+        let image = image || v["mime_type"].as_str().is_some_and(|m| m.starts_with("image/"));
+        Some(PhoneFile { id, name: safe_name(&name), size: v["file_size"].as_u64().unwrap_or(0), image })
+    };
+    if let Some(sizes) = m["photo"].as_array() {
+        // several sizes, the biggest last
+        return pick(sizes.last()?, format!("Photo {stamp}.jpg"), true);
+    }
+    for (k, default) in [
+        ("document", format!("File {stamp}")),
+        ("video", format!("Video {stamp}.mp4")),
+        ("animation", format!("GIF {stamp}.mp4")),
+        ("audio", format!("Audio {stamp}.mp3")),
+        ("voice", format!("Voice note {stamp}.ogg")),
+        ("video_note", format!("Video note {stamp}.mp4")),
+    ] {
+        if m[k].is_object() {
+            return pick(&m[k], default, false);
+        }
+    }
+    None
+}
+
+/// A file name Windows accepts: no path, no reserved characters or device names, not too long.
+fn safe_name(name: &str) -> String {
+    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let mut s: String = name.chars().map(|c| if c.is_control() || r#"<>:"|?*"#.contains(c) { '_' } else { c }).collect();
+    s = s.trim().trim_end_matches(['.', ' ']).to_string();
+    if s.chars().count() > 120 {
+        let ext = s.rsplit_once('.').map(|(_, e)| e.to_string()).filter(|e| e.len() <= 8);
+        let stem: String = s.chars().take(110).collect();
+        s = match ext { Some(e) => format!("{}.{e}", stem.trim_end_matches(['.', ' '])), None => stem };
+    }
+    let stem = s.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str()) || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit());
+    if s.is_empty() || s.starts_with('.') {
+        s = format!("file{s}");
+    }
+    if reserved {
+        s = format!("_{s}");
+    }
+    s
+}
+
+/// `name` in `dir`, or "name (2).ext", "name (3).ext"… if that's taken: never overwrite.
+fn free_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let p = dir.join(name);
+    if !p.exists() {
+        return p;
+    }
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (name.to_string(), String::new()),
+    };
+    (2..).map(|i| dir.join(format!("{stem} ({i}){ext}"))).find(|p| !p.exists()).unwrap()
+}
+
+fn stamp() -> String {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{}-{:02}-{:02} {:02}.{:02}.{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
+/// Received: a 👌 on your message, so the phone shows it got there.
+fn ack(c: &Cfg, m: &Value) {
+    let _ = api(&c.token, "setMessageReaction", json!({ "chat_id": c.chat, "message_id": m["message_id"], "reaction": [{ "type": "emoji", "emoji": "👌" }] }), 15);
+}
+
+/// Messages you send the bot, one at a time (a 20 MB download mustn't hold up a button tap).
+fn incoming() -> &'static Sender<Value> {
+    static TX: OnceLock<Sender<Value>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Value>();
+        std::thread::spawn(move || {
+            for m in rx {
+                if let Some(c) = cfg() {
+                    receive(&c, &m);
+                }
+            }
+        });
+        tx
+    })
+}
+
+fn emit(v: Value) {
+    use tauri::Emitter;
+    if let Some(app) = APP.get() {
+        let _ = app.emit("phone-in", v);
+    }
+}
+
+fn receive(c: &Cfg, m: &Value) {
+    // only you, in your own chat with the bot
+    if m["chat"]["id"].as_i64() != Some(c.chat) || m["from"]["id"].as_i64() != Some(c.chat) {
+        return;
+    }
+    let reply = |t: &str| {
+        let _ = api(&c.token, "sendMessage", json!({ "chat_id": c.chat, "text": t, "reply_parameters": { "message_id": m["message_id"], "allow_sending_without_reply": true } }), 20);
+    };
+    let text = m["text"].as_str().unwrap_or_default().trim();
+    if asks_status(text) {
+        if !c.status {
+            return reply("I can't tell you that yet. On the PC: Settings → Alerts on my phone → turn on “Answer /claude with what Claude is doing”.");
+        }
+        if let Err(e) = send_status(c, None) {
+            set_err(&explain(&e));
+        }
+        return;
+    }
+    if !c.handoff {
+        if !text.starts_with("/start") {
+            reply("Send /claude to see what Claude Code is doing. (Sending things to the PC is switched off: Settings → Alerts on my phone.)");
+        }
+        return;
+    }
+    let caption = m["caption"].as_str().unwrap_or_default();
+    if let Some(f) = phone_file(m, &stamp()) {
+        if f.size > MAX_IN {
+            return reply(&format!("That's {} MB. Telegram only lets a bot pass on files up to 20 MB, so send this one another way.", f.size / 1_000_000));
+        }
+        let got = (|| -> Result<std::path::PathBuf, String> {
+            let info = api(&c.token, "getFile", json!({ "file_id": f.id }), 20).map_err(|e| explain(&e))?;
+            let fp = info["file_path"].as_str().ok_or("Telegram didn't give the file")?;
+            let data = crate::net::get(&format!("https://api.telegram.org/file/bot{}/{fp}", c.token), MAX_IN as usize + 1024, Duration::from_secs(300))?;
+            let dir = crate::win::downloads_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            let path = free_path(&dir, &f.name);
+            std::fs::write(&path, data).map_err(|e| format!("Couldn't save it in Downloads: {e}"))?;
+            Ok(path)
+        })();
+        match got {
+            Ok(path) => {
+                ack(c, m);
+                let size = std::fs::metadata(&path).map(|x| x.len()).unwrap_or(f.size);
+                emit(json!({ "kind": "file", "path": path.to_string_lossy(), "name": path.file_name().map(|n| n.to_string_lossy().to_string()), "size": size, "image": f.image, "caption": caption }));
+            }
+            // not the token: errors from net::get never include the link
+            Err(e) => reply(&format!("Couldn't get that onto the PC: {e}")),
+        }
+        return;
+    }
+    if text.starts_with('/') {
+        if text != "/start" && !text.starts_with("/start ") {
+            reply(if c.status {
+                "Send me text, a link, a photo or a file (up to 20 MB) and it shows up on your PC. /claude shows what Claude Code is doing."
+            } else {
+                "Send me text, a link, a photo or a file (up to 20 MB) and it shows up on your PC."
+            });
+        }
+        return;
+    }
+    if text.is_empty() {
+        return reply("I can pass on text, links, photos and files (up to 20 MB).");
+    }
+    ack(c, m);
+    emit(json!({ "kind": "text", "text": text }));
+}
+
+// ---------------------------------------------------------------- PC → phone
+
+/// Send files to your chat as documents (full quality: photos aren't recompressed). Each up to
+/// 50 MB, Telegram's limit for bots. Ok(how many went).
+pub fn send_files(paths: &[String]) -> Result<usize, String> {
+    let c = cfg().ok_or("Link Telegram first: Settings → Alerts on my phone")?;
+    let mut sent = 0;
+    for p in paths {
+        let path = std::path::Path::new(p);
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
+        let md = std::fs::metadata(path).map_err(|_| format!("Can't find {name}"))?;
+        if md.is_dir() {
+            return Err(format!("{name} is a folder. Zip it first (right-click → Compress to ZIP), then send the zip"));
+        }
+        if md.len() > MAX_OUT {
+            return Err(format!("{name} is {} MB. Telegram lets a bot send files up to 50 MB", md.len() / 1_000_000));
+        }
+        let data = std::fs::read(path).map_err(|e| format!("Couldn't read {name}: {e}"))?;
+        // ~1 MB/s on a slow uplink, plus a minute
+        let secs = 60 + md.len() / 1_000_000;
+        let url = format!("https://api.telegram.org/bot{}/sendDocument", c.token);
+        let (code, body) = crate::net::post_file(&url, &[("chat_id", c.chat.to_string())], "document", &name, &data, Duration::from_secs(secs))
+            .map_err(|_| explain(&ApiErr { code: 0, desc: String::new(), retry: None }))?;
+        let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        if v["ok"].as_bool() != Some(true) {
+            let e = ApiErr { code: v["error_code"].as_u64().map(|c| c as u16).unwrap_or(code), desc: v["description"].as_str().unwrap_or_default().to_string(), retry: None };
+            return Err(if sent > 0 { format!("Sent {sent}, then: {}", explain(&e)) } else { explain(&e) });
+        }
+        sent += 1;
+    }
+    set_err("");
+    Ok(sent)
+}
+
+/// Send text or a link to your chat (Telegram's limit is 4096 characters a message).
+pub fn send_note(text: &str) -> Result<(), String> {
+    let c = cfg().ok_or("Link Telegram first: Settings → Alerts on my phone")?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("Nothing to send".into());
+    }
+    if text.chars().count() > 4000 {
+        return Err("That's too long for one Telegram message. Save it as a file and send that".into());
+    }
+    send_text(&c, text, false).map_err(|e| explain(&e))
+}
+
+/// Text too long for one message: sent as a .txt file instead (removed again afterwards).
+pub fn send_text_file(text: &str) -> Result<(), String> {
+    cfg().ok_or("Link Telegram first: Settings → Alerts on my phone")?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("Nothing to send".into());
+    }
+    let dir = std::env::temp_dir().join("deskbud-phone");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make the file: {e}"))?;
+    let path = dir.join(format!("Text from PC {}.txt", stamp()));
+    std::fs::write(&path, text).map_err(|e| format!("Couldn't make the file: {e}"))?;
+    let res = send_files(&[path.to_string_lossy().to_string()]).map(|_| ());
+    let _ = std::fs::remove_file(&path);
+    res
 }
 
 /// A new line in the inbox (inbox.rs worker). Away, and switched on: sent to your phone too, and
@@ -796,21 +1131,126 @@ fn fmt_dur(ms: u64) -> String {
 }
 
 /// Claude Code finished a long task ("done") or needs you ("needs"): to your phone while away.
-pub fn claude(kind: &str, project: &str, dur_ms: u64, message: &str) {
+/// Claude needs you (from the buddy window, which knows when a request is already in his bubble).
+/// "Finished" comes from cc.rs instead (`claude_done`), so a restart in between can't lose it.
+pub fn claude(kind: &str, project: &str, _dur_ms: u64, message: &str) {
     let Some(c) = cfg() else { return };
-    if !c.claude || !away() {
+    if !c.claude || kind != "needs" || !away() {
         return;
     }
     let at = if project.is_empty() { String::new() } else { format!(" in {project}") };
-    let text = match kind {
-        "done" => format!("✅ Claude finished{at} (took {}).", fmt_dur(dur_ms)),
-        "needs" => {
-            let m: String = message.trim().chars().take(300).collect();
-            format!("🔔 Claude needs you{at}.{}", if m.is_empty() { String::new() } else { format!("\n{m}") })
+    let m: String = message.trim().chars().take(300).collect();
+    let _ = texts().send((format!("🔔 Claude needs you{at}.{}", if m.is_empty() { String::new() } else { format!("\n{m}") }), Instant::now()));
+}
+
+/// A long Claude Code task finished (cc.rs worker): to your phone at once if you're away.
+/// `missed_at`: it finished while Deskbud wasn't running (when, in ms), found on its next start.
+pub fn claude_done(project: &str, took_ms: u64, missed_at: Option<u64>) {
+    let Some(c) = cfg() else { return };
+    if !c.claude {
+        return;
+    }
+    let at = if project.is_empty() { String::new() } else { format!(" in {project}") };
+    let mut text = format!("✅ Claude finished{at} (took {}).", fmt_dur(took_ms));
+    let Some(when) = missed_at else {
+        if away() {
+            let _ = texts().send((text, Instant::now()));
         }
-        _ => return,
+        return;
     };
-    let _ = ops().send(Op::Text(text));
+    // just started: wait for the first word on whether you're at the desk
+    std::thread::spawn(move || {
+        for _ in 0..40 {
+            if PRESENCE_KNOWN.load(Ordering::Relaxed) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        if !away() {
+            return;
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let mins = now.saturating_sub(when) / 60_000;
+        if mins >= 1 {
+            text.push_str(&format!(" That was {mins} min ago, while Deskbud was restarting."));
+        }
+        let _ = texts().send((text, Instant::now()));
+    });
+}
+
+/// Claude messages, in order; one Telegram couldn't take is tried again every 30 s for 15 minutes.
+fn texts() -> &'static Sender<(String, Instant)> {
+    static TX: OnceLock<Sender<(String, Instant)>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<(String, Instant)>();
+        std::thread::spawn(move || {
+            let mut queue: std::collections::VecDeque<(String, Instant)> = std::collections::VecDeque::new();
+            loop {
+                let got = if queue.is_empty() { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) } else { rx.recv_timeout(Duration::from_secs(30)) };
+                match got {
+                    Ok(t) => queue.push_back(t),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+                while let Ok(t) = rx.try_recv() {
+                    queue.push_back(t);
+                }
+                while let Some((text, at)) = queue.front().cloned() {
+                    if at.elapsed() > Duration::from_secs(15 * 60) {
+                        queue.pop_front();
+                        continue;
+                    }
+                    let Some(c) = cfg() else {
+                        queue.clear();
+                        break;
+                    };
+                    let late = at.elapsed().as_secs() / 60;
+                    let text = if late >= 1 { format!("{text} (from {late} min ago: I was offline)") } else { text };
+                    match send_text(&c, &text, false) {
+                        Ok(()) => {
+                            set_err("");
+                            queue.pop_front();
+                        }
+                        Err(e) if e.code == 0 || e.code >= 500 => {
+                            set_err(&explain(&e));
+                            break; // offline: try again in 30 s
+                        }
+                        Err(e) if e.code == 429 => std::thread::sleep(Duration::from_secs(e.retry.unwrap_or(5).min(60))),
+                        Err(e) => {
+                            set_err(&explain(&e));
+                            queue.pop_front();
+                        }
+                    }
+                }
+            }
+        });
+        tx
+    })
+}
+
+const STATUS_CB: &str = "cc:r";
+
+/// "/claude", "/status", "claude", "status" (and "/claude@yourbot", from the command menu in a group).
+fn asks_status(text: &str) -> bool {
+    let t = text.trim().trim_end_matches(['?', '!', '.']).to_lowercase();
+    let t = t.split('@').next().unwrap_or_default().trim();
+    matches!(t, "/claude" | "/status" | "claude" | "status")
+}
+
+/// What each Claude Code session is doing, with a Refresh button; `edit`: update that message.
+fn send_status(c: &Cfg, edit: Option<i64>) -> Result<(), ApiErr> {
+    let mut body = json!({
+        "chat_id": c.chat, "text": crate::ccnow::report(), "parse_mode": "HTML",
+        "link_preview_options": { "is_disabled": true },
+        "reply_markup": { "inline_keyboard": [[{ "text": "🔄 Refresh", "callback_data": STATUS_CB }]] },
+    });
+    match edit {
+        Some(m) => {
+            body["message_id"] = m.into();
+            api(&c.token, "editMessageText", body, 20).map(|_| ())
+        }
+        None => api(&c.token, "sendMessage", body, 20).map(|_| ()),
+    }
 }
 
 #[cfg(test)]
@@ -951,7 +1391,7 @@ mod tests {
     #[test]
     fn old_configs_get_the_new_switches() {
         let old: Cfg = serde_json::from_str(r#"{"token":"t","chat":1,"bot":"b","low":true,"unplug":false,"full":false}"#).unwrap();
-        assert!(old.claude && old.inbox && !old.approvals);
+        assert!(old.claude && old.inbox && !old.approvals && old.handoff);
     }
 
     #[test]
@@ -975,6 +1415,49 @@ mod tests {
     fn telegram_answers() {
         let e = connect("123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").err().unwrap();
         assert!(e.contains("doesn't know that token"), "{e}");
+    }
+
+    #[test]
+    fn phone_files_get_a_name_and_the_biggest_photo() {
+        let st = "2026-12-10 14.32.05";
+        let photo = json!({ "photo": [{ "file_id": "s", "file_size": 10 }, { "file_id": "big", "file_size": 900 }] });
+        assert_eq!(phone_file(&photo, st), Some(PhoneFile { id: "big".into(), name: "Photo 2026-12-10 14.32.05.jpg".into(), size: 900, image: true }));
+        let doc = json!({ "document": { "file_id": "d", "file_name": "../Budget: Q4?.xlsx", "file_size": 5, "mime_type": "application/vnd" } });
+        assert_eq!(phone_file(&doc, st).unwrap().name, "Budget_ Q4_.xlsx");
+        let img = json!({ "document": { "file_id": "d", "file_name": "scan.png", "mime_type": "image/png" } });
+        assert!(phone_file(&img, st).unwrap().image);
+        let voice = json!({ "voice": { "file_id": "v", "file_size": 3 } });
+        assert_eq!(phone_file(&voice, st).unwrap().name, "Voice note 2026-12-10 14.32.05.ogg");
+        assert_eq!(phone_file(&json!({ "text": "hi" }), st), None);
+        assert_eq!(phone_file(&json!({ "sticker": { "file_id": "x" } }), st), None);
+    }
+
+    #[test]
+    fn safe_names() {
+        assert_eq!(safe_name("a/b\\c.txt"), "c.txt");
+        assert_eq!(safe_name("CON.txt"), "_CON.txt");
+        assert_eq!(safe_name("com1"), "_com1");
+        assert_eq!(safe_name("compiler.txt"), "compiler.txt");
+        assert_eq!(safe_name("  .hidden"), "file.hidden");
+        assert_eq!(safe_name("x. "), "x");
+        assert_eq!(safe_name(""), "file");
+        let long = format!("{}.pdf", "a".repeat(300));
+        let s = safe_name(&long);
+        assert!(s.ends_with(".pdf") && s.chars().count() <= 120, "{s}");
+    }
+
+    #[test]
+    fn never_overwrites() {
+        let d = std::env::temp_dir().join("deskbud-phone-test");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(free_path(&d, "a.jpg"), d.join("a.jpg"));
+        std::fs::write(d.join("a.jpg"), b"x").unwrap();
+        std::fs::write(d.join("a (2).jpg"), b"x").unwrap();
+        assert_eq!(free_path(&d, "a.jpg"), d.join("a (3).jpg"));
+        std::fs::write(d.join("noext"), b"x").unwrap();
+        assert_eq!(free_path(&d, "noext"), d.join("noext (2)"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
