@@ -60,6 +60,8 @@ export interface Settings {
   /** start-of-day brief: early in your shift, one bubble with the meetings ahead, the longest free
    *  stretch, GitHub things waiting, loose ends and the weather (services/brief.ts) */
   brief: boolean;
+  /** a fun fact from Wikipedia's "Did you know" at the end of the brief (services/funfact.ts; offline) */
+  briefFact: boolean;
   /** sing along: while a song plays he shows its lyrics in time, from LRCLIB (sends the song's
    *  title and artist there, so it's off until you switch it on) */
   singAlong: boolean;
@@ -159,6 +161,7 @@ export const DEFAULTS: Settings = {
   snippets: { on: false, list: SNIPPET_DEFAULTS.map((s) => ({ ...s })) },
   github: { on: false },
   brief: true,
+  briefFact: true,
   singAlong: false,
   hearing: true,
   appUpdates: { skip: {} },
@@ -298,6 +301,8 @@ export interface Memory {
   diary: { days: import("../buddy/diary").DayRec[] };
   /** his lines (buddy/lines.ts): line → when he last said it, so he doesn't repeat himself */
   lines: Record<string, number>;
+  /** the brief's fun fact (services/funfact.ts): how far into this install's order, and the day it moved on */
+  fact: { n: number; day: string };
 }
 
 export const MEMORY_DEFAULTS: Memory = {
@@ -306,6 +311,7 @@ export const MEMORY_DEFAULTS: Memory = {
   life: { needs: {}, homeFrac: 0.78, last: {} },
   lines: {},
   diary: { days: [] },
+  fact: { n: -1, day: "" },
 };
 
 export async function loadMemory(): Promise<Memory> {

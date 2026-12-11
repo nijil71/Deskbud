@@ -114,7 +114,7 @@ header button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline
 
 /* settings rows */
 .setting { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--hair); }
-.card h3 + .setting { border-top: 0; }
+.card h3 + .setting, .card > .setting:first-child { border-top: 0; }
 .setting small { display: block; color: var(--muted); font-size: var(--fs-2); font-weight: 400; margin-top: 1px; }
 .setting .ico { font-size: 17px; }
 .setting.sub { padding-left: 10px; flex-wrap: wrap; }
@@ -329,6 +329,36 @@ p.muted code { font: 11px ui-monospace, "Cascadia Code", Consolas, monospace; }
 .sg-h { margin: 18px 4px -2px; font-size: var(--fs-1); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .sgroup:first-of-type .sg-h { margin-top: 10px; }
 .sq-none { text-align: center; padding: 18px 0; }
+
+/* Settings: search + section menu stay at the top while you scroll */
+.snav { position: sticky; top: -4px; z-index: 3; margin: 0 -14px; padding: 4px 14px 8px; background: var(--bg); }
+.snav .sq { margin: 2px 0 8px; }
+.sjump { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.sjump::-webkit-scrollbar { display: none; }
+.sj { flex: none; font: inherit; font-size: var(--fs-2); font-weight: 600; color: var(--muted); background: transparent; border: 1px solid var(--hair-2); border-radius: 99px; padding: 4px 11px; cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
+.sj:hover { background: var(--soft); color: var(--ink); }
+.sj.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.sj:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sgroup > p.muted { margin: 2px 4px 0; }
+
+/* options that only matter while their switch is on */
+.subs { margin: 0 0 4px 4px; padding-left: 12px; border-left: 2px solid var(--hair); }
+.subs.off { display: none; }
+main.searching .subs.off { display: block; }
+.subs > input.full { margin-bottom: 6px; }
+
+/* a hint's "More" */
+.more-b { font: inherit; font-size: inherit; font-weight: 600; color: var(--ink); background: none; border: 0; padding: 0; margin-left: 2px; cursor: pointer; text-decoration: underline; text-decoration-color: var(--hair-2); text-underline-offset: 2px; }
+.more-b:hover { text-decoration-color: currentColor; }
+.more-b:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
+.more-t .cmd { display: flex; }
+#ml:empty { display: none; }
+
+/* a tab's link to its settings */
+.go-set { text-align: center; margin: 14px 0 4px; }
+.go-set a, .sgroup > p.muted a { color: var(--muted); }
+.go-set a:hover { color: var(--ink); }
+.go-set .i { vertical-align: -2px; margin-right: 3px; }
 
 /* Phone tab: text and files to your phone, and what came back */
 .ph-h { display: flex; align-items: center; gap: 7px; }

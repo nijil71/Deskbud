@@ -110,7 +110,7 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 | Hacker News stories | Every 20–40 minutes | [Hacker News API](https://github.com/HackerNews/API) | Panel → **News** tab |
 | Update check | About twice a day | GitHub (asks for the latest release) | Settings → App → Check for updates |
 | Update download | When there's a new version | GitHub (the release's installer and checksum file) | Settings → App → Install updates automatically |
-| Calendar link | Every 15 minutes, only if you add one | The calendar service the link is from (Outlook, Google, iCloud) | Reminders → Calendar (remove the link) |
+| Calendar link | Every 15 minutes, only if you add one | The calendar service the link is from (Outlook, Google, iCloud) | Settings → Work day → Meetings (remove the link) |
 | Sing along | Once per song, only if you switch it on | [LRCLIB](https://lrclib.net) (the song's title and artist) | Settings → What he gets up to → Sing along |
 | App updates | A few minutes after start, then every 6 hours | Microsoft's winget catalogue, through winget itself (the same check `winget upgrade` makes); updates download only when you click Update | Settings → Right-click menu → App updates |
 | Video downloads | Only when you click Video or MP3 | The video site, through yt-dlp | Don't click it |
@@ -183,7 +183,7 @@ Bug reports, ideas, new animations and code are all welcome. Start with [CONTRIB
 
 ## Built with
 
-[Tauri 2](https://v2.tauri.app) and Rust for the Windows side, TypeScript and SVG for the buddy (no images: every part of him is drawn and animated in code), [Open-Meteo](https://open-meteo.com) for weather, and the Windows OCR engine for reading text.
+[Tauri 2](https://v2.tauri.app) and Rust for the Windows side, TypeScript and SVG for the buddy (no images: every part of him is drawn and animated in code), [Open-Meteo](https://open-meteo.com) for weather, the Windows OCR engine for reading text, and English Wikipedia's [Did you know](https://en.wikipedia.org/wiki/Wikipedia:Did_you_know) hooks for the brief's fun facts (CC BY 3.0, by Wikipedia's editors, via the [enwiki-did-you-know](https://huggingface.co/datasets/derenrich/enwiki-did-you-know) dataset).
 
 ## License
 

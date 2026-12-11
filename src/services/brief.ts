@@ -1,6 +1,7 @@
 // The start-of-day brief, the pure part: what's ahead in the rest of your shift, in one bubble.
 // Meetings (from the calendar: classic Outlook, or the ICS link the new Outlook publishes), the
-// longest free stretch, GitHub things waiting for you, repos with work only on this PC, the weather.
+// longest free stretch, GitHub things waiting for you, repos with work only on this PC, the weather,
+// and a fun fact to start on (services/funfact.ts).
 // No imports, so tests can run it (tests/brief.test.ts). brain.ts decides when, and wires the clicks.
 
 export interface BriefMeeting { title: string; at: number; end: number; url: string }
@@ -25,9 +26,11 @@ export interface BriefIn {
   weather: string;
   /** the line icon for it: rain, snow, storm, sun or cloud */
   weatherIcon?: string;
+  /** today's fun fact (funfact.ts), or null when it's off or wouldn't load */
+  fact?: { text: string; url: string } | null;
 }
 
-export type BriefAct = "calendar" | "join" | "github" | "loose";
+export type BriefAct = "calendar" | "join" | "github" | "loose" | "fact";
 
 export interface BriefRow { icon: string; text: string; note?: string; act?: BriefAct }
 
@@ -102,6 +105,8 @@ export function buildBrief(i: BriefIn, clock: (ms: number) => string): BriefRow[
   if (i.loose) rows.push({ icon: "folder", text: `${i.loose} repo${i.loose > 1 ? "s" : ""} with work only on this PC`, note: "Uncommitted or not pushed yet", act: "loose" });
 
   if (i.weather) rows.push({ icon: i.weatherIcon || "cloud", text: i.weather });
+  // last: something to smile at before you start; click to read the article
+  if (i.fact) rows.push({ icon: "bulb", text: i.fact.text, note: "From Wikipedia's Did you know", act: "fact" });
   return rows;
 }
 

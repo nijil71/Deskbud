@@ -72,7 +72,7 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("contextmenu", (e) => { if (!(e.target as HTMLElement).closest("input,textarea")) e.preventDefault(); });
 
 const TABS = [
-  ["focus", "headphones", "Focus"], ["reminders", "clock", "Reminders"], ["notes", "note", "Notes"], ["news", "news", "News"], ["day", "comic", "My day"],
+  ["focus", "headphones", "Focus"], ["notes", "note", "Notes"], ["news", "news", "News"], ["day", "comic", "My day"],
   ["clipboard", "clipboard", "Clipboard"], ["phone", "phone", "Phone"], ["launcher", "rocket", "Launcher"], ["settings", "gear", "Settings"], ["help", "book", "Help"], ["lab", "film", "Lab"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -105,15 +105,22 @@ function renderTabs() {
   tabsEl.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-function show(tab: Tab | "week") {
-  if (tab === "week") { dayMode = "week"; weekIdx = 0; tab = "day"; } // the buddy's weekly recap opens this
-  current = TABS.some((t) => t[0] === tab) ? tab : "focus";
+/** where links that predate a tab's move land now (the tray, his menu, tips and the tour still say "reminders") */
+const MOVED: Record<string, string> = { reminders: "settings:day" };
+
+/** Open a tab: "notes", "week" (My day's week), or a Settings section like "settings:phone". */
+function show(route: string) {
+  route = MOVED[route] ?? route;
+  if (route === "week") { dayMode = "week"; weekIdx = 0; route = "day"; } // the buddy's weekly recap opens this
+  const [tab, at] = route.split(":");
+  if (tab === "settings") settingsAt = at ?? "";
+  current = TABS.some((t) => t[0] === tab) ? tab as Tab : "focus";
   cleanup.forEach((f) => f()); cleanup = [];
   renderTabs();
   // a quick rise when you switch tabs; none for the launcher, which you open with a hotkey to type into
   view.classList.remove("enter");
   if (current !== "launcher") { void view.offsetWidth; view.classList.add("enter"); }
-  ({ focus, reminders, notes, news, day, clipboard, phone, launcher, settings, help, lab: labTab } as Record<Tab, () => void>)[current]();
+  ({ focus, notes, news, day, clipboard, phone, launcher, settings, help, lab: labTab } as Record<Tab, () => void>)[current]();
 }
 
 // ------------------------------------------------------------------ Focus
@@ -150,20 +157,7 @@ async function focus() {
       </div>
       <p class="muted">During focus your buddy sits with a laptop & headphones, stays quiet and holds reminders until the break.</p>
     </section>
-    <section class="card">
-      <h3>${icon("eye")} Focus guard</h3>
-      <div class="setting"><span class="grow">Nudge me off distractions<small>During a focus round, switching to one of these gets a gentle "hey" from your buddy, with Back to work, 5 more min or End focus. Nothing is blocked.</small></span><label class="switch"><input type="checkbox" id="gon" ${S.guard.on ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">My distractions<small>Sites by name (they're matched in browser tab titles), programs by file name, e.g. discord.exe. Comma separated.</small></span></div>
-      <input id="glist" class="full" placeholder="e.g. YouTube, Reddit, discord.exe" value="${esc(S.guard.list.join(", "))}">
-    </section>
-    <section class="card">
-      <h3>${icon("volume")} Background noise</h3>
-      <div class="setting"><span class="grow">Sound<small>Made on the fly, so it never loops or fades out by itself. Pauses for calls.</small></span>
-        <select id="nsnd">${NOISE_KINDS.map((k) => `<option value="${k.id}" ${S.noise.sound === k.id ? "selected" : ""}>${k.label}</option>`).join("")}</select>
-        <button class="mini" id="ntry" title="Play or stop">${icon("play")}</button></div>
-      <div class="setting"><span class="grow">Volume</span><input type="range" id="nvol" min="0.05" max="1" step="0.05" value="${S.noise.volume}"></div>
-      <div class="setting"><span class="grow">Play during focus rounds<small>Starts with each round and stops for the break. Right-click your buddy → Background noise plays it any time.</small></span><label class="switch"><input type="checkbox" id="nfoc" ${S.noise.inFocus ? "checked" : ""}><i></i></label></div>
-    </section>`;
+    <p class="muted go-set"><a href="#" id="fset">${icon("gear")} Focus guard and background noise</a></p>`;
   const fg = $(".fg") as unknown as SVGCircleElement;
   const render = (st: FocusState) => {
     const rem = st.paused || st.phase === "idle" ? st.remaining : Math.max(0, st.endsAt - Date.now());
@@ -196,42 +190,34 @@ async function focus() {
     i.onchange = () => { S.focus[key] = Math.max(+i.min, Math.min(+i.max, +i.value || S.focus[key])); i.value = String(S.focus[key]); save(); };
   };
   bind("#fw", "work"); bind("#fs", "short"); bind("#fl", "long"); bind("#fr", "rounds");
-  $<HTMLInputElement>("#gon").onchange = (e) => { S.guard.on = (e.target as HTMLInputElement).checked; save(); };
-  $<HTMLSelectElement>("#nsnd").onchange = (e) => { S.noise.sound = (e.target as HTMLSelectElement).value as NoiseKind; save(); };
-  $<HTMLInputElement>("#nvol").oninput = (e) => { S.noise.volume = +(e.target as HTMLInputElement).value; save(); };
-  $<HTMLInputElement>("#nfoc").onchange = (e) => { S.noise.inFocus = (e.target as HTMLInputElement).checked; save(); };
-  $("#ntry").onclick = () => lab("__noise");
-  $<HTMLInputElement>("#glist").onchange = (e) => {
-    S.guard.list = (e.target as HTMLInputElement).value.split(",").map((k) => k.trim()).filter(Boolean).slice(0, 40);
-    save(); toast("Distractions saved");
-  };
+  $("#fset").onclick = (e) => { e.preventDefault(); show("settings:focus"); };
 }
 
-// ------------------------------------------------------------------ Reminders & meetings
+// ------------------------------------------------------------------ Work day (a Settings section): breaks, calendar, brief
 
-function reminders() {
+const BREAKS: [keyof Settings["reminders"], string, string][] = [
+  ["water", "droplet", "Drink water"], ["stretch", "stretch", "Stand & stretch"], ["eyes", "eye", "Eye break (20-20-20)"], ["posture", "chair", "Posture check"],
+];
+
+function workdayHtml() {
   const R = S.reminders;
-  const items: [keyof typeof R, string, string][] = [
-    ["water", "droplet", "Drink water"], ["stretch", "stretch", "Stand & stretch"], ["eyes", "eye", "Eye break (20-20-20)"], ["posture", "chair", "Posture check"],
-  ];
   const opts = [10, 15, 20, 30, 45, 50, 60, 90, 120];
-  const meetings = S.meetings.filter((m) => m.date >= today()).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
-  view.innerHTML = `
+  return `
     <section class="card">
-      <h3>Wellbeing reminders</h3>
-      ${items.map(([k, ic, label]) => `
+      <h3>${icon("droplet")} Breaks</h3>
+      ${BREAKS.map(([k, ic, label]) => `
         <div class="setting">
           <span class="ico">${icon(ic)}</span><span class="grow">${label}</span>
           <select data-every="${k}">${opts.map((o) => `<option value="${o}" ${R[k].every === o ? "selected" : ""}>every ${o} min</option>`).join("")}</select>
           <button class="mini" data-test="${k}" title="Try it" aria-label="Try the ${label.toLowerCase()} reminder">${icon("play")}</button>
           <label class="switch"><input type="checkbox" data-on="${k}" ${R[k].on ? "checked" : ""}><i></i></label>
         </div>`).join("")}
-      <p class="muted">Reminders only appear while you're at the desk, never during calls or focus sessions. When one is due, it waits for a natural pause, like when you stop typing or switch apps, so it doesn't land mid-sentence.</p>
+      <p class="muted">Only while you're at the desk, never in calls or focus rounds, and always at a natural pause, like when you stop typing.</p>
     </section>
     <section class="card" id="calcard">
-      <h3>${icon("calendar")} Calendar</h3>
-      <div class="setting"><span class="grow">Classic Outlook on this PC<small>While Outlook is open, I read today's meetings from it: times, titles and Teams links. Nothing leaves your PC, and I never open Outlook myself.</small></span><label class="switch"><input type="checkbox" id="cout" ${S.calendar.outlook ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Calendar links<small>For the new Outlook, Outlook on the web, Google Calendar or iCloud: publish your calendar as an ICS link and paste it here. <a href="#" id="calhow">How do I get one?</a></small></span></div>
+      <h3>${icon("calendar")} Meetings</h3>
+      <div class="setting"><span class="grow">Classic Outlook on this PC${hint("Reads today's meetings while Outlook is open.", "Times, titles and Teams links. Nothing leaves your PC, and I never open Outlook myself.")}</span><label class="switch"><input type="checkbox" id="cout" ${S.calendar.outlook ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Calendar links<small>New Outlook, Google or iCloud: paste a published .ics link. <a href="#" id="calhow">How do I get one?</a></small></span></div>
       <div class="row gap"><input id="curl" class="grow" placeholder="https://… .ics"><button class="btn" id="cadd">Add</button></div>
       <p class="muted hidden" id="chow">
         <b>New Outlook or Outlook on the web:</b> Settings → Calendar → Shared calendars → Publish a calendar → pick your calendar and "Can view all details" → Publish → copy the ICS link.<br>
@@ -241,27 +227,38 @@ function reminders() {
       </p>
       <ul class="list" id="csrc"></ul>
       <ul class="list" id="ctoday"><li class="empty">Looking at your calendar…</li></ul>
-      <p class="muted">I hold up a sign 5 min and 1 min before each meeting, with a <b>Join</b> button when it has a Teams, Zoom, Meet or Webex link. Meetings you declined, cancelled ones and "free" time are skipped. Reminders wait until after a meeting that's about to start.</p>
-    </section>
-    <section class="card">
-      <h3>${icon("coffee")} Start-of-day brief</h3>
-      <div class="setting"><span class="grow">Brief me when my day starts<small>Early in each working day, one bubble: the meetings ahead and how long you'll be in calls, your longest free stretch, GitHub things waiting for you, repos with unpushed work, and the weather. Right-click → Today's brief shows it any time.</small></span><label class="switch"><input type="checkbox" id="brf" ${S.brief ? "checked" : ""}><i></i></label></div>
-    </section>
-    <section class="card">
-      <h3>Meeting countdown</h3>
+      <h4 class="sub-h">Add one by hand</h4>
       <div class="row gap">
         <input type="time" id="mt" aria-label="Meeting time" value="${nextHalfHour()}">
         <input type="text" id="mn" aria-label="Meeting name" placeholder="Standup, 1:1, demo…" class="grow">
-        <button class="btn primary" id="madd">Add</button>
+        <button class="btn" id="madd">Add</button>
       </div>
-      <ul class="list" id="ml">
-        ${meetings.length ? meetings.map((m) => `<li><b>${m.time}</b><span class="grow">${esc(m.title)}</span><small>${m.date === today() ? "today" : m.date}</small><button class="mini" data-del="${m.id}">${icon("x")}</button></li>`).join("") : `<li class="empty">No meetings yet. Your buddy will hold up a sign 5 min and 1 min before.</li>`}
-      </ul>
+      <ul class="list" id="ml"></ul>
+      <p class="muted">He holds up a sign 5 min and 1 min before each meeting, with a <b>Join</b> button for Teams, Zoom, Meet and Webex links. Declined, cancelled and "free" ones are skipped.</p>
+    </section>
+    <section class="card">
+      <h3>${icon("coffee")} Start-of-day brief</h3>
+      <div class="setting"><span class="grow">Brief me when my day starts${hint("One bubble: meetings, free time, GitHub and unpushed work, weather.", "Early in each working day: the meetings ahead and how long you'll be in calls, your longest free stretch, GitHub things waiting for you, repos with unpushed work, and the weather. Right-click → Today's brief shows it any time.")}</span><label class="switch"><input type="checkbox" id="brf" ${S.brief ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">End it with a fun fact${hint("A new one each day, from Wikipedia.", "One of Wikipedia's \"Did you know\" facts, never the same one twice until you've seen them all. They come with the app, so nothing is fetched. Click it to read the article.")}</span><label class="switch"><input type="checkbox" id="brff" ${S.briefFact ? "checked" : ""}><i></i></label></div>
     </section>`;
+}
+
+/** the meetings you added by hand (today's and later) */
+function drawMeetings() {
+  const el = document.getElementById("ml");
+  if (!el) return;
+  const meetings = S.meetings.filter((m) => m.date >= today()).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  el.innerHTML = meetings.map((m) => `<li><b>${m.time}</b><span class="grow">${esc(m.title)}</span><small>${m.date === today() ? "today" : m.date}</small><button class="mini" data-mdel="${m.id}" title="Remove">${icon("x")}</button></li>`).join("");
+  el.querySelectorAll<HTMLElement>("[data-mdel]").forEach((b) => (b.onclick = () => { S.meetings = S.meetings.filter((m) => m.id !== b.dataset.mdel); save().then(drawMeetings); }));
+}
+
+function bindWorkday() {
+  const R = S.reminders;
   $$("[data-every]").forEach((s) => ((s as HTMLSelectElement).onchange = () => { R[s.dataset.every as keyof typeof R].every = +(s as HTMLSelectElement).value; save(); }));
   $$("[data-on]").forEach((c) => ((c as HTMLInputElement).onchange = () => { R[c.dataset.on as keyof typeof R].on = (c as HTMLInputElement).checked; save(); }));
   $$("[data-test]").forEach((b) => (b.onclick = () => lab("__remind", b.dataset.test)));
   $<HTMLInputElement>("#brf").onchange = (e) => { S.brief = (e.target as HTMLInputElement).checked; save(); };
+  $<HTMLInputElement>("#brff").onchange = (e) => { S.briefFact = (e.target as HTMLInputElement).checked; save(); };
   $("#madd").onclick = () => {
     const t = $<HTMLInputElement>("#mt").value, n = $<HTMLInputElement>("#mn").value.trim() || "Meeting";
     if (!t) return;
@@ -270,11 +267,12 @@ function reminders() {
     const d = at.getTime() < now.getTime() - 60000 ? new Date(at.getTime() + 86400000) : at;
     const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     S.meetings = [...S.meetings.filter((m) => m.date >= today()), { id: uid(), time: t, title: n, date }];
-    save().then(reminders);
+    $<HTMLInputElement>("#mn").value = "";
+    save().then(drawMeetings);
     toast("Meeting added");
   };
   $<HTMLInputElement>("#mn").onkeydown = (e) => { if (e.key === "Enter") $("#madd").click(); };
-  $$("[data-del]").forEach((b) => (b.onclick = () => { S.meetings = S.meetings.filter((m) => m.id !== b.dataset.del); save().then(reminders); }));
+  drawMeetings();
   bindCalendar();
 }
 
@@ -708,16 +706,7 @@ async function phone() {
 }
 
 /** Settings, scrolled to "Alerts on my phone". */
-function openTelegramSettings() {
-  show("settings");
-  const t0 = Date.now();
-  const find = () => {
-    const el = view.querySelector("#tg");
-    if (el) (el.closest(".card") ?? el).scrollIntoView({ block: "start" });
-    else if (Date.now() - t0 < 2000 && current === "settings") requestAnimationFrame(find);
-  };
-  requestAnimationFrame(find);
-}
+function openTelegramSettings() { show("settings:phone"); }
 
 // ------------------------------------------------------------------ My day: comic + standup + diary
 
@@ -905,44 +894,33 @@ function appRows(d: DayLog): [string, number, string][] {
   });
 }
 
+/** My day's privacy line: what the diary is, forget this day, and the rest in Settings → App. */
 function privacyCard(A: Settings["activity"], dayKey?: string) {
   return `
     <section class="card">
-      <h3>${icon("eyeOff")} Privacy</h3>
-      <div class="setting"><span class="grow">Activity diary<small>Stays on this PC. Keeps only project, document and site names plus time spent — never window contents. Private/incognito windows are skipped. Days are kept for 90 days, then only weekly totals.</small></span><label class="switch"><input type="checkbox" id="aon" ${A.on ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Never log windows containing<small>Comma separated, e.g. a client name or "salary"</small></span></div>
-      <input id="aig" class="full" placeholder="optional" value="${esc(A.ignore.join(", "))}">
-      <div class="row-btns">
-        ${dayKey ? `<button class="btn" id="aforget">${icon("trash")} Forget this day</button>` : ""}
-        <button class="btn danger" id="aclear">${icon("trash")} Clear everything</button>
-      </div>
+      <div class="setting"><span class="ico">${icon("eyeOff")}</span><span class="grow">${A.on ? "Your diary stays on this PC" : "The activity diary is off"}<small>${A.on ? "Names and time spent only, never what's in a window." : "Turn it on and he starts sketching your day."}</small></span>
+        <span class="row gap">${A.on ? (dayKey ? `<button class="btn" id="aforget">${icon("trash")} Forget this day</button>` : "") : `<button class="btn primary" id="aturn">Turn on</button>`}<button class="mini" id="aset" title="Privacy settings" aria-label="Privacy settings">${icon("gear")}</button></span></div>
     </section>`;
 }
 
+/** the buddy window owns the diary: ask it to forget a day (or everything, with null) */
+async function forgetDiary(k: string | null) {
+  await new Promise<void>((res) => {
+    let done = false;
+    listen("activity-flushed", () => { if (!done) { done = true; res(); } }).then((u) => cleanup.push(u));
+    emit("activity-forget", k);
+    setTimeout(() => { if (!done) { done = true; res(); } }, 800);
+  });
+  toast(k ? "Forgotten" : "Diary cleared");
+  if (current === "day") { dayIdx = 0; day(); }
+}
+
 function bindPrivacy(dayKey?: string) {
-  $<HTMLInputElement>("#aon").onchange = (e) => { S.activity.on = (e.target as HTMLInputElement).checked; save(); toast(S.activity.on ? "Diary on" : "Diary paused"); };
-  $<HTMLInputElement>("#aig").onchange = (e) => {
-    S.activity.ignore = (e.target as HTMLInputElement).value.split(",").map((k) => k.trim()).filter(Boolean).slice(0, 30);
-    save(); toast("Saved");
-  };
-  const forget = async (k: string | null) => {
-    await new Promise<void>((res) => {
-      let done = false;
-      listen("activity-flushed", () => { if (!done) { done = true; res(); } }).then((u) => cleanup.push(u));
-      emit("activity-forget", k);
-      setTimeout(() => { if (!done) { done = true; res(); } }, 800);
-    });
-    toast(k ? "Forgotten" : "Diary cleared");
-    dayIdx = 0; day();
-  };
   const f = document.getElementById("aforget");
-  if (f && dayKey) f.onclick = () => forget(dayKey);
-  const c = $("#aclear");
-  c.onclick = () => {
-    if (c.dataset.sure) return forget(null);
-    c.dataset.sure = "1"; c.innerHTML = `${icon("trash")} Really clear all?`;
-    setTimeout(() => { delete c.dataset.sure; c.innerHTML = `${icon("trash")} Clear everything`; }, 3000);
-  };
+  if (f && dayKey) f.onclick = () => void forgetDiary(dayKey);
+  const t = document.getElementById("aturn");
+  if (t) t.onclick = () => { S.activity.on = true; save(); toast("Diary on"); day(); };
+  $("#aset").onclick = () => show("settings:app");
 }
 
 // ------------------------------------------------------------------ News (Hacker News)
@@ -957,14 +935,7 @@ function news() {
       <button class="mini" id="nrf" title="Refresh">${icon("refresh")}</button>
     </div>
     <ol class="stories" id="stories"><li class="muted">Loading Hacker News…</li></ol>
-    <section class="card">
-      <h3>${icon("news")} Buddy news alerts</h3>
-      <div class="setting"><span class="grow">Share Hacker News stories<small>Every 20–40 min: a big story if there is one, otherwise a random good read. Only within your mode's bubble budget.</small></span><label class="switch"><input type="checkbox" id="non" ${N.on ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">"Big" means at least</span>
-        <select id="nms">${[100, 200, 300, 400, 600, 1000].map((v) => `<option value="${v}" ${N.minScore === v ? "selected" : ""}>${v} points</option>`).join("")}</select></div>
-      <div class="setting"><span class="grow">My interests<small>Stories mentioning these get through sooner (from ~60 points). Comma separated.</small></span></div>
-      <input id="nkw" class="full" placeholder="e.g. rust, tauri, claude, windows" value="${esc(N.keywords.join(", "))}">
-    </section>`;
+    <p class="muted go-set"><a href="#" id="nset">${icon("gear")} Stories he shares, and your interests</a></p>`;
   const list = $("#stories");
   const load = async (fresh = false) => {
     list.innerHTML = `<li class="muted">Loading Hacker News…</li>`;
@@ -988,12 +959,7 @@ function news() {
     load();
   }));
   $("#nrf").onclick = () => load(true);
-  $<HTMLInputElement>("#non").onchange = (e) => { S.news.on = (e.target as HTMLInputElement).checked; save(); };
-  $<HTMLSelectElement>("#nms").onchange = (e) => { S.news.minScore = +(e.target as HTMLSelectElement).value; save(); };
-  $<HTMLInputElement>("#nkw").onchange = (e) => {
-    S.news.keywords = (e.target as HTMLInputElement).value.split(",").map((k) => k.trim()).filter(Boolean).slice(0, 20);
-    save(); load(); toast("Interests saved");
-  };
+  $("#nset").onclick = (e) => { e.preventDefault(); show("settings:buddy"); };
   load();
 }
 
@@ -1115,8 +1081,36 @@ function iconFor(t: string) {
 
 // ------------------------------------------------------------------ Settings
 
+/** A setting's explanation: one short line you always see, the rest behind "More". */
+const hint = (short: string, more = "") =>
+  `<small>${short}${more ? ` <button type="button" class="more-b">More</button><span class="more-t" hidden> ${more}</span>` : ""}</small>`;
+const sw = (id: string, on: boolean, extra = "") => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""} ${extra}><i></i></label>`;
+/** a row: label (+ hint) on the left, control on the right */
+const row = (label: string, h: string, control: string, cls = "", id = "") => `<div class="setting ${cls}"${id ? ` id="${id}"` : ""}><span class="grow">${label}${h}</span>${control}</div>`;
+/** options that only matter while their switch is on: hidden until then (a search still finds them) */
+const subs = (id: string, on: boolean, html: string) => `<div class="subs ${on ? "" : "off"}" id="${id}">${html}</div>`;
+const reveal = (id: string, on: boolean) => document.getElementById(id)?.classList.toggle("off", !on);
+
+// "More" / "Less" on every hint, wherever it is
+view.addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>(".more-b");
+  if (!b) return;
+  e.preventDefault();
+  const t = b.nextElementSibling as HTMLElement | null;
+  if (!t) return;
+  t.hidden = !t.hidden;
+  b.textContent = t.hidden ? "More" : "Less";
+});
+
+const SGROUPS: [string, string][] = [
+  ["basics", "Basics"], ["buddy", "Buddy"], ["day", "Work day"], ["focus", "Focus"], ["calls", "Calls"],
+  ["keys", "Shortcuts"], ["phone", "Phone"], ["dev", "Developers"], ["app", "App"],
+];
+/** the Settings section to scroll to when it opens ("settings:phone") */
+let settingsAt = "";
+
 async function settings() {
-  const K = S.keep;
+  const K = S.keep, N = S.news, A = S.activity;
   const days = ["S", "M", "T", "W", "T", "F", "S"];
   const tm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
   let auto = false;
@@ -1126,18 +1120,34 @@ async function settings() {
   const usOn = await invoke<boolean>("claude_usage_status").catch(() => false);
   const exe = await invoke<string>("exe_path").catch(() => "deskbud.exe");
   const mem = await loadMemory();
+  if (current !== "settings") return; // switched tabs while loading
   const mv = mem.mood.v, me = mem.mood.e;
   const [mIc, mTxt] = me < 0.3 ? ["faceSleep", "Sleepy"] : mv > 0.7 ? ["faceHappy", "Delighted"] : mv > 0.35 ? ["faceSmile", "Happy"] : mv > 0.05 ? ["faceCalm", "Content"] : mv > -0.25 ? ["faceMeh", "A bit bored"] : ["faceSad", "Missing you"];
   const moodLabel = `${icon(mIc)} ${mTxt}`;
   const lunch = mem.lunchMin == null ? "still learning" : `${String(Math.floor(mem.lunchMin / 60)).padStart(2, "0")}:${String(mem.lunchMin % 60).padStart(2, "0")}`;
   const mutedN = Object.keys(mem.muted).length;
   const bday = S.birthday && /^\d{2}-\d{2}$/.test(S.birthday) ? `${new Date().getFullYear()}-${S.birthday}` : "";
+  const group = (g: string, body: string) => `<div class="sgroup" data-g="${g}"><h2 class="sg-h">${SGROUPS.find((x) => x[0] === g)![1]}</h2>${body}</div>`;
+
   view.innerHTML = `
-    <input id="sq" class="search sq" type="search" placeholder="Search settings…" aria-label="Search settings" autocomplete="off">
+    <div class="snav">
+      <input id="sq" class="search sq" type="search" placeholder="Search settings…" aria-label="Search settings" autocomplete="off">
+      <div class="sjump" role="navigation" aria-label="Settings sections">${SGROUPS.map(([g, l]) => `<button class="sj" data-j="${g}">${l}</button>`).join("")}</div>
+    </div>
     <p class="muted sq-none" hidden>Nothing matches. Try a shorter word, or look in Help.</p>
 
-    <div class="sgroup" data-g="you">
-      <h2 class="sg-h">You</h2>
+    ${group("basics", `
+    <section class="card">
+      ${row("How much he speaks up", hint("Chill chats most. Work stays calm on the taskbar. Quiet sits still.", "Chill: full personality, climbs windows, up to 5 bubbles of his own an hour. Work: at most 2. Quiet: no chatter or reminders. In every mode, meetings and Claude asking for you still get through, and keep-alive keeps working. Right-click him for Quiet for 1 hour."),
+        `<span class="seg" role="radiogroup" aria-label="Mode">${(["chill", "work", "quiet"] as const).map((m) => `<button class="segb ${S.mode === m ? "on" : ""}" data-mode="${m}" role="radio" aria-checked="${S.mode === m}">${m === "work" ? icon("briefcase") + " Work" : m === "chill" ? icon("sparkles") + " Chill" : icon("mute") + " Quiet"}</button>`).join("")}</span>`)}
+      ${row("My work hours", hint("His day, your reminders and keep-alive follow these.", "Coffee at the start, a meal break mid-shift, wrap-up at the end, then the comic and standup notes."),
+        `<span class="row gap"><input type="time" id="ks" aria-label="Work hours start" value="${tm(K.startMin)}"> – <input type="time" id="kn" aria-label="Work hours end" value="${tm(K.endMin)}"></span>`)}
+      ${row("Start with Windows", "", sw("as", auto))}
+      ${row("Hide from screen sharing", hint("Calls, recordings and screenshots won't see him. You still will.", "Turn this off to record or screenshot him."), sw("hcap", S.hideFromCapture))}
+      ${row("Hide during fullscreen & presentations", "", sw("hf", S.hideFullscreen))}
+    </section>`)}
+
+    ${group("buddy", `
     <section class="card buddy-card">
       <h3>${icon("user")} You & your buddy</h3>
       <div class="stats">
@@ -1145,157 +1155,203 @@ async function settings() {
         <div><b>${Math.max(1, mem.daysTogether)}</b><small>days together</small></div>
         <div><b>${lunch}</b><small>your usual lunch</small></div>
       </div>
-      <div class="setting"><span class="grow">My work hours<small>Your buddy's whole day follows these: coffee at the start, meal break mid-shift, wrap-up, comic and standup notes. Keep-alive uses them too.</small></span>
-        <span class="row gap"><input type="time" id="ks" aria-label="Work hours start" value="${tm(K.startMin)}"> – <input type="time" id="kn" aria-label="Work hours end" value="${tm(K.endMin)}"></span></div>
-      <div class="setting"><span class="grow">Your name<small>Used in greetings. Stays on this PC.</small></span><input id="un" placeholder="optional" value="${esc(S.userName)}" style="width:150px"></div>
-      <div class="setting"><span class="grow">Birthday<small>Expect a party</small></span><input type="date" id="bd" value="${bday}"></div>
-      <div class="setting"><span class="grow">How much he speaks up</span>
-        <span class="seg" role="radiogroup" aria-label="Mode">${(["chill", "work", "quiet"] as const).map((m) => `<button class="segb ${S.mode === m ? "on" : ""}" data-mode="${m}" role="radio" aria-checked="${S.mode === m}">${m === "work" ? icon("briefcase") + " Work" : m === "chill" ? icon("sparkles") + " Chill" : icon("mute") + " Quiet"}</button>`).join("")}</span></div>
-      <p class="muted">Chill: full personality, chats more, climbs windows, up to 5 bubbles of his own an hour. Work: calm, stays on the taskbar, at most 2. Quiet: sits still, no chatter or reminders. In every mode meetings and Claude asking for you get through, and keep-alive keeps working. Right-click him for Quiet for 1 hour.</p>
-      ${mutedN ? `<div class="setting"><span class="grow">Muted suggestions<small>${mutedN} kind${mutedN > 1 ? "s" : ""} of suggestion you waved away twice</small></span><button class="btn" id="unmute">Unmute all</button></div>` : ""}
-    </section>
-    </div>
-
-    <div class="sgroup" data-g="calls">
-      <h2 class="sg-h">Calls & sound</h2>
-    <section class="card">
-      <h3><span class="live"></span> Keep Teams green</h3>
-      <div class="setting"><span class="grow">Keep me Available while I step away<small>Your buddy nudges the mouse (1 px) + taps an invisible F15 key before Teams marks you Away.</small></span><label class="switch"><input type="checkbox" id="ke" ${K.enabled ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Nudge after being idle for</span>
-        <select id="kt">${[60, 120, 180, 210, 240].map((s) => `<option value="${s}" ${K.thresholdS === s ? "selected" : ""}>${s < 120 ? s + " s" : s / 60 + " min"}</option>`).join("")}</select></div>
-      <div class="setting"><span class="grow">Only during work hours</span><label class="switch"><input type="checkbox" id="kw" ${K.workHoursOnly ? "checked" : ""}><i></i></label></div>
-      <div class="setting sub ${K.workHoursOnly ? "" : "dim"}"><span class="grow muted">${tm(K.startMin)}–${tm(K.endMin)} (set above)</span>
-        <span class="days">${days.map((d, i) => `<button class="day ${K.days[i] ? "on" : ""}" data-d="${i}">${d}</button>`).join("")}</span></div>
-      <div class="setting"><span class="grow">Pause while I'm in a call<small>Detected when any app is using your microphone.</small></span><label class="switch"><input type="checkbox" id="kc" ${K.pauseInCall ? "checked" : ""}><i></i></label></div>
+      ${row("Your name", hint("Used in greetings. Stays on this PC."), `<input id="un" placeholder="optional" value="${esc(S.userName)}" style="width:150px">`)}
+      ${row("Birthday", hint("Expect a party"), `<input type="date" id="bd" value="${bday}">`)}
+      ${mutedN ? row("Muted suggestions", hint(`${mutedN} kind${mutedN > 1 ? "s" : ""} of suggestion you waved away twice`), `<button class="btn" id="unmute">Unmute all</button>`) : ""}
     </section>
 
-    <section class="card">
-      <h3>${icon("sparkles")} Meeting hush</h3>
-      <div class="setting"><span class="grow">Turn down background apps during calls<small>While your microphone is in use, these programs go into Windows' Efficiency mode (the green leaf in Task Manager) so your call gets the CPU first. They keep working, just slower, and get their usual speed back when the call ends. Call apps, browsers and Windows itself are never touched.</small></span><label class="switch"><input type="checkbox" id="hon" ${S.hush.on ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Programs to turn down<small>File names, comma separated.</small></span><button class="btn" id="hdef">Reset</button></div>
-      <input id="hlist" class="full" placeholder="e.g. OneDrive.exe, steam.exe" value="${esc(S.hush.list.join(", "))}">
-      <div class="setting"><span class="grow">Pause music and videos during calls<small>When a call starts, whatever is playing (Spotify, a YouTube tab, any player that shows in Windows' media controls) is paused, and played again when the call ends. Things you paused yourself stay paused.</small></span><label class="switch"><input type="checkbox" id="cpau" ${S.callPause ? "checked" : ""}><i></i></label></div>
-    </section>
-
-    <section class="card">
-      <h3>${icon("headphones")} Look after my hearing</h3>
-      <div class="setting"><span class="grow">Look after my hearing<small>Counts how loud and how long sound goes into your headphones (not speakers), against the WHO's safe amount of 80 dB for 40 hours a week, and says so when it's too much. It reads Windows' volume meter: nothing is recorded or sent. The level is an estimate, since every headset is different.${hearWeek()}</small></span><label class="switch"><input type="checkbox" id="hear" ${S.hearing ? "checked" : ""}><i></i></label></div>
-    </section>
-    </div>
-
-    <div class="sgroup" data-g="buddy">
-      <h2 class="sg-h">Your buddy</h2>
     <section class="card">
       <h3>${icon("palette")} His look</h3>
       <div class="skins">
         ${(["ink", "night", "color"] as const).map((s) => `<button class="skin ${S.skin === s ? "on" : ""}" data-skin="${s}"><i class="sk-${s}"></i>${s === "ink" ? "Ink" : s === "night" ? "Night" : "Color"}</button>`).join("")}
       </div>
-      <div class="setting"><span class="grow">Accessory</span><select id="acc">
-        ${[["auto", "Automatic"], ["none", "None"], ["cap", "Cap"], ["headphones", "Headphones"], ["sunglasses", "Sunglasses"], ["crown", "Crown"], ["party", "Party hat"]].map(([v, l]) => `<option value="${v}" ${S.accessory === v ? "selected" : ""}>${l}</option>`).join("")}
-      </select></div>
-      <div class="setting"><span class="grow">Size</span><input type="range" id="sz" min="0.7" max="1.4" step="0.05" value="${S.size}"></div>
-      <div class="setting"><span class="grow">Smooth movement<small>He moves inside a see-through window that covers his screen, instead of the window moving with him. Walking and climbing look smoother. Turn off if anything looks odd.</small></span><label class="switch"><input type="checkbox" id="smv" ${S.smoothMove ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Outline<small>A thin light edge around his hair, arms and legs, so he stays visible on dark wallpapers. You won't notice it on light ones.</small></span><label class="switch"><input type="checkbox" id="outl" ${S.outline ? "checked" : ""}><i></i></label></div>
+      ${row("Accessory", "", `<select id="acc">${[["auto", "Automatic"], ["none", "None"], ["cap", "Cap"], ["headphones", "Headphones"], ["sunglasses", "Sunglasses"], ["crown", "Crown"], ["party", "Party hat"]].map(([v, l]) => `<option value="${v}" ${S.accessory === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
+      ${row("Size", "", `<input type="range" id="sz" min="0.7" max="1.4" step="0.05" value="${S.size}">`)}
+      ${row("Outline", hint("A thin light edge, so he stays visible on dark wallpapers."), sw("outl", S.outline))}
+      ${row("Smooth movement", hint("Smoother walking and climbing. Turn off if anything looks odd.", "He moves inside a see-through window that covers his screen, instead of the window moving with him."), sw("smv", S.smoothMove))}
     </section>
 
     <section class="card">
       <h3>${icon("hand")} What he gets up to</h3>
-      <div class="setting"><span class="grow">Roam around & climb windows</span><label class="switch"><input type="checkbox" id="ro" ${S.roam ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Stay on one screen<small>With more than one monitor, he stays on the screen he's on: no wandering over and no following you. Drag him to another screen and he stays there instead.</small></span><label class="switch"><input type="checkbox" id="one" ${S.oneScreen ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Daily life<small>He gets bored, curious, lonely or tired, and does something about it: a coffee by the clock, a book in his favourite spot, a wander, a visit to your window, a nap. His favourite spot is where you pet him most. Off: he just picks little things at random.</small></span><label class="switch"><input type="checkbox" id="life" ${S.life ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Dance to music<small>When a song plays (Spotify, Apple Music, YouTube…), he dances to its beat, in a style that fits the song. To find the beat he listens to your PC's sound output while music plays; it's analysed in memory and never recorded, stored or sent. Never during calls.</small></span><label class="switch"><input type="checkbox" id="dnc" ${S.dance ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Sing along<small>While a song plays he shows its words in time, line by line. The lyrics come from LRCLIB, a free lyrics site, so the song's title and artist are sent there. Not during calls, focus rounds or Quiet mode, and never over something he's telling you.</small></span><label class="switch"><input type="checkbox" id="sing" ${S.singAlong ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Cursor games<small>Wiggle the cursor near him and he chases it; rest it above his head and he jumps for it; high fives when you come back.</small></span><label class="switch"><input type="checkbox" id="pcur" ${S.play.cursor ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Type along with me<small>He types on his little laptop in rhythm with you. Only counts keystrokes, never which keys, and nothing is stored.</small></span><label class="switch"><input type="checkbox" id="ptyp" ${S.play.typing ? "checked" : ""}><i></i></label></div>
+      ${row("Roam around & climb windows", "", sw("ro", S.roam))}
+      ${row("Stay on one screen", hint("With more than one monitor, he stays where you put him.", "No wandering over and no following you. Drag him to another screen and he stays there instead."), sw("one", S.oneScreen))}
+      ${row("Daily life", hint("He gets bored, curious or tired, and does something about it.", "A coffee by the clock, a book in his favourite spot (where you pet him most), a wander, a visit to your window, a nap. Off: he just picks little things at random."), sw("life", S.life))}
+      ${row("Dance to music", hint("Dances to the beat of whatever's playing.", "To find the beat he listens to your PC's sound output while music plays; it's analysed in memory and never recorded, stored or sent. Never during calls."), sw("dnc", S.dance))}
+      ${row("Sing along", hint("Shows the song's words, line by line, in time.", "The lyrics come from LRCLIB, a free lyrics site, so the song's title and artist are sent there. Not during calls, focus rounds or Quiet mode, and never over something he's telling you."), sw("sing", S.singAlong))}
+      ${row("Cursor games", hint("Wiggle the cursor near him and he chases it.", "Rest it above his head and he jumps for it; high fives when you come back."), sw("pcur", S.play.cursor))}
+      ${row("Type along with me", hint("He types on his little laptop in rhythm with you.", "Only counts keystrokes, never which keys, and nothing is stored."), sw("ptyp", S.play.typing))}
       <p class="muted">Also try: click his hair, glasses, nose, tummy or feet · drop a file, folder, link or text on him.</p>
     </section>
 
     <section class="card">
       <h3>${icon("cloud")} Weather</h3>
-      <div class="row gap"><input id="wc" class="grow" placeholder="Your city" value="${esc(S.weather.city)}"><select id="wu" aria-label="Temperature unit"><option value="c" ${S.weather.unit === "c" ? "selected" : ""}>°C</option><option value="f" ${S.weather.unit === "f" ? "selected" : ""}>°F</option></select><button class="btn" id="wf">Set</button></div>
-      <p class="muted">Uses Open-Meteo (free, no account). Only the city name / coordinates are sent.</p>
+      ${row("Your city", hint("Only the city is sent, to Open-Meteo (free, no account)."), `<span class="row gap"><input id="wc" placeholder="City" value="${esc(S.weather.city)}" style="width:130px"><select id="wu" aria-label="Temperature unit"><option value="c" ${S.weather.unit === "c" ? "selected" : ""}>°C</option><option value="f" ${S.weather.unit === "f" ? "selected" : ""}>°F</option></select></span>`)}
     </section>
-    </div>
 
-    <div class="sgroup" data-g="tools">
-      <h2 class="sg-h">Shortcuts</h2>
     <section class="card">
-      <h3>${icon("pointer")} Right-click menu</h3>
-      <p class="muted">Choose what's in the list when you right-click your buddy. Focus, Note, Snip, the mode picker and the switches are always there.</p>
-      ${MENU_ITEMS.map((m) => `<div class="setting"><span class="grow">${icon(m.icon)} ${m.label}${"hint" in m ? `<small>${m.hint}</small>` : ""}</span><label class="switch"><input type="checkbox" class="menu-it" data-id="${m.id}" ${menuShows(S.menu, m.id) ? "checked" : ""}><i></i></label></div>`).join("")}
+      <h3>${icon("news")} News he shares</h3>
+      ${row("Share Hacker News stories", hint("A big story, or a good read, every 20–40 minutes.", "Only within your mode's bubble budget. The News tab has the full list any time."), sw("non", N.on))}
+      ${subs("nsubs", N.on, `
+        ${row(`"Big" means at least`, "", `<select id="nms">${[100, 200, 300, 400, 600, 1000].map((v) => `<option value="${v}" ${N.minScore === v ? "selected" : ""}>${v} points</option>`).join("")}</select>`)}
+        ${row("My interests", hint("Stories about these get through sooner. Comma separated."), "")}
+        <input id="nkw" class="full" placeholder="e.g. rust, tauri, claude, windows" value="${esc(N.keywords.join(", "))}">`)}
+    </section>`)}
+
+    ${group("day", workdayHtml())}
+
+    ${group("focus", `
+    <section class="card">
+      <h3>${icon("eye")} Focus guard</h3>
+      ${row("Nudge me off distractions", hint("During a focus round, opening one gets a gentle \"hey\". Nothing is blocked.", "With Back to work, 5 more min or End focus."), sw("gon", S.guard.on))}
+      ${subs("gsubs", S.guard.on, `
+        ${row("My distractions", hint("Sites by name, programs by file name. Comma separated.", "Sites are matched in browser tab titles; programs by file name, e.g. discord.exe."), "")}
+        <input id="glist" class="full" placeholder="e.g. YouTube, Reddit, discord.exe" value="${esc(S.guard.list.join(", "))}">`)}
+    </section>
+    <section class="card">
+      <h3>${icon("volume")} Background noise</h3>
+      ${row("Sound", hint("Made on the fly, so it never loops. Pauses for calls."), `<select id="nsnd">${NOISE_KINDS.map((k) => `<option value="${k.id}" ${S.noise.sound === k.id ? "selected" : ""}>${k.label}</option>`).join("")}</select><button class="mini" id="ntry" title="Play or stop">${icon("play")}</button>`)}
+      ${row("Volume", "", `<input type="range" id="nvol" min="0.05" max="1" step="0.05" value="${S.noise.volume}">`)}
+      ${row("Play during focus rounds", hint("Starts with each round, stops for the break.", "Right-click your buddy → Background noise plays it any time."), sw("nfoc", S.noise.inFocus))}
+    </section>
+    <p class="muted">Round and break lengths are on the <a href="#" data-go="focus">Focus</a> tab, next to the timer.</p>`)}
+
+    ${group("calls", `
+    <section class="card">
+      <h3><span class="live"></span> Keep Teams green</h3>
+      ${row("Keep me Available while I step away", hint("Nudges the mouse 1 px before Teams marks you Away.", "Plus a tap of the invisible F15 key. Stops when the PC is locked."), sw("ke", K.enabled))}
+      ${subs("ksubs", K.enabled, `
+        ${row("Nudge after being idle for", "", `<select id="kt">${[60, 120, 180, 210, 240].map((s) => `<option value="${s}" ${K.thresholdS === s ? "selected" : ""}>${s < 120 ? s + " s" : s / 60 + " min"}</option>`).join("")}</select>`)}
+        ${row("Only during work hours", hint(`${tm(K.startMin)}–${tm(K.endMin)}, set in Basics`), sw("kw", K.workHoursOnly))}
+        <div class="setting sub ${K.workHoursOnly ? "" : "dim"}"><span class="grow muted">On these days</span>
+          <span class="days">${days.map((d, i) => `<button class="day ${K.days[i] ? "on" : ""}" data-d="${i}">${d}</button>`).join("")}</span></div>
+        ${row("Pause while I'm in a call", hint("A call is any app using your microphone."), sw("kc", K.pauseInCall))}`)}
+    </section>
+
+    <section class="card">
+      <h3>${icon("sparkles")} During calls</h3>
+      ${row("Pause music and videos", hint("Paused when a call starts, played again when it ends.", "Spotify, a YouTube tab, any player that shows in Windows' media controls. Things you paused yourself stay paused."), sw("cpau", S.callPause))}
+      ${row("Turn down background apps", hint("Slows the apps below, so your call gets the CPU first.", "They go into Windows' Efficiency mode (the green leaf in Task Manager) while your microphone is in use: they keep working, just slower, and get their speed back when the call ends. Call apps, browsers and Windows itself are never touched."), sw("hon", S.hush.on))}
+      ${subs("hsubs", S.hush.on, `
+        ${row("Programs to turn down", hint("File names, comma separated."), `<button class="btn" id="hdef">Reset</button>`)}
+        <input id="hlist" class="full" placeholder="e.g. OneDrive.exe, steam.exe" value="${esc(S.hush.list.join(", "))}">`)}
+    </section>
+
+    <section class="card">
+      <h3>${icon("headphones")} Hearing</h3>
+      ${row("Look after my hearing", hint(`Warns when your headphones have been too loud for too long.${hearWeek()}`, "Measured against the WHO's safe amount of 80 dB for 40 hours a week, headphones only (not speakers). It reads Windows' volume meter: nothing is recorded or sent. The level is an estimate, since every headset is different."), sw("hear", S.hearing))}
+    </section>`)}
+
+    ${group("keys", `
+    <section class="card">
+      <h3>${icon("zap")} Hotkeys</h3>
+      ${row("<kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd> mutes your microphone", hint("In every app. A red tag shows next to your buddy while it's muted."), sw("mich", S.micHotkey))}
+      ${row("<kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> keeps a window on top", hint("Handy for a call, a calculator or notes. Press again to let go."), sw("pinh", S.pinHotkey))}
     </section>
 
     <section class="card">
       <h3>${icon("pencil")} Text shortcuts</h3>
-      <div class="setting"><span class="grow">Expand shortcuts as I type<small>Type a shortcut in any app and it turns into its text. To spot them I look at the last few characters you type, in memory only: nothing is saved or sent. Deskbud's own windows are skipped. Don't use a shortcut that could be part of a password.</small></span><label class="switch"><input type="checkbox" id="snon" ${S.snippets.on ? "checked" : ""}><i></i></label></div>
-      <div id="snlist"></div>
-      <div class="row gap"><button class="btn" id="snadd">${icon("pencil")} Add a shortcut</button></div>
-      <p class="muted">Start shortcuts with a symbol like <code>;</code> so they never go off inside normal words. In the text, <code>{date}</code>, <code>{time}</code> and <code>{clipboard}</code> fill themselves in. Text with line breaks is pasted, and your clipboard is put back after.</p>
-      <p class="muted warn" id="snwarn"></p>
+      ${row("Expand shortcuts as I type", hint("Type a short code in any app and it turns into your text.", "To spot them I look at the last few characters you type, in memory only: nothing is saved or sent. Deskbud's own windows are skipped. Don't use a shortcut that could be part of a password."), sw("snon", S.snippets.on))}
+      ${subs("snsubs", S.snippets.on, `
+        <div id="snlist"></div>
+        <div class="row gap"><button class="btn" id="snadd">${icon("pencil")} Add a shortcut</button></div>
+        <p class="muted">Start them with a symbol like <code>;</code> so they never go off inside normal words. <code>{date}</code>, <code>{time}</code> and <code>{clipboard}</code> fill themselves in.</p>
+        <p class="muted warn" id="snwarn"></p>`)}
     </section>
-    </div>
 
-    <div class="sgroup" data-g="dev">
-      <h2 class="sg-h">For developers</h2>
+    <section class="card">
+      <h3>${icon("pointer")} Right-click menu</h3>
+      <p class="muted">What's in the list when you right-click your buddy. Focus, Note, Snip, the mode picker and the switches are always there.</p>
+      ${MENU_ITEMS.map((m) => `<div class="setting"><span class="grow">${icon(m.icon)} ${m.label}${"hint" in m ? `<small>${m.hint}</small>` : ""}</span>${`<label class="switch"><input type="checkbox" class="menu-it" data-id="${m.id}" ${menuShows(S.menu, m.id) ? "checked" : ""}><i></i></label>`}</div>`).join("")}
+    </section>`)}
+
+    ${group("phone", `
+    <section class="card">
+      <h3>${icon("phone")} Alerts on my phone</h3>
+      <p class="muted">Alerts when you're away, and things sent both ways, through a Telegram bot of your own. No server in between.</p>
+      <div id="tg"><p class="muted">Checking…</p></div>
+    </section>`)}
+
+    ${group("dev", `
     <section class="card">
       <h3>${icon("laptop")} Claude Code</h3>
-      <div class="setting"><span class="grow">Tell me when Claude finishes or needs me<small>Only for tasks longer than about 25 s, or when Claude is waiting for you. Right-click your buddy to see which sessions are working. This adds six small hooks to ~/.claude/settings.json (a backup is kept).</small></span><label class="switch"><input type="checkbox" id="cch" ${ccOn ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Act out what Claude is doing<small>While a session works, he does what it's doing: reads a book while it reads files, types while it edits, hammers while it builds, shakes a flask while tests run, and holds up "Your turn" when it's waiting for you. More sessions at once get a little helper each at his feet; click one to go to that session. Only the kind of tool is recorded (read, edit, test…), never the command or file.</small></span><label class="switch"><input type="checkbox" id="cshow" ${S.claudeShow ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Allow or deny Claude's requests from my bubble<small>When Claude asks permission (run a command, edit a file), I show what it wants with Allow, Deny or "In terminal". I never answer on my own. If you're away, or already in your terminal or editor, Claude asks in the terminal as usual.</small></span><label class="switch"><input type="checkbox" id="cap" ${apOn ? "checked" : ""} ${ccOn ? "" : "disabled"}><i></i></label></div>
-      <div class="setting"><span class="grow">Show my plan usage<small>Comes on with the switch above. How much of your Claude Pro / Max 5-hour window and week you've used, with a heads-up at 80 % and 95 %. Read from Claude Code's status line (if you have your own status line, it keeps working). Only the two percentages and reset times are saved.</small></span><label class="switch"><input type="checkbox" id="cus" ${usOn ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Sound when Claude is waiting<small>If Claude has finished or needs you and you've been in another window for 2 minutes, play a chime once, or soft waiting music until you go back (at most 3 minutes). Never during calls or in Quiet mode. The bubble's "Go to it" takes you to that terminal or editor.</small></span>
-        <select id="cwait">${[["off", "Off"], ["chime", "A chime"], ["music", "Waiting music"]].map(([v, l]) => `<option value="${v}" ${S.claudeWait === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-      <div class="setting"><span class="grow">End-of-day loose ends<small>At wrap-up time, your buddy lists repos with uncommitted changes, unpushed commits or branches, or stashes, so nothing is left only on this PC. Checks the folders your recent Claude Code sessions used, plus any you add below (a repo, or a folder of repos). Read-only git commands; nothing is changed.</small></span><label class="switch"><input type="checkbox" id="lon" ${S.looseEnds.on ? "checked" : ""}><i></i></label></div>
-      <input id="lfold" class="full" placeholder="More folders, comma separated, e.g. C:\\code, D:\\work" value="${esc(S.looseEnds.folders.join(", "))}">
+      ${row("Tell me when Claude finishes or needs me", hint("For tasks over about 25 s, and whenever Claude waits for you.", "This adds six small hooks to ~/.claude/settings.json (a backup is kept). Right-click your buddy to see which sessions are working."), sw("cch", ccOn))}
+      ${subs("ccsubs", ccOn, `
+        ${row("Act out what Claude is doing", hint("He reads, types, hammers or tests along with each session.", "A book while it reads files, typing while it edits, a hammer for builds, a flask for tests, and a \"Your turn\" sign when it's waiting. More sessions get a little helper each at his feet; click one to go to that session. Only the kind of tool is recorded, never the command or file."), sw("cshow", S.claudeShow))}
+        ${row("Allow or deny Claude's requests from my bubble", hint("Allow, Deny or In terminal. I never answer on my own.", "If you're away, or already in your terminal or editor, Claude asks in the terminal as usual."), sw("cap", apOn))}
+        ${row("Show my plan usage", hint("Your 5-hour and weekly Claude use, with a heads-up at 80 % and 95 %.", "Read from Claude Code's status line (your own status line keeps working). Only the two percentages and reset times are saved."), sw("cus", usOn))}
+        ${row("Sound when Claude is waiting", hint("Once you've been in another window for 2 minutes.", "A chime once, or soft waiting music until you go back (at most 3 minutes). Never during calls or in Quiet mode."),
+          `<select id="cwait">${[["off", "Off"], ["chime", "A chime"], ["music", "Waiting music"]].map(([v, l]) => `<option value="${v}" ${S.claudeWait === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}`)}
       <p class="muted" id="cchMsg"></p>
     </section>
 
     <section class="card">
-      <h3>${icon("branch")} GitHub</h3>
-      <div class="setting"><span class="grow">Tell me about my pull requests and checks<small>When a pull request of yours is approved, gets change requests or is merged by someone, when its checks fail, when someone asks for your review, and when checks fail on the main branch after you push. Main branches are watched for the repos you work in here (the loose-ends folders above). Uses the GitHub CLI with your own sign-in, so Deskbud never sees a token. One small request every 3 minutes while you're at your PC.</small></span><label class="switch"><input type="checkbox" id="ghon" ${S.github.on ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow" id="ghst">Checking the GitHub CLI…</span><span class="row gap" id="ghbtn"></span></div>
+      <h3>${icon("branch")} Git & GitHub</h3>
+      ${row("End-of-day loose ends", hint("At wrap-up, lists repos with work that's only on this PC.", "Uncommitted changes, unpushed commits or branches, and stashes, in the folders your recent Claude Code sessions used plus any you add. Read-only git commands; nothing is changed."), sw("lon", S.looseEnds.on))}
+      ${subs("lsubs", S.looseEnds.on, `<input id="lfold" class="full" placeholder="More folders, comma separated, e.g. C:\\code, D:\\work" value="${esc(S.looseEnds.folders.join(", "))}">`)}
+      ${row("Pull request and check alerts", hint("Approvals, change requests, merges, failed checks and review requests.", "Uses the GitHub CLI with your own sign-in, so Deskbud never sees a token. Main branches are watched for the repos you work in here. One small request every 3 minutes while you're at your PC."), sw("ghon", S.github.on))}
+      ${subs("ghsubs", S.github.on, `<div class="setting"><span class="grow" id="ghst">Checking the GitHub CLI…</span><span class="row gap" id="ghbtn"></span></div>`)}
     </section>
 
     <section class="card">
-      <h3>${icon("chat")} Page me from scripts</h3>
-      <p class="muted">Any script, build or agent on this PC can tap me on the shoulder. A page shows until you click it. A question waits for your answer and prints it (exit code 0 for yes, 1 for no, 2 for no answer).</p>
-      <div class="cmd"><code id="cmdPage">${esc(`& "${exe}" --page "Build finished" --from CI`)}</code><button class="mini" data-copy="cmdPage" title="Copy">${icon("copy")}</button></div>
-      <div class="cmd"><code id="cmdAsk">${esc(`$a = & "${exe}" --ask "Deploy to prod?" --yes Deploy --no Wait`)}</code><button class="mini" data-copy="cmdAsk" title="Copy">${icon("copy")}</button></div>
-      <p class="muted">PowerShell shown. Capture the output (<code>$a = …</code>, or <code>a=$(…)</code> in bash) so the shell waits for your answer.</p>
-    </section>
-    </div>
+      <h3>${icon("terminal")} Page me from scripts</h3>
+      <p class="muted">Any script, build or agent on this PC can tap me on the shoulder, or ask a yes/no question and wait for your click. <button type="button" class="more-b">Show how</button><span class="more-t" hidden>
+        <span class="cmd"><code id="cmdPage">${esc(`& "${exe}" --page "Build finished" --from CI`)}</code><button class="mini" data-copy="cmdPage" title="Copy">${icon("copy")}</button></span>
+        <span class="cmd"><code id="cmdAsk">${esc(`$a = & "${exe}" --ask "Deploy to prod?" --yes Deploy --no Wait`)}</code><button class="mini" data-copy="cmdAsk" title="Copy">${icon("copy")}</button></span>
+        PowerShell shown. Capture the output (<code>$a = …</code>, or <code>a=$(…)</code> in bash) so the shell waits for your answer: exit code 0 for yes, 1 for no, 2 for no answer.</span></p>
+    </section>`)}
 
-    <div class="sgroup" data-g="phone">
-      <h2 class="sg-h">Your phone</h2>
+    ${group("app", `
     <section class="card">
-      <h3>${icon("phone")} Alerts on my phone</h3>
-      <p class="muted">Battery running low, Claude finishing or asking, a script paging you: get it as a Telegram message when you're away from your desk, and answer with a tap. It goes from this PC straight to your own Telegram bot; Deskbud has no server in between.</p>
-      <div id="tg"><p class="muted">Checking…</p></div>
+      <h3>${icon("eyeOff")} Activity diary</h3>
+      ${row("Keep an activity diary", hint("Powers My day, the comic and standup notes. Stays on this PC.", "Keeps only project, document and site names plus time spent, never window contents. Private windows are skipped. Days are kept for 90 days, then only weekly totals."), sw("aon", A.on))}
+      ${row("Never log windows containing", hint("Comma separated, e.g. a client name or \"salary\"."), "")}
+      <input id="aig" class="full" placeholder="optional" value="${esc(A.ignore.join(", "))}">
+      <div class="row-btns"><button class="btn danger" id="aclear">${icon("trash")} Clear the diary</button></div>
     </section>
-    </div>
 
-    <div class="sgroup" data-g="app">
-      <h2 class="sg-h">App</h2>
     <section class="card">
-      <h3>${icon("monitor")} App & privacy</h3>
-      <div class="setting"><span class="grow">Start with Windows</span><label class="switch"><input type="checkbox" id="as" ${auto ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd> mutes your microphone<small>Mutes it in Windows, so every app hears silence (Teams, Zoom, the browser). A red tag shows next to your buddy while it's muted.</small></span><label class="switch"><input type="checkbox" id="mich" ${S.micHotkey ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> keeps a window on top<small>The window you're in stays above all others, handy for a call, a calculator or notes. Press it again to let go.</small></span><label class="switch"><input type="checkbox" id="pinh" ${S.pinHotkey ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Hide during fullscreen & presentations</span><label class="switch"><input type="checkbox" id="hf" ${S.hideFullscreen ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Hide from screen sharing<small>People in your call, recordings and screenshots won't see him. You still will. Turn off to record or screenshot him.</small></span><label class="switch"><input type="checkbox" id="hcap" ${S.hideFromCapture ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Check for updates<small>About twice a day, asks GitHub whether a newer version exists.</small></span><label class="switch"><input type="checkbox" id="upd" ${S.updates.check ? "checked" : ""}><i></i></label></div>
-      <div class="setting ${S.updates.check ? "" : "dim"}" id="updAutoRow"><span class="grow">Install updates automatically<small>Downloads the new version in the background, checks it against the release's checksum, and installs it next time your PC is locked or you've been away 10 minutes (never during a call or focus round). It takes a few seconds; settings and notes are kept. Off: you get a Download button instead.</small></span><label class="switch"><input type="checkbox" id="updAuto" ${S.updates.auto ? "checked" : ""}><i></i></label></div>
+      <h3>${icon("monitor")} App</h3>
+      ${row("Check for updates", hint("About twice a day, asks GitHub whether a newer version exists."), sw("upd", S.updates.check))}
+      ${subs("usubs", S.updates.check, row("Install updates automatically", hint("When your PC is locked or you've been away 10 minutes.", "Downloads in the background, checks it against the release's checksum, and installs it, never during a call or focus round. Settings and notes are kept. Off: you get a Download button instead."), sw("updAuto", S.updates.auto)))}
       <div class="row gap"><button class="btn" id="summon">Bring buddy here</button><button class="btn" id="openlab">${icon("film")} Animation lab</button><span class="grow"></span><button class="btn danger" id="quit">Quit Deskbud</button></div>
-    </section>
-    </div>`;
+    </section>`)}`;
 
-  // search: every word has to appear in a card's title or in one of its rows (hints included);
+  // ---- section menu: jump to a group; the one you're reading is lit
+  const nav = $(".snav");
+  const jump = (g: string, smooth = true) => {
+    const el = view.querySelector<HTMLElement>(`.sgroup[data-g="${g}"]`);
+    if (!el) return;
+    const top = view.scrollTop + el.getBoundingClientRect().top - view.getBoundingClientRect().top - nav.offsetHeight - 10;
+    view.scrollTo({ top: Math.max(0, top), behavior: smooth ? "smooth" : "auto" });
+  };
+  $$(".sj").forEach((b) => (b.onclick = () => jump(b.dataset.j!)));
+  $$<HTMLAnchorElement>("[data-go]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); show(a.dataset.go!); }));
+  const lit = () => {
+    const edge = view.getBoundingClientRect().top + nav.offsetHeight + 24;
+    let on = SGROUPS[0][0];
+    for (const g of $$(".sgroup")) if (!g.hidden && g.getBoundingClientRect().top <= edge) on = g.dataset.g!;
+    // scrolled to the bottom: the last section is the one you're reading
+    if (view.scrollTop + view.clientHeight >= view.scrollHeight - 4) on = [...$$(".sgroup")].filter((g) => !g.hidden).pop()?.dataset.g ?? on;
+    $$(".sj").forEach((b) => { const o = b.dataset.j === on; if (b.classList.contains("on") !== o) { b.classList.toggle("on", o); if (o) b.scrollIntoView({ block: "nearest", inline: "nearest" }); } });
+  };
+  view.addEventListener("scroll", lit, { passive: true });
+  cleanup.push(() => view.removeEventListener("scroll", lit));
+  lit();
+  if (settingsAt) {
+    const at = settingsAt; settingsAt = "";
+    jump(at, false);
+    // cards above it fill in after a moment (calendar, GitHub): stay on it
+    setTimeout(() => { if (current === "settings") jump(at, false); }, 350);
+  }
+
+  // ---- search: every word has to appear in a card's title or in one of its rows (hints included);
   // a card whose title matches shows whole, otherwise only its matching rows
   const sq = $<HTMLInputElement>("#sq");
   const norm = (t: string) => t.toLowerCase().replace(/\s+/g, " ");
   sq.oninput = () => {
     const words = norm(sq.value).trim().split(" ").filter(Boolean);
     const has = (t: string) => words.every((w) => norm(t).includes(w));
+    view.classList.toggle("searching", words.length > 0);
     let any = false;
     $$(".sgroup").forEach((g) => {
       let gAny = false;
@@ -1307,59 +1363,120 @@ async function settings() {
         if (!hit && has(c.textContent ?? "")) { hit = true; rows.forEach((r) => (r.hidden = false)); }
         c.hidden = !hit; gAny ||= hit;
       });
+      g.querySelectorAll<HTMLElement>(":scope > p.muted").forEach((p) => (p.hidden = words.length > 0));
       g.hidden = !gAny; any ||= gAny;
     });
     $<HTMLElement>(".sq-none").hidden = any;
+    $<HTMLElement>(".sjump").hidden = words.length > 0;
+    lit();
   };
   sq.onkeydown = (e) => { if (e.key === "Escape" && sq.value) { e.stopPropagation(); sq.value = ""; sq.dispatchEvent(new Event("input")); } };
+  cleanup.push(() => view.classList.remove("searching"));
 
-  $("#openlab").onclick = () => show("lab");
-  $<HTMLInputElement>("#un").onchange = (e) => { S.userName = (e.target as HTMLInputElement).value.trim().slice(0, 30); save(); toast("Nice to meet you!"); };
-  $<HTMLInputElement>("#bd").onchange = (e) => { const v = (e.target as HTMLInputElement).value; S.birthday = v ? v.slice(5) : ""; save(); };
-  $$(".segb").forEach((b) => (b.onclick = () => { S.mode = b.dataset.mode as Settings["mode"]; S.shhUntil = 0; $$(".segb").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); }); save(); }));
-  const um = document.getElementById("unmute");
-  if (um) um.onclick = async () => { const m = await loadMemory(); m.muted = {}; m.dismissed = {}; await saveMemory(m); toast("All suggestions unmuted"); settings(); };
+  // ---- Basics
   const chk = (id: string, f: (v: boolean) => void) => ($<HTMLInputElement>(id).onchange = (e) => { f((e.target as HTMLInputElement).checked); save(); });
   const sel = (id: string, f: (v: string) => void) => ($<HTMLSelectElement>(id).onchange = (e) => { f((e.target as HTMLSelectElement).value); save(); });
+  const list = (id: string, max: number, f: (v: string[]) => void, msg = "Saved") => ($<HTMLInputElement>(id).onchange = (e) => {
+    f((e.target as HTMLInputElement).value.split(",").map((k) => k.trim()).filter(Boolean).slice(0, max)); save(); toast(msg);
+  });
   const mins = (v: string) => { const [h, m] = v.split(":").map(Number); return h * 60 + m; };
-  chk("#ke", (v) => (K.enabled = v));
-  sel("#kt", (v) => (K.thresholdS = +v));
-  chk("#kw", (v) => { K.workHoursOnly = v; $(".setting.sub").classList.toggle("dim", !v); });
+  $$(".segb").forEach((b) => (b.onclick = () => { S.mode = b.dataset.mode as Settings["mode"]; S.shhUntil = 0; $$(".segb").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); }); save(); }));
   $<HTMLInputElement>("#ks").onchange = (e) => { K.startMin = mins((e.target as HTMLInputElement).value); save(); };
   $<HTMLInputElement>("#kn").onchange = (e) => { K.endMin = mins((e.target as HTMLInputElement).value); save(); };
-  $$(".day").forEach((b) => (b.onclick = () => { const i = +b.dataset.d!; K.days[i] = !K.days[i]; b.classList.toggle("on", K.days[i]); save(); }));
-  chk("#kc", (v) => (K.pauseInCall = v));
-  chk("#hon", (v) => (S.hush.on = v));
-  chk("#cpau", (v) => (S.callPause = v));
-  sel("#cwait", (v) => (S.claudeWait = v as Settings["claudeWait"]));
-  chk("#cshow", (v) => (S.claudeShow = v));
-  $<HTMLInputElement>("#hlist").onchange = (e) => {
-    S.hush.list = (e.target as HTMLInputElement).value.split(",").map((k) => k.trim()).filter(Boolean).slice(0, 60);
-    save(); toast("Saved");
+  $<HTMLInputElement>("#as").onchange = async (e) => {
+    const on = (e.target as HTMLInputElement).checked;
+    try { on ? await autoOn() : await autoOff(); S.autostart = on; save(); toast(on ? "Starts with Windows" : "Won't start with Windows"); }
+    catch { toast("Couldn't change startup setting"); }
   };
-  $("#hdef").onclick = () => { S.hush.list = [...HUSH_DEFAULTS]; $<HTMLInputElement>("#hlist").value = S.hush.list.join(", "); save(); toast("Back to the usual list"); };
+  chk("#hcap", (v) => (S.hideFromCapture = v));
+  chk("#hf", (v) => (S.hideFullscreen = v));
+
+  // ---- Buddy
+  $<HTMLInputElement>("#un").onchange = (e) => { S.userName = (e.target as HTMLInputElement).value.trim().slice(0, 30); save(); toast("Nice to meet you!"); };
+  $<HTMLInputElement>("#bd").onchange = (e) => { const v = (e.target as HTMLInputElement).value; S.birthday = v ? v.slice(5) : ""; save(); };
+  const um = document.getElementById("unmute");
+  if (um) um.onclick = async () => { const m = await loadMemory(); m.muted = {}; m.dismissed = {}; await saveMemory(m); toast("All suggestions unmuted"); settings(); };
   $$(".skin").forEach((b) => (b.onclick = () => { S.skin = b.dataset.skin as Settings["skin"]; $$(".skin").forEach((x) => x.classList.toggle("on", x === b)); save(); }));
   sel("#acc", (v) => (S.accessory = v as Settings["accessory"]));
   $<HTMLInputElement>("#sz").onchange = (e) => { S.size = +(e.target as HTMLInputElement).value; save(); };
+  chk("#outl", (v) => (S.outline = v));
+  chk("#smv", (v) => (S.smoothMove = v));
   chk("#ro", (v) => (S.roam = v));
   chk("#one", (v) => (S.oneScreen = v));
   chk("#life", (v) => (S.life = v));
-  chk("#smv", (v) => (S.smoothMove = v));
-  chk("#outl", (v) => (S.outline = v));
   chk("#dnc", (v) => (S.dance = v));
   chk("#sing", (v) => (S.singAlong = v));
+  chk("#pcur", (v) => (S.play.cursor = v));
+  chk("#ptyp", (v) => (S.play.typing = v));
+  sel("#wu", (v) => (S.weather.unit = v as "c" | "f"));
+  // the city saves when you leave the box or press Enter, like every other field
+  $<HTMLInputElement>("#wc").onchange = async (e) => {
+    const i = e.target as HTMLInputElement, c = i.value.trim();
+    if (!c || c === S.weather.city) return;
+    try {
+      const g = await geocode(c);
+      if (!g) { toast("City not found"); i.value = S.weather.city; return; }
+      S.weather = { ...S.weather, city: g.name, lat: g.lat, lon: g.lon };
+      i.value = g.name;
+      await save();
+      toast(`Weather set for ${g.name}`);
+      lab("__weather");
+    } catch { toast("Couldn't reach the weather service"); }
+  };
+  $<HTMLInputElement>("#wc").onkeydown = (e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); };
+  chk("#non", (v) => { N.on = v; reveal("nsubs", v); });
+  sel("#nms", (v) => (N.minScore = +v));
+  list("#nkw", 20, (v) => (N.keywords = v), "Interests saved");
+
+  // ---- Work day
+  bindWorkday();
+
+  // ---- Focus
+  chk("#gon", (v) => { S.guard.on = v; reveal("gsubs", v); });
+  list("#glist", 40, (v) => (S.guard.list = v), "Distractions saved");
+  sel("#nsnd", (v) => (S.noise.sound = v as NoiseKind));
+  $<HTMLInputElement>("#nvol").oninput = (e) => { S.noise.volume = +(e.target as HTMLInputElement).value; save(); };
+  chk("#nfoc", (v) => (S.noise.inFocus = v));
+  $("#ntry").onclick = () => lab("__noise");
+
+  // ---- Calls
+  chk("#ke", (v) => { K.enabled = v; reveal("ksubs", v); });
+  sel("#kt", (v) => (K.thresholdS = +v));
+  chk("#kw", (v) => { K.workHoursOnly = v; $(".setting.sub").classList.toggle("dim", !v); });
+  $$(".day").forEach((b) => (b.onclick = () => { const i = +b.dataset.d!; K.days[i] = !K.days[i]; b.classList.toggle("on", K.days[i]); save(); }));
+  chk("#kc", (v) => (K.pauseInCall = v));
+  chk("#cpau", (v) => (S.callPause = v));
+  chk("#hon", (v) => { S.hush.on = v; reveal("hsubs", v); });
+  list("#hlist", 60, (v) => (S.hush.list = v));
+  $("#hdef").onclick = () => { S.hush.list = [...HUSH_DEFAULTS]; $<HTMLInputElement>("#hlist").value = S.hush.list.join(", "); save(); toast("Back to the usual list"); };
   chk("#hear", (v) => (S.hearing = v));
-  chk("#hf", (v) => (S.hideFullscreen = v));
-  chk("#hcap", (v) => (S.hideFromCapture = v));
+
+  // ---- Shortcuts
+  chk("#mich", (v) => (S.micHotkey = v));
+  chk("#pinh", (v) => (S.pinHotkey = v));
+  bindSnippets();
+  $$<HTMLInputElement>(".menu-it").forEach((el) => (el.onchange = () => { S.menu = { ...S.menu, [el.dataset.id!]: el.checked }; save(); }));
+
+  // ---- Phone
+  bindTelegram();
+
+  // ---- Developers
   $<HTMLInputElement>("#cch").onchange = async (e) => {
     const el = e.target as HTMLInputElement, msg = $("#cchMsg");
     try {
       el.checked = await invoke<boolean>("claude_hooks_set", { on: el.checked });
       msg.textContent = el.checked ? "Connected. Takes effect in new Claude Code sessions." : "Disconnected.";
+      reveal("ccsubs", el.checked);
       $<HTMLInputElement>("#cus").checked = await invoke<boolean>("claude_usage_status").catch(() => false);
-      const ap = $<HTMLInputElement>("#cap");
-      ap.disabled = !el.checked;
-      if (!el.checked) ap.checked = false;
+      if (!el.checked) $<HTMLInputElement>("#cap").checked = false;
+    } catch (err) { el.checked = !el.checked; msg.textContent = String(err); }
+  };
+  chk("#cshow", (v) => (S.claudeShow = v));
+  $<HTMLInputElement>("#cap").onchange = async (e) => {
+    const el = e.target as HTMLInputElement, msg = $("#cchMsg");
+    try {
+      el.checked = await invoke<boolean>("claude_approvals_set", { on: el.checked });
+      msg.textContent = el.checked ? "On. Takes effect in new Claude Code sessions." : "Off. Claude asks in the terminal.";
     } catch (err) { el.checked = !el.checked; msg.textContent = String(err); }
   };
   $<HTMLInputElement>("#cus").onchange = async (e) => {
@@ -1369,49 +1486,25 @@ async function settings() {
       msg.textContent = el.checked ? "On. Shows up after your next message to Claude." : "Off. Your own status line (if any) is back.";
     } catch (err) { el.checked = !el.checked; msg.textContent = String(err); }
   };
-  chk("#lon", (v) => (S.looseEnds.on = v));
-  $<HTMLInputElement>("#lfold").onchange = (e) => {
-    S.looseEnds.folders = (e.target as HTMLInputElement).value.split(",").map((k) => k.trim()).filter(Boolean).slice(0, 20);
-    save(); toast("Folders saved");
-  };
-  $<HTMLInputElement>("#cap").onchange = async (e) => {
-    const el = e.target as HTMLInputElement, msg = $("#cchMsg");
-    try {
-      el.checked = await invoke<boolean>("claude_approvals_set", { on: el.checked });
-      msg.textContent = el.checked ? "On. Takes effect in new Claude Code sessions." : "Off. Claude asks in the terminal.";
-    } catch (err) { el.checked = !el.checked; msg.textContent = String(err); }
-  };
-  $$("[data-copy]").forEach((b) => (b.onclick = () => invoke("clip_set", { text: document.getElementById(b.dataset.copy!)!.textContent }).then(() => toast("Copied"))));
-  $$<HTMLInputElement>(".menu-it").forEach((el) => (el.onchange = () => { S.menu = { ...S.menu, [el.dataset.id!]: el.checked }; save(); }));
-  bindSnippets();
+  sel("#cwait", (v) => (S.claudeWait = v as Settings["claudeWait"]));
+  chk("#lon", (v) => { S.looseEnds.on = v; reveal("lsubs", v); });
+  list("#lfold", 20, (v) => (S.looseEnds.folders = v), "Folders saved");
   bindGitHub();
-  bindTelegram();
-  chk("#pcur", (v) => (S.play.cursor = v));
-  chk("#ptyp", (v) => (S.play.typing = v));
-  sel("#wu", (v) => (S.weather.unit = v as "c" | "f"));
-  $("#wf").onclick = async () => {
-    const c = $<HTMLInputElement>("#wc").value.trim();
-    if (!c) return;
-    try {
-      const g = await geocode(c);
-      if (!g) return toast("City not found");
-      S.weather = { ...S.weather, city: g.name, lat: g.lat, lon: g.lon };
-      $<HTMLInputElement>("#wc").value = g.name;
-      await save();
-      toast(`Weather set for ${g.name}`);
-      lab("__weather");
-    } catch { toast("Couldn't reach the weather service"); }
+  $$("[data-copy]").forEach((b) => (b.onclick = () => invoke("clip_set", { text: document.getElementById(b.dataset.copy!)!.textContent }).then(() => toast("Copied"))));
+
+  // ---- App
+  $<HTMLInputElement>("#aon").onchange = (e) => { S.activity.on = (e.target as HTMLInputElement).checked; save(); toast(S.activity.on ? "Diary on" : "Diary paused"); };
+  list("#aig", 30, (v) => (S.activity.ignore = v));
+  const c = $("#aclear");
+  c.onclick = () => {
+    if (c.dataset.sure) return void forgetDiary(null);
+    c.dataset.sure = "1"; c.innerHTML = `${icon("trash")} Really clear it all?`;
+    setTimeout(() => { delete c.dataset.sure; c.innerHTML = `${icon("trash")} Clear the diary`; }, 3000);
   };
-  $<HTMLInputElement>("#as").onchange = async (e) => {
-    const on = (e.target as HTMLInputElement).checked;
-    try { on ? await autoOn() : await autoOff(); S.autostart = on; save(); toast(on ? "Starts with Windows" : "Won't start with Windows"); }
-    catch { toast("Couldn't change startup setting"); }
-  };
-  chk("#upd", (v) => { S.updates.check = v; $("#updAutoRow").classList.toggle("dim", !v); });
+  chk("#upd", (v) => { S.updates.check = v; reveal("usubs", v); });
   chk("#updAuto", (v) => (S.updates.auto = v));
-  chk("#mich", (v) => (S.micHotkey = v));
-  chk("#pinh", (v) => (S.pinHotkey = v));
   $("#summon").onclick = () => emit("tray", "summon");
+  $("#openlab").onclick = () => show("lab");
   $("#quit").onclick = () => invoke("quit");
 }
 
@@ -1464,7 +1557,7 @@ function qrSvg(text: string): string {
   return q.createSvgTag({ cellSize: 4, margin: 4, scalable: true });
 }
 
-/** Settings → Alerts on my phone: link your own Telegram bot, then pick what it tells you. */
+/** Settings → Phone: link your own Telegram bot, then pick what it tells you. */
 type TgStatus = { linked: boolean; bot: string; low: boolean; unplug: boolean; full: boolean; claude: boolean; inbox: boolean; approvals: boolean; handoff: boolean; status: boolean; error: string; levels: number[]; hasBattery: boolean };
 function bindTelegram() {
   const box = $("#tg");
@@ -1498,20 +1591,25 @@ function bindTelegram() {
     }
     box.innerHTML = `
       <div class="setting"><span class="grow">Sending to <b>@${esc(t.bot)}</b></span><span class="row gap"><button class="btn" id="tgtest">Send a test</button><button class="btn danger" id="tgun">Unlink</button></span></div>
+      <h4 class="sub-h">Battery</h4>
       ${t.hasBattery ? "" : `<p class="muted">This PC has no battery, so there's nothing to warn you about yet.</p>`}
-      <div class="setting"><span class="grow">Battery low<small>At ${pcts(t.levels)} while not charging. The last one comes just before Windows puts the laptop to sleep, because nothing can be sent after that.</small></span>${sw("tglow", t.low)}</div>
-      <div class="setting"><span class="grow">Charger unplugged<small>At most once every 10 minutes.</small></span>${sw("tgunp", t.unplug)}</div>
-      <div class="setting"><span class="grow">Fully charged<small>Sent silently, so your phone doesn't buzz.</small></span>${sw("tgfull", t.full)}</div>
+      <div class="setting"><span class="grow">Battery low${hint(`At ${pcts(t.levels)} while not charging.`, "The last one comes just before Windows puts the laptop to sleep, because nothing can be sent after that.")}</span>${sw("tglow", t.low)}</div>
+      <div class="setting"><span class="grow">Charger unplugged${hint("At most once every 10 minutes.")}</span>${sw("tgunp", t.unplug)}</div>
+      <div class="setting"><span class="grow">Fully charged${hint("Sent silently, so your phone doesn't buzz.")}</span>${sw("tgfull", t.full)}</div>
       <h4 class="sub-h">While I'm away from the desk</h4>
-      <p class="muted">Away means the PC is locked or you haven't touched it for 2 minutes. At the desk, he tells you himself as usual.</p>
-      <div class="setting"><span class="grow">Claude Code finished or needs me<small>Long tasks finishing, and Claude waiting for you. Needs Settings → Claude Code connected.</small></span>${sw("tgcl", t.claude)}</div>
-      <div class="setting"><span class="grow">Pages and questions from scripts<small><code>deskbud --page</code> arrives as a message; <code>deskbud --ask</code> comes with its two buttons, and your tap answers the script.</small></span>${sw("tginb", t.inbox)}</div>
-      <div class="setting ${apOn ? "" : "dim"}"><span class="grow">Allow or deny Claude's requests from my phone<small>${apOn ? "" : "Turn on Settings → Claude Code → Allow or deny Claude's requests from my bubble first. "}You see the whole command with Allow, Deny and In terminal. Only taps from your own Telegram chat count. Claude waits up to 10 minutes for you, then asks in the terminal as usual; if you come back first, the request moves to his bubble.</small></span>${sw("tgap", t.approvals)}</div>
+      <p class="muted">Away: the PC is locked, or untouched for 2 minutes. At the desk, he tells you himself.</p>
+      <div class="setting"><span class="grow">Pages and questions from scripts${hint("Questions come with their two buttons; your tap answers the script.", "<code>deskbud --page</code> arrives as a message; <code>deskbud --ask</code> comes with its two buttons.")}</span>${sw("tginb", t.inbox)}</div>
+      ${ccOn ? "" : `<p class="muted">Using Claude Code? <a href="#" data-j2="dev">Connect it</a> and Claude can reach you here too.</p>`}
+      <div class="subs ${ccOn ? "" : "off"}">
+        <div class="setting"><span class="grow">Claude Code finished or needs me${hint("Long tasks finishing, and Claude waiting for you.")}</span>${sw("tgcl", t.claude)}</div>
+        <div class="setting ${apOn ? "" : "dim"}"><span class="grow">Allow or deny Claude's requests from my phone${hint(apOn ? "The whole command, with Allow, Deny and In terminal." : "Needs \"Allow or deny Claude's requests from my bubble\" (Developers) first.", "Only taps from your own Telegram chat count. Claude waits up to 10 minutes for you, then asks in the terminal as usual; if you come back first, the request moves to his bubble.")}</span>${sw("tgap", t.approvals)}</div>
+        <div class="setting"><span class="grow">Answer /claude with what Claude is doing${hint(`Send <b>@${esc(t.bot)}</b> <code>/claude</code> for each session's task, step and plan.`, "The command it's running, the file it's editing, what it's searching for, its plan and the last thing it said, with a Refresh button. Commands go with passwords and tokens masked as best I can. The details are kept on this PC only while this is on, and go through Telegram only when you ask.")}</span>${sw("tgcs", t.status)}</div>
+      </div>
       <h4 class="sub-h">Between my phone and this PC</h4>
-      <div class="setting"><span class="grow">Send things to this PC from my phone<small>Send <b>@${esc(t.bot)}</b> a photo, a file, a link or some text. Photos and files (up to 20 MB, Telegram's limit for bots) are saved to Downloads and put on his shelf; text and links show in his bubble with Copy and Open. A 👌 on your message means it arrived. The other way: the <b>Phone</b> tab, or drop a file, link or text on him and press <b>To phone</b> (files up to 50 MB). While this is on, Deskbud keeps one quiet connection to Telegram open.</small></span>${sw("tgho", t.handoff)}</div>
-      <div class="setting"><span class="grow">Answer /claude with what Claude is doing<small>${ccOn ? "" : "Connect Claude Code first (Settings → Claude Code). "}Send <b>@${esc(t.bot)}</b> <code>/claude</code> any time: each session's task, the step it's on right now (the command it's running, the file it's editing, what it's searching for), its plan and the last thing it said, with a Refresh button. Commands go with passwords and tokens masked as best I can. The details are kept on this PC only while this is on, and go through Telegram only when you ask.</small></span>${sw("tgcs", t.status)}</div>
+      <div class="setting"><span class="grow">Send things to this PC from my phone${hint(`Send <b>@${esc(t.bot)}</b> a photo, file, link or text and it lands here.`, "Photos and files (up to 20 MB, Telegram's limit for bots) are saved to Downloads and put on his shelf; text and links show in his bubble with Copy and Open. A 👌 on your message means it arrived. The other way: the <b>Phone</b> tab, or drop a file, link or text on him and press <b>To phone</b> (files up to 50 MB). While this is on, Deskbud keeps one quiet connection to Telegram open.")}</span>${sw("tgho", t.handoff)}</div>
       <p class="muted warn">${esc(t.error)}</p>
-      <p class="muted">The laptop has to be on and online to send. If it's offline, I send the alert when it's back, unless that's more than 15 minutes later or you've plugged in since. The token is kept encrypted on this PC only.</p>`;
+      <p class="muted">The laptop has to be on and online to send; if it's offline, the alert goes out when it's back, unless that's over 15 minutes later or you've plugged in since. The token is kept encrypted on this PC only.</p>`;
+    $$<HTMLAnchorElement>("[data-j2]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); view.querySelector<HTMLButtonElement>(`.sj[data-j="${a.dataset.j2}"]`)?.click(); }));
     const on = (id: string) => $<HTMLInputElement>(id).checked;
     const opts = () => invoke("tg_set", { opts: { low: on("#tglow"), unplug: on("#tgunp"), full: on("#tgfull"), claude: on("#tgcl"), inbox: on("#tginb"), approvals: on("#tgap"), handoff: on("#tgho"), status: on("#tgcs") } }).catch((e) => toast(String(e)));
     ["#tglow", "#tgunp", "#tgfull", "#tgcl", "#tginb", "#tgap", "#tgho", "#tgcs"].forEach((id) => ($<HTMLInputElement>(id).onchange = () => void opts()));
@@ -1575,6 +1673,7 @@ function bindGitHub() {
   };
   $<HTMLInputElement>("#ghon").onchange = (e) => {
     S.github.on = (e.target as HTMLInputElement).checked;
+    reveal("ghsubs", S.github.on);
     save();
     toast(S.github.on ? "GitHub alerts on" : "GitHub alerts off");
   };
@@ -1608,7 +1707,7 @@ function help() {
     $$("[data-try]").forEach((b) => (b.onclick = () => {
       const t = HELP.find((h) => h.id === b.dataset.try)?.try;
       if (!t) return;
-      if ("tab" in t) show(t.tab as Tab | "week");
+      if ("tab" in t) show(t.tab);
       else { void emit("help-try", t.act); if (t.act === "copytext" || t.act === "pinsnip") void win.minimize(); }
     }));
   };
@@ -1700,9 +1799,8 @@ function watchWork() {
   S = await loadSettings();
   // update in place: open tabs hold references like `const K = S.keep` (see assignDeep)
   onSettings((s) => { assignDeep(S, s); });
-  const hash = location.hash.slice(1) as Tab;
-  show(hash || "focus");
-  listen<string>("tab", (e) => show(e.payload as Tab));
+  show(location.hash.slice(1) || "focus");
+  listen<string>("tab", (e) => show(e.payload));
   // files dropped on the panel: to the Phone tab's list while it's open (Tauri's drop gives real paths)
   void getCurrentWebview().onDragDropEvent((e) => {
     const p = e.payload;

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildBrief, busyBlocks, freeStretch, countGh, span, type BriefIn, type BriefMeeting } from "../src/services/brief.ts";
+import { factIndex, factLine, wikiUrl } from "../src/services/funfact.ts";
 
 // a shift of 14:00–23:00 on a fixed day; times as "HH:MM" for readability
 const day = new Date(2026, 11, 8).getTime();
@@ -58,6 +59,26 @@ test("brief: GitHub, loose ends and weather rows only when there's something", (
   assert.equal(rows[1].note, "1 failing check · 2 reviews for you · 1 ready to merge");
   assert.equal(rows[2].text, "2 repos with work only on this PC");
   assert.equal(buildBrief(base({ gh: countGh([]) }), clock).length, 1, "nothing waiting: no GitHub row");
+});
+
+test("brief: the fun fact comes last and opens its article", () => {
+  const rows = buildBrief(base({ weather: "21°C", fact: { text: "Did you know that pigs can't look up?", url: "https://en.wikipedia.org/wiki/Pig" } }), clock);
+  assert.equal(rows.at(-1)!.icon, "bulb");
+  assert.equal(rows.at(-1)!.act, "fact");
+  assert.equal(buildBrief(base({ fact: null }), clock).some((r) => r.act === "fact"), false);
+});
+
+test("fun fact: every fact once per lap, in an order of its own per install", () => {
+  for (const [len, seed] of [[3000, 1765432100000], [3000, 1], [7, 99], [12, 1700000000123]]) {
+    const lap = new Set(Array.from({ length: len }, (_, n) => factIndex(n, len, seed)));
+    assert.equal(lap.size, len, `len ${len} seed ${seed}`);
+    assert.ok([...lap].every((i) => i >= 0 && i < len), "in range");
+    assert.equal(factIndex(len, len, seed), factIndex(0, len, seed), "the next lap starts over");
+  }
+  const a = [0, 1, 2].map((n) => factIndex(n, 3000, 1765432100000)), b = [0, 1, 2].map((n) => factIndex(n, 3000, 1765999900000));
+  assert.notDeepEqual(a, b);
+  assert.equal(factLine("pigs can't look up"), "Did you know that pigs can't look up?");
+  assert.equal(wikiUrl("Bill Green (basketball)"), "https://en.wikipedia.org/wiki/Bill_Green_(basketball)");
 });
 
 test("brief: span", () => {

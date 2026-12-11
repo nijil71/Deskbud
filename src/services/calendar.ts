@@ -154,7 +154,7 @@ export class Calendar {
   private outlookNote = "";
   private linkNotes = new Map<string, string>();
 
-  /** For the panel's Reminders tab. */
+  /** For Settings → Work day → Meetings. */
   publish() {
     const s: CalState = { at: this.at, events: this.events, sources: this.sources };
     return emit("calendar-state", s).catch(() => {});

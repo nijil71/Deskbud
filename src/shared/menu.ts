@@ -12,7 +12,7 @@ export const MENU_ITEMS = [
   { id: "bright", label: "Brightness", icon: "sun", on: true, hint: "Every screen's brightness, external monitors too" },
   { id: "copytext", label: "Copy text", icon: "copy", on: true },
   { id: "pinsnip", label: "Pin a snip", icon: "camera", on: true, hint: "Snip an area and keep it floating on top" },
-  { id: "phone", label: "Phone", icon: "phone", on: true, hint: "Only once Telegram is linked (Settings → Alerts on my phone): send text, links and files to your phone" },
+  { id: "phone", label: "Phone", icon: "phone", on: true, hint: "Only once Telegram is linked (Settings → Phone): send text, links and files to your phone" },
   { id: "clipboard", label: "Clipboard", icon: "clipboard", on: false },
   { id: "reminders", label: "Reminders", icon: "clock", on: false },
   { id: "noise", label: "Background noise", icon: "volume", on: true, hint: "Brown noise, rain or waves, any time" },

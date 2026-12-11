@@ -35,6 +35,7 @@ import { Diary, recall } from "./diary";
 import type { ClaudeNow } from "./anims/claude";
 import { Calendar, upcoming, joinMeeting, type Upcoming } from "../services/calendar";
 import { buildBrief, countGh, type BriefIn } from "../services/brief";
+import { funFact } from "../services/funfact";
 
 export interface Presence { idleMs: number; youIdleMs?: number; locked: boolean; fullscreen: boolean; inCall: boolean; keepalive: boolean; inHours: boolean; }
 export interface SysStats { cpu: number; mem: number; hasBattery: boolean; battery: number; charging: boolean; }
@@ -1043,6 +1044,13 @@ export class Brain {
     return this.calendar.at > 0 && (!this.s.github.on || this.briefHooks?.gh() != null);
   }
 
+  /** Today's fun fact: a new one on the first brief of each day, the same one if you ask again. */
+  private async todaysFact() {
+    const f = this.mem.m.fact;
+    if (f.day !== today()) { f.n += 1; f.day = today(); this.mem.save(); }
+    return funFact(f.n, this.mem.m.firstMet);
+  }
+
   /** What's ahead in the rest of your shift, in one bubble. `asked`: from the menu, right now. */
   async showBrief(asked: boolean) {
     if (this.s.looseEnds.on) await this.checkLoose(false);
@@ -1060,8 +1068,9 @@ export class Brain {
       gh: todo ? countGh(todo) : null,
       loose: this.s.looseEnds.on ? this.loose.length : 0,
       // the row has its own icon: drop the emoji in front
-      weather: w ? weatherText(w, this.s.weather.unit).replace(/^S+s+/, "") : "",
+      weather: w ? weatherText(w, this.s.weather.unit).replace(/^\S+\s+/, "") : "",
       weatherIcon: w?.kind,
+      fact: this.s.briefFact ? await this.todaysFact() : null,
     };
     const rows = buildBrief(input, clock);
     const prev = this.s.activity.on ? this.activity.previous() : null;
@@ -1082,6 +1091,7 @@ export class Brain {
       else if (a === "join" && next) this.joinButton(next).fn();
       else if (a === "github") this.briefHooks?.showGh();
       else if (a === "loose") this.showLoose(true);
+      else if (a === "fact" && input.fact) void invoke("shell_open", { target: input.fact.url });
     };
     if (!asked) this.b.play("coffee", { text: `${greetWord()}! ☕` }, { force: true });
     setTimeout(() => this.voice.say("brief", html, {

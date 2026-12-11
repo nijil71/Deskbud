@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- A fun fact to start your day. The start-of-day brief now ends with one of Wikipedia's "Did you know" facts, a new one each day and none repeated until you've seen them all. Click it to read the article. They come with the app, so nothing is fetched. Settings → Work day → End it with a fun fact turns it off.
+
+### Changed
+- A simpler Settings. Search stays at the top, with a row of sections under it to jump to: Basics, Buddy, Work day, Focus, Calls, Shortcuts, Phone, Developers and App. Basics comes first, with the few things most people change. Each setting has one short line of explanation, and More shows the rest. Options that only matter when a switch is on now stay hidden until you turn it on.
+- Every setting is now in Settings. Water, stretch and eye breaks, your calendar and the start-of-day brief are under Work day (the Reminders tab is gone, and Right-click → Reminders opens Work day). Focus guard and background noise are under Focus, the stories he shares under Buddy, and the activity diary under App. The Focus, News and My day tabs each link to their settings.
+- All your keyboard shortcuts are in one place (Settings → Shortcuts), and the city for the weather saves like every other field, with no Set button.
+
 ## 1.0.19 - 2026-12-09
 
 ### Added
