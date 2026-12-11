@@ -1,5 +1,6 @@
 // Panel window: focus timer, reminders & meetings, notes, clipboard, phone, launcher, settings, animation lab.
 import "./panel.css";
+import qrcode from "qrcode-generator";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -1455,6 +1456,14 @@ function bindSnippets() {
   draw();
 }
 
+/** A scalable SVG QR code for a short URL (offline; drawn in the panel). */
+function qrSvg(text: string): string {
+  const q = qrcode(0, "M");
+  q.addData(text);
+  q.make();
+  return q.createSvgTag({ cellSize: 4, margin: 4, scalable: true });
+}
+
 /** Settings → Alerts on my phone: link your own Telegram bot, then pick what it tells you. */
 type TgStatus = { linked: boolean; bot: string; low: boolean; unplug: boolean; full: boolean; claude: boolean; inbox: boolean; approvals: boolean; handoff: boolean; status: boolean; error: string; levels: number[]; hasBattery: boolean };
 function bindTelegram() {
@@ -1516,8 +1525,9 @@ function bindTelegram() {
   };
   const wait = (c: { bot: string; url: string }) => {
     box.innerHTML = `
-      <div class="setting"><span class="grow">Now open <b>@${esc(c.bot)}</b> and press Start<small>Waiting for you… This link works once, for 10 minutes. On your phone? Copy it and send it to yourself, or open it in Telegram on this PC.</small></span></div>
+      <div class="setting"><span class="grow">Now open <b>@${esc(c.bot)}</b> and press Start<small>Waiting for you… This link works once, for 10 minutes. Open it in Telegram on this PC, or scan the code below with your phone.</small></span></div>
       <div class="cmd"><code id="tglink">${esc(c.url)}</code><button class="mini" id="tgcopy" title="Copy">${icon("copy")}</button></div>
+      <div class="tgqr">${qrSvg(c.url)}<small>Point your phone's camera here, open the link, then press Start in Telegram.</small></div>
       <div class="row gap"><button class="btn primary" id="tgopen">Open in Telegram</button><button class="btn" id="tgcancel">Cancel</button></div>`;
     $("#tgopen").onclick = () => void invoke("shell_open", { target: c.url });
     $("#tgcopy").onclick = () => invoke("clip_set", { text: c.url }).then(() => toast("Copied"));

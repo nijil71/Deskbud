@@ -301,6 +301,10 @@ input.full { width: 100%; box-sizing: border-box; margin-top: 4px; }
 .sub-h + .muted { margin-top: 0; }
 .steps li { margin: 3px 0; }
 .cmd { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+/* QR stays black on white in both themes: phone cameras need the contrast */
+.tgqr { display: flex; align-items: center; gap: 12px; margin: 6px 0 10px; }
+.tgqr svg { flex: none; width: 132px; height: 132px; background: #fff; border-radius: 8px; }
+.tgqr small { color: var(--muted); font-size: var(--fs-2); line-height: 1.4; }
 .cmd code { flex: 1; min-width: 0; padding: 6px 8px; border-radius: 8px; background: var(--bg); border: 2px solid var(--soft); font: 11px/1.4 ui-monospace, "Cascadia Code", Consolas, monospace; overflow-x: auto; white-space: nowrap; }
 p.muted code { font: 11px ui-monospace, "Cascadia Code", Consolas, monospace; }
 

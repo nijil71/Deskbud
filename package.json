@@ -37,7 +37,8 @@
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-autostart": "^2.3.0",
     "@tauri-apps/plugin-global-shortcut": "^2.2.0",
-    "@tauri-apps/plugin-store": "^2.2.0"
+    "@tauri-apps/plugin-store": "^2.2.0",
+    "qrcode-generator": "^2.0.4"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",
