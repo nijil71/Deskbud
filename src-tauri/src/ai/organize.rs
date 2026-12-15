@@ -1051,8 +1051,11 @@ mod tests {
         assert!(refuse(Path::new(&std::env::var("WINDIR").unwrap())).is_some());
         let _ = std::fs::remove_dir_all(&d);
         let ok = tmp("plain");
-        // temp lives under LOCALAPPDATA, which is refused as an app folder; that's the point
-        assert!(refuse(&ok).is_some_and(|r| r.contains("app folder")));
+        // temp usually lives under LOCALAPPDATA, which is refused as an app folder (CI keeps it elsewhere)
+        let in_appdata = std::env::var("LOCALAPPDATA").is_ok_and(|l| ok.to_string_lossy().to_lowercase().starts_with(&l.to_lowercase()));
+        if in_appdata {
+            assert!(refuse(&ok).is_some_and(|r| r.contains("app folder")));
+        }
         let _ = std::fs::remove_dir_all(&ok);
     }
 

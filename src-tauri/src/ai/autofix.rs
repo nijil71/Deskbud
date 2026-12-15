@@ -514,7 +514,10 @@ mod tests {
         assert_eq!(dist("adres", "address"), 2);
     }
 
+    /// Needs Windows' English dictionaries (a desktop PC; CI's server image doesn't have them):
+    /// `cargo test --lib ai::autofix::tests::real_dictionaries -- --ignored`
     #[test]
+    #[ignore]
     fn real_dictionaries_agree_with_the_offline_test() {
         let Some(sp) = Speller::new() else { return };
         let k = HashSet::new();
