@@ -47,7 +47,8 @@ struct Seen {
     ticks: u32,
     /// call_ends / app_closes: how many ticks in a row it's been gone
     gone: u32,
-    /// activity: armed once you've been away a minute (or it's locked)
+    /// activity: armed once you've been away a minute (or it's locked); unplugged / plugged_in:
+    /// once the opposite has been seen
     armed: bool,
     was_locked: bool,
 }
@@ -88,6 +89,7 @@ pub fn describe(w: &Watch) -> String {
 
 /// Start watching. Ok: what to tell you; Err: why it can't.
 pub fn add(mut w: Watch) -> Result<String, String> {
+    let mut pre: Option<String> = None;
     if !KINDS.contains(&w.what.as_str()) {
         return Err("I can't watch for that.".into());
     }
@@ -132,11 +134,11 @@ pub fn add(mut w: Watch) -> Result<String, String> {
             if !has {
                 return Err("This PC has no battery: it's always plugged in.".into());
             }
-            if w.what == "unplugged" && !ac {
-                return Err(format!("It's already on battery ({pct}%), so the charger isn't plugged in. Ask “tell me when it's plugged in” if you want to know when it is."));
-            }
-            if w.what == "plugged_in" && ac {
-                return Err(format!("It's already plugged in ({pct}%)."));
+            // already so: watch for the next time (it fires only after the opposite has been seen)
+            if (w.what == "unplugged" && !ac) || (w.what == "plugged_in" && ac) {
+                let now = if ac { "plugged in" } else { "on battery" };
+                let next = if w.what == "unplugged" { "unplugged (after it's plugged back in)" } else { "plugged in again (after it's unplugged)" };
+                pre = Some(format!("It's {now} right now ({pct}%). I'll tell you the next time it's {next}."));
             }
         }
         _ => {}
@@ -147,7 +149,10 @@ pub fn add(mut w: Watch) -> Result<String, String> {
     }
     w.id = list.iter().map(|x| x.id).max().unwrap_or(0) + 1;
     w.since = now();
-    let say = format!("👀 Watching for {}. I'll message you here.", describe(&w));
+    let say = match pre {
+        Some(p) => format!("👀 {p}"),
+        None => format!("👀 Watching for {}. I'll message you here.", describe(&w)),
+    };
     super::agent::log(&format!("watch {}: {:?}", w.id, w));
     list.push(w);
     save(&list);
@@ -285,13 +290,21 @@ fn check(w: &Watch, s: &mut Seen, cpu: f32) -> Option<Fired> {
             let (_, pct, _) = win::battery();
             (pct as u32 >= w.count.min(99)).then(|| Fired { say: format!("🔋 The battery is at {pct}%."), file: None })
         }
+        // a change, not a state: armed once the opposite is seen, so asking while it's already so
+        // waits for the next time
         "unplugged" => {
-            let (has, pct, charging) = win::battery();
-            (has && !charging).then(|| Fired { say: format!("🔌 The charger was unplugged (battery {pct}%)."), file: None })
+            let (has, pct, ac) = win::battery();
+            if ac {
+                s.armed = true;
+            }
+            (has && s.armed && !ac).then(|| Fired { say: format!("🔌 The charger was unplugged (battery {pct}%)."), file: None })
         }
         "plugged_in" => {
             let (_, pct, ac) = win::battery();
-            ac.then(|| Fired { say: format!("🔌 The charger is plugged in (battery {pct}%)."), file: None })
+            if !ac {
+                s.armed = true;
+            }
+            (s.armed && ac).then(|| Fired { say: format!("🔌 The charger is plugged in (battery {pct}%)."), file: None })
         }
         "call_ends" => {
             if win::mic_in_use() {

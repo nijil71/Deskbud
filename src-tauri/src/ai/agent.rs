@@ -2174,22 +2174,52 @@ mod uia {
     pub fn read(hwnd: isize, tab: Option<&str>) -> Result<String, String> {
         let a = auto().ok_or("UI Automation isn't available")?;
         unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{IsIconic, ShowWindow, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE};
             let w = a.ElementFromHandle(HWND(hwnd as *mut _)).map_err(|_| "that window has closed")?;
+            // Notepad only builds a tab's text while it's on screen: a minimized window loses it as
+            // soon as the tab changes (2026-12-15), so show it (without taking the keyboard) and
+            // put it back after
+            let mini = tab.is_some() && IsIconic(HWND(hwnd as *mut _)).as_bool();
+            if mini {
+                let _ = ShowWindow(HWND(hwnd as *mut _), SW_SHOWNOACTIVATE);
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
             let mut back = None;
+            let mut text = None;
             if let Some(t) = tab {
                 let items = all(&a, &w, UIA_TabItemControlTypeId);
-                let target = items.iter().find(|e| name(e) == t).ok_or("that note was closed")?;
+                let Some(target) = items.iter().find(|e| name(e) == t) else {
+                    if mini {
+                        let _ = ShowWindow(HWND(hwnd as *mut _), SW_SHOWMINNOACTIVE);
+                    }
+                    return Err("that note was closed".into());
+                };
                 if !selected(target) {
                     back = items.iter().find(|e| selected(e)).cloned();
                     if !select(target) {
+                        if mini {
+                            let _ = ShowWindow(HWND(hwnd as *mut _), SW_SHOWMINNOACTIVE);
+                        }
                         return Err("Notepad didn't switch to that note".into());
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(350));
+                    // its text appears a moment after the switch (longer for long notes)
+                    let t0 = std::time::Instant::now();
+                    while t0.elapsed() < std::time::Duration::from_secs(3) {
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                        text = doc_text(&a, &w);
+                        if text.is_some() {
+                            break;
+                        }
+                    }
                 }
             }
-            let text = doc_text(&a, &w);
+            let text = text.or_else(|| doc_text(&a, &w));
             if let Some(b) = back {
                 let _ = select(&b);
+            }
+            if mini {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let _ = ShowWindow(HWND(hwnd as *mut _), SW_SHOWMINNOACTIVE);
             }
             text.ok_or_else(|| "I can't read the text in that window".into())
         }
@@ -3268,6 +3298,27 @@ mod tests {
         let text = uia::read(hwnd, None).unwrap();
         eprintln!("open tab has {} characters, starts {:?}", text.chars().count(), text.chars().take(25).collect::<String>());
         assert!(!tabs.is_empty());
+    }
+
+    /// Other tabs of a minimized Notepad read right, and it's left as it was (prints lengths only).
+    #[test]
+    #[ignore]
+    fn uia_reads_minimized_tabs() {
+        use windows::Win32::UI::WindowsAndMessaging::IsIconic;
+        let (hwnd, _) = app_windows(&app_exes("notepad")).into_iter().next().expect("open Notepad first");
+        let mini = || unsafe { IsIconic(windows::Win32::Foundation::HWND(hwnd as *mut _)).as_bool() };
+        let tabs = uia::tabs(hwnd);
+        let was = tabs.iter().position(|t| t.1);
+        eprintln!("minimized at start: {}; {} tabs", mini(), tabs.len());
+        for (i, (name, _)) in tabs.iter().enumerate().filter(|(_, t)| !t.1).take(3) {
+            let t0 = Instant::now();
+            let r = uia::read(hwnd, Some(name));
+            eprintln!("tab #{i}: {} in {:.1} s; minimized after: {}", r.as_ref().map(|t| format!("{} characters", t.chars().count())).unwrap_or_else(|e| format!("ERROR {e}")), t0.elapsed().as_secs_f32(), mini());
+            assert!(r.is_ok());
+        }
+        let now = uia::tabs(hwnd).iter().position(|t| t.1);
+        eprintln!("same tab open as before: {}", now == was);
+        assert_eq!(now, was);
     }
 
     /// One ask, timed (prompt-cache tests): AGENT_PORT=8490 AGENT_ASK="hi" cargo test … time_one -- --ignored
