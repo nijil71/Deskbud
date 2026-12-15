@@ -52,7 +52,7 @@ Steps:
 - type: type text. arg: "12 > text" for a box from the last read, or "window > text" for a window's main text area. You get back what it shows.
 - keys: press keys in the window you're working in (the one you opened or read last; it must be in front). arg: like "ctrl+s", "ctrl+n", "enter", "tab", or "text:words to type".
 - look: see the window you're working in (or the screen if there's none); you get a description. arg: what you want to know.
-- click_at: click something read doesn't list. arg: the words written on it, like "Join now" (found fast, by reading the screen), or what an icon looks like, like "the gear icon at the top right" (slow, by sight).
+- click_at: click something read doesn't list, by the words written on it. arg: like "Join now". Icons with no words can't be clicked this way.
 - switch: bring one window to the front to work in it. arg: part of its title (picks the right one when an app has several windows) or app name.
 - pc: a Windows action: dark mode on, bluetooth off, volume 30, mute, minimize/maximize/close/switch to <app>, snap <app> left, show desktop, <page> settings, what's using my ram, disk space, ip address, wifi, uptime, lock, screen off.
 - open: open an app, file, folder or website. arg: its name, path or address.
@@ -912,7 +912,12 @@ fn step(m: &Value, tool: &str, arg: &str) -> String {
                 Err(e) if e.contains("places") || e.contains("remote desktop") || e.contains("front") => return e,
                 Err(e) => e,
             };
-            if !holo::usable() && !super::agent::brain::want_eyes() {
+            // an icon with no name and no words: the picture reader finds those right only about 1 time
+            // in 5 (3/16 on Calculator, 2026-12-15) and nothing can check it, so it isn't guessed
+            if eyes::label_of(arg).is_none() {
+                return format!("{read_err} I can't click an icon by how it looks reliably. Read the window and click its number, or use the words written on it.");
+            }
+            if !super::agent::brain::want_eyes() {
                 return format!("{read_err} I can't look for it by sight right now (not enough free memory). Use read and click instead.");
             }
             // where, checked: inside this window, and (if they quoted a label) a control that fits it
@@ -1528,12 +1533,7 @@ mod eyes {
         let pic = if close { "a close-up of part of an app window" } else { "a screenshot of one app window" };
         let text = format!("This is {pic}. Find: {what}. Give its centre as x and y from 0 to 1000: x across the picture's width, y down its height (0,0 is the top left corner, 1000,1000 the bottom right). If it isn't in the picture, give -1 and -1.");
         let schema = r#"{"type":"object","properties":{"x":{"type":"integer"},"y":{"type":"integer"}},"required":["x","y"],"additionalProperties":false}"#;
-        // Holo, made for finding things on screens, when it's installed and fits in memory (15/16 on
-        // Calculator's buttons vs 3/16 for the brain's picture reader, same speed); else the brain
-        let out = match super::holo::ask(jpg, &text, schema) {
-            Some(r) => r?,
-            None => ask_image(jpg, &text, 40, Some(schema))?,
-        };
+        let out = ask_image(jpg, &text, 40, Some(schema))?;
         let v: Value = serde_json::from_str(&out).map_err(|_| format!("The picture reader gave no spot ({out})."))?;
         let (x, y) = (v["x"].as_i64().unwrap_or(-1), v["y"].as_i64().unwrap_or(-1));
         Ok(((0..=1000).contains(&x) && (0..=1000).contains(&y)).then_some((x, y)))
@@ -1565,16 +1565,21 @@ mod eyes {
             }).collect::<String>()
     }
 
+    /// The label they mean ("the “9” button", or a bare short one like "Join now"); None for a
+    /// description of an icon ("the gear icon at the top right").
+    pub fn label_of(what: &str) -> Option<String> {
+        quoted(what).or_else(|| {
+            let l = what.to_lowercase();
+            let w = super::text::wanted(what);
+            (w.len() <= 3 && !["icon", "logo", "picture", "image", "arrow", "symbol", "avatar", "photo"].iter().any(|k| l.contains(k))).then(|| w.join(" "))
+        })
+    }
+
     /// Where to click for `what`: one look; if they quoted a label and the control there is named
     /// otherwise, a close look around it; if that still doesn't fit, say what's there instead.
     /// The point (real pixels), and the control's kind and name.
     pub fn find_click(hwnd: isize, what: &str) -> Result<(i32, i32, &'static str, String), String> {
-        let label = quoted(what).or_else(|| {
-            // a bare short label ("9", "Join now") is checked just the same; a description of an icon isn't
-            let l = what.to_lowercase();
-            let w = super::text::wanted(what);
-            (w.len() <= 3 && !["icon", "logo", "picture", "image", "arrow", "symbol", "avatar", "photo"].iter().any(|k| l.contains(k))).then(|| w.join(" "))
-        });
+        let label = label_of(what);
         let (x, y) = locate_with(hwnd, what, false)?;
         let (k, n, inside) = super::ui::at_point(x, y, hwnd);
         let good = |n: &str| label.as_deref().is_none_or(|l| n.is_empty() || fits(l, n));
@@ -1630,116 +1635,6 @@ fn b64(b: &[u8]) -> String {
         s.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
     }
     s
-}
-
-// ------------------------------------------------------------------ holo: the screen-finding model
-
-/// Holo3.1-4B, a model trained to find things on screens, for clicking icons with no name or text.
-/// Its own server, started when first needed and stopped after 3 minutes unused, so its 3.4 GB is
-/// only taken while a task is clicking by sight. Files: llm\holo\*.gguf and its *mmproj*.gguf.
-pub(crate) mod holo {
-    use super::*;
-    use super::super::engine;
-    use std::sync::Mutex;
-
-    const PORT: u16 = 8487;
-    const IDLE: Duration = Duration::from_secs(180);
-    /// Free RAM it needs: only its private part (KV cache, picture reader, buffers). Its weights are
-    /// mapped from the file (--no-repack), pages Windows can drop and read again from the disk.
-    const NEED_MB: u64 = 900;
-
-    static SERVER: Mutex<Option<(engine::Server, Instant)>> = Mutex::new(None);
-
-    /// The model and its picture reader, if they're installed.
-    pub fn files() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
-        let dir = engine::llm_dir().join("holo");
-        let all: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "gguf")).collect();
-        let is_proj = |p: &std::path::PathBuf| p.file_name().unwrap_or_default().to_string_lossy().to_lowercase().contains("mmproj");
-        let model = all.iter().find(|p| !is_proj(p))?.clone();
-        let proj = all.iter().find(|p| is_proj(p))?.clone();
-        Some((model, proj))
-    }
-
-    /// Holo is running, or installed and there's room to start it.
-    pub fn usable() -> bool {
-        if std::env::var("DOER_NO_HOLO").is_ok() {
-            return false;
-        }
-        let mut g = SERVER.lock().unwrap();
-        if let Some((srv, _)) = g.as_mut() {
-            if matches!(srv.0.try_wait(), Ok(None)) {
-                return true;
-            }
-            *g = None;
-        }
-        files().is_some() && engine::free_ram_mb() >= NEED_MB
-    }
-
-    fn start() -> Result<(), String> {
-        let (model, proj) = files().ok_or("Holo isn't installed")?;
-        let mut args: Vec<String> = ["-m", &model.to_string_lossy(), "--mmproj", &proj.to_string_lossy(), "--no-mmproj-offload", "--image-max-tokens", "768", "-c", "4096", "-np", "1", "-t", "6", "-tb", "10"]
-            .iter().map(|s| s.to_string()).collect();
-        args.extend(engine::CPU_FLAGS.iter().map(|s| s.to_string()));
-        let mut child = engine::spawn(&engine::Launch { port: PORT, args: &args, background: false })?;
-        if let Err(e) = engine::wait_healthy(PORT, &mut child, Duration::from_secs(120), || true) {
-            let _ = child.kill();
-            return Err(e);
-        }
-        log("doer: started Holo for clicking by sight");
-        *SERVER.lock().unwrap() = Some((engine::Server(child), Instant::now()));
-        // stopped once it's been unused for a while
-        std::thread::spawn(|| loop {
-            std::thread::sleep(Duration::from_secs(20));
-            let mut g = SERVER.lock().unwrap();
-            match g.as_ref() {
-                Some((_, last)) if last.elapsed() < IDLE => {}
-                Some(_) => {
-                    *g = None; // dropping the server stops it
-                    log("doer: stopped Holo (unused)");
-                    return;
-                }
-                None => return,
-            }
-        });
-        Ok(())
-    }
-
-    /// Ask Holo about a picture (JSON answer to `schema`). None: not installed, or no room for it
-    /// (the caller asks the brain instead).
-    pub fn ask(jpg: &[u8], text: &str, schema: &str) -> Option<Result<String, String>> {
-        if !usable() {
-            return None;
-        }
-        let running = SERVER.lock().unwrap().is_some();
-        if !running {
-            if let Err(e) = start() {
-                log(&format!("doer: Holo didn't start ({e}); using the brain's eyes"));
-                return None;
-            }
-        }
-        let body = json!({
-            "messages": [{ "role": "user", "content": [
-                { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{}", b64(jpg)) } },
-                { "type": "text", "text": text },
-            ] }],
-            "temperature": 0, "max_tokens": 40, "chat_template_kwargs": { "enable_thinking": false },
-            "response_format": { "type": "json_schema", "json_schema": { "name": "point", "schema": "@SCHEMA@" } },
-        })
-        .to_string()
-        .replacen("\"@SCHEMA@\"", schema, 1);
-        let r = engine::post_json(PORT, "/v1/chat/completions", &body, Duration::from_secs(240))
-            .map(|j| j["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string());
-        if let Some((_, last)) = SERVER.lock().unwrap().as_mut() {
-            *last = Instant::now();
-        }
-        Some(r)
-    }
-
-    /// Stop it now (tests).
-    #[allow(dead_code)]
-    pub fn stop() {
-        *SERVER.lock().unwrap() = None;
-    }
 }
 
 // ------------------------------------------------------------------ text: words on screen (Windows OCR)
