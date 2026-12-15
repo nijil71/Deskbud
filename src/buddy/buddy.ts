@@ -99,7 +99,7 @@ export class Buddy {
    *  doesn't set off anywhere until it's answered, or the buttons slide away from under your cursor.
    *  Unlike `held` he still reacts, gets dragged and falls; he just doesn't go places. */
   private stayPutOn = false;
-  private static readonly MOVES = new Set(["walk", "jumpTo", "peek", "pounce", "nudge"]);
+  private static readonly MOVES = new Set(["walk", "jumpTo", "peek", "pounce", "nudge", "rocket", "dvd", "zoomies", "ninja"]);
   get stayingPut() { return this.stayPutOn; }
   stayPut(on: boolean) {
     this.stayPutOn = on;

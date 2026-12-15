@@ -427,6 +427,8 @@ export class Brain {
       // climbing windows is "chill" behaviour; in work mode he stays on the taskbar
       [roam && chill ? (onWin ? 0.7 : 0.9) : onWin ? 1.5 : 0, () => (onWin ? ["__hopDown"] : ["__climb"])],
       [0.4, () => ["turn"]],
+      // stunts are Chill-mode showing off (never in Work mode): a jetpack loop, a headspin, ninja…
+      [roam && chill && !onWin && !late ? 0.3 * hobby : 0, () => [pick(["rocket", "headspin", "dvd", "zoomies", "ninja", "fireworks"])]],
       [late ? 1.2 : 0, () => ["sleep", { sitting: true, cap: true }]],
     ];
     const total = opts.reduce((a, [wgt]) => a + wgt, 0);
@@ -435,7 +437,7 @@ export class Brain {
       r -= wgt;
       if (r <= 0) {
         const res = f();
-        if (["read", "music", "juggle", "doodle", "yoyo", "magic"].includes(res[0])) this.boredom = 0;
+        if (["read", "music", "juggle", "doodle", "yoyo", "magic", "rocket", "headspin", "dvd", "zoomies", "ninja", "fireworks"].includes(res[0])) this.boredom = 0;
         if (res[0] === "__climb") { this.climb(); return ["idle", { dur: 0.6 }]; }
         if (res[0] === "__hopDown") { this.hopDown(); return ["sit", { dur: 0.6 }]; }
         return res;

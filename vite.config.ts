@@ -11,6 +11,7 @@ export default defineConfig({
         main: resolve(__dirname, "index.html"),
         panel: resolve(__dirname, "panel.html"),
         pin: resolve(__dirname, "pin.html"),
+        welcome: resolve(__dirname, "welcome.html"),
       },
     },
   },

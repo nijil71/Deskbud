@@ -10,7 +10,9 @@ publish = false
 
 [lib]
 name = "deskbud_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop only needs the rlib. The template's staticlib/cdylib (for mobile) cost every release build
+# a 200 MB .lib and an extra LTO link of a DLL nothing uses.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -74,6 +76,7 @@ features = [
   "Win32_System_Variant",
   "Win32_System_Rpc",
   "Win32_UI_Shell_PropertiesSystem",
+  "Win32_Storage_FileSystem",
   "Win32_System_Com_StructuredStorage",
 ]
 

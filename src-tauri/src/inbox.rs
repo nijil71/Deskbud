@@ -110,7 +110,110 @@ pub fn answer(id: &str, value: &str) -> Result<(), String> {
     }
     let path = answer_file(id);
     std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-    std::fs::write(path, value).map_err(|e| e.to_string())
+    // written whole, then put in place: a waiting hook never reads half a reply
+    let tmp = path.with_extension("part");
+    std::fs::write(&tmp, value).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------- replying to Claude from your phone
+//
+// When Claude Code finishes while you're away, its Stop hook (`deskbud --cc reply`, cc.rs) posts a
+// "reply" item with Claude's last message and waits. The buddy sends it to your phone (notify.rs)
+// and marks it there (the `.phone` file). Your reply comes back as the answer "say:<text>"; anything
+// else ("desk", "stop", "skip") lets the session stop as usual.
+
+/// Present while you're away with "Reply to Claude from my phone" on: the hook waits only then, so
+/// at the desk it costs Claude Code nothing.
+fn reply_flag() -> PathBuf {
+    dir().join("reply-away")
+}
+
+pub fn set_reply_armed(on: bool) {
+    if on {
+        let _ = std::fs::create_dir_all(dir());
+        let _ = std::fs::write(reply_flag(), b"");
+    } else {
+        let _ = std::fs::remove_file(reply_flag());
+    }
+}
+
+pub fn reply_armed() -> bool {
+    reply_flag().exists()
+}
+
+/// How a wait for your reply ended.
+#[derive(Debug, PartialEq)]
+pub enum Reply {
+    /// what you sent from your phone
+    Say(String),
+    /// let it stop: you came back, tapped "Let it stop", it never went to your phone, or Deskbud
+    /// restarted or quit
+    Ended,
+    /// nothing within the limit
+    TimedOut,
+}
+
+/// The hook's side. Gives up after `decide` unless the buddy marked it as sent to your phone; then
+/// waits up to `max`, keeping the mark fresh so the buddy can tell it's still listening.
+pub fn wait_reply(id: &str, decide: Duration, max: Duration) -> Reply {
+    let (path, phone) = (answer_file(id), phone_file(id));
+    let start = Instant::now();
+    let mut on_phone = false;
+    let mut beat = Instant::now();
+    let mut checked = Instant::now();
+    let out = loop {
+        if let Ok(s) = std::fs::read_to_string(&path) {
+            let _ = std::fs::remove_file(&path);
+            break match s.strip_prefix("say:") {
+                Some(t) if !t.trim().is_empty() => Reply::Say(t.trim().to_string()),
+                _ => Reply::Ended,
+            };
+        }
+        if !on_phone {
+            if phone.exists() {
+                on_phone = true;
+            } else if start.elapsed() >= decide {
+                break Reply::Ended;
+            }
+        } else {
+            // gone: Deskbud started over (it clears answers) or couldn't send it
+            if !phone.exists() {
+                break Reply::Ended;
+            }
+            if beat.elapsed() >= REPLY_BEAT {
+                // never re-create it: only freshen the one that's there
+                let _ = std::fs::OpenOptions::new().write(true).open(&phone).and_then(|f| f.set_modified(SystemTime::now()));
+                beat = Instant::now();
+            }
+            if start.elapsed() >= max {
+                break Reply::TimedOut;
+            }
+        }
+        if checked.elapsed() >= Duration::from_secs(10) {
+            checked = Instant::now();
+            if !buddy_running() {
+                break Reply::Ended; // he quit while we were waiting
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let _ = std::fs::remove_file(&phone);
+    out
+}
+
+/// How often a waiting hook freshens its mark, and how stale a mark may get before the buddy takes
+/// the hook for gone (Claude Code stopped it: Esc, or the session closed).
+const REPLY_BEAT: Duration = Duration::from_secs(4);
+const REPLY_GONE: Duration = Duration::from_secs(20);
+
+/// The buddy's side: is the hook for `id` still waiting for your reply?
+pub fn reply_alive(id: &str) -> bool {
+    std::fs::metadata(phone_file(id))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| SystemTime::now().duration_since(t).ok())
+        .is_some_and(|age| age < REPLY_GONE)
 }
 
 // ---------------------------------------------------------------- command line
@@ -256,7 +359,10 @@ pub fn worker(app: AppHandle) {
                 if let Ok(mut v) = serde_json::from_str::<Value>(l) {
                     // away: also to your phone (marks it `phone`, so the buddy holds it for you)
                     crate::notify::inbox_item(&mut v);
-                    let _ = app.emit_to("main", "inbox", v);
+                    // a reply wait is for your phone only: nothing for his bubble
+                    if v["kind"] != "reply" {
+                        let _ = app.emit_to("main", "inbox", v);
+                    }
                 }
             }
         }
@@ -318,5 +424,54 @@ mod tests {
         });
         assert_eq!(wait_answer_or_phone(&id, Duration::from_millis(300), Duration::from_secs(5)).as_deref(), Some("no"));
         assert!(!phone_file(&id).exists());
+    }
+
+    #[test]
+    fn a_reply_wait_ends_every_way_it_should() {
+        let _ = std::fs::create_dir_all(dir());
+        let _ = std::fs::write(alive_file(), now_ms().to_string());
+        let (short, long) = (Duration::from_millis(400), Duration::from_secs(8));
+        // never sent to your phone: stops at the short limit
+        let id = new_id() + "r1";
+        let t = Instant::now();
+        assert_eq!(wait_reply(&id, short, long), Reply::Ended);
+        assert!(t.elapsed() < Duration::from_secs(2));
+        // "skip" from the buddy: stops at once
+        let id = new_id() + "r2";
+        answer(&id, "skip").unwrap();
+        assert_eq!(wait_reply(&id, short, long), Reply::Ended);
+        // on your phone: your words come back whole, after the short limit too
+        let id = new_id() + "r3";
+        mark_phone(&id, true);
+        let id2 = id.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(900));
+            answer(&id2, "say:  run the tests\nthen push  ").unwrap();
+        });
+        assert_eq!(wait_reply(&id, short, long), Reply::Say("run the tests\nthen push".into()));
+        assert!(!phone_file(&id).exists(), "the mark goes with it");
+        // its mark taken away (Deskbud started over): stops, and doesn't bring the mark back
+        let id = new_id() + "r4";
+        mark_phone(&id, true);
+        let id2 = id.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(700));
+            mark_phone(&id2, false);
+        });
+        assert_eq!(wait_reply(&id, short, long), Reply::Ended);
+        assert!(!phone_file(&id).exists());
+        // nothing at all: times out
+        let id = new_id() + "r5";
+        mark_phone(&id, true);
+        assert_eq!(wait_reply(&id, short, Duration::from_millis(900)), Reply::TimedOut);
+        // the buddy tells a waiting hook from a gone one by its mark's age
+        let id = new_id() + "r6";
+        mark_phone(&id, true);
+        assert!(reply_alive(&id));
+        let old = SystemTime::now() - REPLY_GONE - Duration::from_secs(1);
+        std::fs::OpenOptions::new().write(true).open(phone_file(&id)).unwrap().set_modified(old).unwrap();
+        assert!(!reply_alive(&id));
+        mark_phone(&id, false);
+        assert!(!reply_alive(&id));
     }
 }

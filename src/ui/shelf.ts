@@ -23,7 +23,7 @@ export interface Entry { path: string; dir: boolean; at: number; kind: "held" | 
 const MAX = 30;
 /** how long a new screenshot / download stays on the shelf by itself */
 export const FRESH_MS = 15 * 60_000;
-const POLL_MS = 20_000;
+const POLL_MS = 6_000;
 
 const ic = (n: string) => icon(n, `i ie ie-${n}`);
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -88,9 +88,22 @@ export class Shelf {
 
   /** Look for a new screenshot / download (cheap: the newest file in two folders). */
   private async refresh() {
+    const first = this.seenRecent === null;
     this.recent = await invoke<Recent[]>("recent_files").catch(() => this.recent);
+    const seen = this.seenRecent ?? new Set<string>();
+    for (const r of this.recent) {
+      if (seen.has(r.path)) continue;
+      seen.add(r.path);
+      // a new one since he started: he catches it as it lands (desk integration in main.ts)
+      if (!first && Date.now() - r.at < 2 * POLL_MS) this.onFresh?.(r);
+    }
+    this.seenRecent = seen;
     this.render();
   }
+  /** paths of screenshots / downloads already seen (null until the first look) */
+  private seenRecent: Set<string> | null = null;
+  /** a screenshot or download that just landed */
+  onFresh?: (r: Recent) => void;
 
   /** Box at his feet with a count; menu entry kept in sync. Pops when something new arrives. */
   private render() {

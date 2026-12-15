@@ -401,8 +401,29 @@ fn libreoffice_convert(src: &Path, dst: &Path, to: &str) -> Result<(), String> {
 }
 
 /// Open Explorer with the file selected.
+/// An Explorer window on the file's folder with the file selected. Through the shell itself, not
+/// `explorer /select,<path>`: Explorer splits that argument at commas, so a file named
+/// "Image Jun 10, 2026.png" opened the wrong folder (Documents).
 pub fn reveal(path: &str) -> bool {
-    Command::new("explorer.exe").arg(format!("/select,{path}")).spawn().is_ok()
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+    let p = path.replace('/', "\\");
+    let p = p.trim_end_matches('\\');
+    let w: Vec<u16> = p.encode_utf16().chain(Some(0)).collect();
+    let ok = unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let pidl = ILCreateFromPathW(PCWSTR(w.as_ptr()));
+        if pidl.is_null() {
+            false
+        } else {
+            let r = SHOpenFolderAndSelectItems(pidl, None, 0).is_ok();
+            ILFree(Some(pidl));
+            r
+        }
+    };
+    // a path the shell can't parse (gone already): at least open its folder, if that's still there
+    ok || Path::new(p).parent().is_some_and(|d| d.is_dir() && Command::new("explorer.exe").arg(d).spawn().is_ok())
 }
 
 #[cfg(test)]

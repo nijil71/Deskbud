@@ -330,8 +330,69 @@ fn perm_hook(input: &str) {
     }
 }
 
+// ------------------------------------------------------------------ replying from your phone
+//
+// Optional (Settings → Alerts on my phone → "Reply to Claude from my phone"). A second Stop hook,
+// `deskbud --cc reply`: while you're away it sends Claude's last message to your phone and waits.
+// What you reply goes back as the Stop hook's documented "block" decision, whose reason Claude
+// takes as its next instruction: the same session carries on, in the window you left it in.
+
+/// The longest Claude waits for you. The hook's own timeout is a little longer, so it always ends
+/// the wait itself (and tells your phone) rather than being killed.
+pub const REPLY_WAIT: Duration = Duration::from_secs(8 * 3600);
+const REPLY_HOOK_TIMEOUT: u64 = 8 * 3600 + 120;
+/// The buddy says within this whether it sent it to your phone; until then the session waits.
+const REPLY_DECIDE: Duration = Duration::from_secs(6);
+
+/// What Claude reads as the Stop hook's reason.
+pub fn reply_reason(text: &str) -> String {
+    format!("The user replied to you from their phone (Deskbud passed it on from Telegram). Treat it as their next message:\n\n{text}")
+}
+
+/// Claude's last message: from the hook's input when Claude Code sends it, else the transcript.
+fn last_said(v: &Value) -> String {
+    match v["last_assistant_message"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) => s.to_string(),
+        None => crate::ccnow::last_said(v["transcript_path"].as_str().unwrap_or("")),
+    }
+}
+
+fn reply_hook(input: &str) {
+    if std::env::var_os("DESKBUD_PHONE_RUN").is_some() { return; } // a run from the phone sends its own answer
+    // at the desk, or not switched on: Claude Code stops at once, as it would without us
+    if !crate::inbox::reply_armed() || !crate::inbox::buddy_running() {
+        return;
+    }
+    let v: Value = serde_json::from_str(input.trim_start_matches('\u{feff}').trim()).unwrap_or(Value::Null);
+    let session = v["session_id"].as_str().unwrap_or("").to_string();
+    let id = format!("r{:x}{:04x}", now_ms(), std::process::id() & 0xffff);
+    let project = v["cwd"].as_str().map(|c| project_name(Path::new(c))).unwrap_or_default();
+    let item = json!({ "kind": "reply", "id": id, "session": session, "project": project, "said": last_said(&v), "ts": now_ms() });
+    if crate::inbox::post(&item).is_err() {
+        return;
+    }
+    match crate::inbox::wait_reply(&id, REPLY_DECIDE, REPLY_WAIT) {
+        crate::inbox::Reply::Say(text) => {
+            // as if you'd typed it: the buddy, "/claude" and "Claude finished" see a new prompt
+            let mut prompt = json!({ "session_id": session, "prompt": text, "from_phone": true });
+            for k in ["cwd", "transcript_path"] {
+                if let Some(s) = v[k].as_str() {
+                    prompt[k] = json!(s);
+                }
+            }
+            record_event("prompt", &prompt.to_string());
+            println!("{}", json!({ "decision": "block", "reason": reply_reason(&text) }));
+        }
+        // the phone message says so
+        crate::inbox::Reply::TimedOut => {
+            let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": id, "ts": now_ms() }));
+        }
+        crate::inbox::Reply::Ended => {}
+    }
+}
+
 /// Hook mode: record the event and return. Never prints (Claude Code would show it),
-/// except the permission hook, whose stdout is its answer.
+/// except the permission and reply hooks, whose stdout is their answer.
 pub fn hook_main(event: &str) {
     if event == "status" {
         let mut raw = Vec::new();
@@ -349,7 +410,16 @@ pub fn hook_main(event: &str) {
     let mut raw = Vec::new();
     let _ = std::io::stdin().take(1 << 20).read_to_end(&mut raw);
     let input = String::from_utf8_lossy(&raw);
-    let line = event_line(event, &input, now_ms());
+    if event == "reply" {
+        reply_hook(&input);
+        return;
+    }
+    record_event(event, &input);
+}
+
+/// One hook event: a line for the buddy, and the "/claude" record.
+fn record_event(event: &str, input: &str) {
+    let line = event_line(event, input, now_ms());
     let path = events_file();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -360,7 +430,7 @@ pub fn hook_main(event: &str) {
         let _ = f.write_all(format!("{line}\n").as_bytes());
     }
     // what it's doing, in words, for "/claude" on your phone (only while that's switched on)
-    crate::ccnow::record(event, &input);
+    crate::ccnow::record(event, input);
 }
 
 /// The one line we store per hook call. Only what the buddy shows: no prompts, no transcripts.
@@ -369,7 +439,9 @@ fn event_line(event: &str, input: &str, ts: u64) -> Value {
     let project = v["cwd"].as_str().map(|c| project_name(Path::new(c))).unwrap_or_default();
     // which window this session lives in, so the buddy can take you there ("Go to it"); not for
     // "tool" (many per minute) or "end"
-    let win = if matches!(event, "prompt" | "stop" | "notify") { host_window(&project, event == "prompt") } else { 0 };
+    // (a reply from your phone wasn't typed there: the foreground window says nothing about it)
+    let typed = event == "prompt" && v["from_phone"] != json!(true);
+    let win = if matches!(event, "prompt" | "stop" | "notify") { host_window(&project, typed) } else { 0 };
     let mut line = json!({
         "event": event,
         "project": project,
@@ -575,7 +647,7 @@ pub fn worker(app: AppHandle) {
             if let Some((project, took)) = tasks.step(&v) {
                 let ts = v["ts"].as_u64().unwrap_or(0);
                 if missed && now_ms().saturating_sub(ts) < MISSED_MS {
-                    crate::notify::claude_done(&project, took, Some(ts));
+                    crate::notify::claude_done(&project, v["session"].as_str().unwrap_or(""), took, Some(ts));
                 }
             }
         }
@@ -617,7 +689,7 @@ pub fn worker(app: AppHandle) {
                 done = end;
                 let Ok(v) = serde_json::from_slice::<Value>(line) else { continue };
                 if let Some((project, took)) = tasks.step(&v) {
-                    crate::notify::claude_done(&project, took, None);
+                    crate::notify::claude_done(&project, v["session"].as_str().unwrap_or(""), took, None);
                 }
                 let _ = app.emit_to("main", "claude-event", v);
             }
@@ -640,6 +712,11 @@ fn is_ours(entry: &Value) -> bool {
     entry["hooks"].as_array().is_some_and(|hs| {
         hs.iter().any(|h| h["command"].as_str().is_some_and(|c| c.contains(" --cc ") && c.to_ascii_lowercase().contains("deskbud")))
     })
+}
+
+/// Our reply hook (a second Stop hook, installed by its own switch).
+fn is_reply(entry: &Value) -> bool {
+    is_ours(entry) && entry["hooks"].as_array().is_some_and(|hs| hs.iter().any(|h| h["command"].as_str().is_some_and(|c| c.trim_end().ends_with(" --cc reply"))))
 }
 
 fn command_for(event: &str) -> Result<String, String> {
@@ -681,7 +758,8 @@ fn set_hooks_at(path: &Path, install: bool) -> Result<(), String> {
     }
     for (name, short) in EVENTS {
         let list = root["hooks"][*name].as_array().cloned().unwrap_or_default();
-        let mut list: Vec<Value> = list.into_iter().filter(|e| !is_ours(e)).collect();
+        // reconnecting keeps the reply hook (it has its own switch); disconnecting removes it too
+        let mut list: Vec<Value> = list.into_iter().filter(|e| !is_ours(e) || (install && is_reply(e))).collect();
         if install {
             let mut hook = json!({ "type": "command", "command": command_for(short)? });
             // PreToolUse runs before every tool: ours only records, so Claude Code needn't wait for it
@@ -742,6 +820,51 @@ pub fn approvals_installed() -> bool {
     settings_path().is_ok_and(|p| read_settings(&p)["hooks"][PERM_EVENT].as_array().is_some_and(|l| l.iter().any(is_ours)))
 }
 
+/// Add (Some(command)) or remove (None) our reply hook in a settings object, leaving the other
+/// Stop hooks (ours and yours) as they are.
+fn put_reply_hook(root: &mut Value, command: Option<String>) {
+    if !root["hooks"].is_object() {
+        root["hooks"] = json!({});
+    }
+    let list = root["hooks"]["Stop"].as_array().cloned().unwrap_or_default();
+    let mut list: Vec<Value> = list.into_iter().filter(|e| !is_reply(e)).collect();
+    if let Some(cmd) = command {
+        list.push(json!({ "hooks": [{ "type": "command", "command": cmd, "timeout": REPLY_HOOK_TIMEOUT }] }));
+    }
+    if list.is_empty() {
+        root["hooks"].as_object_mut().unwrap().remove("Stop");
+    } else {
+        root["hooks"]["Stop"] = Value::Array(list);
+    }
+}
+
+/// Turn "reply to Claude from my phone" on or off in Claude Code's settings. Needs Claude Code
+/// connected: the reply only makes sense next to the hooks that tell you it finished.
+pub fn set_reply(on: bool) -> Result<(), String> {
+    let path = settings_path()?;
+    if on && !hooks_installed() {
+        return Err("Connect Claude Code first: Settings → Claude Code".into());
+    }
+    set_reply_at(&path, on)
+}
+
+fn set_reply_at(path: &Path, on: bool) -> Result<(), String> {
+    let mut root: Value = match std::fs::read_to_string(path) {
+        Ok(s) if !s.trim().is_empty() => serde_json::from_str(&s)
+            .map_err(|e| format!("~/.claude/settings.json isn't valid JSON ({e}); fix it first"))?,
+        _ => json!({}),
+    };
+    if !root.is_object() {
+        return Err("~/.claude/settings.json isn't a JSON object".into());
+    }
+    put_reply_hook(&mut root, if on { Some(command_for("reply")?) } else { None });
+    write_settings(path, root)
+}
+
+pub fn reply_installed() -> bool {
+    settings_path().is_ok_and(|p| read_settings(&p)["hooks"]["Stop"].as_array().is_some_and(|l| l.iter().any(is_reply)))
+}
+
 fn write_settings(path: &Path, mut root: Value) -> Result<(), String> {
     if root["hooks"].as_object().is_some_and(|o| o.is_empty()) {
         root.as_object_mut().unwrap().remove("hooks");
@@ -789,6 +912,13 @@ fn upgrade_hooks_at(path: &Path) {
     });
     if old_perm {
         let _ = set_approvals_at(path, true);
+    }
+    // the reply hook from a build with another time limit
+    let old_reply = root["hooks"]["Stop"].as_array().is_some_and(|l| {
+        l.iter().filter(|e| is_reply(e)).any(|e| e["hooks"][0]["timeout"] != json!(REPLY_HOOK_TIMEOUT))
+    });
+    if old_reply {
+        let _ = set_reply_at(path, true);
     }
     // connected before plan usage existed: it comes along (once; switching it off sticks)
     if n > 0 && path == settings_path().unwrap_or_default().as_path() {
@@ -1060,6 +1190,71 @@ mod tests {
 
         std::fs::write(&p, "{ broken").unwrap();
         assert!(set_hooks_at(&p, true).is_err(), "never overwrite a file we can't parse");
+    }
+
+    #[test]
+    fn the_reply_hook_has_its_own_switch() {
+        let dir = std::env::temp_dir().join("deskbud-cc-reply-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("settings.json");
+        let mine = json!({ "hooks": [{ "type": "command", "command": "echo hi" }] });
+        std::fs::write(&p, json!({ "hooks": { "Stop": [mine.clone()] } }).to_string()).unwrap();
+        set_hooks_at(&p, true).unwrap();
+        set_reply_at(&p, true).unwrap();
+        set_reply_at(&p, true).unwrap(); // once
+        let stop = |p: &Path| read_settings(p)["hooks"]["Stop"].as_array().cloned().unwrap_or_default();
+        let replies = |p: &Path| stop(p).into_iter().filter(is_reply).collect::<Vec<_>>();
+        assert_eq!(stop(&p).len(), 3, "yours, ours, and the reply hook");
+        let r = &replies(&p)[0]["hooks"][0];
+        assert_eq!(r["timeout"], REPLY_HOOK_TIMEOUT, "waits as long as you may take");
+        assert!(r.get("async").is_none(), "Claude Code waits for its answer");
+        assert!(REPLY_HOOK_TIMEOUT > REPLY_WAIT.as_secs(), "the hook ends the wait itself, never killed first");
+        // reconnecting Claude Code keeps it; the record hook isn't taken for it
+        set_hooks_at(&p, true).unwrap();
+        assert_eq!(replies(&p).len(), 1);
+        assert_eq!(stop(&p).iter().filter(|e| is_ours(e) && !is_reply(e)).count(), 1);
+        // an older time limit is brought up to date, not doubled
+        let mut v = read_settings(&p);
+        for e in v["hooks"]["Stop"].as_array_mut().unwrap() {
+            if is_reply(e) {
+                e["hooks"][0]["timeout"] = json!(600);
+            }
+        }
+        std::fs::write(&p, v.to_string()).unwrap();
+        upgrade_hooks_at(&p);
+        assert_eq!(replies(&p).len(), 1);
+        assert_eq!(replies(&p)[0]["hooks"][0]["timeout"], REPLY_HOOK_TIMEOUT);
+        // off: only it goes
+        set_reply_at(&p, false).unwrap();
+        assert!(replies(&p).is_empty());
+        assert_eq!(stop(&p).len(), 2);
+        // disconnecting takes it along
+        set_reply_at(&p, true).unwrap();
+        set_hooks_at(&p, false).unwrap();
+        assert_eq!(read_settings(&p)["hooks"]["Stop"], json!([mine]));
+    }
+
+    #[test]
+    fn your_reply_reaches_claude_word_for_word() {
+        let r = reply_reason("also run the tests\nthen commit");
+        assert!(r.ends_with("\n\nalso run the tests\nthen commit"));
+        assert!(r.contains("phone"));
+        // the last message: from the hook when Claude Code sends it, else the transcript
+        assert_eq!(last_said(&json!({ "last_assistant_message": "  Done.\n\nAll green.  " })), "Done.\n\nAll green.");
+        let dir = std::env::temp_dir().join("deskbud-cc-said-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = dir.join("t.jsonl");
+        let lines = [
+            json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "Old." }] } }),
+            json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "Fixed it.\n- one\n- two" }, { "type": "tool_use", "name": "Bash" }] } }),
+            json!({ "type": "assistant", "isSidechain": true, "message": { "content": [{ "type": "text", "text": "an agent's" }] } }),
+            json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "name": "Read" }] } }),
+            json!({ "type": "user", "message": { "content": "hi" } }),
+        ];
+        std::fs::write(&t, lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n")).unwrap();
+        assert_eq!(last_said(&json!({ "transcript_path": t.to_string_lossy() })), "Fixed it.\n- one\n- two");
+        assert_eq!(last_said(&json!({ "transcript_path": "C:/nowhere.jsonl" })), "");
     }
     #[test]
     fn picks_the_sessions_window() {

@@ -75,6 +75,24 @@ export const HAND_PROPS: Record<string, Prop> = {
     <rect x="-15" y="-10" width="12" height="16" rx="4" ${I}/><rect x="3" y="-10" width="12" height="16" rx="4" ${I}/>
     <rect x="-4" y="-6" width="8" height="6" ${I}/></g>` },
   ball: { upright: true, svg: `<circle cx="0" cy="-4" r="6" ${A} ${S} stroke-width="2.4"/>` },
+  // desk.ts: things he grabs off your desktop
+  usb: { upright: true, svg: `<g transform="translate(0,-10)">
+    <rect x="-7" y="-14" width="14" height="22" rx="3" fill="#3e63dd" ${S} stroke-width="2.4"/>
+    <rect x="-5" y="-24" width="10" height="10" ${P} ${S} stroke-width="2.2"/>
+    <path d="M-2 -21 h1 M2 -21 h1" ${S} stroke-width="1.8"/></g>` },
+  pic: { upright: true, svg: `<g transform="translate(0,-16)">
+    <rect x="-18" y="-14" width="36" height="28" rx="2" ${P} ${S} stroke-width="2.6"/>
+    <path d="M-13 9 l9 -10 l6 6 l5 -5 l7 9z" fill="#46a758" ${S} stroke-width="1.6"/>
+    <circle cx="9" cy="-6" r="3.5" fill="#f4c542"/></g>` },
+  stack: { upright: true, svg: `<g transform="translate(0,-14)">
+    <path d="M-10 -20 h18 l5 5 v22 h-23z" ${P} ${S} stroke-width="2.2" transform="rotate(-10)"/>
+    <path d="M-12 -18 h18 l5 5 v22 h-23z" ${P} ${S} stroke-width="2.2" transform="rotate(6)"/>
+    <path d="M-12 -16 h20 l6 6 v24 h-26z" ${P} ${S} stroke-width="2.6"/>
+    <path d="M-7 -6 h14 M-7 0 h14 M-7 6 h9" ${S} stroke-width="1.4"/></g>` },
+  broom: { upright: false, svg: `<path d="M0 8 L0 -30" stroke="#b07a45" stroke-width="5" stroke-linecap="round"/>
+    <path d="M0 8 L0 -30" fill="none" ${S} stroke-width="1.4" opacity=".5"/>
+    <path d="M-9 -30 h18 l5 -16 h-28z" fill="#f4c542" ${S} stroke-width="2.4"/>
+    <path d="M-7 -35 l-2 -8 M-2 -35 l-1 -9 M3 -35 l1 -9 M8 -35 l2 -8" ${S} stroke-width="1.3"/>` },
   phone: { upright: true, svg: `<rect x="-7" y="-22" width="14" height="24" rx="3" ${I}/>
     <rect x="-5" y="-19" width="10" height="16" rx="1.5" fill="var(--accent)" opacity=".85"/>` },
   plug: { upright: true, svg: `
@@ -130,6 +148,15 @@ export const HATS: Record<string, string> = {
 
 /** Scene props that live in the root (body) space, not in a hand. */
 export const SCENE: Record<string, string> = {
+  // twin tanks strapped on behind him (he faces you, so they peek out either side of his shirt)
+  jetpack: `
+    <g>
+      <rect x="-40" y="-40" width="15" height="36" rx="7" fill="#b9c2cc" stroke="var(--ink)" stroke-width="3"/>
+      <rect x="25" y="-40" width="15" height="36" rx="7" fill="#b9c2cc" stroke="var(--ink)" stroke-width="3"/>
+      <path d="M-38 -4 l-3 9 h17 l-3 -9z M27 -4 l-3 9 h17 l-3 -9z" fill="var(--ink)"/>
+      <path d="M-36 -32 v14 M29 -32 v14" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity=".6"/>
+      <rect x="-40" y="-26" width="15" height="5" fill="#e5484d"/><rect x="25" y="-26" width="15" height="5" fill="#e5484d"/>
+    </g>`,
   laptop: `
     <g transform="translate(0,-6)">
       <path d="M-30 -2 l5 -32 h50 l5 32z" fill="#cfd5dc" stroke="var(--ink)" stroke-width="3.2" stroke-linejoin="round"/>
@@ -139,7 +166,7 @@ export const SCENE: Record<string, string> = {
   box: `
     <rect x="-30" y="-52" width="60" height="44" rx="3" fill="#d8b07a" stroke="var(--ink)" stroke-width="3.2"/>
     <path d="M-30 -40 h60 M0 -52 v12" stroke="var(--ink)" stroke-width="2.4"/>
-    <text x="0" y="-18" font-size="13" text-anchor="middle" font-weight="800" fill="var(--ink)">RAM</text>`,
+    <text class="box-label" x="0" y="-18" font-size="13" text-anchor="middle" font-weight="800" fill="var(--ink)">RAM</text>`,
   scarf: `
     <path d="M-22 -2 q22 12 44 0 l0 9 q-22 12 -44 0z" fill="var(--accent)" stroke="var(--ink)" stroke-width="3"/>
     <path d="M10 6 l4 24 l10 -2 l-4 -22z" fill="var(--accent)" stroke="var(--ink)" stroke-width="3"/>`,

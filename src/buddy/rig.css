@@ -1,0 +1,33 @@
+/* His drawing: the ink style of the rig (src/buddy/rig.ts). Shared by the buddy window (style.css)
+   and the welcome window (src/welcome/welcome.css), which draws him too. Colours come from the skin's
+   variables (--ink, --paper, --skin…), set on :root by whichever page draws him. */
+#stage { position: absolute; left: 0; top: 0; width: 280px; height: 400px; transform-origin: 0 0; }
+.rig { position: absolute; inset: 0; overflow: visible; cursor: grab; }
+.rig:active { cursor: grabbing; }
+
+/* ---- ink style ---- */
+.rig .shadow { fill: #000; opacity: .16; }
+.rig .ln { fill: none; stroke: var(--ink); stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+.rig .ln.thin { stroke-width: 2.6; }
+/* .ink-f / .hair / .leg / .arm are deliberately not scoped under .rig: the outline draws them a
+   second time through <use>, and Chrome doesn't match ancestor selectors (.rig …) inside a
+   <use> copy, so scoped rules left the copies unstyled and invisible. Only the rig uses them. */
+.ink-f { fill: var(--ink); stroke: var(--halo-ink, none); stroke-width: var(--hw, 0); }
+.rig .skin { fill: var(--skin); stroke: var(--ink); stroke-width: 4; stroke-linejoin: round; }
+.rig .head { stroke-width: 4.6; }
+.hair { fill: var(--hair); stroke: var(--hair); stroke-width: calc(1.5px + var(--hw, 0px)); stroke-linejoin: round; }
+.rig .shine path { stroke: var(--paper); stroke-width: 2.4; stroke-linecap: round; opacity: .95; }
+.rig .glass { fill: none; stroke: var(--glass); stroke-width: 4.4; stroke-linejoin: round; stroke-linecap: round; }
+.rig .glint { fill: none; stroke: var(--paper); stroke-width: 2.6; stroke-linecap: round; opacity: 0; }
+.rig .eye-w { fill: var(--paper); stroke: var(--ink); stroke-width: 3.2; }
+.rig .blush { fill: var(--blush); opacity: .55; }
+.rig .hair-ln { stroke: var(--blush); stroke-width: 1.6; }
+.rig .shirt { fill: var(--shirt); stroke: var(--ink); stroke-width: 4; stroke-linejoin: round; }
+.leg { fill: none; stroke: var(--pants); stroke-width: calc(8.5px + var(--hw, 0px)); stroke-linecap: round; }
+.arm { fill: none; stroke: var(--ink); stroke-width: calc(5.5px + var(--hw, 0px)); stroke-linecap: round; }
+/* the outline: copies of the thin dark parts, recoloured to the paper colour and a little wider
+   (white for Ink/Color, dark for Night), so he stays visible on any wallpaper */
+.rig .halo { --ink: var(--paper); --pants: var(--paper); --hair: var(--paper); --halo-ink: var(--paper); --hw: 3.5px; pointer-events: none; }
+.no-outline .rig .halo { display: none; }
+.rig .hand { fill: var(--skin); stroke: var(--ink); stroke-width: 3; }
+.rig text { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }

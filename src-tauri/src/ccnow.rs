@@ -551,6 +551,42 @@ fn transcript_extras(path: &str) -> (String, String) {
     (title, said)
 }
 
+/// The last thing Claude said in the session, whole, line breaks kept (for "reply from my phone",
+/// cc.rs, when Claude Code didn't send it with the hook). Same undocumented format: "" if unsure.
+pub fn last_said(path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let Ok(mut f) = std::fs::File::open(path) else { return String::new() };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    if f.seek(SeekFrom::Start(len.saturating_sub(1 << 20))).is_err() {
+        return String::new();
+    }
+    let mut buf = Vec::new();
+    if f.take(1 << 20).read_to_end(&mut buf).is_err() {
+        return String::new();
+    }
+    for line in String::from_utf8_lossy(&buf).lines().rev() {
+        let Ok(r) = serde_json::from_str::<Value>(line) else { continue };
+        if r["type"] != "assistant" || r["isSidechain"].as_bool() == Some(true) {
+            continue;
+        }
+        let t: Vec<&str> = r["message"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|b| b["type"] == "text")
+            .filter_map(|b| b["text"].as_str())
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .collect();
+        if !t.is_empty() {
+            return t.join("\n\n");
+        }
+    }
+    String::new()
+}
+
 fn h(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
@@ -779,7 +815,7 @@ mod tests {
         // ordinary things stay
         assert_eq!(redact("npm run release -- test"), "npm run release -- test");
         assert_eq!(redact("cargo test --manifest-path src-tauri/Cargo.toml -p deskbud"), "cargo test --manifest-path src-tauri/Cargo.toml -p deskbud");
-        assert_eq!(redact("ls C:/Users/clash/OneDrive/Desktop/VibeCoded/Deskbud/src"), "ls C:/Users/clash/OneDrive/Desktop/VibeCoded/Deskbud/src");
+        assert_eq!(redact("ls C:/Users/me/Projects/Deskbud/src"), "ls C:/Users/me/Projects/Deskbud/src");
     }
 
     fn ev(extra: Value) -> Value {

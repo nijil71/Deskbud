@@ -1,7 +1,7 @@
 // Tiny pooled particle system for Zzz, hearts, notes, sweat, stars, confetti, steam…
 const NS = "http://www.w3.org/2000/svg";
 
-export type FxKind = "z" | "heart" | "note" | "sweat" | "star" | "confetti" | "steam" | "spark" | "dust" | "bang" | "q" | "bulb" | "drop" | "flake" | "ball";
+export type FxKind = "z" | "heart" | "note" | "sweat" | "star" | "confetti" | "steam" | "spark" | "dust" | "bang" | "q" | "bulb" | "drop" | "flake" | "ball" | "flame" | "smoke" | "ring" | "zip" | "spark2" | "doc";
 
 const GLYPH: Record<FxKind, string> = {
   z: `<text font-size="18" font-weight="900" fill="var(--ink)" text-anchor="middle">Z</text>`,
@@ -19,6 +19,12 @@ const GLYPH: Record<FxKind, string> = {
   drop: `<path d="M0 -4 Q2 1 0 3 Q-2 1 0 -4z" fill="#7cc4f5"/>`,
   flake: `<path d="M0 -5 V5 M-4.3 -2.5 L4.3 2.5 M-4.3 2.5 L4.3 -2.5" stroke="#9cc9ee" stroke-width="1.8" stroke-linecap="round"/>`,
   ball: `<circle r="6" fill="var(--accent)" stroke="var(--ink)" stroke-width="2.4"/>`,
+  flame: `<g><path d="M0 -10 Q7 -2 6 4 Q4 10 0 10 Q-4 10 -6 4 Q-7 -2 0 -10z" fill="#ff8a3d" stroke="var(--ink)" stroke-width="1.6"/><path d="M0 -2 Q3 2 2 5 Q0 8 -2 5 Q-3 2 0 -2z" fill="#ffd84a"/></g>`,
+  smoke: `<circle r="7" fill="#d9dde2" stroke="var(--ink)" stroke-width="1.4" opacity=".85"/>`,
+  ring: `<ellipse rx="16" ry="4" fill="none" stroke="var(--ink)" stroke-width="2.2"/>`,
+  zip: `<path d="M-14 0 H14" stroke="var(--ink)" stroke-width="2.4" stroke-linecap="round" opacity=".6"/>`,
+  doc: `<g><path d="M-8 -10 h11 l5 5 v15 h-16z" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.8" stroke-linejoin="round"/><path d="M-4 -3 h8 M-4 1 h8 M-4 5 h6" stroke="var(--ink)" stroke-width="1.4" stroke-linecap="round"/></g>`,
+  spark2: `<path d="M0 -7 V7 M-7 0 H7 M-5 -5 L5 5 M-5 5 L5 -5" stroke="#f4c542" stroke-width="2.4" stroke-linecap="round"/>`,
 };
 const CONFETTI = ["#e5484d", "#f4c542", "#46a758", "#3e63dd", "#8e4ec6"];
 
@@ -39,7 +45,7 @@ export class Fx {
   emit(kind: FxKind, x: number, y: number, o: EmitOpts = {}) {
     let p = this.pool.find((q) => !q.on);
     if (!p) {
-      if (this.pool.length >= 48) return;
+      if (this.pool.length >= 80) return;
       const el = document.createElementNS(NS, "g") as SVGGElement;
       this.layer.appendChild(el);
       p = { el, on: false, kind: "z", x: 0, y: 0, vx: 0, vy: 0, g: 0, life: 0, max: 1, rot: 0, vr: 0, s: 1, s1: 1, wob: 0 };
@@ -60,6 +66,21 @@ export class Fx {
       const v = speed * (0.6 + Math.random() * 0.6);
       this.emit(kind, x, y, { vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 260, life: 1.1 + Math.random() * 0.6, vr: (Math.random() - 0.5) * 720, s: 0.8 + Math.random() * 0.5 });
     }
+  }
+
+  /** Burst out in a ring (fireworks): n particles evenly round, a little gravity. */
+  ring(kind: FxKind, x: number, y: number, n: number, speed = 120, life = 1.2) {
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + Math.random() * 0.2;
+      this.emit(kind, x, y, { vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, g: 60, life: life * (0.8 + Math.random() * 0.4), vr: (Math.random() - 0.5) * 400, s: 0.9, s1: 0.5 });
+    }
+  }
+
+  /** The buddy's box moved by (dx, dy) rig px: move live particles the other way, so trails stay
+   *  where they were left in the sky instead of following him. */
+  shift(dx: number, dy: number) {
+    if (!dx && !dy) return;
+    for (const p of this.pool) if (p.on) { p.x -= dx; p.y -= dy; }
   }
 
   clear() { for (const p of this.pool) { p.on = false; p.el.style.display = "none"; } }

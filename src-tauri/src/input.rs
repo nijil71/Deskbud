@@ -115,7 +115,9 @@ pub fn typing_worker(app: AppHandle, st: Arc<crate::Shared>) {
                 let n = KEYS.swap(0, Ordering::Relaxed);
                 let c = CORR.swap(0, Ordering::Relaxed);
                 if (n > 0 || c > 0) && keys_on && counting {
-                    let _ = app.emit_to("main", "keys", (n, c));
+                    // and whether Caps Lock is on (he holds up a sign if you're typing in capitals by accident)
+                    let caps = windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x14) & 1 != 0;
+                    let _ = app.emit_to("main", "keys", (n, c, caps));
                 }
                 continue;
             }

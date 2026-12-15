@@ -40,7 +40,9 @@ export interface Settings {
   userName: string;
   birthday: string;         // "MM-DD" or 
   roam: boolean;            // walk around / climb windows
-  oneScreen: boolean;       // never goes to another monitor on his own (dragging him there still works)
+  oneScreen: boolean;
+  /** acts out what you do in Windows: files copied, downloads, USB drives, the bin, the internet (ui/deskwatch.ts) */
+  deskReact: boolean;       // never goes to another monitor on his own (dragging him there still works)
   /** daily life: needs (fun, company, curiosity, rest) drive what he does, as little routines at
    *  places on your desktop. Off = the older moment-to-moment random picks. */
   life: boolean;
@@ -96,7 +98,11 @@ export interface Settings {
   /** meeting warnings from your calendar: classic Outlook on this PC (while it's open) and published .ics links */
   calendar: { outlook: boolean; links: string[] };
   autostart: boolean;
+  /** true until the welcome window is finished or closed (then he never shows it again by himself) */
   firstRun: boolean;
+  /** the three first steps after the welcome (right-click, drop a file, pet), shared/onboard.ts.
+   *  Off by default so people who installed before it don't get them. */
+  firstSteps: { done: string[]; off: boolean; since: number };
   /** look for new releases on GitHub (one small request about twice a day); `auto`: download the
    *  new installer in the background and run it when you step away */
   updates: { check: boolean; auto: boolean };
@@ -140,6 +146,7 @@ export const DEFAULTS: Settings = {
   birthday: "",
   roam: true,
   oneScreen: false,
+  deskReact: true,
   life: true,
   hideFullscreen: true,
   hideFromCapture: true,
@@ -183,6 +190,7 @@ export const DEFAULTS: Settings = {
   calendar: { outlook: true, links: [] },
   autostart: true,
   firstRun: true,
+  firstSteps: { done: [], off: true, since: 0 },
   updates: { check: true, auto: true },
   menu: { ...MENU_DEFAULTS },
   plainPaste: true,

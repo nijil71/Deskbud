@@ -2,6 +2,7 @@ mod backup;
 mod beat;
 mod calendar;
 mod cc;
+mod desk;
 mod ccnow;
 mod clip;
 mod convert;
@@ -25,6 +26,7 @@ mod apps;
 mod bright;
 mod hearing;
 mod shelf;
+mod trash;
 mod update;
 mod win;
 
@@ -489,6 +491,8 @@ fn claude_hooks_status() -> bool {
 #[tauri::command]
 fn claude_hooks_set(on: bool) -> Result<bool, String> {
     cc::set_hooks(on)?;
+    // "Reply to Claude from my phone" comes back with a reconnect
+    notify::sync_reply_hook();
     Ok(cc::hooks_installed())
 }
 
@@ -809,6 +813,34 @@ async fn media_resume_after_call() -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(media::resume_after_call).await.map_err(|e| e.to_string())
 }
 
+/// A USB drive's Eject (desk.rs): Ok once Windows has let go of it.
+#[tauri::command]
+async fn drive_eject(letter: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || desk::eject(&letter)).await.map_err(|e| e.to_string())?
+}
+
+/// Recycle Bin size, and emptying it (Windows asks "permanently delete?" itself).
+/// Zip files you copied, next to them (desk.rs).
+#[tauri::command]
+async fn zip_files(paths: Vec<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || desk::zip(&paths)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn bin_info() -> desk::Bin {
+    desk::bin()
+}
+#[tauri::command]
+async fn bin_empty() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(desk::empty_bin).await.map_err(|e| e.to_string())?
+}
+
+/// "Yeet": dropped files go to the Recycle Bin (see trash.rs). Returns how many went.
+#[tauri::command]
+async fn recycle_files(paths: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || trash::recycle(&paths)).await.map_err(|e| e.to_string())?
+}
+
 /// Your newest screenshot and newest download (the shelf's "just now" row).
 #[tauri::command]
 async fn recent_files() -> Result<Vec<shelf::Recent>, String> {
@@ -911,6 +943,45 @@ fn toggle_pin_foreground(app: &AppHandle) {
 #[tauri::command]
 async fn open_panel(app: AppHandle, tab: String) {
     open_panel_inner(&app, &tab);
+}
+
+/// The welcome window: first run, or "Set me up again" from Help. Shown by its page once it has
+/// drawn (no white flash); like the panel, built on a worker thread so WebView2 can't deadlock.
+#[tauri::command]
+async fn open_welcome(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("welcome") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        win::focus_ours(&w);
+        return;
+    }
+    static OPENING: AtomicBool = AtomicBool::new(false);
+    if OPENING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        let res = WebviewWindowBuilder::new(&app, "welcome", WebviewUrl::App("welcome.html".into()))
+            .title("Welcome to Deskbud")
+            .inner_size(860.0, 580.0)
+            .resizable(false)
+            .maximizable(false)
+            .minimizable(false)
+            .decorations(false)
+            .shadow(true)
+            .center()
+            .visible(false)
+            .build();
+        if let Err(e) = res {
+            eprintln!("welcome: {e}");
+        }
+        OPENING.store(false, Ordering::SeqCst);
+    });
+}
+
+/// Is Claude Code set up on this PC (a ~/.claude folder)? The welcome window picks the Claude card for you then.
+#[tauri::command]
+fn claude_present() -> bool {
+    std::env::var_os("USERPROFILE").is_some_and(|h| std::path::Path::new(&h).join(".claude").is_dir())
 }
 
 #[tauri::command]
@@ -1246,6 +1317,11 @@ fn clipboard_worker(app: AppHandle, st: Arc<Shared>) {
             if st.clip_skip_seq.load(Ordering::Relaxed) == seq {
                 continue;
             }
+            // files or folders copied / cut in Explorer: he grabs them (desk.rs)
+            if let Some(f) = desk::clipboard_files() {
+                let _ = app.emit_to("main", "clip-files", f);
+                continue;
+            }
             let Some((text, flags)) = win::clipboard_text() else { continue };
             if text.trim().is_empty() {
                 continue;
@@ -1300,7 +1376,7 @@ fn build_tray(app: &AppHandle, st: &Arc<Shared>) -> tauri::Result<()> {
             &dnd,
             &MenuItem::with_id(app, "shh", "Quiet for 1 hour", true, None::<&str>)?,
             &MenuItem::with_id(app, "settings", "Settings && looks", true, None::<&str>)?,
-            &MenuItem::with_id(app, "help", "Help && tour", true, None::<&str>)?,
+            &MenuItem::with_id(app, "help", "Help && setup", true, None::<&str>)?,
             &MenuItem::with_id(app, "lab", "Animation lab", true, None::<&str>)?,
             &MenuItem::with_id(app, "update", &format!("Check for updates (v{})", app.package_info().version), true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
@@ -1421,6 +1497,11 @@ pub fn run() {
             shelf_drag,
             paths_exist,
             recent_files,
+            recycle_files,
+            drive_eject,
+            bin_info,
+            zip_files,
+            bin_empty,
             beat_listen,
             loose_ends,
             claude_usage_status,
@@ -1454,6 +1535,8 @@ pub fn run() {
             clip_pin,
             set_plain_paste,
             set_window_rect,
+            open_welcome,
+            claude_present,
             set_mic_hotkey,
             mic_mute,
             mic_muted,
@@ -1539,6 +1622,7 @@ pub fn run() {
             cursor_worker(handle.clone(), shared.clone());
             sysmon_worker(handle.clone());
             clipboard_worker(handle.clone(), shared.clone());
+            desk::worker(handle.clone(), shared.clone());
             awareness_worker(handle.clone(), shared.clone());
             expand::init(shared.clone());
             input::typing_worker(handle.clone(), shared.clone());

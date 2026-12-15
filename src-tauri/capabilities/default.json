@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Deskbud windows",
-  "windows": ["main", "panel", "pin-*"],
+  "windows": ["main", "panel", "welcome", "pin-*"],
   "permissions": [
     "core:default",
     "core:window:allow-set-position",
@@ -10,6 +10,7 @@
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-close",
+    "core:window:allow-destroy",
     "core:window:allow-minimize",
     "core:window:allow-set-focus",
     "core:window:allow-start-dragging",

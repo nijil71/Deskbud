@@ -263,7 +263,8 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
     const win = w.windowOf(key);
     const go = win ? [{ label: "Go to it", primary: true, fn: () => { alarm.ack(key); goToSession(c.ui, win); } }] : [];
     if (r.kind === "done") {
-      c.b.play("celebrate", undefined, { force: true });
+      // a long one (10 min or more) earns fireworks: he stays on the spot, so "Go to it" stays put too
+      c.b.play((r.dur ?? 0) >= 10 * 60_000 ? "fireworks" : "celebrate", undefined, { force: true });
       c.ui.say(`✅ Claude finished${where}<br><small>took ${fmtDur(r.dur ?? 0)}</small>`, { html: true, ms: 12_000, key: `!claude:${key}`, prio: PRIO.low, buttons: go.length ? [...go, { label: "OK", fn: () => alarm.ack(key) }] : undefined });
     } else {
       c.b.play("holdSign", { text: "Claude!", dur: 3.5 }, { force: true });

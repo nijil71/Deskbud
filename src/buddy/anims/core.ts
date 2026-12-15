@@ -343,7 +343,9 @@ export function registerCore(b: Buddy) {
     },
   }));
 
-  // ------------------------------------------------------------ peek from screen edge
+  // ------------------------------------------------------------ peek over the screen's edge
+  // He walks right up to the end of his screen (never past it: he stays 10 px clear) and leans out
+  // over the edge, shading his eyes, as if looking down off a cliff at what's beyond the bezel.
   b.register("peek", (): Action => {
     let side = 1, baseX = 0, edgeX = 0;
     return {
@@ -352,23 +354,30 @@ export function registerCore(b: Buddy) {
         const m = b.world.monitorAt(b.world.fx).work;
         side = b.world.fx > m.x + m.w / 2 ? 1 : -1;
         baseX = b.world.fx;
-        edgeX = side > 0 ? m.x + m.w + 40 * b.world.scale : m.x - 40 * b.world.scale;
+        const [lo, hi] = b.world.range();
+        edgeX = side > 0 ? hi : lo;
       },
       update(b, t, _dt, p) {
         const w = b.world;
         const go = easeInOut(seg(t, 0, 1.4)) * (1 - easeInOut(seg(t, 5.6, 7)));
         w.fx = baseX + (edgeX - baseX) * go;
-        b.facing = -side;
-        p.rot = side * 12 * go;
-        p.torso = side * 6 * go;
-        p.lookX = -side * 0.6 * go;
-        if (t > 1.4 && t < 5.6) { p.eyeMode = t % 2 < 0.3 ? "squint" : "normal"; p.aR1 = 90 * go; p.aR2 = 60; p.mouth = "smile"; }
+        const out = t > 1.4 && t < 5.6 ? easeInOut(seg(t, 1.4, 1.9)) * (1 - easeInOut(seg(t, 5.1, 5.6))) : 0;
+        b.facing = t < 5.6 ? side : -side;
         gait(p, t * 8 * (go > 0.02 && go < 0.98 ? 1 : 0), 0.6);
+        // lean out from the hips over the edge, one hand shading the eyes
+        p.rot = side * 9 * out;
+        p.torso = side * 8 * out;
+        p.lookX = side * 0.7 * out; p.pupilX = side * 0.8 * out; p.lookY = 0.25 * out;
+        if (out > 0) {
+          p.aR1 = 8 + 128 * out; p.aR2 = 6 + 50 * out;
+          p.aL1 = 8 - 30 * out; p.aL2 = 6 + 20 * out;
+          p.lL1 = -14 * out; p.lR1 = 6 * out;
+        }
+        if (out > 0.5) { p.eyeMode = t % 2.2 < 0.35 ? "squint" : "normal"; p.mouth = t > 3.6 ? "smile" : "o"; }
       },
       exit(b) {
-        // if interrupted while off-screen, step back in
-        const m = b.world.monitorAt(baseX).work;
-        b.world.fx = clamp(b.world.fx, m.x + 60 * b.world.scale, m.x + m.w - 60 * b.world.scale);
+        const [lo, hi] = b.world.range();
+        b.world.fx = clamp(b.world.fx, lo, hi);
       },
     };
   });

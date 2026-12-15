@@ -10,6 +10,9 @@ import { registerWork } from "./buddy/anims/work";
 import { registerPlay } from "./buddy/anims/play";
 import { registerDance } from "./buddy/anims/dance";
 import { registerClaude } from "./buddy/anims/claude";
+import { registerCrazy, STUNTS } from "./buddy/anims/crazy";
+import { registerDesk } from "./buddy/anims/desk";
+import { wireDesk } from "./ui/deskwatch";
 import { Helpers } from "./ui/helpers";
 import { rhythm } from "./services/rhythm";
 import { offerDownload, setupDrop } from "./ui/drop";
@@ -32,7 +35,7 @@ import { NOISE_KINDS } from "./services/noise";
 import { menuShows, type MenuItemId } from "./shared/menu";
 import { flushBeforeQuit, loadSession, onBeforeQuit, saveSession } from "./services/session";
 import { ocrSnip } from "./ui/ocr";
-import { runTour } from "./ui/tour";
+import { Quests } from "./ui/quests";
 import { Tips } from "./services/tips";
 import { forgetHistory } from "./services/activity";
 import { Brain, type Presence, type SysStats, type Fg, type Media } from "./buddy/brain";
@@ -53,6 +56,8 @@ registerWork(buddy);
 registerPlay(buddy);
 registerDance(buddy);
 registerClaude(buddy);
+registerCrazy(buddy);
+registerDesk(buddy);
 const ui = new Overlay(stage, buddy);
 /** a little helper beside him for each Claude Code session he isn't acting out himself */
 const helpers = new Helpers(stage, ui);
@@ -79,6 +84,8 @@ let updates: AppUpdateWatch | null = null;
 /** dev servers running now (right-click → Dev servers), refreshed every 30 s while that entry is on */
 let devPorts: Listener[] = [];
 const mem = new Remember();
+/** first steps after the welcome window: right-click him, drop a file, rub his head (ui/quests.ts) */
+const quests = new Quests(buddy, ui, () => settings);
 
 // ------------------------------------------------------------------ appearance
 
@@ -114,6 +121,9 @@ function pushKeepalive(s: Settings) {
 
 let down: { x: number; y: number; t: number; offX: number; offY: number; sx: number; sy: number; lx: number; ly: number } | null = null;
 let dragSamples: { x: number; y: number; t: number }[] = [];
+/** Shaking him while you drag: side-to-side swings (direction changes of 30+ px) in the last 1.5 s.
+ *  Enough of them and he comes down with the zoomies. */
+let shake = { dir: 0, from: 0, swings: [] as number[] }, shaken = false;
 let clickTimer = 0;
 let petDist = 0, petLast = { x: 0, y: 0 }, petDecay = 0;
 
@@ -162,7 +172,7 @@ svg.addEventListener("pointermove", (e) => {
   if (Math.abs(hx - hc.x) < 75 && Math.abs(hy - hc.y) < 90) {
     petDist += Math.hypot(hx - petLast.x, hy - petLast.y);
     petDecay = performance.now();
-    if (petDist > 520 && buddy.priority < 4) { petDist = 0; buddy.play("pet"); brain?.onPet(); }
+    if (petDist > 520 && buddy.priority < 4) { petDist = 0; buddy.play("pet"); brain?.onPet(); quests.mark("pet"); }
   }
   petLast = { x: hx, y: hy };
   if (performance.now() - petDecay > 900) petDist = 0;
@@ -172,6 +182,7 @@ function startDrag() {
   if (buddy.dragging || !down) return;
   buddy.dragging = true;
   dragSamples = [];
+  shake = { dir: 0, from: buddy.world.fx, swings: [] };
   ui.hideBubble();
   buddy.world.surface = { kind: "air" };
   buddy.play("dragged", undefined, { force: true });
@@ -221,6 +232,7 @@ svg.addEventListener("contextmenu", (e) => {
   if (ui.menuOpen || performance.now() - ui.menuClosedAt < 300) { ui.closeMenu(); return; }
   const r = stage.getBoundingClientRect(), sc = r.width / W || 1;
   ui.openMenu(menuModel, { x: (e.clientX - r.left) / sc, y: (e.clientY - r.top) / sc });
+  quests.mark("menu");
 });
 document.addEventListener("contextmenu", (e) => e.preventDefault());
 
@@ -405,16 +417,35 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")), tip: "A story from Hacker News" }],
     ["nap", { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }), tip: asleep ? "Wake him up" : "He naps until you wake him" }],
     ["surprise", { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }), tip: "A random trick" }],
+    ["crazy", { label: "Go crazy", icon: "zap", fn: () => void goCrazy(), tip: "A stunt: jetpack, headspin, DVD bounce, zoomies, ninja or fireworks" }],
     ["lab", { label: "Animation lab…", icon: "film", fn: panel("lab"), tip: "Play any of his animations" }],
   ];
   const shown = all.filter(([id]) => menuShows(settings.menu, id));
   const first = shown.filter(([id]) => MENU_FIRST.includes(id)), rest = shown.filter(([id]) => !MENU_FIRST.includes(id));
+  for (const f of extraMenu) { const it = f(); if (it) first.push(["ai" as MenuItemId, it]); }
   // one leftover isn't worth a "More…" row of its own
   if (menuMore || rest.length <= 1) return [...first, ...rest].map(([, it]) => it);
   return [...first.map(([, it]) => it), {
     label: `More (${rest.length})…`, icon: "dots", expands: true, tip: rest.map(([, it]) => it.label.replace(/…$/, "")).join(", "),
     fn: () => { menuMore = true; ui.refreshMenu(); },
   }];
+}
+
+/** Right-click → Go crazy (and shaking him): a random stunt, never the same one twice in a row.
+ *  While a bubble with buttons is up he stays where he is, so only the ones done on the spot. */
+let lastStunt = "";
+const STUNT_NAMES = new Set([...STUNTS.map((s) => s.name), "yeet"]);
+const STUNT_LINES: Record<string, string[]> = {
+  rocket: ["Nailed it.", "Ten out of ten landing.", "Did you see that?!"],
+  headspin: ["🕺", "Still got it.", "Dizzy… worth it."],
+  fireworks: ["Just because! 🎆", "Ooooh. Aaaah.", "Happy random Tuesday! 🎆"],
+};
+function goCrazy(only?: string) {
+  const ok = STUNTS.filter((s) => s.name !== lastStunt && (!buddy.stayingPut || !s.moves));
+  const name = only ?? ok[(Math.random() * ok.length) | 0]?.name ?? "headspin";
+  lastStunt = name;
+  const lines = STUNT_LINES[name];
+  return buddy.play(name, lines ? { text: lines[(Math.random() * lines.length) | 0] } : undefined, { force: true });
 }
 
 const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -657,6 +688,7 @@ const updHidden = (n: number) => {
 function chipsTick() {
   const ok = !buddy.hidden && !buddy.dragging && buddy.world.surface.kind !== "air";
   const f = brain.focus;
+  quests.tick(ok);
 
   // in a call (or still muted after one): mute / unmute the microphone
   ui.setChip("mic", !ok || !(voice.inCall || micMuted) ? null : {
@@ -833,7 +865,8 @@ function tellHearing(w: Warn) {
 /** GitHub news, when the moment is right (ghwatch.ts decides when). */
 function tellGitHub(a: GhAlert) {
   const t = alertText(a);
-  if (t.good) buddy.play("celebrate", undefined, { force: true });
+  if (a.kind === "merged") buddy.play("headspin", undefined, { force: true }); // merged: a breakdance, on the spot
+  else if (t.good) buddy.play("celebrate", undefined, { force: true });
   else buddy.play("holdSign", { text: t.sign, dur: 3.5 }, { force: true });
   const open = a.url.startsWith("https://github.com/") ? [{ label: "Open", primary: true, fn: () => void invoke("shell_open", { target: a.url }) }] : [];
   ui.say(t.html, { html: true, ms: 20_000, key: `!gh:${a.url}`, prio: PRIO.normal, buttons: [...open, { label: "OK", fn: () => {} }] });
@@ -911,11 +944,23 @@ buddy.onFrame = (dt) => {
       w.fy = y + down.offY;
       dragSamples.push({ x: w.fx, y: w.fy, t: performance.now() });
       if (dragSamples.length > 12) dragSamples.shift();
+      // a swing = 30 px or more in the other direction from the last one
+      const d = w.fx - shake.from;
+      if (Math.abs(d) > 30 * w.scale) {
+        const dir = Math.sign(d), now = performance.now();
+        if (shake.dir && dir !== shake.dir) {
+          shake.swings = [...shake.swings.filter((t) => now - t < 1500), now];
+          if (shake.swings.length >= 6 && !shaken) { shaken = true; buddy.rig.impulse("hair", 1.5); }
+        }
+        shake.dir = dir; shake.from = w.fx;
+      }
     });
   } else if (w.surface.kind !== "air") {
     w.follow(dt);
   }
   w.applyPosition();
+  const stunt = STUNT_NAMES.has(buddy.actionName);
+  if (stunt !== document.body.classList.contains("stunt")) document.body.classList.toggle("stunt", stunt);
   ui.place();
   hitAcc += dt;
   if (hitAcc > 0.1) { hitAcc = 0; buddy.syncHitbox(ui.interactiveRect(), buddy.dragging || !!down || ui.menuOpen); }
@@ -926,8 +971,11 @@ buddy.world.onLand = (impact, surface) => {
   const hard = impact > 1900;
   // dizzy the first times; grumpy when you keep doing it; by the fifth toss he's enjoying the ride
   const felt = hard ? brain?.onRoughLanding() : undefined;
+  const wild = shaken;
+  shaken = false;
   buddy.play("land", { impact }, { force: true }).then((ok) => {
-    if (ok && hard) buddy.play(felt === "fedUp" ? "grumpy" : felt === "ignore" ? "hop" : "dizzy", undefined, { force: true });
+    if (ok && wild && surface.kind === "floor") void goCrazy("zoomies"); // all shaken up: he has to run it off
+    else if (ok && hard) buddy.play(felt === "fedUp" ? "grumpy" : felt === "ignore" ? "hop" : "dizzy", undefined, { force: true });
     else if (ok && surface.kind === "window") buddy.play("sit", { dur: 4 });
   });
 };
@@ -937,13 +985,14 @@ buddy.world.onFall = () => buddy.play("airborne", undefined, { force: true });
 
 const hasCalendar = () => brain.calendar.sources.some((x) => x.ok);
 const openPanel = (tab: string) => void invoke("open_panel", { tab }).catch(() => {});
-function tour(intro: boolean) {
-  return runTour(buddy, ui, { panel: openPanel, hasCalendar }, { intro });
+/** The welcome window: on the first run, and "Set me up again" from Help or the tray. */
+function tour() {
+  return invoke("open_welcome").catch((e) => console.warn("welcome:", e));
 }
 
 /** Help tab → "Try it": things that happen here, in the buddy window. */
 function helpTry(act: string) {
-  if (act === "tour") return void tour(false);
+  if (act === "tour") return void tour();
   if (act === "copytext") return void ocrSnip(buddy, ui);
   if (act === "pinsnip") return pinSnip();
   if (act === "noise") { brain.toggleNoise(); return ui.refreshMenu(); }
@@ -955,6 +1004,8 @@ function helpTry(act: string) {
 // ------------------------------------------------------------------ smart clipboard
 
 let insightAt = 0, insightLast = "";
+/** menu items the AI helpers add (src/ai/*.main.ts) */
+const extraMenu: (() => MenuAct | null)[] = [];
 
 /** You copied a token, timestamp, colour, JSON or encoded text: say what it is, with its buttons. Never in a
  *  call or Quiet mode, never over a bubble that's telling you something else, and not twice for the same copy. */
@@ -1006,6 +1057,7 @@ async function boot() {
   onBeforeQuit(saveNow);
   setInterval(saveNow, 30_000);
   await listen("before-quit", () => void flushBeforeQuit());
+  for (const m of Object.values(import.meta.glob<{ init?: (ctx: object) => void }>("./ai/*.main.ts", { eager: true }))) m.init?.({ buddy, ui, voice, PRIO, settings: () => settings, menu: (f: () => MenuAct | null) => extraMenu.push(f) });
   brain.activity.on = settings.activity.on; brain.activity.ignore = settings.activity.ignore;
   await brain.activity.load();
   // the panel asks for fresh numbers / to forget a day; the diary lives here, so we do the writing
@@ -1020,7 +1072,8 @@ async function boot() {
   pushKeepalive(settings);
 
   await listen<[number, number]>("cursor", (e) => { ui.onCursor(e.payload[0], e.payload[1]); buddy.setCursor(e.payload[0], e.payload[1]); brain.play.onCursor(e.payload[0], e.payload[1]); brain.onCursorSense(e.payload[0], e.payload[1]); });
-  await listen<[number, number]>("keys", (e) => brain.onKeys(e.payload[0], e.payload[1]));
+  const desk = await wireDesk({ buddy, ui, voice, shelf, on: () => settings.deskReact !== false });
+  await listen<[number, number, boolean?]>("keys", (e) => { brain.onKeys(e.payload[0], e.payload[1]); desk.onKeys(e.payload[0], !!e.payload[2]); });
   // what you're doing right now; the Lab tab can watch it live (heartbeat, so a closed panel stops the feed)
   let workWatchUntil = 0;
   await listen("workstate-watch", () => { workWatchUntil = Date.now() + 6000; });
@@ -1029,7 +1082,7 @@ async function boot() {
     if (Date.now() < workWatchUntil) emit("workstate", { ...w, log: brain.work.log.slice(-25), totals: brain.work.totals, boundaries: brain.work.boundaries }).catch(() => {});
   }, 1000);
   await shelf.load().catch((e) => console.error("shelf", e));
-  await setupDrop(buddy, ui, () => brain.onPoke(0.04), shelf);
+  await setupDrop(buddy, ui, () => { brain.onPoke(0.04); quests.mark("drop"); }, shelf);
   await setupPhone({
     b: buddy, ui, shelf,
     present: () => !brain.presence.locked && (brain.presence.youIdleMs ?? brain.presence.idleMs) < 2 * 60_000,
@@ -1164,9 +1217,14 @@ async function boot() {
     });
     if (e.payload === "shh") voice.shushed ? brain.unshh() : brain.shh(60);
     if (e.payload === "update") void checkForUpdate(buddy, ui, true);
-    if (e.payload === "tour") void tour(false);
+    if (e.payload === "tour") void tour();
   });
   await listen<string>("help-try", (e) => helpTry(e.payload));
+  // the welcome window closed: on the first run, the first steps on the taskbar begin
+  await listen<{ first: boolean; skipped: boolean }>("welcome-done", (e) => {
+    if (e.payload.first) setTimeout(() => void quests.intro(), 900);
+    else if (!e.payload.skipped) { void buddy.play("hop"); ui.say("Saved! I'm all yours 👋", { ms: 3000 }); }
+  });
   tips = new Tips(voice, mem, {
     settings: () => settings, panel: openPanel, hasCalendar,
     claudeOn: () => invoke<boolean>("claude_hooks_status").catch(() => true),
@@ -1265,13 +1323,15 @@ async function boot() {
   await buddy.play("airborne", undefined, { force: true });
 
   if (!settings.firstRun) setTimeout(() => brain.greet(gap, false), 900);
+  // first run: he lands, waves, and the welcome window opens beside him. It clears firstRun itself
+  // when it's finished or closed, so a crash or a restart halfway through shows it again.
   if (settings.firstRun) {
-    setTimeout(() => void tour(true), 1400);
-    patchSettings((s) => { s.firstRun = false; });
+    setTimeout(() => void buddy.play("wave", undefined, { force: true }), 500);
+    setTimeout(() => void tour(), 1300);
   }
   brain.run();
   // dev builds only (stripped from releases): lets scripts/app-check.mjs drive the real app headlessly
-  if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, github, updates, refreshPorts, showPorts, showUpdates, showBrightness, singTick, hearTick, tellHearing, get sing() { return sing; }, get hear() { return hear; }, chipsTick, onUpdProgress, tellUpdating, showFocusControls, chipTest: { mic: (v: boolean) => { micMuted = v; }, ports: (v: Listener[]) => { devPorts = v; }, upd: (on: boolean, name = "") => { updating = on; updNow = name; }, hear: (v: HearState) => { hear = v; } }, patchSettings, get settings() { return settings; } };
+  if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, quests, github, updates, refreshPorts, showPorts, showUpdates, showBrightness, singTick, hearTick, tellHearing, get sing() { return sing; }, get hear() { return hear; }, chipsTick, onUpdProgress, tellUpdating, showFocusControls, chipTest: { mic: (v: boolean) => { micMuted = v; }, ports: (v: Listener[]) => { devPorts = v; }, upd: (on: boolean, name = "") => { updating = on; updNow = name; }, hear: (v: HearState) => { hear = v; } }, patchSettings, get settings() { return settings; } };
 }
 
 boot();

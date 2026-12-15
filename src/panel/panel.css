@@ -333,8 +333,8 @@ p.muted code { font: 11px ui-monospace, "Cascadia Code", Consolas, monospace; }
 /* Settings: search + section menu stay at the top while you scroll */
 .snav { position: sticky; top: -4px; z-index: 3; margin: 0 -14px; padding: 4px 14px 8px; background: var(--bg); }
 .snav .sq { margin: 2px 0 8px; }
-.sjump { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-.sjump::-webkit-scrollbar { display: none; }
+/* every section stays in view: the chips wrap to a second line instead of hiding off the edge */
+.sjump { display: flex; flex-wrap: wrap; gap: 5px 4px; }
 .sj { flex: none; font: inherit; font-size: var(--fs-2); font-weight: 600; color: var(--muted); background: transparent; border: 1px solid var(--hair-2); border-radius: 99px; padding: 4px 11px; cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
 .sj:hover { background: var(--soft); color: var(--ink); }
 .sj.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }

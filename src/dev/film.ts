@@ -13,6 +13,7 @@ const { registerLife } = await import("../buddy/anims/life");
 const { registerWork } = await import("../buddy/anims/work");
 const { registerPlay } = await import("../buddy/anims/play");
 const { registerClaude } = await import("../buddy/anims/claude");
+const { registerCrazy } = await import("../buddy/anims/crazy");
 const { W, H, GROUND } = await import("../buddy/rig");
 await import("../style.css");
 
@@ -46,7 +47,7 @@ for (const entry of list) {
   const live = document.getElementById("live")!;
   live.innerHTML = "";
   const b = new Buddy(live);
-  registerCore(b); registerLife(b); registerWork(b); registerPlay(b); registerClaude(b);
+  registerCore(b); registerLife(b); registerWork(b); registerPlay(b); registerClaude(b); registerCrazy(b); (await import("../buddy/anims/desk")).registerDesk(b);
   b.say = () => {};
   await b.world.init();
   const dt = 1 / fps;

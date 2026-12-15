@@ -13,6 +13,8 @@ import {
 import { geocode } from "../services/weather";
 import { fetchNews, matches, hnThread, ago, type Feed, type Story } from "../services/news";
 import { loadActivity, loadHistory, standup, appBreakdown, fmtDur, fmtMin, type DayLog } from "../services/activity";
+/** lines the AI helpers add to My day (src/ai/*.panel.ts) */
+const extraDay = Object.values(import.meta.glob<{ day?: (d: string) => string }>("../ai/*.panel.ts", { eager: true })).flatMap((m) => (m.day ? [m.day] : []));
 import { summarizeWeek, weeksWithData, weekStart, weekDays, addDays, timesheet, timesheetCsv, timesheetMarkdown, type History } from "../services/report";
 import { comicSvg, comicPng } from "../comic/comic";
 import { icon } from "../shared/icons";
@@ -773,6 +775,7 @@ async function day() {
       ${apps.length ? `<div class="bars">${apps.map(([n, s, sub]) => `
         <div class="bar"><span class="grow">${esc(n)}</span><i style="--w:${Math.round((s / maxApp) * 100)}%"></i><b>${fmtDur(s)}</b>${sub ? `<small class="bar-sub">${sub}</small>` : ""}</div>`).join("")}</div>`
         : `<p class="muted">Nothing yet today.</p>`}
+      ${extraDay.map((f) => f(d.day)).join("")}
     </section>
     <section class="card">
       <h3>${icon("note")} Standup notes</h3>
@@ -1102,9 +1105,17 @@ view.addEventListener("click", (e) => {
   b.textContent = t.hidden ? "More" : "Less";
 });
 
+/** the helpers a Settings group added from elsewhere draws with */
+const GH = { row, hint, sw, subs, esc, icon, toast };
+/** Settings groups added from other parts of the app: each draws its cards, then wires them up
+ *  (what `bind` returns runs when Settings closes). They sit after Phone. */
+interface ExtraGroup { id: string; label: string; html: (h: typeof GH) => string; bind: (view: HTMLElement, h: typeof GH) => (() => void) | void }
+const EXTRA_GROUPS: ExtraGroup[] = [];
+EXTRA_GROUPS.push(...Object.values(import.meta.glob<{ group?: ExtraGroup }>("../ai/*.panel.ts", { eager: true })).flatMap((m) => (m.group ? [m.group] : [])));
+
 const SGROUPS: [string, string][] = [
   ["basics", "Basics"], ["buddy", "Buddy"], ["day", "Work day"], ["focus", "Focus"], ["calls", "Calls"],
-  ["keys", "Shortcuts"], ["phone", "Phone"], ["dev", "Developers"], ["app", "App"],
+  ["keys", "Shortcuts"], ["phone", "Phone"], ...EXTRA_GROUPS.map((g): [string, string] => [g.id, g.label]), ["dev", "Developers"], ["app", "App"],
 ];
 /** the Settings section to scroll to when it opens ("settings:phone") */
 let settingsAt = "";
@@ -1174,6 +1185,7 @@ async function settings() {
     <section class="card">
       <h3>${icon("hand")} What he gets up to</h3>
       ${row("Roam around & climb windows", "", sw("ro", S.roam))}
+      ${row("React to my desktop", hint("He grabs files you copy, catches downloads and screenshots, holds up a USB stick when you plug it in.", "Plus: sweeps up when you empty the Recycle Bin, warns when your drive is nearly full or the internet drops, and points out Caps Lock. Each comes with buttons: zip what you copied, eject the drive, open the download."), sw("desk", S.deskReact))}
       ${row("Stay on one screen", hint("With more than one monitor, he stays where you put him.", "No wandering over and no following you. Drag him to another screen and he stays there instead."), sw("one", S.oneScreen))}
       ${row("Daily life", hint("He gets bored, curious or tired, and does something about it.", "A coffee by the clock, a book in his favourite spot (where you pet him most), a wander, a visit to your window, a nap. Off: he just picks little things at random."), sw("life", S.life))}
       ${row("Dance to music", hint("Dances to the beat of whatever's playing.", "To find the beat he listens to your PC's sound output while music plays; it's analysed in memory and never recorded, stored or sent. Never during calls."), sw("dnc", S.dance))}
@@ -1271,6 +1283,8 @@ async function settings() {
       <div id="tg"><p class="muted">Checking…</p></div>
     </section>`)}
 
+    ${EXTRA_GROUPS.map((g) => group(g.id, g.html(GH))).join("")}
+
     ${group("dev", `
     <section class="card">
       <h3>${icon("laptop")} Claude Code</h3>
@@ -1332,11 +1346,12 @@ async function settings() {
     for (const g of $$(".sgroup")) if (!g.hidden && g.getBoundingClientRect().top <= edge) on = g.dataset.g!;
     // scrolled to the bottom: the last section is the one you're reading
     if (view.scrollTop + view.clientHeight >= view.scrollHeight - 4) on = [...$$(".sgroup")].filter((g) => !g.hidden).pop()?.dataset.g ?? on;
-    $$(".sj").forEach((b) => { const o = b.dataset.j === on; if (b.classList.contains("on") !== o) { b.classList.toggle("on", o); if (o) b.scrollIntoView({ block: "nearest", inline: "nearest" }); } });
+    $$(".sj").forEach((b) => { const o = b.dataset.j === on; if (b.classList.contains("on") !== o) { b.classList.toggle("on", o); } });
   };
   view.addEventListener("scroll", lit, { passive: true });
   cleanup.push(() => view.removeEventListener("scroll", lit));
   lit();
+  for (const g of EXTRA_GROUPS) { const off = g.bind(view, GH); if (off) cleanup.push(off); }
   if (settingsAt) {
     const at = settingsAt; settingsAt = "";
     jump(at, false);
@@ -1403,6 +1418,7 @@ async function settings() {
   chk("#smv", (v) => (S.smoothMove = v));
   chk("#ro", (v) => (S.roam = v));
   chk("#one", (v) => (S.oneScreen = v));
+  chk("#desk", (v) => (S.deskReact = v));
   chk("#life", (v) => (S.life = v));
   chk("#dnc", (v) => (S.dance = v));
   chk("#sing", (v) => (S.singAlong = v));
@@ -1558,7 +1574,7 @@ function qrSvg(text: string): string {
 }
 
 /** Settings → Phone: link your own Telegram bot, then pick what it tells you. */
-type TgStatus = { linked: boolean; bot: string; low: boolean; unplug: boolean; full: boolean; claude: boolean; inbox: boolean; approvals: boolean; handoff: boolean; status: boolean; error: string; levels: number[]; hasBattery: boolean };
+type TgStatus = { linked: boolean; bot: string; low: boolean; unplug: boolean; full: boolean; claude: boolean; inbox: boolean; approvals: boolean; handoff: boolean; status: boolean; reply: boolean; error: string; levels: number[]; hasBattery: boolean };
 function bindTelegram() {
   const box = $("#tg");
   const pcts = (l: number[]) => l.map((n) => `${n}%`).join(", ").replace(/, ([^,]*)$/, " and $1");
@@ -1603,6 +1619,7 @@ function bindTelegram() {
       <div class="subs ${ccOn ? "" : "off"}">
         <div class="setting"><span class="grow">Claude Code finished or needs me${hint("Long tasks finishing, and Claude waiting for you.")}</span>${sw("tgcl", t.claude)}</div>
         <div class="setting ${apOn ? "" : "dim"}"><span class="grow">Allow or deny Claude's requests from my phone${hint(apOn ? "The whole command, with Allow, Deny and In terminal." : "Needs \"Allow or deny Claude's requests from my bubble\" (Developers) first.", "Only taps from your own Telegram chat count. Claude waits up to 10 minutes for you, then asks in the terminal as usual; if you come back first, the request moves to his bubble.")}</span>${sw("tgap", t.approvals)}</div>
+        <div class="setting"><span class="grow">Reply to Claude from my phone${hint("Reply to its last message and Claude carries on, as if you'd typed it.", "When Claude finishes, you get the last thing it said. Reply to that message (or just send one, if only one session is waiting) and Claude carries on in the same session. While it waits, the session looks busy on the PC. It stops waiting when you come back to the desk, when you tap <b>Let it stop</b>, or after 8 hours. Only messages from your own Telegram chat count. A session that was already open before you turned this on may need restarting first.")}</span>${sw("tgrp", t.reply)}</div>
         <div class="setting"><span class="grow">Answer /claude with what Claude is doing${hint(`Send <b>@${esc(t.bot)}</b> <code>/claude</code> for each session's task, step and plan.`, "The command it's running, the file it's editing, what it's searching for, its plan and the last thing it said, with a Refresh button. Commands go with passwords and tokens masked as best I can. The details are kept on this PC only while this is on, and go through Telegram only when you ask.")}</span>${sw("tgcs", t.status)}</div>
       </div>
       <h4 class="sub-h">Between my phone and this PC</h4>
@@ -1613,6 +1630,14 @@ function bindTelegram() {
     const on = (id: string) => $<HTMLInputElement>(id).checked;
     const opts = () => invoke("tg_set", { opts: { low: on("#tglow"), unplug: on("#tgunp"), full: on("#tgfull"), claude: on("#tgcl"), inbox: on("#tginb"), approvals: on("#tgap"), handoff: on("#tgho"), status: on("#tgcs") } }).catch((e) => toast(String(e)));
     ["#tglow", "#tgunp", "#tgfull", "#tgcl", "#tginb", "#tgap", "#tgho", "#tgcs"].forEach((id) => ($<HTMLInputElement>(id).onchange = () => void opts()));
+    // replying changes Claude Code's settings too: if that can't be done, the switch goes back
+    $<HTMLInputElement>("#tgrp").onchange = async () => {
+      const el = $<HTMLInputElement>("#tgrp");
+      try {
+        await invoke("tg_set", { opts: { low: on("#tglow"), unplug: on("#tgunp"), full: on("#tgfull"), claude: on("#tgcl"), inbox: on("#tginb"), approvals: on("#tgap"), handoff: on("#tgho"), status: on("#tgcs"), reply: el.checked } });
+        toast(el.checked ? "When Claude finishes while you're away, reply from your phone" : "Claude no longer waits for your phone");
+      } catch (e) { el.checked = !el.checked; toast(String(e).slice(0, 140)); }
+    };
     $("#tgtest").onclick = async () => {
       const b = $<HTMLButtonElement>("#tgtest");
       b.disabled = true;
@@ -1686,7 +1711,7 @@ let helpQuery = "";
 function help() {
   view.innerHTML = `
     <section class="card help-top">
-      <div class="row gap"><input id="hq" class="grow" placeholder="What do you want to do? e.g. mute, pdf, meeting" value="${esc(helpQuery)}" autocomplete="off"><button class="btn primary" id="htour">${icon("sparkles")} Take the tour</button></div>
+      <div class="row gap"><input id="hq" class="grow" placeholder="What do you want to do? e.g. mute, pdf, meeting" value="${esc(helpQuery)}" autocomplete="off"><button class="btn primary" id="htour">${icon("sparkles")} Set me up again</button></div>
     </section>
     <div id="hlist"></div>`;
   const list = $("#hlist");
@@ -1727,6 +1752,8 @@ function labTab() {
     ["Feelings", [["wave", "hand", "Wave", { text: "Hello!" }], ["celebrate", "party", "Celebrate", { text: "Woohoo!", hat: true }], ["pet", "heart", "Pet"], ["poke", "pointer", "Poke"], ["yawn", "moon", "Yawn"], ["stretch", "stretch", "Stretch"], ["sleep", "zzz", "Sleep", { sitting: true }], ["wakeUp", "clock", "Wake"], ["shh", "mute", "Shh"], ["think", "bulb", "Think"]]],
     ["Hobbies", [["read", "book", "Read"], ["juggle", "juggle", "Juggle"], ["music", "headphones", "Music"], ["doodle", "pencil", "Doodle"], ["yoyo", "yoyo", "Yo-yo"], ["coffee", "coffee", "Coffee"], ["magic", "wand", "Magic"], ["news", "news", "Newspaper"], ["__news", "news", "HN headlines"], ["holdPhone", "phone", "Phone", { text: "Scrolling…" }]]],
     ["Work", [["__nudge", "dot", "Keep-alive nudge"], ["focus", "laptop", "Focus"], ["breakTime", "leaf", "Break"], ["drink", "droplet", "Water"], ["eyeBreak", "glasses", "Eye break", { secs: 6 }], ["posture", "chair", "Posture"], ["holdSign", "sign", "Sign", { text: "Standup!" }], ["holdNote", "note", "Note", { text: "Buy milk" }]]],
+    ["Crazy", [["rocket", "rocket", "Jetpack", { text: "Nailed it." }], ["headspin", "music", "Headspin", { text: "🕺" }], ["dvd", "monitor", "DVD bounce"], ["zoomies", "walk", "Zoomies"], ["ninja", "eyeOff", "Ninja"], ["fireworks", "sparkles", "Fireworks"], ["onFire", "zap", "On fire", { text: "You're on fire 🔥" }], ["yeet", "trash", "Yeet"]]],
+    ["Desk", [["grab", "folder", "Grab a copy", { prop: "folder" }], ["catchDrop", "download", "Catch a download", { prop: "box" }], ["driveIn", "plug", "USB in"], ["driveOut", "plug", "USB out"], ["sweep", "trash", "Sweep the bin"], ["netDown", "plug", "Internet down"]]],
     ["System", [["sweaty", "thermo", "High CPU", { cpu: 93 }], ["heavyBox", "box", "High RAM", { mem: 94 }], ["lowBattery", "batteryLow", "Low battery", { pct: 12 }], ["charging", "charging", "Charging"], ["camera", "camera", "Camera"], ["catchPaper", "paper", "Clipboard", { text: "copied text" }], ["__weather", "cloud", "Weather"], ["weather", "rain", "Rain", { kind: "rain", text: "Rainy!" }], ["weather", "snow", "Snow", { kind: "snow", text: "Snow!" }], ["weather", "sun", "Sunny", { kind: "sun", text: "Sunny!" }]]],
   ];
   view.innerHTML = workCard() + `<p class="muted">Tap any animation to see your buddy perform it.</p>` + groups.map(([g, list]) => `

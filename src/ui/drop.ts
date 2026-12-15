@@ -128,7 +128,9 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
   const holdBtn = d.paths.length && shelf ? [btn("Hold it", () => void shelf!.add(holdable(d)))] : [];
   // folders can't go (Telegram takes files); the host says so if one is among several
   const phoneBtn = phone && d.paths.length && d.kind !== "folder" ? [btn("To phone", () => void sendFilesToPhone(b, ui, d.paths))] : [];
-  const fileBtns = (name: string) => d.path ? [...lockBtn, btn("Pin to launcher", () => pin(ui, name, d.path!), !lockBtn.length), btn("Open", () => open(ui, d.path!)), ...holdBtn, ...phoneBtn, ...convertBtn] : [];
+  // a file someone has open can't be recycled anyway, so no Yeet while it's in use
+  const yeetBtn = d.paths.length && !lockers.length ? [btn("Yeet 🗑️", () => yeet(b, ui, d))] : [];
+  const fileBtns = (name: string) => d.path ? [...lockBtn, btn("Pin to launcher", () => pin(ui, name, d.path!), !lockBtn.length), btn("Open", () => open(ui, d.path!)), ...holdBtn, ...phoneBtn, ...convertBtn, ...yeetBtn] : [];
   const say = (html: string, buttons: ReturnType<typeof btn>[], ms = 9000) => ui.say(html, { html: true, prio: PRIO.you, once: true, buttons: buttons.length ? buttons : undefined, ms: buttons.length ? 0 : ms });
 
   switch (d.kind) {
@@ -145,7 +147,7 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
       const imgBtns = d.path ? [
         ...lockBtn,
         btn("Pin to screen", () => { invoke("pin_image", { path: d.path }).catch((e) => ui.say(`${esc(String(e))} 😕`, { html: true, ms: 3500 })); }, !lockBtn.length),
-        btn("Open", () => open(ui, d.path!)), ...holdBtn, ...phoneBtn, ...convertBtn, btn("Copy text", () => void ocrFile(b, ui, d.path!)),
+        btn("Open", () => open(ui, d.path!)), ...holdBtn, ...phoneBtn, ...convertBtn, btn("Copy text", () => void ocrFile(b, ui, d.path!)), ...yeetBtn,
       ] : [];
       say(`${pick(["Ooh, nice picture!", "Look what you gave me!", "Framing this one!"])} ${ic("camera")}<br><small>${esc(short(d.name, 34))} · ${fmtBytes(d.size ?? 0)}</small>${more}`, imgBtns);
       break;
@@ -194,6 +196,20 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
       break;
     }
   }
+}
+
+/** Yeet: a big wind-up throw, and the dropped files go to the Recycle Bin (never deleted for good:
+ *  Windows asks first if something can't go to the bin). */
+function yeet(b: Buddy, ui: Overlay, d: Dropped) {
+  const prop = d.kind === "folder" ? "folder" : d.kind === "file" ? "box" : "paper";
+  void b.play("yeet", {
+    prop, text: "",
+    onRelease: () => {
+      invoke<number>("recycle_files", { paths: d.paths })
+        .then((k) => ui.say(`YEET! 🗑️<br><small>${k === 1 ? esc(short(d.name, 30)) + " is" : `${k} items are`} in the Recycle Bin if you miss ${k === 1 ? "it" : "them"}</small>`, { html: true, ms: 4000 }))
+        .catch((e) => ui.say(`${esc(String(e))} 😕`, { html: true, ms: 3500 }));
+    },
+  }, { force: true });
 }
 
 /** What goes on the shelf from a drop: every dropped path (only the first one's folder-ness is known). */

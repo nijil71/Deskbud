@@ -26,7 +26,7 @@ runs your focus timer, converts files you drop on him, and has a personality of 
 
 1. **Download** `Deskbud_x.y.z_x64-setup.exe` from the [latest release](https://github.com/nijil71/Deskbud/releases/latest).
 2. **Run it.** No admin rights needed. If Windows says *"Windows protected your PC"*, click **More info → Run anyway** ([why?](#windows-protected-your-pc)).
-3. **Say hi.** Your buddy drops onto the taskbar and waves. Right-click him for everything else.
+3. **Say hi.** Your buddy drops onto the taskbar, waves, and asks a few quick questions (about a minute, or Skip). Then right-click him for everything else.
 
 That's it. He starts with Windows from now on (you can turn that off in Settings).
 

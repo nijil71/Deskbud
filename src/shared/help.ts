@@ -74,7 +74,7 @@ export const HELP: HelpItem[] = [
   { id: "move", group: "Him", icon: "hand", title: "Drag, throw and pet him", text: "Drag him anywhere, throw him and he bounces. Rub his head to pet him; click his hair, glasses or tummy.", how: "With the mouse.", words: "play pet throw drag" },
   { id: "dance", group: "Him", icon: "music", title: "He dances to your music", text: "Play a song and he finds the beat and dances in a style that fits.", how: "On by default. Settings → Buddy.", words: "music spotify dance beat" },
   { id: "look", group: "Him", icon: "palette", title: "Looks and personality", text: "Skins, accessories, size, how chatty he is, and Work, Chill or Quiet mode.", how: "Settings → Buddy for his look; Settings → Basics for how much he talks.", words: "skin dark night theme size hat", try: { tab: "settings:buddy" } },
-  { id: "tour", group: "Him", icon: "sparkles", title: "The tour", text: "The one-minute introduction from the first day.", how: "Here, or the tray icon.", try: { act: "tour", label: "Take the tour" } },
+  { id: "tour", group: "Him", icon: "sparkles", title: "Set me up again", text: "The one-minute setup from the first day: your name, what I help with, your hours, connections and how chatty I am.", how: "Here, or the tray icon → Help & setup.", words: "tour welcome setup onboarding intro start", try: { act: "tour", label: "Set me up again" } },
 ];
 
 /** Search: every word must appear in the title, text, how or extra words. */

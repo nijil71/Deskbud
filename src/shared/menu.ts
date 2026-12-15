@@ -21,6 +21,7 @@ export const MENU_ITEMS = [
   { id: "launcher", label: "Launcher", icon: "rocket", on: true },
   { id: "nap", label: "Nap / Wake up", icon: "moon", on: true },
   { id: "surprise", label: "Surprise me", icon: "dice", on: true },
+  { id: "crazy", label: "Go crazy", icon: "zap", on: true, hint: "A random stunt: jetpack loop, headspin, DVD bounce, zoomies, ninja, fireworks" },
   { id: "lab", label: "Animation lab", icon: "film", on: false },
 ] as const;
 

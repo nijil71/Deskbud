@@ -146,6 +146,11 @@ export class Playtime {
     this.typing.add(n, now);
     this.b.onKeys(n);
     this.b.flow = this.typing.flow(now);
+    // well into a fast, steady stretch: the laptop catches fire (once in a long while, keystroke counts only)
+    if (this.b.flow && this.typing.rate(now) >= 4.5 && this.free(true) && this.b.priority <= 1 && this.ready("onFire", 45 * 60_000)) {
+      this.b.play("onFire", { text: pick(["You're on fire 🔥", "The keyboard is ON FIRE 🔥", "Somebody call the fire brigade 🔥"]) }, { force: true });
+      return;
+    }
     if (this.typing.active(now) && this.free() && this.b.priority < 1) this.b.play("typeAlong");
   }
 

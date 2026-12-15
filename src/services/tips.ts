@@ -1,5 +1,5 @@
 // "Did you know": a tip about a feature, at the moment it would help. Rules:
-//  • each tip once, ever; at most one tip a day; none on the first day (that's what the tour is for)
+//  • each tip once, ever; at most one tip a day; none on the first day (that's what the welcome and the first steps are for)
 //  • spoken through Voice (hourly budget, natural pauses, never in calls or Quiet mode)
 //  • waving tips away twice mutes them all (Voice's usual rule, key "tips")
 //  • only for things you haven't found yourself (each trigger checks)
@@ -21,7 +21,7 @@ export type TipId = "clipboard" | "snip" | "mic" | "calendar" | "claude" | "drop
 
 /** Is a tip allowed now? (pure, for tests) */
 export function tipAllowed(id: string, done: Record<string, string>, daysTogether: number, today: string): boolean {
-  if (daysTogether < 2) return false;               // the first day belongs to the tour
+  if (daysTogether < 2) return false;               // the first day belongs to the welcome and the first steps
   if (done[`tip:${id}`]) return false;              // each one once
   if (done["tip-day"] === today) return false;      // one a day
   return true;
@@ -89,7 +89,7 @@ export class Tips {
 
   /** every few minutes, while you're around: general tips for features nobody stumbles on */
   onIdleMoment(days: number) {
-    if (days >= 3) this.offer("drop", "Drop a file on me: I can convert it, keep it on my shelf until you drag it into another app, or tell you which program is locking it.");
+    if (days >= 3 && !this.hooks.settings().firstSteps.done.includes("drop")) this.offer("drop", "Drop a file on me: I can convert it, keep it on my shelf until you drag it into another app, or tell you which program is locking it.");
     if (days >= 5) this.offer("launcher", "<b>Ctrl+Alt+Space</b> opens my launcher from anywhere: apps, folders, sites and Windows settings.");
   }
 }

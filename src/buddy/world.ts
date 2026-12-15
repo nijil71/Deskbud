@@ -16,6 +16,11 @@ export type Surface =
 
 const appWin = getCurrentWindow();
 
+/** Half his body's width in rig px, measured from the feet: the hair reaches about ±90. */
+export const BODY_HALF = 92;
+/** He never gets closer than this to the left or right end of a screen (screen px, at 100 %). */
+export const EDGE_GAP = 10;
+
 export class World {
   monitors: Monitor[] = [];
   /** Feet position in screen physical pixels. */
@@ -89,9 +94,13 @@ export class World {
     return f;
   }
 
+  /** How far his feet must stay from a screen's side so his whole body (hair ±90 rig px from the
+   *  feet) stays EDGE_GAP screen px clear of it. */
+  edgePad() { return BODY_HALF * this.scale + EDGE_GAP * (this.pin?.scale || window.devicePixelRatio || 1); }
+
   /** Horizontal walking range on the current surface (feet x, screen px). */
   range(): [number, number] {
-    const pad = 70 * this.scale;
+    const pad = this.edgePad();
     if (this.surface.kind === "window") return [this.surface.x0 + 30 * this.scale, this.surface.x1 - 30 * this.scale];
     if (this.pin) { const b = this.pin.bounds; return [b.x - W * this.scale, b.x + b.w + W * this.scale]; } // may walk off its edges
     const w = this.monitorAt(this.fx).work;
@@ -192,8 +201,8 @@ export class World {
 
     // side walls: bounce off the outer edges of the whole desktop
     const xs = this.monitors.map((m) => m.bounds);
-    const minX = Math.min(...xs.map((b) => b.x)) + 40 * s;
-    const maxX = Math.max(...xs.map((b) => b.x + b.w)) - 40 * s;
+    const minX = Math.min(...xs.map((b) => b.x)) + this.edgePad();
+    const maxX = Math.max(...xs.map((b) => b.x + b.w)) - this.edgePad();
     if (this.fx < minX) { this.fx = minX; this.vx = Math.abs(this.vx) * 0.5; }
     if (this.fx > maxX) { this.fx = maxX; this.vx = -Math.abs(this.vx) * 0.5; }
     const top = this.monitorAt(this.fx, Math.max(this.fy, 0)).bounds.y + 200 * s;

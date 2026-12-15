@@ -238,12 +238,14 @@ export function registerLife(b: Buddy) {
     },
   }));
 
-  b.register("doodle", (): Action => ({
-    name: "doodle", dur: 9, fps: "mid", priority: 1, noLook: true, blend: 0.4,
-    enter(b) { setTimeout(() => b.actionName === "doodle" && b.say?.(pick(["Drew you a cat. 🐱", "Masterpiece. ✏️", "It's abstract.", "Modern art!"]), { ms: 2600 }), 7600); },
+  // quiet: writing for you (text actions), as long as it takes: no showing off the drawing, no line,
+  // and his idle hobbies don't cut in
+  b.register("doodle", (a?: { dur?: number; quiet?: boolean }): Action => ({
+    name: "doodle", dur: a?.dur ?? 9, fps: "mid", priority: a?.quiet ? 3 : 1, noLook: true, blend: 0.4,
+    enter(b) { if (!a?.quiet) setTimeout(() => b.actionName === "doodle" && b.say?.(pick(["Drew you a cat. 🐱", "Masterpiece. ✏️", "It's abstract.", "Modern art!"]), { ms: 2600 }), 7600); },
     update(_b, t, _dt, p) {
       sit(p, t, 0.3);
-      const show = t > 7.4;
+      const show = !a?.quiet && t > 7.4;
       p.propL = "paper"; p.propR = "pencil";
       if (!show) {
         p.aL1 = -40; p.aL2 = -66;
@@ -274,8 +276,9 @@ export function registerLife(b: Buddy) {
     },
   }));
 
-  b.register("coffee", (a?: { text?: string }): Action => ({
-    name: "coffee", dur: 7, fps: "mid", priority: 1,
+  // busy: he's waiting on something for you (the text model loading): his idle hobbies don't cut in
+  b.register("coffee", (a?: { text?: string; busy?: boolean }): Action => ({
+    name: "coffee", dur: 7, fps: "mid", priority: a?.busy ? 3 : 1,
     enter(b) { if (a?.text) b.say?.(a.text, { ms: 3000 }); },
     update(b, t, dt, p) {
       p.propR = "mug";

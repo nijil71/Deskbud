@@ -195,10 +195,13 @@ export function registerWork(b: Buddy) {
     },
   }));
 
-  b.register("heavyBox", (a?: { mem?: number }): Action => ({
+  b.register("heavyBox", (a?: { mem?: number; text?: string; label?: string }): Action => ({
     name: "heavyBox", dur: 6, fps: "mid", priority: 2, scene: "box",
-    enter(b) { b.say?.(`Memory at ${a?.mem ?? 90}%! This is heavy 📦`, { ms: 3200 }); },
+    enter(b) { if (a?.text !== "") b.say?.(a?.text ?? `Memory at ${a?.mem ?? 90}%! This is heavy 📦`, { ms: 3200 }); },
     update(b, t, dt, p) {
+      // the box's label: RAM, or the full drive's letter; never mirrored when he faces left
+      const lab = b.rig.svg.querySelector<SVGTextElement>(".box-label");
+      if (lab) { const want = a?.label ?? "RAM"; if (lab.textContent !== want) lab.textContent = want; lab.setAttribute("transform", `scale(${b.facing < 0 ? -1 : 1},1)`); }
       p.aL1 = 46; p.aR1 = 46; p.aL2 = -10; p.aR2 = -10;
       p.sy = 0.95 + Math.sin(t * 10) * 0.015; p.rot = Math.sin(t * 3) * 3;
       p.lL1 = 8; p.lR1 = -8; p.lL2 = 18 + Math.sin(t * 10) * 4; p.lR2 = 18 - Math.sin(t * 10) * 4;

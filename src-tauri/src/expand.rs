@@ -142,7 +142,7 @@ const VK_CAPITAL: u16 = 0x14;
 const VK_LWIN: u16 = 0x5B;
 const VK_RWIN: u16 = 0x5C;
 
-fn is_modifier(vk: u16) -> bool {
+pub(crate) fn is_modifier(vk: u16) -> bool {
     matches!(vk, 0x10..=0x12 | 0xA0..=0xA5 | VK_CAPITAL | VK_LWIN | VK_RWIN | 0x90 | 0x91 | 0x15..=0x19 | 0x1C..=0x1F)
 }
 
@@ -179,7 +179,7 @@ pub fn on_key(vk: u16, scan: u16) {
     std::thread::spawn(move || replace(del, &text, shared));
 }
 
-fn down(vk: u16) -> bool {
+pub(crate) fn down(vk: u16) -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
 }
@@ -194,7 +194,7 @@ fn ours(fg: isize) -> bool {
 
 /// The character this key makes in the window you're typing in (its keyboard layout, Shift, Caps
 /// Lock and AltGr), without disturbing dead keys (ToUnicodeEx flag 4, Windows 10 1607+).
-fn to_char(vk: u16, scan: u16, fg: isize) -> Option<char> {
+pub(crate) fn to_char(vk: u16, scan: u16, fg: isize) -> Option<char> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, GetKeyboardLayout, ToUnicodeEx};
     use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
@@ -235,7 +235,7 @@ fn unicode(u: u16, up: bool) -> windows::Win32::UI::Input::KeyboardAndMouse::INP
     }
 }
 
-fn vk(v: u16, up: bool) -> windows::Win32::UI::Input::KeyboardAndMouse::INPUT {
+pub(crate) fn vk(v: u16, up: bool) -> windows::Win32::UI::Input::KeyboardAndMouse::INPUT {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     INPUT {
         r#type: INPUT_KEYBOARD,
@@ -243,7 +243,7 @@ fn vk(v: u16, up: bool) -> windows::Win32::UI::Input::KeyboardAndMouse::INPUT {
     }
 }
 
-fn send(seq: &[windows::Win32::UI::Input::KeyboardAndMouse::INPUT]) {
+pub(crate) fn send(seq: &[windows::Win32::UI::Input::KeyboardAndMouse::INPUT]) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT};
     for chunk in seq.chunks(200) {
         unsafe { SendInput(chunk, std::mem::size_of::<INPUT>() as i32) };
@@ -251,7 +251,7 @@ fn send(seq: &[windows::Win32::UI::Input::KeyboardAndMouse::INPUT]) {
 }
 
 /// Key events that type `text`. Line breaks become Shift+Enter (a new line, not "send", in chat apps).
-fn typed(text: &str) -> Vec<windows::Win32::UI::Input::KeyboardAndMouse::INPUT> {
+pub(crate) fn typed(text: &str) -> Vec<windows::Win32::UI::Input::KeyboardAndMouse::INPUT> {
     const VK_RETURN: u16 = 0x0D;
     const VK_TAB: u16 = 0x09;
     let mut seq = Vec::with_capacity(text.len() * 2);

@@ -15,6 +15,10 @@
 //! click on the bubble would (inbox.rs answer files); whichever comes first wins, and the other
 //! side is told. Replies are read by long polling getUpdates, only while a question is open.
 //!
+//! With "Reply to Claude from my phone" on, a Claude Code session that finishes while you're away
+//! sends you its last message and waits (cc.rs reply hook): what you reply carries the same
+//! session on. It stops waiting when you come back to the desk, tap "Let it stop", or after 8 h.
+//!
 //! Timing: Windows sleeps or hibernates at its critical battery level without telling any app,
 //! so the last alert goes out a few percent above that level (read from the power plan).
 
@@ -50,6 +54,10 @@ struct Cfg {
     /// "/claude" answers with what each Claude Code session is doing (ccnow.rs)
     #[serde(default)]
     status: bool,
+    /// Claude finished (while away): its last message comes here, and your reply carries the same
+    /// session on (cc.rs reply hook)
+    #[serde(default)]
+    reply: bool,
 }
 
 fn yes() -> bool {
@@ -69,6 +77,9 @@ pub struct Options {
     /// left out: stays as it is
     #[serde(default)]
     status: Option<bool>,
+    /// left out: stays as it is
+    #[serde(default)]
+    reply: Option<bool>,
 }
 
 fn cfg_file() -> std::path::PathBuf {
@@ -372,6 +383,7 @@ pub struct Status {
     approvals: bool,
     handoff: bool,
     status: bool,
+    reply: bool,
     error: String,
     levels: Vec<u8>,
     has_battery: bool,
@@ -390,6 +402,7 @@ pub fn status() -> Status {
         approvals: c.as_ref().is_some_and(|c| c.approvals),
         handoff: c.as_ref().is_some_and(|c| c.handoff),
         status: c.as_ref().is_some_and(|c| c.status),
+        reply: c.as_ref().is_some_and(|c| c.reply),
         error: LAST_ERR.lock().unwrap().clone(),
         levels: levels(crit()),
         has_battery: crate::win::battery().0,
@@ -487,10 +500,12 @@ pub fn link_wait() -> Result<String, String> {
             approvals: keep.as_ref().is_some_and(|o| o.approvals),
             handoff: keep.as_ref().is_none_or(|o| o.handoff),
             status: keep.as_ref().is_some_and(|o| o.status),
+            reply: keep.as_ref().is_some_and(|o| o.reply),
         };
         set_cfg(Some(c.clone()))?;
         *PENDING.lock().unwrap() = None;
         set_err("");
+        sync_reply_hook();
         let pc = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "this PC".into());
         let _ = send_text(&c, &format!("✅ Linked to Deskbud on {pc}. I'll tell you here when the battery runs low."), false);
         return Ok(bot);
@@ -510,11 +525,20 @@ pub fn set_options(o: Options) -> Result<(), String> {
     if let Some(s) = o.status {
         c.status = s;
     }
+    if let Some(r) = o.reply.filter(|r| *r != c.reply) {
+        // Claude Code's settings first: if that fails, the switch stays as it was
+        crate::cc::set_reply(r)?;
+        c.reply = r;
+        if !r {
+            release_replies("⏹ You turned replying off on the PC, so Claude stopped waiting.");
+        }
+    }
     set_cfg(Some(c.clone()))?;
     if c.status != was {
         crate::ccnow::set_enabled(c.status);
         bot_commands(&c);
     }
+    arm_reply();
     Ok(())
 }
 
@@ -543,7 +567,13 @@ pub fn unlink() -> Result<(), String> {
     cancel_link();
     set_err("");
     crate::ccnow::set_enabled(false);
-    set_cfg(None)
+    release_replies("⏹ Telegram was unlinked on the PC, so Claude stopped waiting.");
+    if crate::cc::reply_installed() {
+        let _ = crate::cc::set_reply(false);
+    }
+    let r = set_cfg(None);
+    arm_reply();
+    r
 }
 
 // ---------------------------------------------------------------- away from the desk
@@ -557,13 +587,295 @@ const AWAY_MS: u64 = 2 * 60_000;
 
 /// From the presence worker, every few seconds.
 pub fn set_presence(idle_ms: u64, locked: bool) {
+    let was = PRESENCE_KNOWN.load(Ordering::Relaxed) && away();
     IDLE_MS.store(idle_ms, Ordering::Relaxed);
     LOCKED.store(locked, Ordering::Relaxed);
     PRESENCE_KNOWN.store(true, Ordering::Relaxed);
+    arm_reply();
+    if was && !away() {
+        // back at the desk: sessions waiting for your phone carry on there instead
+        release_replies("💻 You're back at the desk, so Claude stopped waiting. Carry on there.");
+    } else {
+        prune_replies();
+    }
 }
 
 fn away() -> bool {
     LOCKED.load(Ordering::Relaxed) || IDLE_MS.load(Ordering::Relaxed) >= AWAY_MS
+}
+
+// ---------------------------------------------------------------- replying to Claude
+
+/// A finished Claude Code session waiting for your reply (its hook is `wait_reply`, inbox.rs).
+#[derive(Clone)]
+struct Waiting {
+    id: String,
+    /// the phone message with Claude's last words
+    msg: i64,
+    /// when Telegram says it was sent (Unix seconds): only what you send after it is a reply
+    sent: i64,
+    html: String,
+}
+
+static REPLIES: Mutex<Vec<Waiting>> = Mutex::new(Vec::new());
+/// Phone messages of waits that are over, newest last: a reply to one of them is told so
+/// instead of going anywhere else.
+static ENDED: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+/// session → when its last message went to your phone, so "Claude finished" isn't sent as well.
+static REPLIED: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+
+fn take_reply(id: &str) -> Option<Waiting> {
+    let mut v = REPLIES.lock().unwrap();
+    let i = v.iter().position(|w| w.id == id)?;
+    let w = v.remove(i);
+    drop(v);
+    remember_ended(w.msg);
+    Some(w)
+}
+
+fn remember_ended(msg: i64) {
+    let mut e = ENDED.lock().unwrap();
+    e.push(msg);
+    let n = e.len();
+    if n > 50 {
+        e.drain(..n - 50);
+    }
+}
+
+/// The hook waits only while this is set: you're away, replying is on, and Telegram is linked.
+/// Written only when it changes.
+fn arm_reply() {
+    static ARMED: AtomicU32 = AtomicU32::new(2); // 2: not written yet this run
+    let on = PRESENCE_KNOWN.load(Ordering::Relaxed) && away() && cfg().is_some_and(|c| c.reply);
+    if ARMED.swap(on as u32, Ordering::Relaxed) != on as u32 {
+        crate::inbox::set_reply_armed(on);
+    }
+}
+
+/// End every wait: the sessions stop as usual, and each phone message says why.
+fn release_replies(outcome: &str) {
+    let list: Vec<Waiting> = std::mem::take(&mut *REPLIES.lock().unwrap());
+    if list.is_empty() {
+        return;
+    }
+    for w in &list {
+        let _ = crate::inbox::answer(&w.id, "stop");
+        remember_ended(w.msg);
+    }
+    // the config as it is now: unlinking clears it right after
+    let Some(c) = cfg() else { return };
+    let outcome = outcome.to_string();
+    std::thread::spawn(move || {
+        for w in &list {
+            finish_reply(&c, w, &outcome);
+        }
+    });
+}
+
+/// Waits whose hook is gone (stopped in Claude Code, or the session closed): say so on the phone.
+/// At most every 15 s.
+fn prune_replies() {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut l = LAST.lock().unwrap();
+        if l.is_some_and(|t| t.elapsed() < Duration::from_secs(15)) {
+            return;
+        }
+        *l = Some(Instant::now());
+    }
+    let gone: Vec<String> = REPLIES.lock().unwrap().iter().filter(|w| !crate::inbox::reply_alive(&w.id)).map(|w| w.id.clone()).collect();
+    for id in gone {
+        let _ = ops().send(Op::Gone(id));
+    }
+}
+
+/// Add how it ended under Claude's message, and take the button away.
+fn finish_reply(c: &Cfg, w: &Waiting, outcome: &str) {
+    let _ = api(&c.token, "editMessageText", json!({ "chat_id": c.chat, "message_id": w.msg, "text": format!("{}\n\n{}", w.html, h(outcome)), "parse_mode": "HTML", "link_preview_options": { "is_disabled": true } }), 20);
+}
+
+/// Claude Code connected or disconnected (Settings), or Deskbud started: the reply hook follows
+/// the switch, as far as Claude Code's settings allow.
+pub fn sync_reply_hook() {
+    let want = cfg().is_some_and(|c| c.reply) && crate::cc::hooks_installed();
+    if want != crate::cc::reply_installed() {
+        let _ = crate::cc::set_reply(want);
+    }
+}
+
+/// Telegram's limit is 4096 characters a message (after the tags): room for the header and footer.
+const SAID_MAX: usize = 3300;
+
+/// Claude's message, Markdown made into Telegram's HTML: code blocks, `code`, **bold**, headings
+/// and bullets. Anything else stays as written. Cut short at `max` characters. Pure (unit-tested).
+fn said_html(said: &str, max: usize) -> String {
+    let said = said.trim();
+    let cut = said.chars().count() > max;
+    let said: String = if cut { said.chars().take(max).collect() } else { said.to_string() };
+    let mut out: Vec<String> = Vec::new();
+    let mut code: Option<Vec<&str>> = None;
+    for line in said.lines() {
+        if line.trim_start().starts_with("```") {
+            match code.take() {
+                Some(c) => out.push(format!("<pre>{}</pre>", h(&c.join("\n")))),
+                None => code = Some(Vec::new()),
+            }
+            continue;
+        }
+        if let Some(c) = code.as_mut() {
+            c.push(line);
+            continue;
+        }
+        let t = line.trim_start();
+        let hashes = t.chars().take_while(|ch| *ch == '#').count();
+        if (1..=6).contains(&hashes) && t[hashes..].starts_with(' ') {
+            out.push(format!("<b>{}</b>", inline_html(t[hashes..].trim())));
+        } else if let Some(rest) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+            let indent = &line[..line.len() - t.len()];
+            out.push(format!("{indent}• {}", inline_html(rest)));
+        } else {
+            out.push(inline_html(line));
+        }
+    }
+    // a block left open (cut short, or never closed)
+    if let Some(c) = code {
+        out.push(format!("<pre>{}</pre>", h(&c.join("\n"))));
+    }
+    let mut s = out.join("\n");
+    if cut {
+        s.push_str("…\n<i>(cut short: the rest is in the terminal)</i>");
+    }
+    s
+}
+
+/// One line: `code` spans, and **bold** outside them (only when its markers pair up).
+fn inline_html(line: &str) -> String {
+    let parts: Vec<&str> = line.split('`').collect();
+    // an odd backtick out: no code spans on this line
+    if parts.len() % 2 == 0 {
+        return bold_html(line);
+    }
+    parts.iter().enumerate().map(|(i, p)| if i % 2 == 1 && !p.is_empty() { format!("<code>{}</code>", h(p)) } else if i % 2 == 1 { "``".into() } else { bold_html(p) }).collect()
+}
+
+fn bold_html(s: &str) -> String {
+    let parts: Vec<&str> = s.split("**").collect();
+    if parts.len() % 2 == 0 {
+        return h(s);
+    }
+    parts.iter().enumerate().map(|(i, p)| if i % 2 == 1 && !p.is_empty() { format!("<b>{}</b>", h(p)) } else if i % 2 == 1 { "****".into() } else { h(p) }).collect()
+}
+
+/// The phone message for a finished session: where, and what Claude said. Pure (unit-tested).
+fn reply_message(project: &str, said: &str) -> String {
+    let at = if project.is_empty() { String::new() } else { format!(" in <b>{}</b>", h(project)) };
+    let body = said_html(said, SAID_MAX);
+    let body = if body.is_empty() { "<i>(I couldn't read its last message: it's in the terminal.)</i>".to_string() } else { body };
+    format!("✅ Claude finished{at}\n\n{body}\n\n<i>↩️ Reply to this (swipe left on it) and Claude carries on in the same session.</i>")
+}
+
+/// What to do with a text you sent the bot, while sessions wait for you. Pure (unit-tested).
+#[derive(Debug, PartialEq)]
+enum Route {
+    /// to the session waiting on this phone message
+    To(i64),
+    /// a reply to a message whose wait is over
+    Over,
+    /// several are waiting and it doesn't say which
+    Which(usize),
+    /// not for Claude: the usual handling
+    Not,
+}
+
+/// `plain`: a message that isn't a reply to Claude's may still be for it (one session waiting).
+/// Not while the phone agent takes your messages: then only a reply, or "claude: …", is.
+fn route(text: &str, reply_to: Option<i64>, waiting: &[i64], ended: &[i64], plain: bool) -> Route {
+    if let Some(m) = reply_to {
+        if waiting.contains(&m) {
+            return Route::To(m);
+        }
+        if ended.contains(&m) {
+            return Route::Over;
+        }
+    }
+    // commands, "/claude" and "status" keep their meaning; files go to the PC as usual
+    if text.is_empty() || text.starts_with('/') || asks_status(text) || !plain {
+        return Route::Not;
+    }
+    match waiting {
+        [] => Route::Not,
+        [m] => Route::To(*m),
+        _ => Route::Which(waiting.len()),
+    }
+}
+
+/// "claude: run the tests", "@claude …": for the waiting session (what follows the name).
+fn for_claude(text: &str) -> Option<&str> {
+    ["@claude", "claude:", "claude,"].iter().find_map(|p| text.get(..p.len()).filter(|h| h.eq_ignore_ascii_case(p)).map(|_| text[p.len()..].trim()))
+}
+
+/// A message you sent the bot that's for a waiting session: handled here (true), else false.
+fn to_claude(c: &Cfg, m: &Value, text: &str) -> bool {
+    let reply_to = m["reply_to_message"]["message_id"].as_i64();
+    // a message from before Claude asked (held by Telegram while nothing polled) isn't a reply
+    let date = m["date"].as_i64().unwrap_or(i64::MAX);
+    let waiting: Vec<i64> = REPLIES.lock().unwrap().iter().filter(|w| date >= w.sent).map(|w| w.msg).collect();
+    if waiting.is_empty() && reply_to.is_none() && for_claude(text).is_none() {
+        return false;
+    }
+    let ended = ENDED.lock().unwrap().clone();
+    let agent = false;
+    let prefixed = for_claude(text);
+    let text = prefixed.unwrap_or(text);
+    let say = |t: &str| {
+        let _ = api(&c.token, "sendMessage", json!({ "chat_id": c.chat, "text": t, "reply_parameters": { "message_id": m["message_id"], "allow_sending_without_reply": true } }), 20);
+    };
+    match route(text, reply_to, &waiting, &ended, !agent || prefixed.is_some()) {
+        Route::Not if prefixed.is_some() && waiting.is_empty() && !text.is_empty() => {
+            if agent { return false; } // the phone agent starts a new session
+            say("No Claude session is waiting for a reply right now.");
+            true
+        }
+        Route::Not => false,
+        Route::Over => {
+            say("Claude isn't waiting on that one any more, so this didn't reach it.");
+            true
+        }
+        Route::Which(n) => {
+            say(&format!("{n} Claude sessions are waiting. Reply to the one you mean (swipe left on it) so I know where this goes."));
+            true
+        }
+        Route::To(msg) => {
+            let Some(w) = REPLIES.lock().unwrap().iter().find(|w| w.msg == msg).cloned() else {
+                say("Claude isn't waiting on that one any more, so this didn't reach it.");
+                return true;
+            };
+            if text.is_empty() {
+                say("I can only pass text on to Claude. Type what you want it to do.");
+                return true;
+            }
+            // its hook must still be there to hear it
+            if !crate::inbox::reply_alive(&w.id) {
+                take_reply(&w.id);
+                finish_reply(c, &w, "⏹ Claude stopped waiting: it was stopped on the PC.");
+                say("That session had stopped waiting, so this didn't reach Claude.");
+                return true;
+            }
+            if take_reply(&w.id).is_none() {
+                say("Claude isn't waiting on that one any more, so this didn't reach it.");
+                return true;
+            }
+            if let Err(e) = crate::inbox::answer(&w.id, &format!("say:{text}")) {
+                set_err(&e);
+                finish_reply(c, &w, "⚠️ Couldn't pass your reply on, so Claude stopped.");
+                say("Couldn't pass that on to Claude.");
+                return true;
+            }
+            ack(c, m);
+            finish_reply(c, &w, "📱 You replied. Claude is on it.");
+            true
+        }
+    }
 }
 
 // ---------------------------------------------------------------- questions with buttons
@@ -594,6 +906,8 @@ enum Op {
     Cancel(String),
     Desk(String, String),
     Callback(Value),
+    /// a reply wait whose hook went away
+    Gone(String),
 }
 
 fn ops() -> &'static Sender<Op> {
@@ -602,13 +916,32 @@ fn ops() -> &'static Sender<Op> {
         let (tx, rx) = mpsc::channel::<Op>();
         std::thread::spawn(move || {
             for op in rx {
-                let Some(c) = cfg() else { continue };
+                let Some(c) = cfg() else {
+                    // unlinked meanwhile: a waiting session mustn't wait for a message never sent
+                    if let Op::Item(v) = &op {
+                        if let Some(id) = v["id"].as_str() {
+                            crate::inbox::mark_phone(id, false);
+                            let _ = crate::inbox::answer(id, "skip");
+                        }
+                    }
+                    continue;
+                };
                 match op {
                     Op::Item(v) => send_item(&c, &v),
                     Op::Cancel(id) => {
                         if let Some(a) = take_ask(&id) {
                             let end = if a.perm { "⌛ No answer in time, so Claude asked in the terminal." } else { "⌛ No answer in time." };
                             finish(&c, &a, end);
+                        } else if let Some(w) = take_reply(&id) {
+                            finish_reply(&c, &w, "⌛ No reply in 8 hours, so Claude stopped waiting.");
+                        }
+                    }
+                    Op::Gone(id) => {
+                        // still gone (a reply may have just reached it)
+                        if !crate::inbox::reply_alive(&id) {
+                            if let Some(w) = take_reply(&id) {
+                                finish_reply(&c, &w, "⏹ Claude stopped waiting: it was stopped on the PC.");
+                            }
                         }
                     }
                     Op::Desk(id, ans) => {
@@ -695,7 +1028,72 @@ fn label(a: &Ask, ans: &str) -> String {
     }
 }
 
+/// "Let it stop" under a finished session's message.
+const REPLY_STOP: &str = "rs:";
+
+/// Claude's last message, to your phone; its hook waits for your reply. If it can't be sent, the
+/// hook is told at once, so the session doesn't wait for a message you never got.
+fn send_reply(c: &Cfg, v: &Value) {
+    let id = v["id"].as_str().unwrap_or_default().to_string();
+    let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    // switched off (or you came back) while it was on its way here
+    if !c.reply || !away() {
+        crate::inbox::mark_phone(&id, false);
+        let _ = crate::inbox::answer(&id, "skip");
+        return;
+    }
+    let html = reply_message(&s("project"), &s("said"));
+    let body = json!({
+        "chat_id": c.chat, "text": html, "parse_mode": "HTML", "link_preview_options": { "is_disabled": true },
+        "reply_markup": { "inline_keyboard": [[{ "text": "⏹ Let it stop", "callback_data": format!("{REPLY_STOP}{id}") }]] },
+    });
+    // Markdown can trip Telegram's HTML check: then the same words as plain text
+    let mut html = html;
+    let sent = match api(&c.token, "sendMessage", body.clone(), 20) {
+        Err(e) if e.code == 400 => {
+            let plain = reply_message_plain(&s("project"), &s("said"));
+            let mut b = body;
+            b["text"] = json!(plain);
+            b.as_object_mut().unwrap().remove("parse_mode");
+            // the outcome is added under it later as HTML: escaped for that
+            html = h(&plain);
+            api(&c.token, "sendMessage", b, 20)
+        }
+        r => r,
+    };
+    match sent {
+        Ok(m) => {
+            set_err("");
+            let msg = m["message_id"].as_i64().unwrap_or(0);
+            let sent = m["date"].as_i64().unwrap_or(0);
+            REPLIES.lock().unwrap().push(Waiting { id, msg, sent, html });
+            let session = s("session");
+            let mut r = REPLIED.lock().unwrap();
+            r.retain(|(_, t)| t.elapsed() < Duration::from_secs(60));
+            r.push((session, Instant::now()));
+            drop(r);
+            poller();
+        }
+        Err(e) => {
+            set_err(&explain(&e));
+            crate::inbox::mark_phone(&id, false);
+            let _ = crate::inbox::answer(&id, "skip");
+        }
+    }
+}
+
+/// reply_message without the tags, for when Telegram won't take the HTML.
+fn reply_message_plain(project: &str, said: &str) -> String {
+    let at = if project.is_empty() { String::new() } else { format!(" in {project}") };
+    let body: String = said.trim().chars().take(SAID_MAX).collect();
+    let body = if body.is_empty() { "(I couldn't read its last message: it's in the terminal.)".to_string() } else { body };
+    format!("✅ Claude finished{at}\n\n{body}\n\n↩️ Reply to this (swipe left on it) and Claude carries on in the same session.")
+}
+
 fn send_item(c: &Cfg, v: &Value) {
+    if v["kind"] == "reply" {
+        return send_reply(c, v);
+    }
     let id = v["id"].as_str().unwrap_or_default().to_string();
     let perm = v["kind"] == "perm";
     let Some((html, buttons)) = item_message(v) else { return };
@@ -748,6 +1146,19 @@ fn on_callback(c: &Cfg, q: &Value) {
             Err(e) => reply(&explain(&e)),
         };
     }
+    if let Some(id) = q["data"].as_str().and_then(|d| d.strip_prefix(REPLY_STOP)) {
+        let Some(w) = take_reply(id) else {
+            reply("It already stopped");
+            if let Some(m) = q["message"]["message_id"].as_i64() {
+                let _ = api(&c.token, "editMessageReplyMarkup", json!({ "chat_id": c.chat, "message_id": m }), 15);
+            }
+            return;
+        };
+        let _ = crate::inbox::answer(id, "stop");
+        reply("Claude stops here");
+        finish_reply(c, &w, "⏹ You let it stop.");
+        return;
+    }
     let Some((ans, id)) = q["data"].as_str().and_then(parse_cb) else { return reply("") };
     let Some(a) = take_ask(id) else {
         reply("Already answered");
@@ -777,7 +1188,8 @@ fn poller() {
         std::thread::spawn(|| {
             let mut offset: Option<(String, i64)> = None;
             loop {
-                let Some(c) = cfg().filter(|c| (c.handoff || c.status || !ASKS.lock().unwrap().is_empty()) && PENDING.lock().unwrap().is_none()) else {
+                let waiting = !REPLIES.lock().unwrap().is_empty();
+                let Some(c) = cfg().filter(|c| (c.handoff || c.status || waiting || !ASKS.lock().unwrap().is_empty()) && PENDING.lock().unwrap().is_none()) else {
                     std::thread::sleep(Duration::from_secs(1));
                     continue;
                 };
@@ -787,7 +1199,9 @@ fn poller() {
                 if offset.as_ref().is_none_or(|o| o.0 != bot_id) {
                     offset = Some((bot_id.clone(), load_offset(&bot_id).unwrap_or(0)));
                 }
-                let messages = c.handoff || c.status;
+                // your replies to a finished Claude are messages too (asked for whenever replying is
+                // on, so a poll begun before a session started waiting doesn't leave them out)
+                let messages = c.handoff || c.status || c.reply;
                 let kinds = if messages { json!(["callback_query", "message"]) } else { json!(["callback_query"]) };
                 let mut body = json!({ "timeout": 25, "allowed_updates": kinds });
                 if let Some((_, o)) = offset.as_ref().filter(|o| o.1 > 0) {
@@ -842,6 +1256,9 @@ pub fn start(app: tauri::AppHandle) {
     if let Some(c) = c.filter(|c| c.status) {
         bot_commands(&c);
     }
+    // the reply hook follows its switch (the waiting itself is armed by the presence worker, whose
+    // first word always writes it, so one left over from before a crash doesn't count)
+    std::thread::spawn(sync_reply_hook);
     poller();
 }
 
@@ -965,6 +1382,10 @@ fn receive(c: &Cfg, m: &Value) {
         let _ = api(&c.token, "sendMessage", json!({ "chat_id": c.chat, "text": t, "reply_parameters": { "message_id": m["message_id"], "allow_sending_without_reply": true } }), 20);
     };
     let text = m["text"].as_str().unwrap_or_default().trim();
+    // a reply to Claude, while a finished session waits for one
+    if to_claude(c, m, text) {
+        return;
+    }
     if asks_status(text) {
         if !c.status {
             return reply("I can't tell you that yet. On the PC: Settings → Alerts on my phone → turn on “Answer /claude with what Claude is doing”.");
@@ -976,7 +1397,11 @@ fn receive(c: &Cfg, m: &Value) {
     }
     if !c.handoff {
         if !text.starts_with("/start") {
-            reply("Send /claude to see what Claude Code is doing. (Sending things to the PC is switched off: Settings → Alerts on my phone.)");
+            reply(if c.reply {
+                "Claude isn't waiting for a reply right now: I'll send you its last message when it finishes. Send /claude to see what it's doing. (Sending things to the PC is switched off: Settings → Alerts on my phone.)"
+            } else {
+                "Send /claude to see what Claude Code is doing. (Sending things to the PC is switched off: Settings → Alerts on my phone.)"
+            });
         }
         return;
     }
@@ -1021,6 +1446,55 @@ fn receive(c: &Cfg, m: &Value) {
     }
     ack(c, m);
     emit(json!({ "kind": "text", "text": text }));
+}
+
+// ---------------------------------------------------------------- for local extensions
+// The bot for code kept on this PC (ai/agent.rs); the token never leaves this file.
+
+/// Your chat with the bot, once linked.
+pub(crate) fn linked_chat() -> Option<i64> {
+    cfg().map(|c| c.chat)
+}
+
+/// One Bot API call; errors in plain words.
+pub(crate) fn bot_call(method: &str, body: Value, secs: u64) -> Result<Value, String> {
+    let c = cfg().ok_or("Telegram isn't linked")?;
+    api(&c.token, method, body, secs).map_err(|e| explain(&e))
+}
+
+/// A file you sent the bot, by its file_id (up to 20 MB, Telegram's limit for bots).
+pub(crate) fn bot_file(file_id: &str) -> Result<Vec<u8>, String> {
+    let c = cfg().ok_or("Telegram isn't linked")?;
+    let info = api(&c.token, "getFile", json!({ "file_id": file_id }), 20).map_err(|e| explain(&e))?;
+    let fp = info["file_path"].as_str().ok_or("Telegram didn't give the file")?;
+    crate::net::get(&format!("https://api.telegram.org/file/bot{}/{fp}", c.token), MAX_IN as usize + 1024, Duration::from_secs(300))
+}
+
+/// Upload bytes to your chat with `method` (sendPhoto, sendDocument…) as its `field`.
+pub(crate) fn bot_upload(method: &str, field: &str, name: &str, data: &[u8], extra: &[(&str, String)]) -> Result<Value, String> {
+    let c = cfg().ok_or("Telegram isn't linked")?;
+    let mut fields = vec![("chat_id", c.chat.to_string())];
+    fields.extend(extra.iter().cloned());
+    let url = format!("https://api.telegram.org/bot{}/{method}", c.token);
+    let secs = 60 + data.len() as u64 / 1_000_000;
+    let (code, body) = crate::net::post_file(&url, &fields, field, name, data, Duration::from_secs(secs)).map_err(|_| explain(&ApiErr { code: 0, desc: String::new(), retry: None }))?;
+    let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    if v["ok"].as_bool() != Some(true) {
+        return Err(explain(&ApiErr { code: v["error_code"].as_u64().map(|c| c as u16).unwrap_or(code), desc: v["description"].as_str().unwrap_or_default().to_string(), retry: None }));
+    }
+    Ok(v["result"].clone())
+}
+
+/// Show text on the PC, as if sent with the handoff (a bubble, the Recent list).
+pub(crate) fn text_to_pc(text: &str) {
+    emit(json!({ "kind": "text", "text": text }));
+}
+
+/// The 👌 on a message: it got there.
+pub(crate) fn react_ok(m: &Value) {
+    if let Some(c) = cfg() {
+        ack(&c, m);
+    }
 }
 
 // ---------------------------------------------------------------- PC → phone
@@ -1093,8 +1567,20 @@ pub fn inbox_item(v: &mut Value) {
     let kind = v["kind"].as_str().unwrap_or_default().to_string();
     let id = v["id"].as_str().unwrap_or_default().to_string();
     if kind == "cancel" {
-        if ASKS.lock().unwrap().iter().any(|a| a.id == id) {
+        if ASKS.lock().unwrap().iter().any(|a| a.id == id) || REPLIES.lock().unwrap().iter().any(|w| w.id == id) {
             let _ = ops().send(Op::Cancel(id));
+        }
+        return;
+    }
+    if kind == "reply" {
+        // Claude finished: to your phone if you're away with replying on; else the hook lets the
+        // session stop at once
+        let on = cfg().is_some_and(|c| c.reply) && away() && parse_cb(&format!("y:{id}")).is_some();
+        if on {
+            crate::inbox::mark_phone(&id, true);
+            let _ = ops().send(Op::Item(v.clone()));
+        } else {
+            let _ = crate::inbox::answer(&id, "skip");
         }
         return;
     }
@@ -1145,7 +1631,7 @@ pub fn claude(kind: &str, project: &str, _dur_ms: u64, message: &str) {
 
 /// A long Claude Code task finished (cc.rs worker): to your phone at once if you're away.
 /// `missed_at`: it finished while Deskbud wasn't running (when, in ms), found on its next start.
-pub fn claude_done(project: &str, took_ms: u64, missed_at: Option<u64>) {
+pub fn claude_done(project: &str, session: &str, took_ms: u64, missed_at: Option<u64>) {
     let Some(c) = cfg() else { return };
     if !c.claude {
         return;
@@ -1153,9 +1639,23 @@ pub fn claude_done(project: &str, took_ms: u64, missed_at: Option<u64>) {
     let at = if project.is_empty() { String::new() } else { format!(" in {project}") };
     let mut text = format!("✅ Claude finished{at} (took {}).", fmt_dur(took_ms));
     let Some(when) = missed_at else {
-        if away() {
-            let _ = texts().send((text, Instant::now()));
+        if !c.reply {
+            if away() {
+                let _ = texts().send((text, Instant::now()));
+            }
+            return;
         }
+        // Replying on: its own message, with what Claude said, says this already. Give it a
+        // moment to get there (the two hooks run side by side); a session opened before replying
+        // was on has no reply hook, and still gets this one.
+        let session = session.to_string();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(2500));
+            let told = !session.is_empty() && REPLIED.lock().unwrap().iter().any(|(s, t)| *s == session && t.elapsed() < Duration::from_secs(30));
+            if !told && away() {
+                let _ = texts().send((text, Instant::now()));
+            }
+        });
         return;
     };
     // just started: wait for the first word on whether you're at the desk
@@ -1464,5 +1964,73 @@ mod tests {
     fn reads_the_critical_level() {
         // a laptop has one; a desktop may not, and then 5 % is assumed
         println!("critical level: {:?}", crate::win::critical_battery_pct());
+    }
+
+    #[test]
+    fn claudes_markdown_reads_well_on_the_phone() {
+        let md = "## Done\n\nFixed **two** bugs in `cc.rs`:\n- the <timeout> & retry\n  * nested\n\n```rust\nlet a = b < c && **d**;\n```\nEnd.";
+        assert_eq!(
+            said_html(md, 5000),
+            "<b>Done</b>\n\nFixed <b>two</b> bugs in <code>cc.rs</code>:\n• the &lt;timeout&gt; &amp; retry\n  • nested\n\n<pre>let a = b &lt; c &amp;&amp; **d**;</pre>\nEnd."
+        );
+        // markers that don't pair up stay as written, escaped
+        assert_eq!(said_html("a ` b ** c <x>", 100), "a ` b ** c &lt;x&gt;");
+        assert_eq!(said_html("2*3 and `x**y`", 100), "2*3 and <code>x**y</code>");
+        // cut short inside a code block: the block is closed, and it says so
+        let long = format!("Look:\n```\n{}\n```", "x".repeat(50));
+        let s = said_html(&long, 20);
+        assert!(s.starts_with("Look:\n<pre>xxxx"));
+        assert!(s.contains("</pre>…\n<i>(cut short"));
+        assert_eq!(said_html("   ", 100), "");
+        // never more than Telegram takes, whatever Claude wrote
+        let huge = "word ".repeat(5000);
+        assert!(reply_message("Deskbud", &huge).chars().count() < 4096);
+        let m = reply_message("my <app>", "All done.");
+        assert!(m.starts_with("✅ Claude finished in <b>my &lt;app&gt;</b>\n\nAll done.\n\n"));
+        assert!(reply_message("", "").contains("couldn't read"));
+        assert!(reply_message_plain("p", &huge).chars().count() < 4096);
+    }
+
+    #[test]
+    fn replies_go_to_the_session_you_mean() {
+        // one waiting: a plain message is for it; swiping to reply to it works too
+        assert_eq!(route("run the tests", None, &[10], &[], true), Route::To(10));
+        assert_eq!(route("run the tests", Some(10), &[10], &[], true), Route::To(10));
+        // several: only a reply says which
+        assert_eq!(route("go on", None, &[10, 11], &[], true), Route::Which(2));
+        assert_eq!(route("go on", Some(11), &[10, 11], &[], true), Route::To(11));
+        // a reply to one that's over is told so, even with another waiting
+        assert_eq!(route("go on", Some(9), &[10], &[9], true), Route::Over);
+        // commands, "/claude", files and messages to other things keep their usual meaning
+        assert_eq!(route("/claude", None, &[10], &[], true), Route::Not);
+        assert_eq!(route("status", None, &[10], &[], true), Route::Not);
+        assert_eq!(route("", None, &[10], &[], true), Route::Not);
+        assert_eq!(route("hello", None, &[], &[], true), Route::Not);
+        assert_eq!(route("hello", Some(3), &[], &[], true), Route::Not);
+        // but a reply to its message is for Claude, whatever it says
+        assert_eq!(route("status", Some(10), &[10], &[], true), Route::To(10));
+        assert_eq!(route("", Some(10), &[10], &[], true), Route::To(10));
+    }
+
+    #[test]
+    fn with_the_phone_agent_only_replies_reach_claude() {
+        // plain messages are the agent's, even with a session waiting
+        assert_eq!(route("send me the last pdf", None, &[10], &[], false), Route::Not);
+        assert_eq!(route("go on", None, &[10, 11], &[], false), Route::Not);
+        // a reply to Claude's message still goes to it
+        assert_eq!(route("run the tests", Some(10), &[10], &[], false), Route::To(10));
+        assert_eq!(route("go on", Some(9), &[10], &[9], false), Route::Over);
+        // "claude: …" goes to it
+        assert_eq!(for_claude("Claude: run the tests"), Some("run the tests"));
+        assert_eq!(for_claude("@claude go on"), Some("go on"));
+        assert_eq!(for_claude("claudette"), None);
+        assert_eq!(for_claude("send it"), None);
+    }
+
+    #[test]
+    fn let_it_stop_is_its_own_button() {
+        // not taken for an Allow / Deny answer
+        assert_eq!(parse_cb(&format!("{REPLY_STOP}r123")), None);
+        assert!(format!("{REPLY_STOP}r18f3a2b4c5d1234").len() <= 64, "fits Telegram's callback data");
     }
 }
