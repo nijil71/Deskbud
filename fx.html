@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Deskbud text</title>
+  </head>
+  <body>
+    <svg id="marks" aria-hidden="true"></svg>
+    <section id="card" role="dialog" aria-label="Text actions">
+      <svg class="edge" aria-hidden="true"><path /></svg>
+      <div class="inner">
+        <div id="pick">
+          <input id="ask" type="text" autocomplete="off" spellcheck="false" placeholder="Describe your change…" />
+          <div id="chips" role="listbox"></div>
+        </div>
+        <div id="out" hidden>
+          <header><b id="what"></b><span id="note"></span><kbd>Esc</kbd></header>
+          <svg id="doodle" viewBox="0 0 150 26" aria-hidden="true"><path /></svg>
+          <p id="text" aria-live="polite"></p>
+          <footer id="acts"></footer>
+        </div>
+      </div>
+      <i id="nib" aria-hidden="true"></i>
+    </section>
+    <script type="module" src="/src/ai/fx.ts"></script>
+  </body>
+</html>

@@ -824,7 +824,7 @@ fn to_claude(c: &Cfg, m: &Value, text: &str) -> bool {
         return false;
     }
     let ended = ENDED.lock().unwrap().clone();
-    let agent = false;
+    let agent = c.handoff && crate::ai::agent::active();
     let prefixed = for_claude(text);
     let text = prefixed.unwrap_or(text);
     let say = |t: &str| {
@@ -1159,6 +1159,7 @@ fn on_callback(c: &Cfg, q: &Value) {
         finish_reply(c, &w, "⏹ You let it stop.");
         return;
     }
+    if crate::ai::agent::on_callback(q) { return; }
     let Some((ans, id)) = q["data"].as_str().and_then(parse_cb) else { return reply("") };
     let Some(a) = take_ask(id) else {
         reply("Already answered");
@@ -1395,6 +1396,7 @@ fn receive(c: &Cfg, m: &Value) {
         }
         return;
     }
+    if c.handoff && crate::ai::agent::on_message(m) { return; }
     if !c.handoff {
         if !text.starts_with("/start") {
             reply(if c.reply {
@@ -1632,6 +1634,7 @@ pub fn claude(kind: &str, project: &str, _dur_ms: u64, message: &str) {
 /// A long Claude Code task finished (cc.rs worker): to your phone at once if you're away.
 /// `missed_at`: it finished while Deskbud wasn't running (when, in ms), found on its next start.
 pub fn claude_done(project: &str, session: &str, took_ms: u64, missed_at: Option<u64>) {
+    if crate::ai::claude::ours(session) { return; } // it sends its own answer
     let Some(c) = cfg() else { return };
     if !c.claude {
         return;

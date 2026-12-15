@@ -56,6 +56,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 let _ = HELD.compare_exchange(kb.VKey, 0, Ordering::Relaxed, Ordering::Relaxed);
             } else {
                 crate::expand::on_key(kb.VKey, kb.MakeCode);
+                crate::ai::autofix::on_key(kb.VKey, kb.MakeCode);
                 if kb.VKey == VK_BACK || kb.VKey == VK_DELETE {
                     CORR.fetch_add(1, Ordering::Relaxed);
                 }
@@ -69,6 +70,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             let flags = unsafe { ri.data.mouse.Anonymous.Anonymous.usButtonFlags };
             if flags & 0x0155 != 0 {
                 crate::expand::on_click();
+                crate::ai::autofix::on_click();
             }
         }
     }
@@ -106,6 +108,7 @@ pub fn typing_worker(app: AppHandle, st: Arc<crate::Shared>) {
             if msg.message == WM_TIMER {
                 let counting = st.typing.load(Ordering::Relaxed) && st.visible.load(Ordering::Relaxed);
                 let expanding = crate::expand::enabled();
+                let expanding = expanding || crate::ai::autofix::enabled();
                 if (counting || expanding) != keys_on && register(hwnd, 0x06, counting || expanding) {
                     keys_on = counting || expanding;
                 }

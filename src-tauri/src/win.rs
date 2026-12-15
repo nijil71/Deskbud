@@ -786,6 +786,22 @@ pub fn set_capture_hidden(hwnd: isize, hidden: bool) -> bool {
 
 // ---------------------------------------------------------------- what the user is doing
 
+/// Remote desktop and VDI clients: Remote Desktop and Windows App, Citrix, Omnissa/VMware Horizon,
+/// Amazon WorkSpaces. What shows in them is another computer, often an employer's, so Deskbud's AI
+/// never takes a picture of it, reads it, clicks in it or types into it. Takes "mstsc.exe" or "mstsc".
+pub fn is_remote_desktop(exe: &str) -> bool {
+    let e = exe.to_lowercase();
+    let e = e.trim_end_matches(".exe");
+    ["vmware", "horizon", "omnissa", "citrix", "wfica", "cdviewer"].iter().any(|k| e.contains(k))
+        || ["mstsc", "msrdc", "rdcman", "workspaces", "windows365"].contains(&e)
+}
+
+/// Whether some text names a remote desktop client ("close horizon", "type into citrix").
+pub fn names_remote_desktop(text: &str) -> bool {
+    let l = text.to_lowercase();
+    l.contains("remote desktop") || l.split(|c: char| !c.is_alphanumeric() && c != '-').any(is_remote_desktop)
+}
+
 /// Executable file name (e.g. "ms-teams.exe") of a process, lower-cased.
 pub fn process_name(pid: u32) -> String {
     use windows::Win32::Foundation::CloseHandle;
@@ -1114,6 +1130,18 @@ impl Drop for KeepAwake {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remote_desktops() {
+        for e in ["vmware-view.exe", "horizon-client.exe", "Omnissa-Horizon-Client.exe", "mstsc.exe", "msrdc", "wfica32.exe", "CDViewer.exe", "workspaces.exe"] {
+            assert!(super::is_remote_desktop(e), "{e}");
+        }
+        for e in ["chrome.exe", "ms-teams.exe", "code.exe", "explorer.exe"] {
+            assert!(!super::is_remote_desktop(e), "{e}");
+        }
+        assert!(super::names_remote_desktop("close Horizon") && super::names_remote_desktop("type in the remote desktop"));
+        assert!(!super::names_remote_desktop("close notepad > ctrl+s"));
+    }
+
     /// Manual (powercfg needs an elevated prompt):
     /// `cargo test --lib win::tests::keep_awake_shows_in_powercfg -- --ignored --nocapture`
     #[test]

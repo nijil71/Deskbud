@@ -1,0 +1,161 @@
+/* "Proof": Deskbud edits your text like a copy editor marking up paper, in the buddy's own
+   hand-drawn ink. A highlighter marks what you selected, a slip of paper with a boiling outline
+   takes your pick, the answer is written in behind a pen nib, and a pencil underlines what changed.
+   No glows, no blur: ink, pencil, highlighter. */
+
+:root {
+  --ink: #161313;
+  --muted: #6f6866;
+  --paper: #fff;
+  --pencil: #2f6fdb;
+  --red: #e0483d;
+  --marker: 255, 214, 64;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --hand: "Segoe Print", "Ink Free", "Comic Sans MS", cursive;
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-in: cubic-bezier(.55, 0, .8, .2);
+  --settle: cubic-bezier(.34, 1.45, .64, 1);
+}
+
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+body { font-family: var(--font); color: var(--ink); user-select: none; cursor: default; }
+
+/* ------------------------------------------------------------ the highlighter on your selection */
+
+#marks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+#marks path { fill: none; stroke-linecap: round; }
+/* an underline, under the text (fx.ts highlight): amber edge, solid yellow core */
+#marks .hl { stroke: rgb(214, 136, 0); }
+#marks .hl2 { stroke: rgb(var(--marker)); }
+
+/* ------------------------------------------------------------ the slip of paper */
+
+#card {
+  position: absolute; left: 0; top: 0; width: 400px;
+  opacity: 0; transform: translateY(var(--from, -6px)) rotate(-1.2deg) scale(.985);
+  transform-origin: var(--ox, 30px) var(--oy, 0px);
+  transition: opacity .16s var(--ease-out), transform .46s var(--settle);
+}
+#card.in { opacity: 1; transform: none; }
+#card.out { opacity: 0; transform: translateY(4px) rotate(.6deg); transition: opacity .13s, transform .16s var(--ease-in); }
+/* Replace: the slip folds down into your selection */
+#card.fold {
+  opacity: 0; transform: translate(var(--fx, 0), var(--fy, 0)) scale(.62, .06);
+  transition: transform .3s var(--ease-in), opacity .3s var(--ease-in) .05s;
+}
+
+.inner {
+  position: relative; box-sizing: border-box; overflow: hidden;
+  background: var(--paper); border-radius: 16px; padding: 12px;
+  box-shadow: 3px 4px 0 rgba(0, 0, 0, .18);
+  height: var(--h, auto); transition: height .22s var(--ease-out);
+}
+/* the outline is drawn by hand (fx.ts redraws it), and boils while he works, like he does */
+.edge { position: absolute; inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); z-index: 2; pointer-events: none; overflow: visible; }
+.edge path { fill: none; stroke: var(--ink); stroke-width: 2.6; stroke-linejoin: round; }
+
+/* ------------------------------------------------------------ picking */
+
+#ask {
+  width: 100%; box-sizing: border-box; border: 0; outline: 0; background: transparent;
+  font: 600 15px/1.3 var(--font); color: var(--ink); padding: 4px 4px 10px;
+  border-bottom: 1.5px dashed rgba(22, 19, 19, .22); user-select: text; caret-color: var(--pencil);
+}
+#ask::placeholder { color: #a39c99; }
+#chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+
+.chip, .act {
+  display: inline-flex; align-items: center; gap: 7px;
+  font: 600 13px/1 var(--font); color: var(--ink); background: var(--paper);
+  border: 2px solid var(--ink); border-radius: 999px; padding: 7px 11px; cursor: pointer;
+  transition: background-color .09s, color .09s, transform .14s var(--ease-out);
+  opacity: 0; transform: translateY(5px) rotate(var(--tilt, 0deg));
+  animation: rise .36s var(--settle) forwards; animation-delay: calc(var(--i, 0) * 30ms + 90ms);
+}
+.chip kbd, .act kbd { font: 700 10px/1 var(--font); opacity: .45; }
+.chip:hover, .chip.sel, .act:hover { background: var(--ink); color: #fff; }
+.chip:active, .act:active { transform: scale(.95); transition-duration: .06s; }
+.act.primary { background: var(--ink); color: #fff; }
+.act.primary:hover { background: #3a3333; }
+.act.on { background: #fff4c4; }
+@keyframes rise { to { opacity: 1; transform: none; } }
+#pick.gone .chip, #pick.gone #ask { animation: sink .17s var(--ease-in) forwards; animation-delay: calc(var(--i, 0) * 14ms); }
+@keyframes sink { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-4px); } }
+
+/* ------------------------------------------------------------ the answer */
+
+#out header { display: flex; align-items: baseline; gap: 10px; margin: 0 2px 6px; min-height: 26px; }
+/* the action, written as an editor's note */
+#what {
+  font: 400 15px/1.4 var(--hand); color: var(--pencil); transform: rotate(-1.5deg); transform-origin: left;
+  animation: jot .32s var(--settle) both;
+}
+#note { font: 400 12.5px/1.3 var(--hand); color: var(--muted); opacity: 0; transform: rotate(-1deg); transition: opacity .3s; }
+#note.on { opacity: 1; }
+#out header kbd {
+  margin-left: auto; align-self: center; font: 600 10px/1 var(--font); color: var(--muted);
+  border: 1.5px solid rgba(22, 19, 19, .25); border-radius: 5px; padding: 3px 5px;
+}
+@keyframes jot { from { opacity: 0; clip-path: inset(0 100% 0 0); } to { opacity: 1; clip-path: inset(0 0 0 0); } }
+
+/* thinking: a pen testing its ink */
+#doodle { display: block; width: 150px; height: 26px; margin: 2px 0 4px; overflow: visible; }
+#doodle[hidden] { display: none; }
+#doodle path {
+  fill: none; stroke: var(--ink); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: var(--len) var(--len); animation: scribble 1.5s cubic-bezier(.45, 0, .4, 1) infinite;
+}
+@keyframes scribble {
+  0% { stroke-dashoffset: var(--len); }
+  55% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: calc(var(--len) * -1); }
+}
+
+#text {
+  margin: 0 2px; font: 450 15px/1.55 var(--font); letter-spacing: -.003em; color: var(--ink);
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 44vh; overflow: auto; user-select: text;
+  scrollbar-width: thin; transition: opacity .12s;
+}
+#text:empty { display: none; }
+#text.swap { opacity: 0; }
+#text.err { color: var(--red); font-weight: 600; }
+/* each word is written in, left to right, behind the nib */
+.w { display: inline-block; clip-path: inset(-30% 100% -30% -2px); }
+.w.ink { animation: write var(--d, 120ms) linear forwards; }
+.w.done { clip-path: none; }
+@keyframes write { to { clip-path: inset(-30% -2px -30% -2px); } }
+
+/* proof marks: a pencil under what changed; red pencil through what went */
+.w.new, .w.gone { background-repeat: no-repeat; animation: none; clip-path: none; }
+.w.new {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 6' preserveAspectRatio='none'%3E%3Cpath d='M1 3.6 C 20 2.2, 38 4.6, 56 3.2 S 86 2.4, 99 3.8' fill='none' stroke='%232f6fdb' stroke-width='1.6' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
+  background-position: 0 100%; background-size: 0% 6px;
+  animation: underline .26s var(--ease-out) forwards; animation-delay: var(--md, 0ms);
+}
+.w.gone {
+  color: #8d8583;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 8' preserveAspectRatio='none'%3E%3Cpath d='M1 5 C 25 3, 45 5.5, 70 3.6 S 92 4.4, 99 3' fill='none' stroke='%23e0483d' stroke-width='1.8' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
+  background-position: 0 58%; background-size: 0% 8px;
+  animation: underline .24s var(--ease-out) forwards; animation-delay: var(--md, 0ms);
+}
+@keyframes underline { to { background-size: 100% 6px; } }
+.w.gone { animation-name: strike; }
+@keyframes strike { to { background-size: 100% 8px; } }
+
+/* the pen nib that leads the writing */
+#nib {
+  position: absolute; left: 0; top: 0; width: 7px; height: 7px; margin: -3.5px 0 0 -1px;
+  border-radius: 50% 50% 50% 0; background: var(--ink); transform: translate(var(--nx, 0), var(--ny, 0)) rotate(-45deg);
+  opacity: 0; pointer-events: none; z-index: 3; transition: opacity .15s;
+}
+#nib.on { opacity: 1; }
+
+#acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+#acts:empty { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .w, .w.ink { clip-path: none; animation: none; }
+  #doodle path { animation: none; stroke-dasharray: none; }
+  #card, #card.fold { transform: none !important; }
+  #nib { display: none; }
+}

@@ -88,6 +88,13 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 - **A personality.** Hobbies, moods and outfits. Blinks, breathes and watches your cursor.
 - **Light on your PC.** An installer of about 2 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
 
+**AI helpers (optional, off until you turn them on)**
+
+- **Writing help anywhere.** Select text and press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> to rephrase it, make it polite or shorter, or explain it. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> fixes the spelling and grammar of whatever you're typing.
+- **Tidy folders and find anything.** Files are sorted by what's in them, and you can search your documents and pictures by their contents.
+- **A phone assistant** *(experimental)*. Ask your PC for a file, or for anything else, from Telegram.
+- **Runs on your PC.** A small open model downloads when you switch a helper on (1.3 GB for writing help). Or use your own: a .gguf file, Ollama, LM Studio, or a cloud API with your key. Turn on only the helpers you want. [How it works →](docs/AI.md)
+
 **[See every feature in detail →](docs/FEATURES.md)**
 
 ### Optional extras
@@ -114,6 +121,8 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 | Sing along | Once per song, only if you switch it on | [LRCLIB](https://lrclib.net) (the song's title and artist) | Settings → What he gets up to → Sing along |
 | App updates | A few minutes after start, then every 6 hours | Microsoft's winget catalogue, through winget itself (the same check `winget upgrade` makes); updates download only when you click Update | Settings → Right-click menu → App updates |
 | Video downloads | Only when you click Video or MP3 | The video site, through yt-dlp | Don't click it |
+| AI model downloads | Once, when you switch on an AI helper that needs a model you don't have | GitHub and Hugging Face (the pinned files listed in [docs/AI.md](docs/AI.md)) | Leave the AI helpers off |
+| Your own cloud model | Only if you choose a cloud API in Settings → AI | The service you chose (the text, files or messages that helper works on) | Choose Deskbud's model or a local one |
 | GitHub alerts | Every 3 minutes, only if you switch them on | GitHub, through the GitHub CLI with your own sign-in (your pull requests, reviews asked of you, and the main branch of repos you work in here) | Settings → GitHub |
 
 **Read on your PC only:** with classic Outlook open, today's and tomorrow's meeting times, titles, locations and Teams links (never the body), kept in memory.
@@ -173,7 +182,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 - **Committers and reviewers:** [@nijil71](https://github.com/nijil71). Changes from other contributors are merged only after review.
 - **Approvers:** [@nijil71](https://github.com/nijil71). Every signed release is approved by hand.
-- Only installers built from this repository by the [Release workflow](.github/workflows/release.yml) are signed. Third-party tools Deskbud can use (FFmpeg, yt-dlp, pandoc, LibreOffice) are not included or signed by this project.
+- Only installers built from this repository by the [Release workflow](.github/workflows/release.yml) are signed. Third-party tools Deskbud can use (FFmpeg, yt-dlp, pandoc, LibreOffice) and the optional AI engine and models ([THIRD_PARTY.md](THIRD_PARTY.md)) are not included or signed by this project.
 - **Privacy:** see the [Privacy](#privacy) section. Deskbud sends no personal data anywhere. Its only network requests are listed there, and each one can be turned off.
 - **System changes:** Deskbud starts with Windows (turn off in Settings), simulates a 1-pixel mouse move and an F15 key press only when keep-alive is on, and changes `~/.claude/settings.json` only when you turn on Claude Code alerts. It can be removed from Windows Settings → Apps.
 

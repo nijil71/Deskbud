@@ -18,7 +18,11 @@ fn com() {
 
 /// Wait for a WinRT operation, cancelling it after `deadline`.
 macro_rules! wait {
-    ($op:expr, $deadline:expr) => {{
+    ($op:expr, $deadline:expr) => {
+        wait!($op, $deadline, 60)
+    };
+    // `$ms`: how often to look; a stream's reads come many times a second, so they look often
+    ($op:expr, $deadline:expr, $ms:expr) => {{
         let op = $op;
         loop {
             // AsyncStatus::Started is 0 (the type lives in the windows-future crate)
@@ -28,7 +32,7 @@ macro_rules! wait {
                         let _ = op.Cancel();
                         return Err("The server took too long to answer".to_string());
                     }
-                    std::thread::sleep(Duration::from_millis(60));
+                    std::thread::sleep(Duration::from_millis($ms));
                 }
                 _ => break op.GetResults().map_err(|e| e.message().to_string())?,
             }
@@ -187,6 +191,79 @@ pub fn size(url: &str, timeout: Duration) -> Result<u64, String> {
         Ok(n) if n > 0 => Ok(n),
         _ => Err("The server didn't say how big it is".into()),
     }
+}
+
+/// One request whose answer is read as it arrives (an AI model's words, a big download): `on_data`
+/// gets each piece and returns false to stop. http:// works too (a model server on this PC or the
+/// network). `headers` are sent as given (an API key, a Range). `idle`: the longest wait for the
+/// answer to start, or between two pieces. Returns the HTTP status; the body of an error status
+/// goes to `on_data` like any other.
+pub fn send(method: &str, url: &str, headers: &[(&str, &str)], body: Option<&str>, idle: Duration, on_data: &mut dyn FnMut(&[u8]) -> bool) -> Result<u16, String> {
+    send_with(method, url, headers, body, idle, false, &mut |_| true, on_data)
+}
+
+/// `send`, with the status code first: `on_head` sees it before any data comes, and returning false
+/// stops there (a download asking for the rest of a file needs to know it got the rest, not all).
+/// `fill`: hand data over a megabyte at a time (a download) rather than as each bit arrives (a
+/// stream of words); each read then waits for its megabyte, so far fewer reads are waited on.
+pub fn send_with(method: &str, url: &str, headers: &[(&str, &str)], body: Option<&str>, idle: Duration, fill: bool, on_head: &mut dyn FnMut(u16) -> bool, on_data: &mut dyn FnMut(&[u8]) -> bool) -> Result<u16, String> {
+    use windows::Storage::Streams::{Buffer, InputStreamOptions, UnicodeEncoding};
+    use windows::Web::Http::{HttpCompletionOption, HttpMethod, HttpRequestMessage, HttpStringContent, IHttpContent};
+    use windows::core::Interface;
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Not a web address (it starts with http:// or https://)".into());
+    }
+    com();
+    let e = |e: windows::core::Error| e.message().to_string();
+    let filter = HttpBaseProtocolFilter::new().map_err(e)?;
+    if let Ok(cc) = filter.CacheControl() {
+        let _ = cc.SetReadBehavior(HttpCacheReadBehavior::NoCache);
+    }
+    let client = HttpClient::Create(&filter).map_err(e)?;
+    let uri = Uri::CreateUri(&HSTRING::from(url)).map_err(|_| "That doesn't look like a valid address".to_string())?;
+    let m = match method {
+        "GET" => HttpMethod::Get(),
+        "POST" => HttpMethod::Post(),
+        _ => HttpMethod::Create(&HSTRING::from(method)),
+    }
+    .map_err(e)?;
+    let req = HttpRequestMessage::Create(&m, &uri).map_err(e)?;
+    let hs = req.Headers().map_err(e)?;
+    let _ = hs.UserAgent().and_then(|ua| ua.TryParseAdd(&HSTRING::from(concat!("Deskbud/", env!("CARGO_PKG_VERSION")))));
+    for (k, v) in headers {
+        hs.TryAppendWithoutValidation(&HSTRING::from(*k), &HSTRING::from(*v)).map_err(e)?;
+    }
+    if let Some(b) = body {
+        let c = HttpStringContent::CreateFromStringWithEncodingAndMediaType(&HSTRING::from(b), UnicodeEncoding::Utf8, &HSTRING::from("application/json")).map_err(e)?;
+        let c: IHttpContent = c.cast().map_err(e)?;
+        req.SetContent(&c).map_err(e)?;
+    }
+    let resp = wait!(client.SendRequestWithOptionAsync(&req, HttpCompletionOption::ResponseHeadersRead).map_err(e)?, Instant::now() + idle);
+    let code = resp.StatusCode().map(|c| c.0 as u16).unwrap_or(0);
+    if !on_head(code) {
+        let _ = resp.Close();
+        let _ = client.Close();
+        return Ok(code);
+    }
+    let input = wait!(resp.Content().map_err(e)?.ReadAsInputStreamAsync().map_err(e)?, Instant::now() + idle);
+    let size: u32 = if fill { 1 << 20 } else { 256 * 1024 };
+    let how = if fill { InputStreamOptions::None } else { InputStreamOptions::Partial };
+    let buf = Buffer::Create(size).map_err(e)?;
+    loop {
+        let got = wait!(input.ReadAsync(&buf, size, how).map_err(e)?, Instant::now() + idle, if fill { 10 } else { 2 });
+        let n = got.Length().map_err(e)? as usize;
+        if n == 0 {
+            break;
+        }
+        let mut piece = vec![0u8; n];
+        DataReader::FromBuffer(&got).map_err(e)?.ReadBytes(&mut piece).map_err(e)?;
+        if !on_data(&piece) {
+            break;
+        }
+    }
+    let _ = resp.Close();
+    let _ = client.Close();
+    Ok(code)
 }
 
 /// Lower-case hex SHA-256.

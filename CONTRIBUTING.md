@@ -68,6 +68,7 @@ src/                      the buddy and the settings panel (TypeScript)
   panel/                  the settings / notes / clipboard window
   services/               weather, news, focus timer, updates, Claude Code alerts…
   shared/settings.ts      all settings and their defaults
+  ai/                     the AI helpers' windows: Settings → AI, the welcome step, text actions, tidy
 src-tauri/src/            the Windows side (Rust)
   lib.rs                  app state, background workers, tray menu, commands the UI can call
   win.rs                  Win32: idle time, input, monitors, windows, CPU/RAM/battery, clipboard
@@ -76,6 +77,8 @@ src-tauri/src/            the Windows side (Rust)
   dl.rs                   video/audio downloads (yt-dlp)
   cc.rs                   Claude Code hooks
   update.rs               local self-update for developers
+  ai/                     the optional AI helpers: config, model downloads, llama-server, providers,
+                          text actions, typo fixes, tidy, find anything, phone assistant (docs/AI.md)
 tests/                    TypeScript tests (Node's built-in test runner)
 scripts/release.mjs       bump the version and build an installer locally
 ```

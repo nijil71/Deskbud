@@ -394,6 +394,8 @@ fn reply_hook(input: &str) {
 /// Hook mode: record the event and return. Never prints (Claude Code would show it),
 /// except the permission and reply hooks, whose stdout is their answer.
 pub fn hook_main(event: &str) {
+    if event == "phone-perm" { crate::ai::claude::perm_hook(); return; }
+    if event == "screen" || event.starts_with("pc:") { crate::ai::claude::tool_cli(event); return; }
     if event == "status" {
         let mut raw = Vec::new();
         let _ = std::io::stdin().take(1 << 20).read_to_end(&mut raw);

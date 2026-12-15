@@ -1,0 +1,3318 @@
+//! Phone agent: text or speak to your Telegram bot ("send me the last image I downloaded", a voice
+//! note "what's on my screen?") and the PC does it.
+//!
+//! notify.rs passes each message from your own chat here first (only while "Receive from my phone"
+//! is on). Voice notes become text with whisper.cpp on this PC; common asks are matched by rules,
+//! instantly; anything else goes to the local text model (textfx.rs's server), which picks one
+//! tool, constrained to a JSON schema. Tools are a fixed list: no shell. Anything that changes the
+//! PC (open, lock, set the clipboard) asks first, with Allow / Deny buttons.
+//!
+//! Files: %LOCALAPPDATA%\Deskbud\whisper\bin\whisper-cli.exe (+ DLLs) and whisper\models\ggml-*.bin;
+//! FFmpeg (convert.rs finds it) turns Telegram's Opus voice notes into WAV for it.
+//! /agent off and /agent on switch it; saved in %LOCALAPPDATA%\Deskbud\agent.json.
+//! What it heard, chose and answered goes to %LOCALAPPDATA%\Deskbud\agent\agent.log, and your last
+//! 20 voice notes are kept in agent\voice (to tune speech recognition on your real voice).
+
+use serde_json::{json, Value};
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
+use tauri::AppHandle;
+
+use crate::{notify, win};
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+pub fn setup(app: &AppHandle) {
+    let _ = APP.set(app.clone());
+    super::claude::watch_asks(); // and answers no to any left from before a restart
+    // after an update its instructions are new: read them once now, while nobody waits, not on
+    // your first message (that took 48 s, 2026-12-14)
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(150));
+        if enabled() && notify::linked_chat().is_some() && !win::mic_in_use() && brain::needs_reading() {
+            log("reading the agent's new instructions ahead of time");
+            brain::prewarm();
+        }
+    });
+}
+
+/// The buddy's window (its middle is on his screen).
+pub(super) fn buddy_rect() -> Option<(i32, i32, u32, u32)> {
+    use tauri::Manager;
+    let w = APP.get()?.get_webview_window("main")?;
+    let p = w.outer_position().ok()?;
+    let s = w.outer_size().ok()?;
+    Some((p.x, p.y, s.width, s.height))
+}
+
+// ------------------------------------------------------------------ on / off
+
+fn base_dir() -> PathBuf {
+    PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default()).join("Deskbud")
+}
+
+/// On: plain messages are the agent's, and only replies (or "claude: …") reach a waiting Claude (notify.rs).
+pub fn active() -> bool {
+    enabled()
+}
+
+/// The phone agent switch (Settings → AI; /agent on|off from the phone).
+fn enabled() -> bool {
+    super::aicfg::has(super::aicfg::Feature::Phone)
+}
+
+fn set_enabled(on: bool) {
+    if let Some(app) = APP.get() {
+        super::aicfg::update(app, &json!({ "phone": on }));
+    }
+}
+
+// ------------------------------------------------------------------ log and memory
+
+fn agent_dir() -> PathBuf {
+    base_dir().join("agent")
+}
+
+/// One line in agent.log (kept under 2 MB: the old half moves to agent.old.log).
+pub(super) fn log(line: &str) {
+    let line = &super::index::redact(line); // keys and passwords never reach the log
+    use std::io::Write;
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _g = LOCK.lock();
+    let dir = agent_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("agent.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 2_000_000) {
+        let _ = std::fs::rename(&path, dir.join("agent.old.log"));
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{} {}", chrono_stamp(), line.replace('\n', " ⏎ "));
+    }
+    eprintln!("agent: {line}");
+}
+
+/// Keep a voice note (the newest 20) to test speech models on.
+fn keep_voice(ogg: &[u8]) -> PathBuf {
+    let dir = agent_dir().join("voice");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join(format!("{}.ogg", chrono_stamp().replace(':', ".")));
+    let _ = std::fs::write(&path, ogg);
+    let mut all: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "ogg")).collect();
+    all.sort();
+    while all.len() > 20 {
+        let _ = std::fs::remove_file(all.remove(0));
+    }
+    path
+}
+
+/// The last few lines of this chat (15 minutes), so "the second one" or "send that too" make sense.
+const MEMORY: Duration = Duration::from_secs(15 * 60);
+fn memory() -> &'static Mutex<VecDeque<(Instant, bool, String)>> {
+    static M: OnceLock<Mutex<VecDeque<(Instant, bool, String)>>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn remember(you: bool, text: &str) {
+    let mut m = memory().lock().unwrap();
+    m.retain(|(at, _, _)| at.elapsed() < MEMORY);
+    m.push_back((Instant::now(), you, text.chars().take(300).collect()));
+    while m.len() > 12 {
+        m.pop_front();
+    }
+}
+
+/// The chat so far, for the model: "Them: … / You: …".
+/// Only the last few lines, shortened: the model reads ~20 words a second (the 4B; the 9B half
+/// that), so all 12 kept lines at 300 characters would add a minute before it writes a word.
+fn recent_chat() -> String {
+    let m = memory().lock().unwrap();
+    let recent: Vec<_> = m.iter().filter(|(at, _, _)| at.elapsed() < MEMORY).collect();
+    recent[recent.len().saturating_sub(4)..].iter().map(|(_, you, t)| format!("{}: {}", if *you { "Them" } else { "You" }, t.chars().take(220).collect::<String>())).collect::<Vec<_>>().join("\n")
+}
+
+// ------------------------------------------------------------------ entry points (notify.rs)
+
+/// A message from your own chat. true: the agent has it (notify.rs does nothing more).
+pub fn on_message(m: &Value) -> bool {
+    let text = m["text"].as_str().unwrap_or_default().trim();
+    if text == "/start" || text.starts_with("/start ") {
+        return false;
+    }
+    if let Some(arg) = text.strip_prefix("/agent") {
+        let arg = arg.trim().to_lowercase();
+        let on = match arg.as_str() {
+            "off" => false,
+            "on" => true,
+            _ => {
+                reply_to(m, &format!("I'm {}. Send /agent on or /agent off.", if enabled() { "on: I do what you ask on the PC" } else { "off: what you send just shows up on the PC" }));
+                return true;
+            }
+        };
+        set_enabled(on);
+        if on && !super::aicfg::get().on {
+            reply_to(m, "Noted, but AI is switched off on the PC: turn it on in Deskbud's Settings → AI, then I'm ready.");
+            return true;
+        }
+        reply_to(m, if on { "On: tell me what to do on the PC, by text or voice note. Send help to see what I can do." } else { "Off: what you send just shows up on the PC again. /agent on to switch me back." });
+        return true;
+    }
+    if !enabled() {
+        return false;
+    }
+    if text == "/watches" {
+        reply_to(m, &watches_text());
+        return true;
+    }
+    if text == "/pc" {
+        reply_to(m, super::control::HELP);
+        return true;
+    }
+    if text == "/index" {
+        reply_to(m, &super::index::status_line());
+        return true;
+    }
+    // photos, files and music go to the PC as before: only text and voice notes are asks
+    if text.is_empty() && !m["voice"].is_object() {
+        return false;
+    }
+    // "cancel": drop what's waiting or still being worked out
+    if is_cancel(text) {
+        let n = QUEUED.load(Ordering::SeqCst);
+        GEN.fetch_add(1, Ordering::SeqCst);
+        // a task working on the PC stops before its next step (doer.rs)
+        let busy = super::doer::busy();
+        super::doer::STOP.store(true, Ordering::SeqCst);
+        log("cancel");
+        reply_to(m, if busy { "OK, stopping it." } else if n > 0 { "OK, dropped it." } else { "OK. Nothing was in progress." });
+        return true;
+    }
+    // a reply to Claude's answer: the same session carries on (claude.rs)
+    if super::claude::on_reply(m) {
+        log(&format!("reply to Claude: {text:?}"));
+        return true;
+    }
+    // quick ones (pause, lock, screenshot, "2"…) don't wait behind a slow one
+    if let Some(p) = quick(text) {
+        let m = m.clone();
+        let text = text.to_string();
+        std::thread::spawn(move || {
+            log(&format!("text (instant): {text:?} → {p:?}"));
+            remember(true, &text);
+            run(&m, &Plan { ask: text.clone(), ..p });
+        });
+        return true;
+    }
+    if QUEUED.fetch_add(1, Ordering::SeqCst) > 0 {
+        reply_to(m, "Got it. I'll do that as soon as I've finished the one before (send cancel to drop them).");
+    }
+    let _ = worker().send(Job::Msg(m.clone(), GEN.load(Ordering::SeqCst)));
+    true
+}
+
+/// Bumped by "cancel": a message queued or thinking before it is dropped.
+static GEN: AtomicU64 = AtomicU64::new(0);
+/// Messages waiting for, or in, the worker.
+static QUEUED: AtomicU64 = AtomicU64::new(0);
+
+fn is_cancel(text: &str) -> bool {
+    let t: String = text.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace()).collect();
+    matches!(t.trim(), "cancel" | "cancel that" | "cancel it" | "never mind" | "nevermind" | "forget it" | "stop that" | "dont" | "nvm" | "/cancel" | "stop it" | "/stop")
+}
+
+/// A message the rules answer without the model, that's safe to run on its own thread right away.
+/// Not a pick that means "say this" (that needs the model), nor anything while a list is
+/// being worked out (its number would pick from the old one).
+fn quick(text: &str) -> Option<Plan> {
+    let p = rules(text, has_options())?;
+    if p.tool == "pick" {
+        let act = last_options().lock().unwrap().1.get(p.count.max(1) as usize - 1).cloned();
+        if !matches!(act, Some(Act::SendFile { .. }) | Some(Act::Read { .. }) | Some(Act::Open { .. })) || QUEUED.load(Ordering::SeqCst) > 0 {
+            return None;
+        }
+    }
+    Some(p)
+}
+
+/// A button tap. true: it was one of ours ("ag:").
+pub fn on_callback(q: &Value) -> bool {
+    let Some(rest) = q["data"].as_str().and_then(|d| d.strip_prefix("ag:")) else { return false };
+    let qid = q["id"].as_str().unwrap_or_default().to_string();
+    let answer = |t: &str| {
+        let _ = notify::bot_call("answerCallbackQuery", json!({ "callback_query_id": qid, "text": t }), 15);
+    };
+    // y: Allow, n: Deny, c: one of several choices, a: allow all (Claude's edits this run)
+    let (how, id) = match rest.split_once(':') {
+        Some((h @ ("y" | "n" | "c" | "a"), id)) => (h, id.parse::<u64>().unwrap_or(0)),
+        _ => {
+            answer("");
+            return true;
+        }
+    };
+    let chat = notify::linked_chat().unwrap_or(0);
+    let msg = q["message"]["message_id"].clone();
+    let edit = |t: &str| {
+        let _ = notify::bot_call("editMessageText", json!({ "chat_id": chat, "message_id": msg, "text": t }), 15);
+    };
+    let pending = {
+        let mut p = pending().lock().unwrap();
+        p.retain(|_, (_, at)| at.elapsed() < ASK_FOR);
+        let got = p.remove(&id);
+        // a choice made: its other buttons go too
+        if let (Some((_, _)), "c") = (&got, how) {
+            let group = id / 100;
+            p.retain(|k, _| k / 100 != group);
+        }
+        got
+    };
+    let Some((act, _)) = pending else {
+        answer("Too late: ask me again");
+        edit("⌛ This one ran out. Ask me again.");
+        return true;
+    };
+    log(&format!("tap {how}: {}", act.question()));
+    match how {
+        "n" => {
+            if let Act::ClaudePerm { id, .. } = &act {
+                super::claude::answer(id, "no");
+            }
+            if let Act::DoerPerm { id, .. } = &act {
+                super::doer::answer(*id, false);
+            }
+            answer("Left alone");
+            edit(&format!("❌ {}: no", act.question()));
+        }
+        "a" => {
+            let done = match &act {
+                Act::ClaudePerm { id, .. } => super::claude::answer(id, "all"),
+                a => a.run(),
+            };
+            answer("Doing it");
+            edit(&format!("✅ {}\n{done}", act.question()));
+        }
+        "c" => {
+            answer("");
+            edit(&format!("👉 {}", act.label()));
+            let _ = worker().send(Job::Do(act));
+        }
+        _ => {
+            answer("Doing it");
+            let done = act.run();
+            log(&format!("→ {done}"));
+            edit(&format!("✅ {}\n{done}", act.question()));
+        }
+    }
+    true
+}
+
+// ------------------------------------------------------------------ the worker
+
+enum Job {
+    /// a message, and GEN when it came (a "cancel" since drops it)
+    Msg(Value, u64),
+    /// a button you picked ("which note?")
+    Do(Act),
+}
+
+fn worker() -> &'static mpsc::Sender<Job> {
+    static TX: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Job>();
+        std::thread::spawn(move || {
+            for j in rx {
+                match j {
+                    Job::Msg(m, gen) => {
+                        if gen == GEN.load(Ordering::SeqCst) {
+                            handle(&m, gen);
+                        } else {
+                            log("dropped (cancelled)");
+                        }
+                        QUEUED.fetch_sub(1, Ordering::SeqCst);
+                    }
+                    Job::Do(act) => {
+                        let _typing = Typing::start();
+                        let done = act.run();
+                        if !done.is_empty() {
+                            reply_to(&Value::Null, &done);
+                        }
+                    }
+                }
+            }
+        });
+        tx
+    })
+}
+
+fn handle(m: &Value, gen: u64) {
+    super::index::yield_now(); // its models give the memory back to this one
+    let typing = Typing::start();
+    let mut text = m["text"].as_str().unwrap_or_default().trim().to_string();
+    // the model loads while whisper listens or the rules look (most voice asks need it, and the
+    // next message may): starting it costs ~5 s (4B) to ~15 s (9B), so not waiting on that later
+    brain::prewarm();
+    if let Some(id) = m["voice"]["file_id"].as_str() {
+        let t0 = Instant::now();
+        let heard = notify::bot_file(id).and_then(|b| {
+            let kept = keep_voice(&b);
+            log(&format!("voice note {} ({} KB, {} s)", kept.file_name().unwrap_or_default().to_string_lossy(), b.len() / 1000, m["voice"]["duration"]));
+            transcribe(&b)
+        });
+        match heard {
+            Ok(t) if t.trim().is_empty() => {
+                log("heard nothing");
+                return reply_to(m, "🎙 I couldn't hear any words in that. Try again a bit closer to the mic?");
+            }
+            Ok(t) => {
+                log(&format!("heard in {:.1} s: {t:?}", t0.elapsed().as_secs_f32()));
+                reply_to(m, &format!("🎙 “{}”", t.trim()));
+                text = t.trim().to_string();
+            }
+            Err(e) => {
+                log(&format!("voice failed: {e}"));
+                return reply_to(m, &format!("🎙 I couldn't listen to that: {e}"));
+            }
+        }
+    } else {
+        log(&format!("text: {text:?}"));
+    }
+    let plan = match rules(&text, has_options()) {
+        Some(p) => {
+            log(&format!("rules → {p:?}"));
+            p
+        }
+        // talking with Claude: what nothing else recognised is for it, not the model (claude.rs)
+        None if super::claude::conversing() => {
+            log("→ Claude (follow-up)");
+            remember(true, &text);
+            let (m, text) = (m.clone(), text.clone());
+            std::thread::spawn(move || super::claude::follow_up(&m, &text));
+            return;
+        }
+        None => match plan_with_model(&text) {
+            Ok(p) => p,
+            Err(e) => {
+                log(&format!("model failed: {e}"));
+                return reply_to(m, &format!("Sorry, I couldn't work that out ({e}). Try saying it another way, or send help."));
+            }
+        },
+    };
+    if gen != GEN.load(Ordering::SeqCst) {
+        return log("dropped after thinking (cancelled)");
+    }
+    remember(true, &text);
+    let plan = Plan { ask: text.clone(), ..plan };
+    run(m, &plan);
+    drop(typing);
+}
+
+/// "typing…" in the chat while the model thinks (Telegram shows it for 5 s each time).
+struct Typing(Arc<AtomicBool>);
+impl Typing {
+    fn start() -> Typing {
+        let on = Arc::new(AtomicBool::new(true));
+        let flag = on.clone();
+        std::thread::spawn(move || {
+            let chat = notify::linked_chat().unwrap_or(0);
+            while flag.load(Ordering::SeqCst) {
+                let _ = notify::bot_call("sendChatAction", json!({ "chat_id": chat, "action": "typing" }), 10);
+                for _ in 0..45 {
+                    if !flag.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        });
+        Typing(on)
+    }
+}
+impl Drop for Typing {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// A message in your chat, as a reply to `m` (Value::Null: not a reply).
+fn reply_to(m: &Value, text: &str) {
+    let chat = notify::linked_chat().unwrap_or(0);
+    let text: String = text.chars().take(4000).collect();
+    // a note's text (passwords, say) stays out of the log and the model's memory
+    let short: String = if text.starts_with("📝 ") { text.lines().next().unwrap_or("").to_string() + " (text not logged)" } else { text.clone() };
+    log(&format!("→ {}", short.chars().take(300).collect::<String>()));
+    if !text.starts_with("📝 ") {
+        remember(false, &text);
+    }
+    let mut body = json!({ "chat_id": chat, "text": text, "link_preview_options": { "is_disabled": true } });
+    if !m["message_id"].is_null() {
+        body["reply_parameters"] = json!({ "message_id": m["message_id"], "allow_sending_without_reply": true });
+    }
+    if let Err(e) = notify::bot_call("sendMessage", body, 20) {
+        log(&format!("send failed: {e}"));
+    }
+}
+
+/// "Which one?": a numbered button per choice (6 at a time, then More…); tapping one runs it, and
+/// "2" or "the second one" picks it too.
+fn choose(m: &Value, question: &str, acts: Vec<Act>) {
+    set_options(&acts);
+    let list: Vec<String> = acts.iter().enumerate().take(12).map(|(i, a)| format!("{}. {}", i + 1, a.label())).collect();
+    remember(false, &format!("{question} Options: {}", list.join("; ")));
+    show_page(m, question, acts, 0);
+}
+
+const PAGE: usize = 6;
+
+fn show_page(m: &Value, question: &str, all: Vec<Act>, start: usize) {
+    static GROUP: AtomicU64 = AtomicU64::new(1);
+    let group = GROUP.fetch_add(1, Ordering::SeqCst);
+    let end = (start + PAGE).min(all.len());
+    let mut rows = Vec::new();
+    {
+        let mut p = pending().lock().unwrap();
+        for (i, a) in all[start..end].iter().enumerate() {
+            let id = group * 100 + i as u64;
+            let label: String = format!("{}. {}", start + i + 1, a.label()).chars().take(60).collect();
+            rows.push(json!([{ "text": label, "callback_data": format!("ag:c:{id}") }]));
+            p.insert(id, (a.clone(), Instant::now()));
+        }
+        if end < all.len() {
+            let id = group * 100 + 99;
+            rows.push(json!([{ "text": format!("More… ({} more)", all.len() - end), "callback_data": format!("ag:c:{id}") }]));
+            p.insert(id, (Act::More { question: question.to_string(), all: all.clone(), start: end }, Instant::now()));
+        }
+    }
+    log(&format!("→ {question} ({}–{} of {})", start + 1, end, all.len()));
+    // pictures to choose from: one message with a numbered sheet of them, the question and the buttons
+    let pics: Vec<(usize, Option<PathBuf>)> = all[start..end]
+        .iter()
+        .enumerate()
+        .map(|(i, a)| (start + i + 1, match a { Act::SendFile { path, .. } if is_picture(path) => Some(path.clone()), _ => None }))
+        .collect();
+    if pics.iter().filter(|p| p.1.is_some()).count() * 2 >= pics.len() && question.chars().count() <= 1000 {
+        if let Some(jpg) = contact_sheet(&pics) {
+            let mut extra = vec![("caption", question.to_string()), ("reply_markup", json!({ "inline_keyboard": rows }).to_string())];
+            if !m["message_id"].is_null() {
+                extra.push(("reply_parameters", json!({ "message_id": m["message_id"], "allow_sending_without_reply": true }).to_string()));
+            }
+            match notify::bot_upload("sendPhoto", "photo", "choices.jpg", &jpg, &extra) {
+                Ok(_) => return,
+                Err(e) => log(&format!("contact sheet failed ({e}); sending text")),
+            }
+        }
+    }
+    let chat = notify::linked_chat().unwrap_or(0);
+    let mut body = json!({ "chat_id": chat, "text": question, "reply_markup": { "inline_keyboard": rows } });
+    if !m["message_id"].is_null() {
+        body["reply_parameters"] = json!({ "message_id": m["message_id"], "allow_sending_without_reply": true });
+    }
+    if let Err(e) = notify::bot_call("sendMessage", body, 20) {
+        log(&format!("send failed: {e}"));
+    }
+}
+
+// ---- picture previews
+
+fn is_picture(p: &Path) -> bool {
+    p.extension().is_some_and(|x| ["png", "jpg", "jpeg", "webp", "bmp", "gif"].contains(&x.to_string_lossy().to_lowercase().as_str()))
+}
+
+/// 3×5 dot digits, for the numbers on the sheet (no font to load).
+const DIGITS: [[u8; 5]; 10] = [
+    [0b111, 0b101, 0b101, 0b101, 0b111],
+    [0b010, 0b110, 0b010, 0b010, 0b111],
+    [0b111, 0b001, 0b111, 0b100, 0b111],
+    [0b111, 0b001, 0b111, 0b001, 0b111],
+    [0b101, 0b101, 0b111, 0b001, 0b001],
+    [0b111, 0b100, 0b111, 0b001, 0b111],
+    [0b111, 0b100, 0b111, 0b101, 0b111],
+    [0b111, 0b001, 0b010, 0b010, 0b010],
+    [0b111, 0b101, 0b111, 0b101, 0b111],
+    [0b111, 0b101, 0b111, 0b001, 0b111],
+];
+
+/// A number in a dark badge at (x, y), top left of a tile.
+fn badge(img: &mut image::RgbImage, n: usize, x: u32, y: u32) {
+    const DOT: u32 = 7;
+    let digits: Vec<usize> = n.to_string().bytes().map(|b| (b - b'0') as usize).collect();
+    let (w, h) = (digits.len() as u32 * 4 * DOT + DOT * 3, 5 * DOT + DOT * 4);
+    for yy in y..(y + h).min(img.height()) {
+        for xx in x..(x + w).min(img.width()) {
+            img.put_pixel(xx, yy, image::Rgb([20, 20, 24]));
+        }
+    }
+    for (k, d) in digits.iter().enumerate() {
+        for (row, bits) in DIGITS[*d].iter().enumerate() {
+            for col in 0..3u32 {
+                if bits >> (2 - col) & 1 == 1 {
+                    let (px, py) = (x + 2 * DOT + k as u32 * 4 * DOT + col * DOT, y + 2 * DOT + row as u32 * DOT);
+                    for yy in py..(py + DOT).min(img.height()) {
+                        for xx in px..(px + DOT).min(img.width()) {
+                            img.put_pixel(xx, yy, image::Rgb([255, 255, 255]));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The choices on one page as a numbered grid of thumbnails (3 across), JPEG. A choice that
+/// isn't a picture (or can't be opened) is a grey tile with just its number.
+fn contact_sheet(items: &[(usize, Option<PathBuf>)]) -> Option<Vec<u8>> {
+    const TILE: u32 = 420;
+    const GAP: u32 = 8;
+    let cols = items.len().clamp(1, 3) as u32;
+    let rows = (items.len() as u32).div_ceil(cols);
+    let mut sheet = image::RgbImage::from_pixel(cols * TILE + (cols + 1) * GAP, rows * TILE + (rows + 1) * GAP, image::Rgb([255, 255, 255]));
+    let mut drawn = 0;
+    for (i, (n, path)) in items.iter().enumerate() {
+        let (x0, y0) = (GAP + (i as u32 % cols) * (TILE + GAP), GAP + (i as u32 / cols) * (TILE + GAP));
+        image::imageops::replace(&mut sheet, &image::RgbImage::from_pixel(TILE, TILE, image::Rgb([42, 42, 48])), x0 as i64, y0 as i64);
+        if let Some(t) = path.as_ref().and_then(|p| image::open(p).ok()).map(|im| im.thumbnail(TILE, TILE).to_rgb8()) {
+            let (dx, dy) = ((TILE - t.width()) / 2, (TILE - t.height()) / 2);
+            image::imageops::replace(&mut sheet, &t, (x0 + dx) as i64, (y0 + dy) as i64);
+            drawn += 1;
+        }
+        badge(&mut sheet, *n, x0 + 6, y0 + 6);
+    }
+    if drawn == 0 {
+        return None;
+    }
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 84).encode_image(&sheet).ok()?;
+    Some(out)
+}
+
+// ------------------------------------------------------------------ what to do
+
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Plan {
+    tool: String,
+    folder: String,
+    kind: String,
+    name: String,
+    count: u32,
+    text: String,
+    say: String,
+    /// files from when: today, yesterday, this_week, last_week, this_month, last_month, older, any
+    when: String,
+    /// "ask": answers you can tap
+    options: Vec<String>,
+    /// what you sent, as you sent it
+    ask: String,
+}
+
+const TOOLS: &[&str] = &["find", "search", "watch", "list", "pick", "ask", "read_text", "screenshot", "status", "clipboard_get", "clipboard_set", "open", "media", "mic", "brightness", "lock", "note", "control", "claude", "pc", "reply", "help"];
+const FOLDERS: &[&str] = &["downloads", "screenshots", "pictures", "documents", "desktop", "any"];
+const KIND_NAMES: &[&str] = &["image", "video", "pdf", "document", "audio", "archive", "any"];
+const WHENS: &[&str] = &["any", "today", "yesterday", "this_week", "last_week", "this_month", "last_month", "older"];
+const MEDIA: &[&str] = &["play_pause", "next", "previous", "mute", "volume_up", "volume_down"];
+
+impl Plan {
+    fn new(tool: &str) -> Plan {
+        Plan { tool: tool.into(), folder: "any".into(), kind: "any".into(), when: "any".into(), count: 1, ..Default::default() }
+    }
+    fn files(folder: &str, kind: &str, count: u32) -> Plan {
+        Plan { folder: folder.into(), kind: kind.into(), count, ..Plan::new("find") }
+    }
+    fn with_text(tool: &str, text: &str) -> Plan {
+        Plan { text: text.into(), ..Plan::new(tool) }
+    }
+    /// The model's answer, checked: unknown values fall back to safe ones.
+    fn from_model(v: &Value) -> Option<Plan> {
+        let s = |k: &str| v[k].as_str().unwrap_or_default().trim().to_string();
+        let tool = s("tool");
+        if !TOOLS.contains(&tool.as_str()) || tool == "pick" {
+            return None;
+        }
+        let pick = |k: &str, allowed: &[&str]| {
+            let x = s(k);
+            if allowed.contains(&x.as_str()) { x } else { "any".to_string() }
+        };
+        Some(Plan {
+            tool: tool.clone(),
+            folder: pick("folder", FOLDERS),
+            kind: pick("kind", KIND_NAMES),
+            name: s("name"),
+            // left out: brightness and watch decide for themselves (0), a list shows 10
+            count: v["count"].as_u64().unwrap_or(match tool.as_str() {
+                "brightness" | "watch" => 0,
+                "list" => 10,
+                _ => 1,
+            }).min(100) as u32,
+            text: s("text"),
+            say: s("say"),
+            when: pick("when", WHENS),
+            options: v["options"].as_array().map(|a| a.iter().filter_map(|o| o.as_str()).map(|o| o.trim().chars().take(60).collect::<String>()).filter(|o| !o.is_empty()).take(5).collect()).unwrap_or_default(),
+            ask: String::new(),
+        })
+    }
+}
+
+/// "Tell me when the charger is unplugged", "let me know when the download finishes": the common
+/// watches, without the model (it may not even fit in memory while you're at the PC).
+fn watch_rule(t: &str) -> Option<Plan> {
+    let asks = ["tell me", "let me", "ping me", "message me", "notify me", "alert me", "inform me", "warn me", "text me", "remind me", "update me", "keep me posted", "let know", "watch for", "watch if", "watch when", "keep an eye"].iter().any(|w| t.contains(w))
+        || t.starts_with("when ")
+        || t.starts_with("if ");
+    if !asks {
+        return None;
+    }
+    let has = |ws: &[&str]| ws.iter().any(|w| t.contains(w));
+    let number = t.split_whitespace().filter_map(|w| w.trim_end_matches('%').parse::<u32>().ok()).find(|n| (1..=100).contains(n)).unwrap_or(0);
+    let w = |what: &str| Some(Plan { text: what.into(), count: number, ..Plan::new("watch") });
+    if has(&["unplug", "plugged out", "charger is removed", "charger gets removed", "charger is pulled", "taken off charge", "off the charger", "stops charging"]) {
+        return w("unplugged");
+    }
+    if has(&["plugged in", "plug in", "plugs in", "charger is connected", "charger gets connected", "starts charging", "put on charge"]) {
+        return w("plugged_in");
+    }
+    if has(&["battery"]) && has(&["low", "below", "under", "drops", "goes down", "falls", "dying"]) {
+        return w("battery_low");
+    }
+    if has(&["fully charged", "full charge", "charged", "battery is full", "battery reaches", "battery hits", "battery gets to"]) {
+        return w("charged");
+    }
+    if has(&["anyone", "someone", "somebody", "any one", "some one"]) && has(&["use", "uses", "using", "touch", "open", "unlock", "log in", "login"]) {
+        return w("activity");
+    }
+    if has(&["call", "meeting"]) && has(&["end", "over", "finish", "done"]) {
+        return w("call_ends");
+    }
+    if has(&["download"]) && has(&["finish", "done", "complete", "over"]) {
+        let kind = if has(&["zip", "archive", "rar"]) {
+            "archive"
+        } else if has(&["pdf"]) {
+            "pdf"
+        } else if has(&["video", "movie", "mp4"]) {
+            "video"
+        } else if has(&["image", "photo", "picture"]) {
+            "image"
+        } else {
+            "any"
+        };
+        return Some(Plan { text: "download".into(), kind: kind.into(), ..Plan::new("watch") });
+    }
+    if has(&["build", "render", "export", "install", "update", "compile", "upload"]) && has(&["finish", "done", "complete", "over", "ends"]) {
+        return w("cpu_idle");
+    }
+    None
+}
+
+/// Things you'll ask most, answered without the model (it takes 5-20 s on the CPU).
+/// "2", "the second one", "send 3", "first": an option from the last "which one?" (1-based).
+fn ordinal(text: &str) -> Option<u32> {
+    let t: String = text.to_lowercase().chars().map(|c| if c.is_alphanumeric() || c.is_whitespace() { c } else { ' ' }).collect();
+    const SKIP: &[&str] = &["the", "one", "send", "me", "no", "number", "pls", "please", "plz", "that", "option", "it", "s", "is", "its", "file", "note", "this", "open", "read", "show"];
+    let w: Vec<&str> = t.split_whitespace().filter(|w| !SKIP.contains(w)).collect();
+    let [x] = w.as_slice() else { return None };
+    let n = match *x {
+        "first" | "1st" => 1,
+        "second" | "2nd" => 2,
+        "third" | "3rd" => 3,
+        "fourth" | "4th" => 4,
+        "fifth" | "5th" => 5,
+        "sixth" | "6th" => 6,
+        x => x.parse::<u32>().ok()?,
+    };
+    (1..=30).contains(&n).then_some(n)
+}
+
+fn rules(text: &str, has_list: bool) -> Option<Plan> {
+    let t: String = text.to_lowercase().chars().map(|c| if c.is_alphanumeric() || c.is_whitespace() || c == '/' { c } else { ' ' }).collect();
+    let words: Vec<&str> = t.split_whitespace().collect();
+    let joined = words.join(" ");
+    let raw = text.trim();
+    // a link on its own goes to the PC, as before
+    if (raw.starts_with("http://") || raw.starts_with("https://")) && !raw.contains(char::is_whitespace) {
+        return Some(Plan::with_text("note", raw));
+    }
+    if words.is_empty() {
+        return None;
+    }
+    let is = |opts: &[&str]| opts.contains(&joined.as_str());
+    if is(&["help", "/help", "what can you do"]) {
+        return Some(Plan::new("help"));
+    }
+    // Claude Code: "ask claude to fix the build", "stop claude", or the task it asked for (claude.rs)
+    if super::claude::claims(raw) && !(has_list && ordinal(text).is_some()) {
+        return Some(Plan::with_text("claude", raw));
+    }
+    // "2", "the second one", "send 3" after a "which one?" or a list
+    if has_list {
+        if let Some(n) = ordinal(text) {
+            return Some(Plan { count: n, ..Plan::new("pick") });
+        }
+    }
+    if is(&["screenshot", "/screenshot", "ss", "screen", "take a screenshot", "take screenshot", "send screenshot", "send a screenshot", "show my screen", "show me my screen", "show me the screen", "what s on my screen", "whats on my screen", "what is on my screen"]) {
+        return Some(Plan::new("screenshot"));
+    }
+    if let Some(p) = watch_rule(&joined) {
+        return Some(p);
+    }
+    if is(&["what are you watching", "what are you watching for", "what s on watch", "my watches", "watches", "list watches", "what are you keeping an eye on"]) {
+        return Some(Plan::with_text("watch", "list"));
+    }
+    if is(&["battery", "/battery", "charge", "battery status", "how much battery", "status of pc", "pc status", "/pc"]) {
+        return Some(Plan::new("status"));
+    }
+    if is(&["lock", "/lock", "lock pc", "lock my pc", "lock the pc", "lock computer", "lock my computer", "lock the computer", "lock laptop", "lock my laptop", "lock the laptop"]) {
+        return Some(Plan::new("lock"));
+    }
+    if is(&["clipboard", "/clipboard", "what did i copy", "what s copied", "whats copied", "what is copied", "send clipboard", "send my clipboard"]) {
+        return Some(Plan::new("clipboard_get"));
+    }
+    let media = match joined.as_str() {
+        "pause" | "play" | "resume" | "play pause" | "pause music" | "play music" | "resume music" | "stop music" => Some("play_pause"),
+        "next" | "next song" | "skip" | "skip song" | "next track" => Some("next"),
+        "previous" | "previous song" | "prev" | "last song" | "previous track" => Some("previous"),
+        "volume up" | "louder" => Some("volume_up"),
+        "volume down" | "quieter" | "softer" => Some("volume_down"),
+        _ => None,
+    };
+    if let Some(a) = media {
+        return Some(Plan::with_text("media", a));
+    }
+    match joined.as_str() {
+        "mute mic" | "mute my mic" | "mute microphone" => return Some(Plan::with_text("mic", "mute")),
+        "unmute mic" | "unmute my mic" | "unmute microphone" => return Some(Plan::with_text("mic", "unmute")),
+        _ => {}
+    }
+    // "I didn't ask you to minimize", "put it back": undo the last change (control.rs keeps it)
+    if ["didn t ask", "did not ask", "didnt ask", "never asked", "not what i asked", "why did you", "put it back", "put them back", "undo that", "undo it", "revert that", "change it back"].iter().any(|w| joined.contains(w)) {
+        return Some(Plan::with_text("control", "undo"));
+    }
+    // Windows itself: dark mode, Bluetooth, volume 40, minimize Chrome, restart… (control.rs)
+    if super::control::claims(raw) {
+        return Some(Plan::with_text("control", raw));
+    }
+    // "send me the last image I downloaded", "latest 3 screenshots", "last pdf"
+    const RECENT: &[&str] = &["last", "latest", "recent", "newest", "recently", "previous"];
+    if !words.iter().any(|w| RECENT.contains(w)) {
+        return None;
+    }
+    const FILLER: &[&str] = &[
+        "send", "me", "my", "the", "a", "an", "last", "latest", "recent", "newest", "most", "recently", "previous", "file", "files", "from", "in", "of", "please", "pls", "plz", "give", "share",
+        "get", "folder", "i", "that", "which", "what", "was", "did", "it", "to", "on", "saved", "taken", "took", "just", "one", "ones", "show", "can", "you", "u", "bhej", "do", "mujhe", "and", "here",
+        "download", "downloads", "downloaded", "desktop", "screenshot", "screenshots", "two", "three", "four", "five",
+    ];
+    let mut kind = None;
+    for w in &words {
+        let k = match *w {
+            "image" | "images" | "photo" | "photos" | "pic" | "pics" | "picture" | "pictures" | "img" => "image",
+            "pdf" | "pdfs" => "pdf",
+            "video" | "videos" | "clip" | "clips" | "movie" => "video",
+            "doc" | "docs" | "document" | "documents" => "document",
+            "song" | "songs" | "audio" | "music" | "mp3" => "audio",
+            "zip" | "zips" | "archive" => "archive",
+            _ => continue,
+        };
+        kind = Some(k);
+    }
+    // anything else in there (a name, "invoice", "from Rahul") needs the model
+    let kind_word = |w: &str| matches!(w, "image" | "images" | "photo" | "photos" | "pic" | "pics" | "picture" | "pictures" | "img" | "pdf" | "pdfs" | "video" | "videos" | "clip" | "clips" | "movie" | "doc" | "docs" | "document" | "documents" | "song" | "songs" | "audio" | "music" | "mp3" | "zip" | "zips" | "archive");
+    if words.iter().any(|w| !FILLER.contains(w) && !kind_word(w) && w.parse::<u32>().is_err()) {
+        return None;
+    }
+    let count = words
+        .iter()
+        .find_map(|w| match *w {
+            "two" => Some(2),
+            "three" => Some(3),
+            "four" => Some(4),
+            "five" => Some(5),
+            w => w.parse::<u32>().ok(),
+        })
+        .unwrap_or(1)
+        .clamp(1, 10);
+    let has = |w: &str| words.iter().any(|x| x.starts_with(w));
+    let folder = if has("screenshot") {
+        "screenshots"
+    } else if has("download") {
+        "downloads"
+    } else if has("desktop") {
+        "desktop"
+    } else {
+        "any"
+    };
+    let kind = kind.unwrap_or(if folder == "screenshots" { "image" } else { "any" });
+    if folder == "any" && kind == "any" {
+        return None;
+    }
+    // "show me my recent downloads", "what did I download last": a list to pick from
+    if words.iter().any(|w| ["show", "what", "list"].contains(w)) {
+        let n = if words.iter().any(|w| w.parse::<u32>().is_ok() || ["two", "three", "four", "five"].contains(w)) { count } else { 10 };
+        return Some(Plan { tool: "list".into(), ..Plan::files(folder, kind, n) });
+    }
+    Some(Plan::files(folder, kind, count))
+}
+
+const SYSTEM: &str = r#"You are the user's assistant on their own Windows PC; they message you from their phone. Pick the one best action for their message as JSON. Write only the fields the action needs.
+
+Tools:
+- find: send files from the PC, newest first. folder: downloads, screenshots, pictures, documents or desktop. kind: image, video, pdf, document, audio or archive. name: the word that says which file ("the invoice pdf" → "invoice"); don't guess one. count: how many, if more than 1. when: today, yesterday, this_week, last_week, this_month, last_month or older.
+- search: a picture or document found by what's IN it, when they describe what a photo shows or what a document is about ("the picture of a person on a wall", "the pdf about my rent agreement"). text: what they're looking for. kind and when if they say.
+- list: show their newest files without sending them (same fields as find; count up to 10).
+- watch: message them when something happens ("tell me when…", "let me know if…"). text: download (kind, name narrow it), app_closes (name: the app), cpu_idle (a build, render, export or install finishing), battery_low (count: percent), charged (count: percent), unplugged, plugged_in, call_ends, activity (someone using the PC), list, stop (name: which).
+- ask: you can't tell what they want: a short question in say and 2 to 5 likely answers in options. If it's clear enough, do it instead.
+- read_text: send the text in an app open on the PC. text: the app ("notepad", "word", "sticky notes"); name: words that say which note.
+- screenshot: a picture of the PC's screen now.
+- status: battery and which apps are open.
+- clipboard_get: send what's copied on the PC.
+- clipboard_set: copy text to the PC's clipboard.
+- open: open an app or website. text: the app ("chrome", "whatsapp", "music" for their music app) or the address ("youtube.com").
+- media: text: play_pause, next, previous, mute, volume_up or volume_down.
+- mic: text: mute or unmute.
+- brightness: count: the percent (brighter 80, dimmer 30, unless they say).
+- lock: lock the PC.
+- note: show text on the PC's screen (a reminder, a link).
+- control: change something they asked to change on the PC itself, or check one of these: dark or light mode, Bluetooth, Wi-Fi, volume to a number, sound mute, windows (minimize, maximize, close, switch to, snap left or right, other screen), show desktop, force close a program, what's using memory or CPU (a slow PC), disk space, IP, uptime, Wi-Fi name, a Settings page, a folder, empty the Recycle Bin, screen off, sleep, restart, shut down, sign out, cancel a restart, undo. text: the request in a few plain words ("dark mode on", "volume 30", "close notepad", "snap teams left", "bluetooth settings", "what's using my ram").
+- claude: start Claude Code, the AI coding assistant on the PC, on a task in one of their projects. text: the task; name: the project if they named one.
+- pc: anything else to do or find out on the PC that no tool above does: questions about its files, folders, apps, settings or screen ("how many folders are on my desktop", "what's the biggest file in downloads", "is the build passing on screen"), deleting or moving files, a task with several steps. It's worked out and done on the PC step by step. text: what they asked.
+- reply: only chat or a general question that isn't about this PC: answer in say, friendly, 1 to 3 sentences. Never say you can't do something on the PC: use pc.
+
+It's their own PC: send any file they ask for (IDs, passports, bank statements too).
+"Earlier in this chat" is your conversation so far: use it for follow-ups. "no, the one from last month" after a file search is the same search with when last_month; "the pdf one" adds kind pdf; "the sam one" after notes is read_text with that name.
+
+Examples:
+"send me the last image i downloaded" → {"tool":"find","folder":"downloads","kind":"image"}
+"can u send my resume" → {"tool":"find","name":"resume"}
+"the photo of my passport" → {"tool":"find","name":"passport","kind":"image"}
+"send 3 newest screenshots" → {"tool":"find","folder":"screenshots","kind":"image","count":3}
+"the pdf i got yesterday" → {"tool":"find","kind":"pdf","when":"yesterday"}
+"find me a picture of a person standing on a wall" → {"tool":"search","text":"a person standing on a wall","kind":"image"}
+"that screenshot of the sales dashboard" → {"tool":"search","text":"screenshot of the sales dashboard","kind":"image"}
+"send the pdf about my rent agreement" → {"tool":"search","text":"rent agreement","kind":"pdf"}
+"what did i download today" → {"tool":"list","folder":"downloads","when":"today","count":10}
+"tell me when the zip finishes downloading" → {"tool":"watch","text":"download","kind":"archive"}
+"let me know when the build is done" → {"tool":"watch","text":"cpu_idle"}
+"ping me when chrome closes" → {"tool":"watch","text":"app_closes","name":"chrome"}
+"let me know when it's charged to 80" → {"tool":"watch","text":"charged","count":80}
+"open notepad and send me the text" → {"tool":"read_text","text":"notepad"}
+"send the note about the nightly build" → {"tool":"read_text","text":"notepad","name":"nightly build"}
+"open my music app" → {"tool":"open","text":"music"}
+"youtube on my laptop" → {"tool":"open","text":"youtube.com"}
+"play some music" → {"tool":"media","text":"play_pause"}
+"make it louder" → {"tool":"media","text":"volume_up"}
+"switch my mic on" → {"tool":"mic","text":"unmute"}
+"dim the screen" → {"tool":"brightness","count":30}
+"which apps are open" → {"tool":"status"}
+"what's on my screen" → {"tool":"screenshot"}
+"copy this to my pc: flat 4B, Green Park" → {"tool":"clipboard_set","text":"flat 4B, Green Park"}
+"remind me to call mom" → {"tool":"note","text":"Call mom"}
+"get claude to tidy up the css in my website project" → {"tool":"claude","text":"tidy up the css","name":"website"}
+"make everything dark" → {"tool":"control","text":"dark mode on"}
+"my laptop feels sluggish" → {"tool":"control","text":"what's using my ram"}
+"get rid of the notepad window" → {"tool":"control","text":"close notepad"}
+"put teams on the left half" → {"tool":"control","text":"snap teams left"}
+"make it quieter, like 20" → {"tool":"control","text":"volume 20"}
+"is there room on my drive" → {"tool":"control","text":"disk space"}
+"where do i change my wallpaper" → {"tool":"control","text":"background settings"}
+"turn the pc off for the night" → {"tool":"control","text":"shut down"}
+"send me that file" (nothing earlier says which) → {"tool":"ask","options":["The newest download","A PDF","A photo","A screenshot"],"say":"Which file do you mean? Tell me part of its name, or pick one:"}
+"thanks!" → {"tool":"reply","say":"Anytime!"}
+"how many folders are on my desktop" → {"tool":"pc","text":"how many folders are on my desktop"}
+"which screen is chrome on" → {"tool":"pc","text":"which screen is chrome on"}
+"what app am i in right now" → {"tool":"pc","text":"what app am i in right now"}
+"which model are you" → {"tool":"pc","text":"which model are you"}
+"what did claude say last" → {"tool":"pc","text":"what did claude say last"}
+"delete the old installers in downloads" → {"tool":"pc","text":"delete the old installers in downloads"}
+"do i have zoom installed" → {"tool":"pc","text":"do i have zoom installed"}
+"what's the capital of france" → {"tool":"reply","say":"Paris."}"#;
+
+/// What the model writes: the tool first, then only the fields it needs (every one but tool is
+/// optional), in this order. Written out as text, not json!(): serde_json sorts keys, and the
+/// grammar follows the order given, so "count" would come before "tool". Writing only what's
+/// needed is most of its speed: ~10 words instead of ~40, at ~5 words a second (2026-12-14).
+fn schema() -> String {
+    let list = |xs: &[&str]| xs.iter().filter(|x| **x != "pick" && **x != "any").map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(",");
+    format!(
+        r#"{{"type":"object","properties":{{"tool":{{"type":"string","enum":[{}]}},"text":{{"type":"string","maxLength":400}},"name":{{"type":"string","maxLength":60}},"folder":{{"type":"string","enum":[{}]}},"kind":{{"type":"string","enum":[{}]}},"when":{{"type":"string","enum":[{}]}},"count":{{"type":"integer","minimum":0,"maximum":100}},"options":{{"type":"array","items":{{"type":"string","maxLength":60}},"maxItems":5}},"say":{{"type":"string","maxLength":500}}}},"required":["tool"],"additionalProperties":false}}"#,
+        list(TOOLS),
+        list(FOLDERS),
+        list(KIND_NAMES),
+        list(WHENS)
+    )
+}
+
+/// The request, as the text sent (see schema).
+fn model_request(content: &str) -> String {
+    let body = json!({
+        "messages": [{ "role": "system", "content": SYSTEM }, { "role": "user", "content": content }],
+        "temperature": 0, "max_tokens": 260, "chat_template_kwargs": { "enable_thinking": false },
+        "response_format": { "type": "json_schema", "json_schema": { "name": "action", "schema": "@SCHEMA@" } },
+    });
+    body.to_string().replacen("\"@SCHEMA@\"", &schema(), 1)
+}
+
+/// The agent's model on its own server (brain: the 4B, else the 9B, each with the
+/// instructions it read kept on disk); text actions' server only if that can't start at all.
+fn ask_model(body: &str) -> Result<Value, String> {
+    match brain::chat(body) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            log(&format!("agent model: {e}; using the text model"));
+            let v: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+            super::textfx::chat_json(APP.get().ok_or("not ready yet")?, &v)
+        }
+    }
+}
+
+/// The agent's model server: started on first use, stopped after 15 idle minutes, killed with Deskbud.
+/// The 4B (text actions' model file, shared in memory with its server; faster and as right as
+/// the 9B here), else the 9B. Each keeps the instructions it read in its own file, restored on start: reading
+/// them takes the 4B ~145 s, restoring them a second or two.
+pub(super) mod brain {
+    use super::super::aicfg::Role;
+    use super::super::engine;
+    use super::super::provider;
+    use serde_json::Value;
+    use std::path::PathBuf;
+    use std::process::Child;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    /// Deskbud's own; tests set AGENT_BRAIN_PORT to run beside it
+    fn port() -> u16 {
+        std::env::var("AGENT_BRAIN_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8483)
+    }
+    /// Its weights are only mapped from the file (Windows drops those pages first when it needs
+    /// room), so a model left running costs ~0.5 GB of its own; restarting costs a few seconds.
+    const IDLE: Duration = Duration::from_secs(15 * 60);
+    /// RAM available to start the 9B (5.2 GB file): it ran at full speed with 3.8 GB available,
+    /// Windows paging out idle apps for it (2026-12-11), but crawled under 3
+    const MIN_FREE_9B_MB: u64 = 3000;
+    /// …and the 4B (2.5 GB file)
+    const MIN_FREE_4B_MB: u64 = 1200;
+
+    #[derive(Default)]
+    struct St {
+        child: Option<Child>,
+        model: Option<PathBuf>,
+        last: Option<Instant>,
+        /// per slot (0 the router, 1 the doer): its instructions read are on disk (saved, or
+        /// restored on start)
+        cached: [bool; 2],
+        /// it can see (started with the 4B's picture reader)
+        sees: bool,
+    }
+
+    fn slots_dir() -> PathBuf {
+        super::agent_dir().join("slots")
+    }
+
+    /// The saved read-instructions for this model, slot and instructions: a new name whenever
+    /// any changes, so a stale one is never restored.
+    fn slot_file(model: &std::path::Path, slot: usize) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        if slot == 0 {
+            super::SYSTEM.hash(&mut h);
+            super::schema().hash(&mut h);
+        } else {
+            super::super::doer::system().hash(&mut h);
+            super::super::doer::schema().hash(&mut h);
+        }
+        format!("{}-s{slot}-{:016x}.bin", model.file_stem().unwrap_or_default().to_string_lossy(), h.finish())
+    }
+
+    /// The 4B's picture reader, if it's there (llm\mmproj)
+    fn mmproj(model: &std::path::Path) -> Option<PathBuf> {
+        engine::mmproj_for(model)
+    }
+    /// Stop it (the brain's model changed: the next ask starts the right one).
+    pub fn stop() {
+        if let Some(mut c) = st().lock().unwrap().child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+
+    fn st() -> &'static Mutex<St> {
+        static S: OnceLock<Mutex<St>> = OnceLock::new();
+        S.get_or_init(|| {
+            std::thread::spawn(|| loop {
+                std::thread::sleep(Duration::from_secs(30));
+                let mut g = st().lock().unwrap();
+                if g.last.is_some_and(|t| t.elapsed() > IDLE) {
+                    if let Some(mut c) = g.child.take() {
+                        let _ = c.kill();
+                        let _ = c.wait();
+                        super::log("agent model stopped (idle)");
+                    }
+                }
+            });
+            Mutex::new(St::default())
+        })
+    }
+
+    fn ggufs(dir: PathBuf) -> Vec<PathBuf> {
+        let mut ms: Vec<PathBuf> = engine::ggufs(&dir).into_iter().map(|m| m.0).collect();
+        ms.sort();
+        ms
+    }
+    fn named(ms: &[PathBuf], w: &str) -> Option<PathBuf> {
+        ms.iter().find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains(&w.to_lowercase()))).cloned()
+    }
+
+    /// The models it may use, best first, each with the RAM it needs free to start: the one named
+    /// in agent.json ("model") or AGENT_MODEL only; else the 4B, then the 9B. With the short
+    /// answers (schema) the 4B got 77/78 at 2.9 s against the 9B's 74/78 at 6.0 s (eval_model,
+    /// 2026-12-14), in half the memory.
+    pub fn candidates() -> Vec<(PathBuf, u64)> {
+        // the .gguf you picked (Settings → AI) and nothing else
+        if let Some(p) = provider::model_file(Role::Brain).filter(|p| p.exists()) {
+            return vec![(p, MIN_FREE_4B_MB)];
+        }
+        let llm = engine::llm_dir();
+        let mut all = ggufs(llm.join("agent-models"));
+        all.extend(ggufs(llm.join("models")));
+        let need = |p: &PathBuf| if p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("-9b")) { MIN_FREE_9B_MB } else { MIN_FREE_4B_MB };
+        let want = std::env::var("AGENT_MODEL").ok().or_else(|| {
+            std::fs::read_to_string(super::base_dir().join("agent.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v["model"].as_str().map(str::to_string))
+        });
+        if let Some(m) = want.and_then(|w| named(&all, &w)) {
+            return vec![(m.clone(), need(&m))];
+        }
+        // Qwen by name: "4b" alone also matched gemma-4-E4B (agent-models), which wrote padded
+        // JSON at 14-34 s an answer (Telegram test, 2026-12-14)
+        let qwen = |size: &str| all.iter().find(|p| p.file_name().is_some_and(|n| { let n = n.to_string_lossy().to_lowercase(); n.contains("qwen") && n.contains(&format!("-{size}")) })).cloned();
+        [qwen("4b"), qwen("9b")].into_iter().flatten().map(|m| (m.clone(), need(&m))).collect()
+    }
+
+    pub fn http(method: &str, path: &str, body: &str, timeout: Duration) -> Option<(u16, String)> {
+        engine::http(port(), method, path, body, timeout)
+    }
+
+    fn healthy() -> bool {
+        engine::healthy(port())
+    }
+
+    fn spawn(model: &std::path::Path, proj: Option<&std::path::Path>) -> Result<Child, String> {
+        // llama-server refuses to start when this folder is missing (the 9B never ran, 2026-12-14)
+        std::fs::create_dir_all(slots_dir()).map_err(|e| format!("no slots folder ({e})"))?;
+        // slots: 0 the router (SYSTEM), 1 the doer (doer.rs), 2 looking at the screen; each keeps
+        // its own read instructions, 6144 tokens each
+        let mut args: Vec<String> = Vec::new();
+        if let Some(p) = proj {
+            // the picture reader: 0.7 GB more, read the screen right in 14 s (2026-12-14)
+            args.extend(["--mmproj".into(), p.to_string_lossy().to_string(), "--no-mmproj-offload".into(), "--image-max-tokens".into(), "768".into()]);
+        }
+        // CPU only, same memory settings as text actions (engine::CPU_FLAGS). Measured on the 4B
+        // (2026-12-14): 4, 6 or 8 threads write at the same ~5.5 words/s (memory-bound); n-gram
+        // drafting was slower; these GGUFs have no MTP layers.
+        args.extend(["-m", &model.to_string_lossy(), "-c", "18432", "-np", "3", "-t", "6", "-tb", "10", "--slot-save-path", &slots_dir().to_string_lossy()].iter().map(|s| s.to_string()));
+        args.extend(engine::CPU_FLAGS.iter().map(|s| s.to_string()));
+        // normal priority: you're waiting on your phone for its answer
+        engine::spawn(&engine::Launch { port: port(), args: &args, background: false }).map_err(|e| format!("couldn't start it ({e})"))
+    }
+
+    /// Up and answering, started if needed: the best model that fits in the RAM free now.
+    fn ensure() -> Result<PathBuf, String> {
+        let model = {
+            let mut g = st().lock().unwrap();
+            g.last = Some(Instant::now());
+            let alive = g.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+            if alive {
+                g.model.clone().ok_or("no model")?
+            } else {
+                let cands = candidates();
+                if cands.is_empty() {
+                    return Err(super::super::models::waiting(Some(super::super::aicfg::Role::Brain)).unwrap_or_else(|| "no model installed".into()));
+                }
+                let free = engine::free_ram_mb();
+                let Some((model, _)) = cands.iter().find(|(_, need)| free >= *need).cloned() else {
+                    let least = cands.iter().map(|c| c.1).min().unwrap_or(0);
+                    return Err(format!("{:.1} GB free, it needs {:.1}", free as f64 / 1024.0, least as f64 / 1024.0));
+                };
+                // it sees only with room for its picture reader too
+                let proj = mmproj(&model).filter(|_| free >= MIN_FREE_4B_MB + 800);
+                let child = spawn(&model, proj.as_deref())?;
+                super::log(&format!("agent model starting: {}{} ({:.1} GB free)", model.file_name().unwrap_or_default().to_string_lossy(), if proj.is_some() { " + eyes" } else { "" }, free as f64 / 1024.0));
+                g.child = Some(child);
+                g.model = Some(model.clone());
+                g.cached = [false; 2];
+                g.sees = proj.is_some();
+                model
+            }
+        };
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(150) {
+            if healthy() {
+                // just started: bring back the instructions it read last time
+                let mut g = st().lock().unwrap();
+                for slot in 0..2 {
+                    if !g.cached[slot] {
+                        let file = slot_file(&model, slot);
+                        if slots_dir().join(&file).exists() {
+                            let t = Instant::now();
+                            let body = serde_json::json!({ "filename": file }).to_string();
+                            g.cached[slot] = http("POST", &format!("/slots/{slot}?action=restore"), &body, Duration::from_secs(30)).is_some_and(|(c, _)| c == 200);
+                            super::log(&format!("instructions {slot} restored: {} ({:.1} s)", g.cached[slot], t.elapsed().as_secs_f32()));
+                        }
+                    }
+                }
+                return Ok(model);
+            }
+            if st().lock().unwrap().child.as_mut().is_none_or(|c| !matches!(c.try_wait(), Ok(None))) {
+                return Err("it stopped while starting (low on memory?)".into());
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        Err("it didn't start in time".into())
+    }
+
+    /// Start it now, if it isn't running, without waiting on anything: when a message comes in,
+    /// so it loads while whisper listens or the rules look.
+    pub fn prewarm() {
+        if provider::remote(Role::Brain).is_some() {
+            return; // nothing to start: the model runs elsewhere
+        }
+        std::thread::spawn(|| {
+            let t0 = Instant::now();
+            let was = st().lock().unwrap().child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+            if was {
+                st().lock().unwrap().last = Some(Instant::now());
+                return;
+            }
+            match ensure() {
+                Ok(_) => {
+                    // never read the instructions yet: read them now, while you wait for nothing
+                    if !st().lock().unwrap().cached[0] {
+                        let _ = chat(&super::model_request("hi").replacen("\"max_tokens\":260", "\"max_tokens\":1", 1));
+                    }
+                    if !st().lock().unwrap().cached[1] {
+                        let _ = chat_slot(&super::super::doer::warm_request(), 1);
+                    }
+                    super::log(&format!("agent model ready in {:.1} s", t0.elapsed().as_secs_f32()));
+                }
+                Err(e) => super::log(&format!("agent model not started: {e}")),
+            }
+        });
+    }
+
+    pub fn chat(body: &str) -> Result<Value, String> {
+        chat_slot(body, 0)
+    }
+
+    /// Its instructions changed (an update) and haven't been read and saved yet.
+    pub fn needs_reading() -> bool {
+        if provider::remote(Role::Brain).is_some() {
+            return false;
+        }
+        let Some((model, _)) = candidates().into_iter().next() else { return false };
+        (0..2).any(|slot| !slots_dir().join(slot_file(&model, slot)).exists())
+    }
+
+    /// Can it look at pictures right now (started with its picture reader)?
+    pub fn sees() -> bool {
+        if let Some(r) = provider::remote(Role::Brain) {
+            return r.vision;
+        }
+        ensure().is_ok() && st().lock().unwrap().sees
+    }
+
+    /// A task needs to see: if the model is running without its picture reader (memory was short
+    /// when it started) and there's room now, start it again with it. True when it can see.
+    pub fn want_eyes() -> bool {
+        if provider::remote(Role::Brain).is_some() {
+            return sees();
+        }
+        let blind = {
+            let mut g = st().lock().unwrap();
+            let alive = g.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+            alive && !g.sees && g.model.as_ref().is_some_and(|m| mmproj(m).is_some())
+        };
+        // stopping it gives its own memory back; the picture reader needs ~800 MB more
+        if blind && engine::free_ram_mb() >= 1000 {
+            super::log("agent model: starting again with eyes, for a task that needs to see");
+            stop();
+        }
+        sees()
+    }
+
+    /// On one slot: 0 the router, 1 the doer, 2 looking (see spawn).
+    pub fn chat_slot(body: &str, slot: usize) -> Result<Value, String> {
+        // a model elsewhere: no slots to keep, the same request otherwise
+        if let Some(r) = provider::remote(Role::Brain) {
+            let v: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+            return provider::chat(&r, &v, Duration::from_secs(240));
+        }
+        let model = ensure()?;
+        let body = match body.strip_prefix('{') {
+            Some(rest) => format!("{{\"id_slot\":{slot},{rest}"),
+            None => body.to_string(),
+        };
+        let r = http("POST", "/v1/chat/completions", &body, Duration::from_secs(240));
+        if slot < 2 {
+            let mut g = st().lock().unwrap();
+            g.last = Some(Instant::now());
+            // the first answer read the instructions: keep them for next time (older saves of
+            // this model and slot go; others stay)
+            if !g.cached[slot] && r.as_ref().is_some_and(|(c, _)| *c == 200) {
+                let file = slot_file(&model, slot);
+                let stem = model.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                let body = serde_json::json!({ "filename": file }).to_string();
+                g.cached[slot] = http("POST", &format!("/slots/{slot}?action=save"), &body, Duration::from_secs(60)).is_some_and(|(c, _)| c == 200);
+                for e in std::fs::read_dir(slots_dir()).into_iter().flatten().flatten() {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    if n != file && (n.starts_with(&format!("{stem}-s{slot}-")) || (n.starts_with(&format!("{stem}-")) && !n.contains("-s"))) {
+                        let _ = std::fs::remove_file(e.path());
+                    }
+                }
+                super::log(&format!("instructions {slot} saved: {}", g.cached[slot]));
+            }
+        } else {
+            st().lock().unwrap().last = Some(Instant::now());
+        }
+        let (code, resp) = r.ok_or("it didn't answer")?;
+        let b = resp.split_once("\r\n\r\n").map(|x| x.1).unwrap_or("");
+        if code != 200 {
+            return Err(format!("HTTP {code}"));
+        }
+        serde_json::from_str(b).ok().or_else(|| serde_json::from_str(&b[b.find('{')?..=b.rfind('}')?]).ok()).ok_or_else(|| "its answer was unreadable".into())
+    }
+}
+
+fn plan_with_model(text: &str) -> Result<Plan, String> {
+    let chat = recent_chat();
+    let content = if chat.is_empty() { text.to_string() } else { format!("Earlier in this chat:\n{chat}\n\nTheir new message: {text}") };
+    let body = model_request(&content);
+    let t0 = Instant::now();
+    let j = ask_model(&body)?;
+    let out = j["choices"][0]["message"]["content"].as_str().unwrap_or_default();
+    log(&format!("model {:.1} s → {out}", t0.elapsed().as_secs_f32()));
+    let p = serde_json::from_str::<Value>(out).ok().as_ref().and_then(Plan::from_model).ok_or("the model's answer made no sense")?;
+    Ok(settle(p, text))
+}
+
+/// The model often leaves out which way (media, mic): your own words decide, else its pick.
+/// Edits (insert, delete, change a letter) from one word to another.
+fn edits(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut prev = row[0];
+        row[0] = i;
+        for j in 1..=b.len() {
+            let cur = row[j];
+            row[j] = (row[j] + 1).min(row[j - 1] + 1).min(prev + usize::from(a[i - 1] != b[j - 1]));
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
+fn settle(mut p: Plan, ask: &str) -> Plan {
+    let a = ask.to_lowercase();
+    let has = |ws: &[&str]| ws.iter().any(|w| a.contains(w));
+    // the 4B says control for things with tools of their own: "volume_up", "brightness 70",
+    // "lock" (eval 2026-12-14)
+    if p.tool == "control" {
+        let t = p.text.trim().to_lowercase().replace(['_', '-'], " ");
+        let num = t.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse::<u32>().ok()).find(|n| *n <= 100);
+        if ["volume up", "volume down", "play pause", "next", "previous"].contains(&t.as_str()) {
+            p.tool = "media".into();
+            p.text = t.replace(' ', "_");
+        } else if t.starts_with("brightness") || t.contains("screen brighter") || t.contains("dim the screen") {
+            p.tool = "brightness".into();
+            p.count = num.unwrap_or(0);
+        } else if ["lock", "lock pc", "lock the pc", "lock screen", "lock the laptop"].contains(&t.as_str()) {
+            p.tool = "lock".into();
+        } else if t.contains("battery") || t.contains("charging") {
+            p.tool = "status".into();
+        }
+    }
+    // the 4B on the short answers (eval 2026-12-14): a Settings page as an app to open, sticky
+    // notes as pictures
+    if p.tool == "open" && (p.text.to_lowercase().contains("settings") || p.text.to_lowercase().contains("update")) {
+        p.tool = "control".into();
+    }
+    if has(&["sticky note"]) && !["read_text", "watch", "note"].contains(&p.tool.as_str()) {
+        p = Plan { name: String::new(), ..Plan::with_text("read_text", "sticky notes") };
+    }
+    if matches!(p.tool.as_str(), "find" | "list") {
+        // a folder it made up ("the photo of my aadhaar card" → pictures): only when you said it
+        if (p.folder == "pictures" && !has(&["pictures"])) || (p.folder == "documents" && !has(&["documents"])) {
+            p.folder = "any".into();
+        }
+        // a folder you named that it left out
+        if p.folder == "any" {
+            if has(&["download", "downlod"]) {
+                p.folder = "downloads".into();
+            } else if has(&["screenshot", "screensht", "screen shot"]) {
+                p.folder = "screenshots".into();
+            } else if has(&["desktop"]) {
+                p.folder = "desktop".into();
+            }
+        }
+        // a day it made up: only when you said one
+        if p.when != "any" && !has(&["today", "yesterday", "week", "month", "older", "ago", "earlier", "recent", "january", "february", "april", "june", "july", "august", "september", "october", "november", "december"]) {
+            p.when = "any".into();
+        }
+        // "show me my screenshots": a list to pick from, not files sent
+        if p.tool == "find" && has(&["show me", "what's in", "whats in", "list "]) && !has(&["send"]) {
+            p.tool = "list".into();
+            p.count = p.count.max(10);
+        }
+        // the word that says which file, when it left it out: "the invoice pdf", "photo of my
+        // aadhaar card", "the march one" (a miss only costs a look by content: find_files)
+        if p.name.is_empty() {
+            const NOT_NAME: &[&str] = &[
+                "send", "me", "my", "the", "a", "an", "of", "from", "in", "on", "to", "for", "with", "and", "i", "you", "u", "can", "could", "please", "pls", "plz", "need", "want", "get",
+                "give", "find", "show", "share", "that", "this", "it", "one", "ones", "which", "what", "whats", "s", "is", "was", "there", "file", "files", "folder", "pdf", "pdfs", "photo",
+                "photos", "picture", "pictures", "pic", "pics", "image", "images", "img", "screenshot", "screenshots", "screensht", "video", "videos", "clip", "doc", "docs", "document",
+                "documents", "excel", "sheet", "spreadsheet", "word", "song", "songs", "audio", "music", "mp3", "zip", "zips", "archive", "downloads", "download", "downloaded", "desktop",
+                "last", "latest", "newest", "recent", "new", "newer", "old", "older", "first", "today", "yesterday", "week", "month", "got", "saved", "took", "taken", "sent", "made", "just",
+                "no", "not", "yes", "all", "some", "two", "three", "four", "five", "card", "do", "have", "had", "where", "when", "laptop", "pc", "computer", "phone", "again", "other", "now",
+                "did", "does", "done", "about", "any", "every", "everything", "much", "many", "bring", "put", "open", "look", "only", "also", "too", "here", "those", "these", "them",
+                "folders", "kind", "type", "named", "called", "name", "back", "up", "out", "yeah", "ok", "okay", "hey", "hi", "bro", "same", "instead", "rather", "actually",
+            ];
+            // typos count as the word ("snd", "lattest", "frm", "downlods")
+            let near = |w: &str| NOT_NAME.iter().any(|x| x.len() >= 3 && edits(w, x) <= if x.len() <= 5 { 1 } else { 2 });
+            let words: Vec<String> = a.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty() && !NOT_NAME.contains(w) && w.parse::<u32>().is_err() && !near(w)).map(str::to_string).collect();
+            if let [w, ..] = words.as_slice() {
+                if w.chars().count() >= 3 {
+                    p.name = w.clone();
+                }
+            }
+        }
+    }
+    match p.tool.as_str() {
+        // a search with nothing to look for but a name or a kind is a find: the 9B said search for
+        // "send me the invoice pdf" (name "invoice", no text) and "send my last screensht"
+        // (text "screenshot"), eval 2026-12-14
+        "search" => {
+            const NOT_CONTENT: &[&str] = &["screenshot", "screenshots", "screensht", "photo", "photos", "picture", "pictures", "image", "images", "pic", "pdf", "file", "document", "doc", "my", "the", "a", "last", "latest", "newest", "recent", "from"];
+            let t = p.text.to_lowercase();
+            let content: Vec<&str> = t.split_whitespace().filter(|w| !NOT_CONTENT.contains(w)).collect();
+            let name = p.name.trim().to_lowercase();
+            // "the doc about…", "the photo where…": what's inside it, so a real search
+            let describes = has(&[" about ", " where ", " showing ", " shows ", " in which ", " that has "]);
+            if content.is_empty() || (!name.is_empty() && content.join(" ") == name && !describes) {
+                p.tool = "find".into();
+                if has(&["screensh", "screen sh"]) {
+                    p.folder = "screenshots".into();
+                }
+                if p.name.trim().is_empty() && !content.is_empty() {
+                    p.name = content.join(" ");
+                }
+                p.text.clear();
+            }
+        }
+        // "below 30", "charged to 80%": the number you said
+        "watch" if ["battery_low", "charged"].contains(&p.text.as_str()) => {
+            if let Some(n) = a.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse::<u32>().ok()).find(|n| (1..=100).contains(n)) {
+                p.count = n;
+            }
+        }
+        "media" => {
+            let from_words = if has(&["volume up", "louder", "turn up", "increase", "raise"]) {
+                Some("volume_up")
+            } else if has(&["volume down", "quieter", "softer", "lower", "turn down", "decrease", "reduce"]) {
+                Some("volume_down")
+            } else if has(&["next", "skip"]) {
+                Some("next")
+            } else if has(&["previous", "prev", "go back", "last song", "last track"]) {
+                Some("previous")
+            } else if has(&["mute", "silence"]) {
+                Some("mute")
+            } else if has(&["play", "pause", "stop", "resume"]) {
+                Some("play_pause")
+            } else {
+                None
+            };
+            p.text = match from_words {
+                Some(a) => a.into(),
+                None if MEDIA.contains(&p.text.as_str()) => p.text.clone(),
+                None => "play_pause".into(),
+            };
+        }
+        "mic" => {
+            let unmute = has(&["unmute", "back on", "turn on", "switch on", "enable"]);
+            let mute = has(&["mute", "turn off", "switch off", "disable"]);
+            p.text = if unmute || (!mute && p.text == "unmute") { "unmute" } else { "mute" }.into();
+        }
+        "brightness" if p.count == 0 => {
+            p.count = if has(&["dim", "darker", "lower", "down", "reduce"]) { 30 } else { 80 };
+        }
+        _ => {}
+    }
+    p
+}
+
+// ------------------------------------------------------------------ doing it
+
+fn run(m: &Value, p: &Plan) {
+    match p.tool.as_str() {
+        "find" | "list" => find_files(m, p),
+        "search" => content_search(m, p),
+        "watch" => watch(m, p),
+        "pick" => {
+            let act = last_options().lock().unwrap().1.get(p.count as usize - 1).cloned();
+            match act {
+                Some(a) => {
+                    log(&format!("picked {}: {}", p.count, a.label()));
+                    let done = a.run();
+                    if !done.is_empty() {
+                        reply_to(m, &done);
+                    }
+                }
+                None => reply_to(m, "That number isn't one of the options. Tap one, or tell me which in your own words."),
+            }
+        }
+        // a question back, with answers you can tap
+        "ask" => {
+            let q = if p.say.is_empty() { "Can you tell me a bit more about what you need?".to_string() } else { p.say.clone() };
+            if p.options.is_empty() {
+                reply_to(m, &q);
+            } else {
+                choose(m, &q, p.options.iter().map(|o| Act::Say(o.clone())).collect());
+            }
+        }
+        "read_text" => read_text(m, p),
+        "screenshot" => screenshot(m),
+        "status" => reply_to(m, &status(&p.ask)),
+        "clipboard_get" => match win::clipboard_text() {
+            Some((_, f)) if f.private() => reply_to(m, "What's copied is marked private (a password manager, say), so I won't send it."),
+            Some((t, _)) if !t.trim().is_empty() => reply_to(m, &format!("📋 {}", t.chars().take(3900).collect::<String>())),
+            _ => reply_to(m, "There's no text on the PC's clipboard."),
+        },
+        "clipboard_set" if !p.text.is_empty() => confirm(m, Act::Clipboard(p.text.clone())),
+        "open" if !p.text.is_empty() => match resolve_open(&p.text) {
+            // opening is harmless and you asked for it: no Allow button
+            Some((label, target)) => {
+                log(&format!("open {label}: {target}"));
+                reply_to(m, &Act::Open { label, target }.run())
+            }
+            None => reply_to(m, &format!("I couldn't find an app called “{}” on the PC.", p.text)),
+        },
+        "media" => {
+            let a = if MEDIA.contains(&p.text.as_str()) { p.text.as_str() } else { "play_pause" };
+            if a == "play_pause" {
+                return reply_to(m, &play_or_pause(&p.ask));
+            }
+            media_key(a);
+            reply_to(m, match a {
+                "next" => "⏭ Next",
+                "previous" => "⏮ Previous",
+                "mute" => "🔇 Sound muted / unmuted",
+                "volume_up" => "🔊 Louder",
+                "volume_down" => "🔉 Quieter",
+                _ => "⏯ Play / pause",
+            });
+        }
+        "mic" => {
+            let mute = p.text != "unmute";
+            match win::mic_mute(Some(mute)) {
+                Ok(_) => reply_to(m, if mute { "🎙 Mic muted" } else { "🎙 Mic on" }),
+                Err(e) => reply_to(m, &format!("Couldn't change the mic: {e}")),
+            }
+        }
+        "brightness" => {
+            let pct = p.count.min(100);
+            let mut done = 0;
+            for s in crate::bright::list().into_iter().filter(|s| s.level.is_some()) {
+                if crate::bright::set(&s.id, pct).is_ok() {
+                    done += 1;
+                }
+            }
+            reply_to(m, &if done > 0 { format!("☀️ Brightness {pct}%") } else { "I can't change the brightness of these screens.".into() });
+        }
+        "lock" => confirm(m, Act::Lock),
+        "control" => control(m, p),
+        // runs for minutes or hours: never on the worker
+        "claude" => {
+            let (m, ask, task, place) = (m.clone(), p.ask.clone(), p.text.clone(), p.name.clone());
+            std::thread::spawn(move || super::claude::handle(&m, &ask, &task, &place));
+        }
+        "pc" => operate(m, p),
+        "reply" if cant(&p.say) || guesses_about_pc(&p.ask, &p.say) => operate(m, p),
+        "note" if !p.text.is_empty() => {
+            notify::text_to_pc(&p.text);
+            notify::react_ok(m);
+            remember(false, &format!("(showed “{}” on the PC)", p.text));
+        }
+        "help" => reply_to(m, HELP),
+        _ => reply_to(m, if p.say.is_empty() { HELP } else { &p.say }),
+    }
+}
+
+/// Windows itself (control.rs): your own words first, then the model's wording, whose nearest
+/// Settings pages are offered when nothing fits exactly.
+/// "which screen is chrome on", "is bluetooth on?": asking, not telling (a request worded as a
+/// question, "can you turn on dark mode", isn't one).
+fn is_question(ask: &str) -> bool {
+    let t = ask.trim().to_lowercase();
+    let first = t.split(|c: char| !c.is_alphanumeric() && c != '\'').find(|w| !w.is_empty()).unwrap_or("");
+    ["which", "what", "what's", "whats", "where", "where's", "who", "why", "how", "when", "is", "are", "am", "does", "did", "do", "has", "have"].contains(&first) && !t.starts_with("how about")
+}
+
+fn control(m: &Value, p: &Plan) {
+    use super::control::{plan, plan_loose, Cmd, Outcome};
+    // "I didn't ask you to…": put back what it just did (rules)
+    if p.text == "undo" {
+        let done = match plan("undo") {
+            Some(Outcome::Run(c)) => c.run(),
+            _ => "There's nothing to put back.".into(),
+        };
+        return reply_to(m, &format!("Sorry about that. {done}"));
+    }
+    let o = plan(&p.ask).unwrap_or_else(|| plan_loose(if p.text.is_empty() { &p.ask } else { &p.text }));
+    // a question never changes anything ("which screen is deskbud on?" once minimized every
+    // window, 2026-12-14): looking things up and opening pages only, else the doer finds it out
+    if is_question(&p.ask) {
+        let changes = |c: &Cmd| !matches!(c, Cmd::Info(_) | Cmd::Settings { .. } | Cmd::Folder { .. });
+        let unsafe_ = match &o {
+            Outcome::Run(c) | Outcome::Confirm(c) => changes(c),
+            Outcome::Choose(..) => true,
+            Outcome::Say(_) => false,
+        };
+        if unsafe_ {
+            log("control: a question, not an order: to the doer");
+            return operate(m, p);
+        }
+    }
+    match o {
+        Outcome::Run(c) => reply_to(m, &c.run()),
+        Outcome::Confirm(c) => confirm(m, Act::Control(c)),
+        Outcome::Choose(q, cs) => choose(m, &q, cs.into_iter().map(Act::Control).collect()),
+        // nothing in the library does it: Claude does it on the PC
+        Outcome::Say(t) if t.starts_with("I can't") => operate(m, p),
+        Outcome::Say(t) => reply_to(m, &t),
+    }
+}
+
+/// Anything the quick actions here can't do: worked out and done step by step by the local
+/// model (doer.rs).
+fn operate(m: &Value, p: &Plan) {
+    let task = if p.ask.trim().is_empty() { p.text.clone() } else { p.ask.clone() };
+    super::doer::run(m, &task);
+}
+
+/// Open an app, site or folder by name (the doer's open step); None if nothing has that name.
+pub(super) fn open_target(what: &str) -> Option<String> {
+    let (label, target) = resolve_open(what)?;
+    log(&format!("open {label}: {target}"));
+    Some(Act::Open { label, target }.run())
+}
+
+pub(super) fn send_file_pub(m: &Value, path: &Path) {
+    send_file(m, path)
+}
+
+/// ✅ / ❌ for a step the doer wants to take (doer.rs waits for it).
+pub(super) fn ask_doer_perm(doer_id: u64, q: &str) {
+    static NEXT: AtomicU64 = AtomicU64::new(1 << 42);
+    let id = NEXT.fetch_add(1, Ordering::SeqCst);
+    pending().lock().unwrap().insert(id, (Act::DoerPerm { id: doer_id, q: q.to_string() }, Instant::now()));
+    let row = vec![json!({ "text": "✅ Allow", "callback_data": format!("ag:y:{id}") }), json!({ "text": "❌ Deny", "callback_data": format!("ag:n:{id}") })];
+    let chat = notify::linked_chat().unwrap_or(0);
+    let text: String = q.chars().take(3900).collect();
+    if let Err(e) = notify::bot_call("sendMessage", json!({ "chat_id": chat, "text": text, "reply_markup": { "inline_keyboard": [row] } }), 20) {
+        log(&format!("couldn't ask: {e}"));
+    }
+}
+
+/// A reply to a question that states things about your PC it never looked at ("There isn't a
+/// standard app that starts with 'Windows' on your PC"): the doer looks instead.
+fn guesses_about_pc(ask: &str, say: &str) -> bool {
+    let s = say.to_lowercase();
+    is_question(ask) && ["your pc", "your computer", "your laptop", "on your", "installed", "your desktop", "your screen", "your files", "your folder"].iter().any(|w| s.contains(w))
+}
+
+/// A reply that only says it can't: the model didn't see a tool for it, so Claude tries.
+fn cant(say: &str) -> bool {
+    let s = say.trim_start().to_lowercase();
+    ["i can't", "i cannot", "i can not", "i don't have", "i do not have", "i'm unable", "i am unable", "i'm not able", "i am not able", "unfortunately, i can", "sorry, i can't", "i apologize, but"].iter().any(|w| s.starts_with(w))
+}
+
+const HELP: &str = "Ask me in your own words, by text or voice note. For example:\n\
+• send me the last image I downloaded\n\
+• latest 3 screenshots\n\
+• the invoice pdf\n\
+• the picture of a person standing on a wall (/index: how far I've got looking inside your files)\n\
+• send me the text from notepad\n\
+• what did I download today? (then send 2)\n\
+• tell me when the download finishes / when the build is done / if anyone uses my PC (/watches to see them)\n\
+• how many apps are open?\n\
+• screenshot\n\
+• battery\n\
+• what did I copy?\n\
+• open my music app / open youtube.com\n\
+• pause, next, volume up, mute mic\n\
+• brightness 40\n\
+• lock my pc\n\
+• dark mode on, bluetooth off, volume 30, minimize chrome, snap vs code left, what's using my RAM, restart (/pc for all of it)\n\
+A link or a note to self shows up on the PC. Locking and copying ask you first.\n\
+To talk to Claude Code: reply to its message (swipe left on it), or start with claude:\n\
+/agent off: just pass things on to the PC.";
+
+// ---- files
+
+const KINDS: &[(&str, &[&str])] = &[
+    ("image", &["png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "avif", "tif", "tiff"]),
+    ("video", &["mp4", "mkv", "mov", "avi", "webm", "m4v", "wmv"]),
+    ("pdf", &["pdf"]),
+    ("document", &["pdf", "doc", "docx", "xls", "xlsx", "xlsm", "ppt", "pptx", "txt", "csv", "md", "rtf", "odt", "ods", "odp"]),
+    ("audio", &["mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "wma"]),
+    ("archive", &["zip", "rar", "7z", "tar", "gz", "tgz"]),
+];
+
+fn kind_ok(kind: &str, path: &Path) -> bool {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if ["crdownload", "part", "tmp", "partial", "download", "ini", "lnk"].contains(&ext.as_str()) {
+        return false;
+    }
+    match KINDS.iter().find(|(k, _)| *k == kind) {
+        Some((_, exts)) => exts.contains(&ext.as_str()),
+        None => true,
+    }
+}
+
+/// Every word of `name` is in the file's name ("invoice march" matches "Acme Invoice - March.pdf").
+fn name_ok(name: &str, path: &Path) -> bool {
+    let file = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let file: String = file.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    name.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).all(|w| file.contains(w))
+}
+
+pub(super) fn desktop_path() -> PathBuf {
+    desktop_dir()
+}
+
+fn desktop_dir() -> PathBuf {
+    let od = std::env::var("OneDrive").map(|d| PathBuf::from(d).join("Desktop"));
+    match od {
+        Ok(d) if d.is_dir() => d,
+        _ => PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join("Desktop"),
+    }
+}
+
+pub(super) fn folders(f: &str) -> Vec<(String, PathBuf)> {
+    let all = [
+        ("Downloads", win::downloads_dir()),
+        ("Screenshots", win::screenshots_dir()),
+        ("Pictures", win::pictures_dir()),
+        ("Documents", win::documents_dir()),
+        ("Desktop", desktop_dir()),
+    ];
+    all.into_iter().filter(|(n, _)| f == "any" || n.to_lowercase() == f).map(|(n, p)| (n.to_string(), p)).collect()
+}
+
+/// From when to when "today", "last_week", "last_month"… is, in local time (None: any time).
+fn when_range(when: &str) -> Option<(SystemTime, SystemTime)> {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let now = SystemTime::now();
+    let day = Duration::from_secs(86_400);
+    let today = now - Duration::from_secs(t.wHour as u64 * 3600 + t.wMinute as u64 * 60 + t.wSecond as u64);
+    let week = today - day * ((t.wDayOfWeek as u32 + 6) % 7); // Monday
+    let month = today - day * (t.wDay as u32 - 1);
+    let (y, mo) = if t.wMonth == 1 { (t.wYear - 1, 12) } else { (t.wYear, t.wMonth - 1) };
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let prev_days = match mo {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    let last_month = month - day * prev_days;
+    let later = now + day;
+    Some(match when {
+        "today" => (today, later),
+        "yesterday" => (today - day, today),
+        "this_week" => (week, later),
+        "last_week" => (week - day * 7, week),
+        "this_month" => (month, later),
+        "last_month" => (last_month, month),
+        "older" => (SystemTime::UNIX_EPOCH, last_month),
+        _ => return None,
+    })
+}
+
+/// " from yesterday", " from last month"…, for messages.
+fn when_words(when: &str) -> &'static str {
+    match when {
+        "today" => " from today",
+        "yesterday" => " from yesterday",
+        "this_week" => " from this week",
+        "last_week" => " from last week",
+        "this_month" => " from this month",
+        "last_month" => " from last month",
+        "older" => " from before last month",
+        _ => "",
+    }
+}
+
+/// Newest first, up to `count`. Looks 3 folders deep (the organiser sorts Downloads into subfolders).
+fn search(folder: &str, kind: &str, name: &str, when: &str, count: usize) -> Vec<(PathBuf, SystemTime, u64)> {
+    let range = when_range(when);
+    let mut found: Vec<(PathBuf, SystemTime, u64)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut budget = 30_000usize;
+    for (_, root) in folders(folder) {
+        let mut stack = vec![(root, 0u32)];
+        while let Some((dir, depth)) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                budget = budget.saturating_sub(1);
+                if budget == 0 {
+                    break;
+                }
+                let p = e.path();
+                let n = e.file_name().to_string_lossy().to_string();
+                if n.starts_with('.') || n.starts_with('~') {
+                    continue;
+                }
+                let Ok(md) = e.metadata() else { continue };
+                if md.is_dir() {
+                    if depth < 3 && !["node_modules", ".git", "$RECYCLE.BIN"].contains(&n.as_str()) {
+                        stack.push((p, depth + 1));
+                    }
+                    continue;
+                }
+                let modified = md.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                if range.is_some_and(|(from, to)| modified < from || modified >= to) {
+                    continue;
+                }
+                if kind_ok(kind, &p) && name_ok(name, &p) && seen.insert(p.clone()) {
+                    found.push((p, modified, md.len()));
+                }
+            }
+        }
+    }
+    found.sort_by(|a, b| b.1.cmp(&a.1));
+    found.truncate(count);
+    found
+}
+
+fn ago(t: SystemTime) -> String {
+    let s = SystemTime::now().duration_since(t).map(|d| d.as_secs()).unwrap_or(0);
+    match s {
+        0..=89 => "just now".into(),
+        90..=3599 => format!("{} min ago", s / 60),
+        3600..=86_399 => format!("{} h ago", s / 3600),
+        86_400..=172_799 => "yesterday".into(),
+        _ => format!("{} days ago", s / 86_400),
+    }
+}
+
+fn size(b: u64) -> String {
+    if b >= 1_000_000 {
+        format!("{:.1} MB", b as f64 / 1_000_000.0)
+    } else {
+        format!("{} KB", (b / 1000).max(1))
+    }
+}
+
+/// The options shown last ("which one?", a list), for "2" or "the second one" (15 minutes).
+fn last_options() -> &'static Mutex<(Option<Instant>, Vec<Act>)> {
+    static L: OnceLock<Mutex<(Option<Instant>, Vec<Act>)>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new((None, Vec::new())))
+}
+
+fn has_options() -> bool {
+    let g = last_options().lock().unwrap();
+    g.0.is_some_and(|t| t.elapsed() < MEMORY) && !g.1.is_empty()
+}
+
+fn set_options(acts: &[Act]) {
+    *last_options().lock().unwrap() = (Some(Instant::now()), acts.to_vec());
+}
+
+/// Words that say "the newest" ("send the last pdf"): no need to ask which.
+fn wants_newest(ask: &str) -> bool {
+    let a = ask.to_lowercase();
+    a.split(|c: char| !c.is_alphanumeric()).any(|w| ["last", "latest", "newest", "recent", "recently", "just", "new", "most"].contains(&w))
+}
+
+fn find_files(m: &Value, p: &Plan) {
+    let list = p.tool == "list";
+    // "a pdf from downloads" with several there: which one? ("the last pdf", "3 pdfs": no need)
+    let ask_which = !list && p.count <= 1 && !wants_newest(&p.ask);
+    let limit = if list { p.count.clamp(1, 10) as usize } else if ask_which { 30 } else { p.count.clamp(1, 5) as usize };
+    let found = search(&p.folder, &p.kind, &p.name, &p.when, limit);
+    let what = match p.kind.as_str() {
+        "any" => "file",
+        "image" => "image",
+        "pdf" => "PDF",
+        "video" => "video",
+        "document" => "document",
+        "audio" => "audio file",
+        "archive" => "zip",
+        _ => "file",
+    };
+    let place = if p.folder == "any" { "Downloads, Desktop, Documents or Pictures".to_string() } else { folders(&p.folder).first().map(|f| f.0.clone()).unwrap_or_default() };
+    let when = when_words(&p.when);
+    let named = if p.name.is_empty() { String::new() } else { format!(" with “{}” in the name", p.name) };
+    if found.is_empty() && !list && !p.name.is_empty() && super::index::ready() {
+        // no file with that name: maybe one that's about it ("my passport" → a photo of it)
+        log(&format!("no file named {:?}; searching inside files", p.name));
+        return content_search(m, &Plan { tool: "search".into(), text: p.name.clone(), ..p.clone() });
+    }
+    if found.is_empty() {
+        return reply_to(m, &format!("I found no {what}{named}{when} in {place}. Want me to look somewhere else, or for something else?"));
+    }
+    let acts: Vec<Act> = found.iter().map(|(path, t, _)| Act::SendFile { path: path.clone(), label: format!("{} · {}", path.file_name().unwrap_or_default().to_string_lossy(), ago(*t)) }).collect();
+    if list {
+        set_options(&acts);
+        let mut s = String::new();
+        for (i, (path, t, b)) in found.iter().enumerate() {
+            s += &format!("{}. {} · {} · {}\n", i + 1, path.file_name().unwrap_or_default().to_string_lossy(), size(*b), ago(*t));
+        }
+        s += "\nSend a number and I'll send you that file.";
+        let head = if p.say.is_empty() { String::new() } else { format!("{}\n\n", p.say) };
+        let text = format!("{head}{s}");
+        // pictures: show them, numbered, with the list under them
+        let pics: Vec<(usize, Option<PathBuf>)> = found.iter().enumerate().map(|(i, (path, _, _))| (i + 1, is_picture(path).then(|| path.clone()))).collect();
+        if pics.iter().filter(|p| p.1.is_some()).count() * 2 >= pics.len() && text.chars().count() <= 1000 {
+            if let Some(jpg) = contact_sheet(&pics) {
+                let mut extra = vec![("caption", text.clone())];
+                if !m["message_id"].is_null() {
+                    extra.push(("reply_parameters", json!({ "message_id": m["message_id"], "allow_sending_without_reply": true }).to_string()));
+                }
+                if notify::bot_upload("sendPhoto", "photo", "list.jpg", &jpg, &extra).is_ok() {
+                    log(&format!("→ (sheet) {}", text.chars().take(300).collect::<String>()));
+                    remember(false, &text);
+                    return;
+                }
+            }
+        }
+        return reply_to(m, &text);
+    }
+    if ask_which && found.len() > 1 {
+        let n = if found.len() >= limit { format!("lots of {what}s") } else { format!("{} {what}s", found.len()) };
+        return choose(m, &format!("I found {n}{named}{when} in {place}. Which one? (newest first)"), acts);
+    }
+    for (path, _, _) in &found {
+        send_file(m, path);
+    }
+}
+
+/// "The picture of a person on a wall": the files whose content (captions, text) matches.
+fn content_search(m: &Value, p: &Plan) {
+    let q = if p.text.trim().is_empty() { p.name.trim() } else { p.text.trim() };
+    if q.is_empty() {
+        return reply_to(m, "What should I look for? Tell me what's in the picture, or what the document is about.");
+    }
+    if !super::index::ready() {
+        return reply_to(m, &format!("I can't look inside your files yet. {}", super::index::status_line()));
+    }
+    let what = match p.kind.as_str() {
+        "image" => "picture",
+        "pdf" => "PDF",
+        "document" => "document",
+        _ => "file",
+    };
+    let hits = match super::index::search(q, &p.kind, when_range(&p.when)) {
+        Ok(h) => h,
+        Err(e) => return reply_to(m, &format!("The search didn't work: {e}")),
+    };
+    log(&format!("search {q:?}: {}", hits.iter().take(4).map(|h| format!("{:.2} {}", h.score, h.path.file_name().unwrap_or_default().to_string_lossy())).collect::<Vec<_>>().join(", ")));
+    if hits.is_empty() {
+        let left = super::index::not_yet(&p.kind);
+        let more = if left > 0 { format!(" I haven't looked inside {left} of your {what}s yet, so it may be one of those: I look through them while you're away from the PC (send /index to see how far I've got).") } else { String::new() };
+        return reply_to(m, &format!("I couldn't find a {what} with “{q}” in it.{more}"));
+    }
+    let short = |t: &str| {
+        let t: String = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if t.chars().count() > 110 { format!("{}…", t.chars().take(110).collect::<String>().trim_end()) } else { t }
+    };
+    if super::index::clear_winner(&hits) {
+        let h = &hits[0];
+        reply_to(m, &format!("Found it: {}", short(&h.text)));
+        return send_file(m, &h.path);
+    }
+    let acts: Vec<Act> = hits
+        .iter()
+        .map(|h| Act::SendFile { path: h.path.clone(), label: format!("{} · {}", h.path.file_name().unwrap_or_default().to_string_lossy(), ago(SystemTime::UNIX_EPOCH + Duration::from_secs(h.mtime))) })
+        .collect();
+    let mut question = if super::index::sure(&hits[0]) {
+        format!("These look closest to “{q}”. Which one?\n")
+    } else {
+        format!("I didn't find a clear match for “{q}”. The closest I have:\n")
+    };
+    for (i, h) in hits.iter().take(PAGE).enumerate() {
+        question += &format!("\n{}. {}", i + 1, short(&h.text));
+    }
+    choose(m, &question, acts);
+}
+
+fn send_file(m: &Value, path: &Path) {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
+    let md = match std::fs::metadata(path) {
+        Ok(md) => md,
+        Err(_) => return reply_to(m, &format!("{name} isn't there any more.")),
+    };
+    if md.len() > 50 * 1024 * 1024 {
+        return reply_to(m, &format!("{name} is {}: Telegram lets a bot send files up to 50 MB.", size(md.len())));
+    }
+    let data = match std::fs::read(path) {
+        Ok(d) => d,
+        Err(e) => return reply_to(m, &format!("Couldn't read {name}: {e}")),
+    };
+    let modified = md.modified().map(ago).unwrap_or_default();
+    let place = path.parent().map(|p| p.file_name().unwrap_or_default().to_string_lossy().to_string()).unwrap_or_default();
+    let caption = format!("{name}\n{place} · {} · {modified}", size(md.len()));
+    match notify::bot_upload("sendDocument", "document", &name, &data, &[("caption", caption)]) {
+        Ok(_) => {
+            log(&format!("→ sent file {}", path.display()));
+            remember(false, &format!("(sent the file {name})"));
+        }
+        Err(e) => reply_to(m, &format!("Couldn't send {name}: {e}")),
+    }
+}
+
+// ---- text in an app (a Notepad note)
+
+/// "word" → winword.exe, "vs code" → code.exe…: the exe names to look for.
+fn app_exes(app: &str) -> Vec<String> {
+    let a = app.trim().to_lowercase();
+    let a = a.trim_end_matches(".exe");
+    let list: &[&str] = match a {
+        "" | "notepad" | "notes" | "note" | "notepad app" => &["notepad.exe"],
+        "word" | "ms word" | "microsoft word" => &["winword.exe"],
+        "excel" => &["excel.exe"],
+        "vs code" | "vscode" | "code" | "visual studio code" => &["code.exe"],
+        "notepad++" => &["notepad++.exe"],
+        "sticky notes" | "sticky" => &["microsoft.notes.exe"],
+        "wordpad" => &["wordpad.exe"],
+        _ => return vec![format!("{}.exe", a.replace(' ', ""))],
+    };
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+/// Top-level windows of these exes, minimized ones too: (hwnd, title).
+fn app_windows(exes: &[String]) -> Vec<(isize, String)> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, GW_OWNER};
+    unsafe extern "system" fn cb(h: HWND, l: LPARAM) -> BOOL {
+        let v = &mut *(l.0 as *mut Vec<(isize, u32, String)>);
+        if IsWindowVisible(h).as_bool() && GetWindow(h, GW_OWNER).map_or(true, |o| o.0.is_null()) {
+            let mut buf = [0u16; 512];
+            let n = GetWindowTextW(h, &mut buf);
+            if n > 0 {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                v.push((h.0 as isize, pid, String::from_utf16_lossy(&buf[..n as usize])));
+            }
+        }
+        BOOL(1)
+    }
+    let mut v: Vec<(isize, u32, String)> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut v as *mut _ as isize));
+    }
+    v.into_iter()
+        .filter(|(_, pid, _)| {
+            let exe = win::process_name(*pid).to_lowercase();
+            exes.iter().any(|e| exe.ends_with(e.as_str()))
+        })
+        .map(|(h, _, t)| (h, t))
+        .collect()
+}
+
+/// A Notepad tab's name without Notepad's state words ("Questions. Modified." → "Questions").
+fn tab_label(name: &str) -> String {
+    let mut n = name.trim().to_string();
+    for s in [". Modified.", ". Unsaved.", " Modified.", ". Saved."] {
+        if let Some(x) = n.strip_suffix(s) {
+            n = x.to_string();
+        }
+    }
+    n.trim().to_string()
+}
+
+fn words_in(words: &str, hay: &str) -> usize {
+    let h = hay.to_lowercase();
+    words.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 1 && h.contains(w)).count()
+}
+
+fn read_text(m: &Value, p: &Plan) {
+    if remote_on_screen() && crate::win::names_remote_desktop(&p.text) {
+        return reply_to(m, "I don't read anything from a remote desktop.");
+    }
+    let exes = app_exes(&p.text);
+    let app_name = if p.text.trim().is_empty() { "Notepad".to_string() } else { p.text.trim().to_string() };
+    // every window of that app, and in Notepad every tab
+    let mut acts: Vec<(Act, bool)> = Vec::new();
+    let mut wins = app_windows(&exes);
+    // Notepad keeps its tabs when closed: open it and they come back
+    if wins.is_empty() && exes == ["notepad.exe"] && win::shell_open("notepad.exe") {
+        log("read_text: Notepad was closed; opening it");
+        let t = Instant::now();
+        while wins.is_empty() && t.elapsed() < Duration::from_secs(8) {
+            std::thread::sleep(Duration::from_millis(500));
+            wins = app_windows(&exes);
+        }
+        std::thread::sleep(Duration::from_millis(800)); // its tabs load just after the window
+        wins = app_windows(&exes);
+    }
+    for (hwnd, title) in wins {
+        let tabs = uia::tabs(hwnd);
+        if tabs.len() > 1 {
+            for (name, selected) in tabs {
+                let label = tab_label(&name);
+                acts.push((Act::Read { hwnd, tab: Some(name), label }, selected));
+            }
+        } else {
+            let label = title.trim_end_matches(" - Notepad").trim_start_matches('*').to_string();
+            acts.push((Act::Read { hwnd, tab: None, label }, true));
+        }
+    }
+    if acts.is_empty() {
+        return reply_to(m, &format!("{app_name} isn't open on the PC, so there's no text to send. Open it there, or ask me for a file instead."));
+    }
+    // the words you said pick it ("the note about the nightly build")
+    if !p.name.is_empty() {
+        let best = acts.iter().map(|(a, _)| words_in(&p.name, &a.label())).max().unwrap_or(0);
+        if best > 0 {
+            acts.retain(|(a, _)| words_in(&p.name, &a.label()) == best);
+        }
+    }
+    if acts.len() == 1 {
+        let (a, _) = acts.remove(0);
+        let done = a.run();
+        if !done.is_empty() {
+            reply_to(m, &done);
+        }
+        return;
+    }
+    // the open one first
+    acts.sort_by_key(|(_, sel)| !*sel);
+    let n = acts.len();
+    let list = acts
+        .into_iter()
+        .map(|(a, sel)| match a {
+            Act::Read { hwnd, tab, label } if sel => Act::Read { hwnd, tab, label: format!("{label}  (open now)") },
+            a => a,
+        })
+        .collect();
+    choose(m, &format!("You have {n} notes open in {app_name}. Which one should I send?"), list);
+}
+
+/// Send a note's text: as a message, or as a .txt when it's too long for one.
+fn send_text_block(label: &str, text: &str) -> String {
+    let t = text.trim_end();
+    if t.trim().is_empty() {
+        return format!("“{label}” is empty.");
+    }
+    remember(false, &format!("(sent the text of “{label}”)"));
+    if t.chars().count() <= 3800 {
+        return format!("📝 {label}\n\n{t}");
+    }
+    let name: String = label.chars().filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-').take(50).collect();
+    let name = if name.trim().is_empty() { "Note".to_string() } else { name.trim().to_string() };
+    match notify::bot_upload("sendDocument", "document", &format!("{name}.txt"), t.as_bytes(), &[("caption", format!("📝 {label} ({} characters)", t.chars().count()))]) {
+        Ok(_) => String::new(),
+        Err(e) => format!("Couldn't send it: {e}"),
+    }
+}
+
+/// UI Automation: Notepad's tabs, and the text in a window (or one of its tabs).
+mod uia {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::*;
+
+    fn auto() -> Option<IUIAutomation> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()
+        }
+    }
+
+    fn all(a: &IUIAutomation, el: &IUIAutomationElement, ct: UIA_CONTROLTYPE_ID) -> Vec<IUIAutomationElement> {
+        unsafe {
+            let Ok(cond) = a.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(ct.0)) else { return Vec::new() };
+            let Ok(arr) = el.FindAll(TreeScope_Descendants, &cond) else { return Vec::new() };
+            (0..arr.Length().unwrap_or(0)).filter_map(|i| arr.GetElement(i).ok()).collect()
+        }
+    }
+
+    fn name(e: &IUIAutomationElement) -> String {
+        unsafe { e.CurrentName().map(|b| b.to_string()).unwrap_or_default() }
+    }
+
+    fn selected(e: &IUIAutomationElement) -> bool {
+        unsafe { e.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId).and_then(|p| p.CurrentIsSelected()).is_ok_and(|b| b.as_bool()) }
+    }
+
+    fn select(e: &IUIAutomationElement) -> bool {
+        unsafe { e.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId).and_then(|p| p.Select()).is_ok() }
+    }
+
+    /// The window's tabs (name, open now); none for a window without tabs.
+    pub fn tabs(hwnd: isize) -> Vec<(String, bool)> {
+        let Some(a) = auto() else { return Vec::new() };
+        unsafe {
+            let Ok(w) = a.ElementFromHandle(HWND(hwnd as *mut _)) else { return Vec::new() };
+            all(&a, &w, UIA_TabItemControlTypeId).iter().map(|t| (name(t), selected(t))).filter(|(n, _)| !n.is_empty()).collect()
+        }
+    }
+
+    fn doc_text(a: &IUIAutomation, w: &IUIAutomationElement) -> Option<String> {
+        unsafe {
+            for ct in [UIA_DocumentControlTypeId, UIA_EditControlTypeId] {
+                for e in all(a, w, ct) {
+                    if let Ok(tp) = e.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId) {
+                        if let Ok(t) = tp.DocumentRange().and_then(|r| r.GetText(200_000)) {
+                            return Some(t.to_string().replace("\r\n", "\n").replace('\r', "\n"));
+                        }
+                    }
+                }
+            }
+            None
+        }
+    }
+
+    /// The window's text; with `tab`, that tab's (shown for a moment, then the one you had is back).
+    pub fn read(hwnd: isize, tab: Option<&str>) -> Result<String, String> {
+        let a = auto().ok_or("UI Automation isn't available")?;
+        unsafe {
+            let w = a.ElementFromHandle(HWND(hwnd as *mut _)).map_err(|_| "that window has closed")?;
+            let mut back = None;
+            if let Some(t) = tab {
+                let items = all(&a, &w, UIA_TabItemControlTypeId);
+                let target = items.iter().find(|e| name(e) == t).ok_or("that note was closed")?;
+                if !selected(target) {
+                    back = items.iter().find(|e| selected(e)).cloned();
+                    if !select(target) {
+                        return Err("Notepad didn't switch to that note".into());
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(350));
+                }
+            }
+            let text = doc_text(&a, &w);
+            if let Some(b) = back {
+                let _ = select(&b);
+            }
+            text.ok_or_else(|| "I can't read the text in that window".into())
+        }
+    }
+}
+
+// ---- screenshot
+
+/// Never a picture of a remote desktop (Horizon, Citrix, Remote Desktop): that's someone else's
+/// computer, often your employer's, and not yours to send anywhere.
+fn remote_on_screen() -> bool {
+    win::windows().iter().any(|w| win::is_remote_desktop(&win::process_name(w.pid)))
+}
+
+/// All screens as a JPEG, at most `max_w` pixels wide; never while a remote desktop is open.
+pub(super) fn screen_jpg(max_w: u32) -> Result<Vec<u8>, String> {
+    if remote_on_screen() {
+        return Err("A remote desktop is open on the PC, so I won't take a screenshot.".into());
+    }
+    capture().and_then(|(w, h, bgra)| {
+        let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+        for px in bgra.chunks_exact(4) {
+            rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+        }
+        let img = image::RgbImage::from_raw(w, h, rgb).ok_or("bad picture")?;
+        let img = if w > max_w { image::imageops::resize(&img, max_w, (h as u64 * max_w as u64 / w as u64) as u32, image::imageops::FilterType::Triangle) } else { img };
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85).encode_image(&img).map_err(|e| e.to_string())?;
+        Ok(out.into_inner())
+    })
+}
+
+fn screenshot(m: &Value) {
+    if remote_on_screen() {
+        return reply_to(m, "A remote desktop is open on the PC, so I won't take a screenshot.");
+    }
+    // a photo for Telegram: at most 10 MB and 10000 px around
+    let shot = screen_jpg(4500);
+    match shot {
+        Ok(jpg) => {
+            let name = format!("Screen {}.jpg", chrono_stamp());
+            if let Err(e) = notify::bot_upload("sendPhoto", "photo", &name, &jpg, &[]) {
+                reply_to(m, &format!("Couldn't send the screenshot: {e}"));
+            }
+        }
+        Err(e) => reply_to(m, &format!("Couldn't take a screenshot: {e}")),
+    }
+}
+
+fn chrono_stamp() -> String {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{}-{:02}-{:02} {:02}.{:02}.{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
+/// All screens, as BGRA rows top to bottom.
+fn capture() -> Result<(u32, u32, Vec<u8>), String> {
+    use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN};
+    unsafe {
+        let (x, y) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+        let (w, h) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        if w <= 0 || h <= 0 {
+            return Err("no screen".into());
+        }
+        let screen = GetDC(None);
+        let mem = CreateCompatibleDC(Some(screen));
+        let bmp = CreateCompatibleBitmap(screen, w, h);
+        let old = SelectObject(mem, bmp.into());
+        let ok = BitBlt(mem, 0, 0, w, h, Some(screen), x, y, SRCCOPY | CAPTUREBLT).is_ok();
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        SelectObject(mem, old);
+        let rows = if ok { GetDIBits(mem, bmp, 0, h as u32, Some(buf.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS) } else { 0 };
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+        if rows != h {
+            return Err("the screen couldn't be read (is the PC locked?)".into());
+        }
+        Ok((w as u32, h as u32, buf))
+    }
+}
+
+// ---- status
+
+/// An app's everyday name from its process ("ms-teams.exe" → "Teams").
+pub(super) fn app_label(pid: u32) -> String {
+    let exe = win::process_name(pid).to_lowercase();
+    match exe.trim_end_matches(".exe") {
+        "horizon-client" | "vmware-view" => "Horizon".to_string(),
+        "ms-teams" => "Teams".to_string(),
+        "code" => "VS Code".to_string(),
+        "winword" => "Word".to_string(),
+        "powerpnt" => "PowerPoint".to_string(),
+        "olk" => "Outlook".to_string(),
+        "windowsterminal" => "Terminal".to_string(),
+        _ => crate::media::friendly(&win::process_name(pid)),
+    }
+}
+
+/// Every app with a window on the desktop, minimized ones too, in z-order (front first):
+/// (app name, how many windows, all minimized).
+fn open_apps() -> Vec<(String, usize, bool)> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    unsafe extern "system" fn cb(h: HWND, l: LPARAM) -> BOOL {
+        let v = &mut *(l.0 as *mut Vec<(u32, bool)>);
+        if !IsWindowVisible(h).as_bool() || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.0.is_null()) {
+            return BOOL(1);
+        }
+        if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 || GetWindowTextLengthW(h) == 0 {
+            return BOOL(1);
+        }
+        let mut cloaked: u32 = 0;
+        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut std::ffi::c_void, 4);
+        if cloaked != 0 {
+            return BOOL(1);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        v.push((pid, IsIconic(h).as_bool()));
+        BOOL(1)
+    }
+    let mut v: Vec<(u32, bool)> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut v as *mut _ as isize));
+    }
+    let me = std::process::id();
+    let mut apps: Vec<(String, usize, bool)> = Vec::new();
+    for (pid, min) in v {
+        let exe = win::process_name(pid).to_lowercase();
+        if pid == me || exe.is_empty() || ["explorer.exe", "textinputhost.exe", "applicationframehost.exe", "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe"].contains(&exe.as_str()) {
+            continue;
+        }
+        if exe.starts_with("deskbud") {
+            continue; // the buddy himself
+        }
+        let name = app_label(pid);
+        if name.is_empty() {
+            continue;
+        }
+        match apps.iter_mut().find(|a| a.0 == name) {
+            Some(a) => {
+                a.1 += 1;
+                a.2 &= min;
+            }
+            None => apps.push((name, 1, min)),
+        }
+    }
+    apps
+}
+
+fn battery_line() -> String {
+    let (has, pct, charging) = win::battery();
+    if !has {
+        return "🔌 It's plugged in (no battery).".into();
+    }
+    let left = if charging {
+        String::new()
+    } else {
+        win::battery_secs().map(|s| format!(", about {}h {:02}m left", s / 3600, s / 60 % 60)).unwrap_or_default()
+    };
+    format!("🔋 {pct}%{}{left}.", if charging { ", charging" } else { ", on battery" })
+}
+
+/// Answers what you asked: the battery, what's open, what's in front, or all of it.
+pub(super) fn status(ask: &str) -> String {
+    let a = ask.to_lowercase();
+    let has = |ws: &[&str]| ws.iter().any(|w| a.contains(w));
+    let battery = has(&["battery", "charge", "charging", "power", "plugged"]);
+    let apps = has(&["app", "open", "running", "window", "program"]);
+    let front = has(&["front", "focus", "doing", "using", "working on"]);
+    let all = !(battery || apps || front);
+    let mut out: Vec<String> = Vec::new();
+    if battery || all {
+        out.push(battery_line());
+    }
+    if apps || all {
+        let list = open_apps();
+        let names: Vec<String> = list
+            .iter()
+            .map(|(n, k, min)| {
+                let mut s = n.clone();
+                if *k > 1 {
+                    s += &format!(" ({k} windows)");
+                }
+                if *min {
+                    s += " (minimized)";
+                }
+                s
+            })
+            .collect();
+        out.push(match list.len() {
+            0 => "No apps are open.".into(),
+            1 => format!("🪟 1 app is open: {}.", names[0]),
+            n => format!("🪟 {n} apps are open: {}.", names.join(", ")),
+        });
+    }
+    if front || all || apps {
+        if let Some(f) = win::foreground() {
+            let exe = app_label(f.pid);
+            let title: String = f.title.chars().take(70).collect();
+            out.push(format!("👉 In front: {exe}{}", if title.is_empty() || title == exe { String::new() } else { format!(" ({title})") }));
+        } else if front {
+            out.push("👉 Nothing is in front (the desktop).".into());
+        }
+    }
+    if win::is_locked() && (front || all) {
+        out.push("🔒 The PC is locked.".into());
+    }
+    out.join("\n")
+}
+
+// ---- open
+
+/// What to open for "chrome", "spotify", "youtube.com": a Start menu shortcut or an address.
+fn resolve_open(what: &str) -> Option<(String, String)> {
+    let w = what.trim();
+    let lw = w.to_lowercase();
+    if lw.starts_with("http://") || lw.starts_with("https://") {
+        return Some((w.to_string(), w.to_string()));
+    }
+    if !lw.contains(' ') && lw.contains('.') && !lw.ends_with(".exe") {
+        return Some((w.to_string(), format!("https://{w}")));
+    }
+    let builtin = match lw.as_str() {
+        "settings" => Some(("Settings", "ms-settings:")),
+        "calculator" | "calc" => Some(("Calculator", "calculator:")),
+        "notepad" => Some(("Notepad", "notepad.exe")),
+        "explorer" | "file explorer" | "files" => Some(("File Explorer", "explorer.exe")),
+        "downloads" | "downloads folder" => None,
+        "youtube" => Some(("YouTube", "https://youtube.com")),
+        "gmail" => Some(("Gmail", "https://mail.google.com")),
+        _ => None,
+    };
+    if let Some((l, t)) = builtin {
+        return Some((l.into(), t.into()));
+    }
+    if lw.starts_with("downloads") {
+        return Some(("Downloads".into(), win::downloads_dir().to_string_lossy().into()));
+    }
+    // "my music app": whichever player is installed, not a guess at Spotify
+    if matches!(lw.trim_start_matches("my ").trim_start_matches("the "), "music" | "music app" | "music player" | "songs") {
+        let apps = start_apps();
+        for want in ["apple music", "spotify", "media player"] {
+            if let Some((n, id)) = apps.iter().find(|(n, _)| n.to_lowercase() == want) {
+                return Some((n.clone(), format!(r"shell:AppsFolder\{id}")));
+            }
+        }
+    }
+    // the Start menu's shortcuts: the shortest name that has every word
+    let roots = [
+        PathBuf::from(std::env::var("ProgramData").unwrap_or_default()).join(r"Microsoft\Windows\Start Menu\Programs"),
+        PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join(r"Microsoft\Windows\Start Menu\Programs"),
+    ];
+    let words: Vec<&str> = lw.split_whitespace().filter(|w| !["app", "the", "my"].contains(w)).collect();
+    if words.is_empty() {
+        return None;
+    }
+    let mut best: Option<(usize, String, PathBuf)> = None;
+    for r in roots {
+        let mut stack = vec![(r, 0)];
+        while let Some((d, depth)) = stack.pop() {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if depth < 3 {
+                        stack.push((p, depth + 1));
+                    }
+                    continue;
+                }
+                if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk") || x.eq_ignore_ascii_case("url")) {
+                    continue;
+                }
+                let stem = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+                let ls = stem.to_lowercase();
+                if ls.contains("uninstall") || ls.contains("readme") || ls.contains("help") {
+                    continue;
+                }
+                if words.iter().all(|w| ls.contains(w)) && best.as_ref().is_none_or(|b| ls.len() < b.0) {
+                    best = Some((ls.len(), stem, p));
+                }
+            }
+        }
+    }
+    if let Some((_, label, p)) = best {
+        return Some((label, p.to_string_lossy().into()));
+    }
+    // Store apps (Apple Music, WhatsApp…) have no shortcut file: ask Windows' own app list
+    start_apps()
+        .into_iter()
+        .filter(|(n, _)| {
+            let ln = n.to_lowercase();
+            words.iter().all(|w| ln.contains(w)) && !ln.contains("uninstall")
+        })
+        .min_by_key(|(n, _)| n.len())
+        .map(|(n, id)| (n, format!(r"shell:AppsFolder\{id}")))
+}
+
+/// Every app on the Start menu as (name, AppID), Store apps included.
+/// Asking takes ~1.5 s, so the list is kept for ten minutes.
+fn start_apps() -> Vec<(String, String)> {
+    static CACHE: Mutex<Option<(Instant, Vec<(String, String)>)>> = Mutex::new(None);
+    if let Some((t, v)) = CACHE.lock().unwrap().as_ref() {
+        if t.elapsed() < Duration::from_secs(600) {
+            return v.clone();
+        }
+    }
+    use std::os::windows::process::CommandExt;
+    let out = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ForEach-Object { $_.Name + \"`t\" + $_.AppID }",
+        ])
+        .creation_flags(0x0800_0000)
+        .output();
+    let v: Vec<(String, String)> = match out {
+        Ok(o) => String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter_map(|l| l.split_once('\t'))
+            .map(|(n, id)| (n.trim().to_string(), id.trim().to_string()))
+            .filter(|(n, id)| !n.is_empty() && !id.is_empty())
+            .collect(),
+        Err(e) => {
+            log(&format!("start apps: {e}"));
+            vec![]
+        }
+    };
+    if !v.is_empty() {
+        *CACHE.lock().unwrap() = Some((Instant::now(), v.clone()));
+    }
+    v
+}
+
+// ---- keys
+
+/// What "play"/"pause" should mean right now, like a phone assistant would:
+/// play with nothing playing opens your music app and starts it; play while
+/// something plays says so instead of pausing it.
+fn play_or_pause(ask: &str) -> String {
+    let l = ask.to_lowercase();
+    let wants_stop = ["pause", "stop", "shut", "quiet"].iter().any(|w| l.contains(w));
+    let wants_play = !wants_stop && ["play", "resume", "start", "music", "song", "put on"].iter().any(|w| l.contains(w));
+    let now = win::now_playing();
+    let what = |n: &win::NowPlaying| {
+        if n.title.is_empty() { String::new() } else if n.artist.is_empty() { format!(": {}", n.title) } else { format!(": {} by {}", n.title, n.artist) }
+    };
+    match now {
+        Some(n) if n.playing && wants_play => format!("🎵 Already playing{}.", what(&n)),
+        Some(n) if !n.playing && wants_stop => "Nothing is playing.".into(),
+        Some(n) => {
+            media_key("play_pause");
+            if n.playing { format!("⏸ Paused{}.", what(&n)) } else { format!("▶️ Playing{}.", what(&n)) }
+        }
+        None if wants_stop => "Nothing is playing.".into(),
+        None => {
+            // no player open: start the installed music app, then press play once it's up
+            let Some((label, target)) = resolve_open("music") else {
+                media_key("play_pause");
+                return "⏯ Pressed play, but I couldn't find a music app on the PC.".into();
+            };
+            if !win::shell_open(&target) {
+                return format!("{label} didn't open.");
+            }
+            log(&format!("play: opened {label}"));
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_secs(25) {
+                std::thread::sleep(Duration::from_millis(1500));
+                if let Some(n) = win::now_playing() {
+                    if !n.playing {
+                        std::thread::sleep(Duration::from_millis(800));
+                        media_key("play_pause");
+                        std::thread::sleep(Duration::from_millis(1500));
+                    }
+                    return match win::now_playing() {
+                        Some(n) if n.playing => format!("▶️ Opened {label} and it's playing{}.", what(&n)),
+                        _ => format!("Opened {label}, but it didn't start playing. Pick something in it, or tell me a song."),
+                    };
+                }
+            }
+            format!("{label} is open. Nothing has started yet: it may need you to pick something.")
+        }
+    }
+}
+
+fn media_key(a: &str) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let (vk, times) = match a {
+        "next" => (VK_MEDIA_NEXT_TRACK, 1),
+        "previous" => (VK_MEDIA_PREV_TRACK, 1),
+        "mute" => (VK_VOLUME_MUTE, 1),
+        "volume_up" => (VK_VOLUME_UP, 5),
+        "volume_down" => (VK_VOLUME_DOWN, 5),
+        _ => (VK_MEDIA_PLAY_PAUSE, 1),
+    };
+    let key = |up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() } },
+    };
+    for _ in 0..times {
+        unsafe {
+            SendInput(&[key(false), key(true)], std::mem::size_of::<INPUT>() as i32);
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+// ------------------------------------------------------------------ asking first
+
+const ASK_FOR: Duration = Duration::from_secs(10 * 60);
+
+#[derive(Debug, Clone)]
+enum Act {
+    Open { label: String, target: String },
+    Clipboard(String),
+    Lock,
+    /// choices ("which one?"): no Allow / Deny, the tap is the answer
+    SendFile { path: PathBuf, label: String },
+    Read { hwnd: isize, tab: Option<String>, label: String },
+    /// an answer you tapped: as if you'd typed it
+    Say(String),
+    /// the next page of options
+    More { question: String, all: Vec<Act>, start: usize },
+    /// stop a "tell me when…"
+    Unwatch { id: u64, label: String },
+    /// something on Windows itself (control.rs)
+    Control(super::control::Cmd),
+    /// which project Claude should work in
+    ClaudeProject { label: String, cwd: String, task: String },
+    /// a permission Claude asked for, in a run started from the phone (claude.rs)
+    ClaudePerm { id: String, q: String },
+    /// a step the doer asked about (doer.rs)
+    DoerPerm { id: u64, q: String },
+}
+
+impl Act {
+    fn question(&self) -> String {
+        match self {
+            Act::Open { label, .. } => format!("Open {label} on the PC?"),
+            Act::Clipboard(t) => format!("Copy this to the PC's clipboard?\n\n{}", t.chars().take(500).collect::<String>()),
+            Act::Lock => "Lock the PC?".into(),
+            Act::SendFile { label, .. } | Act::Read { label, .. } => label.clone(),
+            Act::Say(t) => t.clone(),
+            Act::More { .. } => "More…".into(),
+            Act::Unwatch { label, .. } => label.clone(),
+            Act::Control(c) => c.question(),
+            Act::ClaudeProject { label, .. } => label.clone(),
+            Act::ClaudePerm { q, .. } | Act::DoerPerm { q, .. } => q.clone(),
+        }
+    }
+    /// Its button.
+    fn label(&self) -> String {
+        match self {
+            Act::SendFile { label, .. } | Act::Read { label, .. } | Act::Say(label) | Act::Unwatch { label, .. } => label.clone(),
+            Act::Control(c) => c.label(),
+            Act::ClaudeProject { label, .. } => label.clone(),
+            Act::ClaudePerm { .. } | Act::DoerPerm { .. } => "Allow".into(),
+            a => a.question(),
+        }
+    }
+    /// Do it; what to tell you ("" when it sent something itself).
+    fn run(&self) -> String {
+        match self {
+            Act::SendFile { path, .. } => {
+                send_file(&Value::Null, path);
+                String::new()
+            }
+            Act::Say(t) => {
+                handle(&json!({ "text": t }), GEN.load(Ordering::SeqCst));
+                String::new()
+            }
+            Act::More { question, all, start } => {
+                show_page(&Value::Null, question, all.clone(), *start);
+                String::new()
+            }
+            Act::Read { hwnd, tab, label } => {
+                let clean = label.trim_end_matches("  (open now)");
+                match uia::read(*hwnd, tab.as_deref()) {
+                    Ok(t) => {
+                        log(&format!("read {} characters from {clean:?}", t.chars().count()));
+                        send_text_block(clean, &t)
+                    }
+                    Err(e) => format!("Couldn't read “{clean}”: {e}"),
+                }
+            }
+            Act::Open { label, target } => {
+                if win::shell_open(target) { format!("{label} is opening.") } else { format!("{label} didn't open.") }
+            }
+            Act::Clipboard(t) => {
+                if win::set_clipboard_text(t) { "It's on the clipboard: Ctrl+V to paste.".into() } else { "The clipboard was busy: try again.".into() }
+            }
+            Act::Lock => {
+                use std::os::windows::process::CommandExt;
+                match std::process::Command::new("rundll32.exe").args(["user32.dll,LockWorkStation"]).creation_flags(0x0800_0000).spawn() {
+                    Ok(_) => "Locked.".into(),
+                    Err(e) => format!("Couldn't lock it: {e}"),
+                }
+            }
+            Act::Control(c) => c.run(),
+            Act::ClaudeProject { cwd, task, .. } => super::claude::picked(cwd, task),
+            Act::ClaudePerm { id, .. } => super::claude::answer(id, "yes"),
+            Act::DoerPerm { id, .. } => super::doer::answer(*id, true),
+            Act::Unwatch { id, .. } => match super::watch::stop(*id) {
+                Some(w) => format!("OK, I've stopped watching for {}.", super::watch::describe(&w)),
+                None => "That one had already finished.".into(),
+            },
+        }
+    }
+}
+
+// ---- for "tell me when…" (watch.rs)
+
+pub(super) fn tell(text: &str) {
+    reply_to(&Value::Null, text);
+}
+pub(super) fn send_path(p: &Path) {
+    send_file(&Value::Null, p);
+}
+pub(super) fn send_screen() {
+    screenshot(&Value::Null);
+}
+pub(super) fn offer_lock() {
+    confirm(&Value::Null, Act::Lock);
+}
+pub(super) fn kind_matches(kind: &str, p: &Path) -> bool {
+    kind_ok(if kind.is_empty() { "any" } else { kind }, p)
+}
+pub(super) fn name_matches(name: &str, p: &Path) -> bool {
+    name.trim().is_empty() || name_ok(name, p)
+}
+pub(super) fn size_words(b: u64) -> String {
+    size(b)
+}
+
+/// The watch tool: start one, list them, or stop one.
+fn watch(m: &Value, p: &Plan) {
+    let a = p.ask.to_lowercase();
+    match p.text.as_str() {
+        "list" => reply_to(m, &watches_text()),
+        "stop" => {
+            let all = super::watch::list();
+            let words: Vec<String> = p.name.to_lowercase().split_whitespace().map(String::from).collect();
+            let hits: Vec<_> = all.iter().filter(|w| words.iter().all(|x| super::watch::describe(w).to_lowercase().contains(x.as_str()))).collect();
+            match hits.as_slice() {
+                [] if all.is_empty() => reply_to(m, "I'm not watching for anything."),
+                [] => reply_to(m, &format!("I'm not watching for that. {}", watches_text())),
+                [one] => reply_to(m, &Act::Unwatch { id: one.id, label: String::new() }.run()),
+                many => choose(m, "Which one should I stop watching?", many.iter().map(|w| Act::Unwatch { id: w.id, label: super::watch::describe(w) }).collect()),
+            }
+        }
+        what => {
+            let w = super::watch::Watch {
+                id: 0,
+                what: what.to_string(),
+                name: p.name.clone(),
+                kind: if p.kind == "any" { String::new() } else { p.kind.clone() },
+                count: p.count,
+                send: a.contains("send"),
+                shot: a.contains("screenshot") || a.contains("screen shot"),
+                since: 0,
+            };
+            match super::watch::add(w) {
+                Ok(t) => reply_to(m, &t),
+                Err(e) => reply_to(m, &e),
+            }
+        }
+    }
+}
+
+fn watches_text() -> String {
+    let all = super::watch::list();
+    if all.is_empty() {
+        return "I'm not watching for anything. Ask me like “tell me when the download finishes”.".into();
+    }
+    let mut s = "I'm watching for:".to_string();
+    for (i, w) in all.iter().enumerate() {
+        s += &format!("\n{}. {}", i + 1, super::watch::describe(w));
+    }
+    s + "\n\nSay “stop watching” to stop one."
+}
+
+// ---- for Claude Code from the phone (claude.rs)
+
+pub(super) fn say(m: &Value, text: &str) {
+    reply_to(m, text);
+}
+
+pub(super) fn choose_claude_project(m: &Value, question: &str, picks: Vec<(String, String, String)>) {
+    choose(m, question, picks.into_iter().map(|(label, cwd, task)| Act::ClaudeProject { label, cwd, task }).collect());
+}
+
+/// ✅ Allow / ✅ All edits this run (edits only) / ❌ Deny for something Claude wants to do.
+pub(super) fn ask_claude_perm(ask_id: &str, q: &str, edit: bool) {
+    static NEXT: AtomicU64 = AtomicU64::new(1 << 41);
+    let id = NEXT.fetch_add(1, Ordering::SeqCst);
+    pending().lock().unwrap().insert(id, (Act::ClaudePerm { id: ask_id.to_string(), q: q.to_string() }, Instant::now()));
+    let mut row = vec![json!({ "text": "✅ Allow", "callback_data": format!("ag:y:{id}") })];
+    if edit {
+        row.push(json!({ "text": "✅ All edits this run", "callback_data": format!("ag:a:{id}") }));
+    }
+    row.push(json!({ "text": "❌ Deny", "callback_data": format!("ag:n:{id}") }));
+    let chat = notify::linked_chat().unwrap_or(0);
+    let text: String = q.chars().take(3900).collect();
+    if let Err(e) = notify::bot_call("sendMessage", json!({ "chat_id": chat, "text": text, "reply_markup": { "inline_keyboard": [row] } }), 20) {
+        log(&format!("couldn't ask: {e}"));
+    }
+}
+
+fn pending() -> &'static Mutex<HashMap<u64, (Act, Instant)>> {
+    static P: OnceLock<Mutex<HashMap<u64, (Act, Instant)>>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn confirm(m: &Value, act: Act) {
+    static NEXT: AtomicU64 = AtomicU64::new(1 << 40); // apart from choice ids (group * 100 + n)
+    let id = NEXT.fetch_add(1, Ordering::SeqCst);
+    let q = act.question();
+    log(&format!("→ asks: {q}"));
+    remember(false, &q);
+    pending().lock().unwrap().insert(id, (act, Instant::now()));
+    let chat = notify::linked_chat().unwrap_or(0);
+    let _ = notify::bot_call(
+        "sendMessage",
+        json!({
+            "chat_id": chat, "text": q,
+            "reply_parameters": { "message_id": m["message_id"], "allow_sending_without_reply": true },
+            "reply_markup": { "inline_keyboard": [[{ "text": "✅ Allow", "callback_data": format!("ag:y:{id}") }, { "text": "❌ Deny", "callback_data": format!("ag:n:{id}") }]] },
+        }),
+        20,
+    );
+}
+
+// ------------------------------------------------------------------ voice
+
+fn whisper_dir() -> PathBuf {
+    base_dir().join("whisper")
+}
+
+/// The best speech model there: small, then base, then tiny.
+fn whisper_model() -> Option<PathBuf> {
+    ["ggml-small.bin", "ggml-base.bin", "ggml-tiny.bin", "ggml-small.en.bin", "ggml-base.en.bin"].iter().map(|n| whisper_dir().join("models").join(n)).find(|p| p.exists())
+}
+
+const WHISPER_HINT: &str = "Send me the last PDF from Downloads. Open Notepad and send the text. Take a screenshot. Lock my PC. Open Chrome, Spotify, VS Code. Volume up, next song, mute mic. Brightness 40. What did I copy? Deskbud, Telegram, WhatsApp.";
+
+fn transcribe(ogg: &[u8]) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    let cli = whisper_dir().join("bin").join("whisper-cli.exe");
+    let model = whisper_model();
+    let (true, Some(model)) = (cli.exists(), model) else {
+        return Err(super::models::waiting(None).unwrap_or_else(|| format!("speech-to-text isn't installed (whisper-cli.exe and a ggml model in {})", whisper_dir().display())));
+    };
+    let ff = crate::convert::ffmpeg().ok_or("FFmpeg isn't installed (winget install Gyan.FFmpeg)")?;
+    let dir = std::env::temp_dir().join("deskbud-agent");
+    let _ = std::fs::create_dir_all(&dir);
+    let n = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let (src, wav) = (dir.join(format!("{n}.ogg")), dir.join(format!("{n}.wav")));
+    std::fs::write(&src, ogg).map_err(|e| e.to_string())?;
+    let conv = std::process::Command::new(ff)
+        .args(["-y", "-loglevel", "error", "-i"])
+        .arg(&src)
+        .args(["-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
+        .arg(&wav)
+        .creation_flags(0x0800_0000)
+        .output();
+    let _ = std::fs::remove_file(&src);
+    if !conv.is_ok_and(|o| o.status.success()) {
+        let _ = std::fs::remove_file(&wav);
+        return Err("FFmpeg couldn't read the voice note".into());
+    }
+    // whisper reads a 30 s window however short the note: 768 (~15 s; 1500 is 30 s) and greedy
+    // took the 8 kept voice notes from 7.8 s to 3.5 s each, all 8 right (one better than before).
+    // Sized to the clip (192-320) was faster still but repeated and misheard (2026-12-14).
+    let secs = std::fs::metadata(&wav).map(|m| m.len() as f64 / 32000.0).unwrap_or(30.0);
+    let ctx = (((secs + 2.0) * 50.0).ceil() as u32).clamp(768, 1500).to_string();
+    let out = std::process::Command::new(&cli)
+        .arg("-m")
+        .arg(&model)
+        .arg("-f")
+        .arg(&wav)
+        // English (you speak it to me), primed with words you'll say, so "notepad" isn't "note pad"
+        .args(["-nt", "-np", "-l", "en", "-t", "8", "-bs", "1", "-bo", "1", "-ac", &ctx, "--prompt", WHISPER_HINT])
+        .current_dir(whisper_dir().join("bin"))
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW; normal priority: you're waiting on it
+        .output();
+    let _ = std::fs::remove_file(&wav);
+    let out = out.map_err(|e| format!("whisper didn't run ({e})"))?;
+    if !out.status.success() {
+        return Err("whisper failed".into());
+    }
+    Ok(clean_transcript(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// whisper's text without its markers ("[BLANK_AUDIO]", "(music)").
+fn clean_transcript(s: &str) -> String {
+    let mut out = String::new();
+    let mut skip = 0;
+    for c in s.chars() {
+        match c {
+            '[' | '(' => skip += 1,
+            ']' | ')' if skip > 0 => skip -= 1,
+            _ if skip == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files(folder: &str, kind: &str, count: u32) -> Option<Plan> {
+        Some(Plan::files(folder, kind, count))
+    }
+
+    #[test]
+    fn rules_send_recent_files() {
+        assert_eq!(rules("send me the last image I downloaded", false), files("downloads", "image", 1));
+        assert_eq!(rules("Send me last downloaded image", false), files("downloads", "image", 1));
+        assert_eq!(rules("latest 3 screenshots", false), files("screenshots", "image", 3));
+        assert_eq!(rules("last pdf", false), files("any", "pdf", 1));
+        assert_eq!(rules("last download", false), files("downloads", "any", 1));
+        assert_eq!(rules("send me the last two videos from downloads", false), files("downloads", "video", 2));
+        assert_eq!(rules("last screenshot", false), files("screenshots", "image", 1));
+        assert_eq!(rules("show me my recent downloads", false), Some(Plan { tool: "list".into(), ..Plan::files("downloads", "any", 10) }));
+    }
+
+    #[test]
+    fn rules_leave_names_to_the_model() {
+        assert_eq!(rules("send me the last invoice pdf", false), None);
+        assert_eq!(rules("last thing Rahul sent", false), None);
+        assert_eq!(rules("open chrome", false), None);
+        assert_eq!(rules("last one", false), None);
+    }
+
+    #[test]
+    fn rules_quick_actions() {
+        assert_eq!(rules("screenshot", false).unwrap().tool, "screenshot");
+        assert_eq!(rules("What's on my screen?", false).unwrap().tool, "screenshot");
+        assert_eq!(rules("Lock my PC", false).unwrap().tool, "lock");
+        assert_eq!(rules("battery", false).unwrap().tool, "status");
+        assert_eq!(rules("next song", false), Some(Plan::with_text("media", "next")));
+        assert_eq!(rules("mute mic", false), Some(Plan::with_text("mic", "mute")));
+        assert_eq!(rules("https://example.com/a?b=1", false), Some(Plan::with_text("note", "https://example.com/a?b=1")));
+    }
+
+    #[test]
+    fn watch_rules_need_no_model() {
+        let t = |s: &str| rules(s, false).map(|p| (p.tool, p.text, p.count, p.kind));
+        assert_eq!(t("Let me when the charger gets unplugged."), Some(("watch".into(), "unplugged".into(), 0, "any".into())));
+        assert_eq!(t("tell me when it's plugged in"), Some(("watch".into(), "plugged_in".into(), 0, "any".into())));
+        assert_eq!(t("tell me if my battery goes below 30%"), Some(("watch".into(), "battery_low".into(), 30, "any".into())));
+        assert_eq!(t("ping me when it's charged to 80"), Some(("watch".into(), "charged".into(), 80, "any".into())));
+        assert_eq!(t("tell me when the zip finishes downloading"), Some(("watch".into(), "download".into(), 1, "archive".into())));
+        assert_eq!(t("tell me if anyone uses my laptop"), Some(("watch".into(), "activity".into(), 0, "any".into())));
+        assert_eq!(t("let me know when my meeting ends"), Some(("watch".into(), "call_ends".into(), 0, "any".into())));
+        assert_eq!(t("tell me when the build is done"), Some(("watch".into(), "cpu_idle".into(), 0, "any".into())));
+        assert_eq!(t("remind me when charger is unplugged"), Some(("watch".into(), "unplugged".into(), 0, "any".into())));
+        assert_eq!(t("keep an eye on the battery and tell me if it drops below 15"), Some(("watch".into(), "battery_low".into(), 15, "any".into())));
+        assert_eq!(t("when my laptop gets unplugged message me"), Some(("watch".into(), "unplugged".into(), 0, "any".into())));
+        // not watches: a reminder note stays a note
+        assert_eq!(t("remind me to call mom"), None);
+        assert_eq!(t("tell me a joke"), None);
+        assert!(quick("tell me when the charger gets unplugged").is_some());
+    }
+
+    #[test]
+    fn watch_numbers_and_list() {
+        let p = settle(Plan { text: "battery_low".into(), ..Plan::new("watch") }, "tell me if my battery goes below 30");
+        assert_eq!(p.count, 30);
+        assert_eq!(rules("what are you watching?", false), Some(Plan::with_text("watch", "list")));
+    }
+
+    #[test]
+    fn cancel_words() {
+        for t in ["cancel", "Never mind", "nvm", "forget it!", "/cancel"] {
+            assert!(is_cancel(t), "{t}");
+        }
+        for t in ["stop the music", "stop", "cancel my meeting", "pause"] {
+            assert!(!is_cancel(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn quick_ones_skip_the_queue() {
+        for t in ["pause", "next song", "lock my pc", "screenshot", "battery", "mute mic", "send me the last image i downloaded"] {
+            assert!(quick(t).is_some(), "{t}");
+        }
+        for t in ["find me a picture of a watch", "send my resume", "open notepad and send me the text"] {
+            assert!(quick(t).is_none(), "{t}");
+        }
+    }
+
+    #[test]
+    fn numbers_pick_from_the_last_list_only() {
+        assert_eq!(rules("2", true).unwrap(), Plan { count: 2, ..Plan::new("pick") });
+        assert_eq!(rules("the second one", true).unwrap().count, 2);
+        assert_eq!(rules("first", true).unwrap().count, 1);
+        assert_eq!(rules("send the 3rd one", true).unwrap().count, 3);
+        assert_eq!(rules("send 3", true).unwrap().count, 3);
+        assert_eq!(rules("2", false), None);
+    }
+
+    #[test]
+    fn model_answers_are_checked() {
+        let p = Plan::from_model(&json!({ "tool": "find", "folder": "C:\\Windows", "kind": "exe", "name": "x", "count": 999, "text": "", "say": "" })).unwrap();
+        assert_eq!((p.folder.as_str(), p.kind.as_str(), p.count), ("any", "any", 100));
+        assert_eq!(Plan::from_model(&json!({ "tool": "shell", "text": "del *" })), None);
+        // only a number you send picks from a list, never the model
+        assert_eq!(Plan::from_model(&json!({ "tool": "pick", "count": 1 })), None);
+    }
+
+    #[test]
+    fn file_matching() {
+        assert!(name_ok("invoice march", Path::new(r"C:\d\Acme Invoice - March.pdf")));
+        assert!(!name_ok("invoice april", Path::new(r"C:\d\Acme Invoice - March.pdf")));
+        assert!(name_ok("", Path::new(r"C:\d\x.pdf")));
+        assert!(kind_ok("image", Path::new("a.JPG")));
+        assert!(!kind_ok("image", Path::new("a.pdf")));
+        assert!(!kind_ok("any", Path::new("a.crdownload")));
+        assert!(kind_ok("document", Path::new("a.docx")));
+    }
+
+    /// The model's picks for asks the rules don't take. Needs a llama-server on AGENT_PORT running
+    /// the text model, like text actions start it:
+    /// AGENT_PORT=8490 cargo test --release --lib agent::tests::eval_model -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn eval_model() {
+        use std::io::{Read, Write};
+        let port: u16 = std::env::var("AGENT_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8490);
+        // (ask, tool, folder, kind, name words that must be there)
+        let cases: &[(&str, &str, &str, &str, &str)] = &[
+            ("send me the invoice pdf", "find", "any", "pdf", "invoice"),
+            ("pls send me my resume", "find", "any", "", "resume"),
+            ("can you send the photo of my aadhaar card", "find", "any", "image", "aadhaar"),
+            ("what did i download today", "list", "downloads", "any", ""),
+            ("what's in my downloads folder", "list", "downloads", "", ""),
+            ("send me the excel sheet from desktop", "find", "desktop", "document", ""),
+            ("send the 2 newest videos", "find", "any", "video", ""),
+            ("i need the boarding pass i downloaded", "find", "downloads", "", "boarding"),
+            ("open chrome", "open", "", "", ""),
+            ("open spotify on my laptop", "open", "", "", ""),
+            ("open github.com", "open", "", "", ""),
+            ("yt pls", "open", "", "", ""),
+            ("play some music", "media", "", "", ""),
+            ("stop the song", "media", "", "", ""),
+            ("turn the volume up", "media", "", "", ""),
+            ("make it louder", "media", "", "", ""),
+            ("skip this track", "media", "", "", ""),
+            ("mute my microphone please", "mic", "", "", ""),
+            ("turn my mic back on", "mic", "", "", ""),
+            ("make the screen brighter", "brightness", "", "", ""),
+            ("set brightness to 70", "brightness", "", "", ""),
+            ("lock the laptop now", "lock", "", "", ""),
+            ("is my laptop charging", "status", "", "", ""),
+            ("how much charge is left", "status", "", "", ""),
+            ("which apps are open", "status", "", "", ""),
+            ("what's on the screen right now", "screenshot", "", "", ""),
+            ("show me what my pc is showing", "screenshot", "", "", ""),
+            ("send me what I copied", "clipboard_get", "", "", ""),
+            ("copy this to my pc: meeting at 5 in room 4", "clipboard_set", "", "", ""),
+            ("remind me to buy milk", "note", "", "", ""),
+            ("note: call the bank tomorrow", "note", "", "", ""),
+            ("delete all my screenshots", "pc", "", "", ""),
+            ("how many folders are there on the home screen", "pc", "", "", ""),
+            ("what's the biggest file in my downloads", "pc", "", "", ""),
+            ("is there any app that starts with windows", "pc", "", "", ""),
+            // from the Telegram test, 2026-12-14 22.21: both minimized every window
+            ("Which screen currently are in?", "pc", "", "", ""),
+            ("Which screen is currently deskbud inn?", "pc", "", "", ""),
+            ("which screen is chrome on", "pc", "", "", ""),
+            ("find me a picture of a person standing on a wall", "search", "", "image", ""),
+            ("the photo where we're all at the beach", "search", "", "image", ""),
+            ("send the screenshot of that shipping dashboard", "search", "", "", ""),
+            ("the doc about converting crystal reports", "search", "", "", ""),
+            ("pic of the watch from that reel", "search", "", "image", ""),
+            ("shut down the pc", "control", "", "", ""),
+            ("hi", "reply", "", "", ""),
+            ("what can you do", "help", "", "", ""),
+            ("send my last screensht", "find", "screenshots", "", ""),
+            ("snd me lattest pdf frm downlods", "find", "downloads", "pdf", ""),
+            ("the zip file i got yesterday", "find", "", "archive", ""),
+            ("send the song i downloaded", "find", "downloads", "audio", ""),
+            ("photo of the whiteboard from my screenshots", "find", "screenshots", "image", "whiteboard"),
+            ("can you open notepad and send me the text", "read_text", "", "", ""),
+            ("send me what i wrote in notepad", "read_text", "", "", ""),
+            ("send the note about questions for sam", "read_text", "", "", "sam"),
+            ("whats in my sticky notes", "read_text", "", "", ""),
+            ("why is my laptop slow", "control", "", "", ""),
+            // Windows itself, worded so the rules miss them (the model must say control)
+            ("could you switch the whole thing to the dark look", "control", "", "", ""),
+            ("my earbuds wont connect, turn on the bluetooth thing", "control", "", "", ""),
+            ("set the sound to like 35 percent", "control", "", "", ""),
+            ("get the chrome window out of the way", "control", "", "", ""),
+            ("put vs code on the right half of the screen", "control", "", "", ""),
+            ("bring outlook to the front", "control", "", "", ""),
+            ("which program is eating all my memory", "control", "", "", ""),
+            ("am i running out of storage", "control", "", "", ""),
+            ("take me to the windows update page", "control", "", "", ""),
+            ("restart the laptop in a bit", "control", "", "", ""),
+            ("cancel that restart", "control", "", "", ""),
+            ("throw away everything in the recycle bin", "control", "", "", ""),
+            ("what wifi network is it connected to", "control", "", "", ""),
+            ("thanks bro", "reply", "", "", ""),
+            ("the pdf i downloaded yesterday", "find", "downloads", "pdf", ""),
+            ("can you lock my laptop please", "lock", "", "", ""),
+            ("stop the music", "media", "", "", ""),
+            ("send whatever is in notepad", "read_text", "", "", ""),
+            ("lower the screen brightness", "brightness", "", "", ""),
+            ("hows the battery", "status", "", "", ""),
+            ("show me my screenshots", "list", "screenshots", "", ""),
+            ("Them: send me the text from notepad\nYou: You have 18 notes open in Notepad. Which one should I send?\n---the one about sam", "read_text", "", "", "sam"),
+            ("Them: send the invoice pdf\nYou: I found 3 files with “invoice” in the name. Which one?\n---the march one", "find", "", "pdf", "march"),
+            ("send me that file", "ask", "", "", ""),
+            ("can you get me the photo from last week", "find", "", "image", ""),
+            ("Them: send me a pdf from downloads\nYou: I found 14 PDFs in Downloads. Which one? (newest first) Options: 1. Invoice.pdf · 2 h ago; 2. Boarding pass.pdf · yesterday\n---no it was from last month", "find", "downloads", "pdf", ""),
+            ("Them: open notepad and send the text\nYou: You have 18 notes open in Notepad. Which one should I send? Options: 1. fix-test.txt (open now); 2. Questions for Sam\n---the sam one", "read_text", "", "", "sam"),
+            ("open my music app", "open", "", "", ""),
+        ];
+        let ask = |text: &str| -> (Value, f32) {
+            let body = model_request(text);
+            let t0 = Instant::now();
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).expect("no server on AGENT_PORT");
+            write!(s, "POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).unwrap();
+            let b = out.split_once("\r\n\r\n").unwrap().1;
+            let j: Value = serde_json::from_str(&b[b.find('{').unwrap()..=b.rfind('}').unwrap()]).unwrap();
+            let tm = &j["timings"];
+            let f = |k: &str| tm[k].as_f64().unwrap_or(0.0);
+            STATS.lock().unwrap().push((f("prompt_n"), f("prompt_ms"), f("predicted_n"), f("predicted_ms")));
+            eprintln!("          [read {} tok in {:.1} s, wrote {} tok in {:.1} s]", f("prompt_n"), f("prompt_ms") / 1000.0, f("predicted_n"), f("predicted_ms") / 1000.0);
+            (serde_json::from_str(j["choices"][0]["message"]["content"].as_str().unwrap()).unwrap(), t0.elapsed().as_secs_f32())
+        };
+        static STATS: Mutex<Vec<(f64, f64, f64, f64)>> = Mutex::new(Vec::new());
+        let (mut right, mut secs) = (0, Vec::new());
+        let only = std::env::var("EVAL_ONLY").ok();
+        let cases: Vec<_> = cases.iter().filter(|c| only.as_ref().is_none_or(|o| o.split('|').any(|x| c.0.contains(x)))).collect();
+        for (text, tool, folder, kind, name) in cases.iter().copied() {
+            if let Some(p) = rules(text, false).filter(|_| !text.contains("\n---")) {
+                let ok = p.tool == *tool && (folder.is_empty() || p.folder == *folder) && (kind.is_empty() || p.kind == *kind);
+                right += ok as usize;
+                eprintln!("{} rules  {text:?} → {p:?}", if ok { "ok  " } else { "MISS" });
+                continue;
+            }
+            // "history\n---ask": a follow-up, with the chat before it
+            let content = match text.split_once("\n---") {
+                Some((chat, now)) => format!("Earlier in this chat:\n{chat}\n\nTheir new message: {now}"),
+                None => text.to_string(),
+            };
+            let (v, t) = ask(&content);
+            secs.push(t);
+            let p = Plan::from_model(&v).map(|p| settle(p, text.rsplit("\n---").next().unwrap_or(text)));
+            // what control() would really do: a question that would change something goes to the doer
+            let p = p.map(|mut p| {
+                use super::super::control::{plan, plan_loose, Cmd, Outcome};
+                if p.tool == "reply" && (cant(&p.say) || guesses_about_pc(text, &p.say)) {
+                    p.tool = "pc".into();
+                }
+                if p.tool == "control" && is_question(text) {
+                    let o = plan(text).unwrap_or_else(|| plan_loose(if p.text.is_empty() { text } else { &p.text }));
+                    let changes = match &o {
+                        Outcome::Run(c) | Outcome::Confirm(c) => !matches!(c, Cmd::Info(_) | Cmd::Settings { .. } | Cmd::Folder { .. }),
+                        Outcome::Choose(..) => true,
+                        Outcome::Say(_) => false,
+                    };
+                    if changes {
+                        p.tool = "pc".into();
+                    }
+                }
+                p
+            });
+            let want_text = [
+                ("play some music", "play_pause"), ("stop the song", "play_pause"), ("turn the volume up", "volume_up"), ("make it louder", "volume_up"),
+                ("skip this track", "next"), ("mute my microphone please", "mute"), ("turn my mic back on", "unmute"),
+            ]
+            .iter()
+            .find(|(a, _)| a == text)
+            .map(|x| x.1);
+            let ok = p.as_ref().is_some_and(|p| {
+                want_text.is_none_or(|w| p.text == w)
+                    && p.tool == *tool
+                    && (folder.is_empty() || p.folder == *folder)
+                    && (kind.is_empty() || p.kind == *kind)
+                    && name.split_whitespace().all(|w| p.name.to_lowercase().contains(w))
+            });
+            // control: its wording must land on an exact action (only looked up, nothing runs)
+            let landed = p.as_ref().filter(|p| p.tool == "control").map(|p| super::super::control::plan(text).unwrap_or_else(|| super::super::control::plan_loose(&p.text)));
+            let ok = ok && !landed.as_ref().is_some_and(|o| matches!(o, super::super::control::Outcome::Say(t) if t.starts_with("I can't")));
+            right += ok as usize;
+            eprintln!("{} {t:5.1}s  {text:?}\n          → {}", if ok { "ok  " } else { "MISS" }, v);
+            if let Some(o) = landed {
+                eprintln!("          ⇒ {o:?}");
+            }
+        }
+        secs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        eprintln!("\n{right}/{} right; median {:.1} s, slowest {:.1} s", cases.len(), secs[secs.len() / 2], secs[secs.len() - 1]);
+        // warm requests only (the first reads the whole instructions)
+        let st = STATS.lock().unwrap();
+        let warm: Vec<_> = st.iter().skip(1).collect();
+        if !warm.is_empty() {
+            let n = warm.len() as f64;
+            let sum = |i: usize| warm.iter().map(|x| [x.0, x.1, x.2, x.3][i]).sum::<f64>();
+            eprintln!(
+                "warm: read {:.0} tok in {:.2} s ({:.0} t/s), wrote {:.0} tok in {:.2} s ({:.1} t/s) per ask",
+                sum(0) / n, sum(1) / n / 1000.0, sum(0) / sum(1) * 1000.0, sum(2) / n, sum(3) / n / 1000.0, sum(2) / sum(3) * 1000.0
+            );
+        }
+    }
+
+    #[test]
+    fn your_words_settle_which_way() {
+        let m = |t: &str, ask: &str| settle(Plan::with_text("media", t), ask).text;
+        assert_eq!(m("", "turn the volume up"), "volume_up");
+        assert_eq!(m("play_pause", "make it quieter"), "volume_down");
+        assert_eq!(m("", "skip this track"), "next");
+        assert_eq!(m("", "stop the song"), "play_pause");
+        assert_eq!(m("next", "do the thing"), "next");
+        let mic = |t: &str, ask: &str| settle(Plan::with_text("mic", t), ask).text;
+        assert_eq!(mic("", "turn my mic back on"), "unmute");
+        assert_eq!(mic("unmute", "mute my microphone please"), "mute");
+        assert_eq!(mic("", "unmute me"), "unmute");
+        assert_eq!(settle(Plan::new("brightness").tap_count(0), "dim the screen").count, 30);
+    }
+
+    impl Plan {
+        fn tap_count(mut self, n: u32) -> Plan {
+            self.count = n;
+            self
+        }
+    }
+
+    /// Reads the open Notepad's tab names and the tab open now (never switches tabs):
+    /// cargo test --release --lib agent::tests::uia_reads_notepad -- --ignored --nocapture
+    #[test]
+    #[ignore] // reads this PC's windows and battery
+    fn status_answers() {
+        for ask in ["how many apps are opened now?", "what's the battery percentage", "what's in front", "pc status"] {
+            println!("{ask}\n{}\n", status(ask));
+        }
+    }
+
+    #[test]
+    #[ignore] // SHEET_FILES=path;path… SHEET_OUT=out.jpg: draws a contact sheet to look at
+    fn draws_a_sheet() {
+        let items: Vec<(usize, Option<PathBuf>)> = std::env::var("SHEET_FILES").unwrap().split(';').enumerate().map(|(i, p)| (i + 1, Some(PathBuf::from(p)))).collect();
+        let t = Instant::now();
+        let jpg = contact_sheet(&items).unwrap();
+        println!("{} KB in {:.2} s", jpg.len() / 1024, t.elapsed().as_secs_f32());
+        std::fs::write(std::env::var("SHEET_OUT").unwrap(), jpg).unwrap();
+    }
+
+    #[test]
+    #[ignore] // reads this PC's installed apps; opens nothing
+    fn store_apps_resolve() {
+        for ask in ["music", "my music app", "apple music", "whatsapp", "chrome", "notepad"] {
+            println!("{ask:>14} → {:?}", resolve_open(ask));
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn uia_reads_notepad() {
+        let (hwnd, title) = app_windows(&app_exes("notepad")).into_iter().next().expect("open Notepad first");
+        let tabs = uia::tabs(hwnd);
+        eprintln!("{title:?}: {} tabs; open now: {:?}", tabs.len(), tabs.iter().find(|t| t.1).map(|t| tab_label(&t.0)));
+        let text = uia::read(hwnd, None).unwrap();
+        eprintln!("open tab has {} characters, starts {:?}", text.chars().count(), text.chars().take(25).collect::<String>());
+        assert!(!tabs.is_empty());
+    }
+
+    /// One ask, timed (prompt-cache tests): AGENT_PORT=8490 AGENT_ASK="hi" cargo test … time_one -- --ignored
+    #[test]
+    #[ignore]
+    fn time_one() {
+        use std::io::{Read, Write};
+        let port: u16 = std::env::var("AGENT_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8490);
+        let ask = std::env::var("AGENT_ASK").unwrap_or_else(|_| "hi".into());
+        let body = model_request(&ask);
+        let t0 = Instant::now();
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(s, "POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        let b = out.split_once("\r\n\r\n").unwrap().1;
+        let j: Value = serde_json::from_str(&b[b.find('{').unwrap()..=b.rfind('}').unwrap()]).unwrap();
+        eprintln!("secs {:.1}: cached {} of {} prompt tokens → {}", t0.elapsed().as_secs_f32(), j["usage"]["prompt_tokens_details"]["cached_tokens"], j["usage"]["prompt_tokens"], j["choices"][0]["message"]["content"]);
+    }
+
+    #[test]
+    fn questions_dont_change_things() {
+        assert!(is_question("Which screen currently are in?"));
+        assert!(is_question("is bluetooth on"));
+        assert!(is_question("what's using my ram"));
+        assert!(!is_question("can you turn on dark mode"));
+        assert!(!is_question("minimize chrome"));
+        assert!(!is_question("could you switch the whole thing to the dark look"));
+        let r = |t: &str| rules(t, false).map(|p| (p.tool, p.text));
+        assert_eq!(r("I didn’t asked you to maximize"), Some(("control".into(), "undo".into())));
+        assert_eq!(r("put it back"), Some(("control".into(), "undo".into())));
+    }
+
+    #[test]
+    fn tab_names_and_apps() {
+        assert_eq!(tab_label("Questions for Sam. Modified."), "Questions for Sam");
+        assert_eq!(tab_label("fix-test.txt"), "fix-test.txt");
+        assert_eq!(app_exes("Notepad"), vec!["notepad.exe"]);
+        assert_eq!(app_exes("vs code"), vec!["code.exe"]);
+        assert_eq!(words_in("nightly build", "In the nightly build notes"), 2);
+    }
+
+    #[test]
+    fn transcripts_lose_markers() {
+        assert_eq!(clean_transcript(" [BLANK_AUDIO]\n"), "");
+        assert_eq!(clean_transcript(" (music) Send me the last PDF.\n"), "Send me the last PDF.");
+    }
+}

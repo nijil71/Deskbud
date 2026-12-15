@@ -29,6 +29,7 @@ mod shelf;
 mod trash;
 mod update;
 mod win;
+mod ai;
 
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -1454,6 +1455,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if ai::organize::on_args(app, &_args) { return; }
             let _ = app.emit_to("main", "tray", "summon");
         }))
         .plugin(tauri_plugin_store::Builder::default().build())
@@ -1631,6 +1633,7 @@ pub fn run() {
             cc::worker(handle.clone());
             notify::start(handle.clone());
             inbox::worker(handle.clone());
+            ai::setup(&handle);
             Ok(())
         })
         .build(tauri::generate_context!())

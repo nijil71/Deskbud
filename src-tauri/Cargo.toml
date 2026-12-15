@@ -78,6 +78,12 @@ features = [
   "Win32_UI_Shell_PropertiesSystem",
   "Win32_Storage_FileSystem",
   "Win32_System_Com_StructuredStorage",
+  "Win32_UI_Accessibility",
+  "Win32_System_JobObjects",
+  "Win32_Globalization",
+  "Data_Pdf",
+  "Devices_Radios",
+  "Win32_System_ProcessStatus",
 ]
 
 # Dev builds: line numbers for our own code, no debug info for dependencies. Builds come out
