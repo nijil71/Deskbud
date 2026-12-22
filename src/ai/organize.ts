@@ -58,7 +58,7 @@ function draw() {
 
   const inPlace = r.done.filter((d) => !d.folder && d.renamed);
   if (inPlace.length) main.append(later(`Renamed where they are (${inPlace.length})`, "Their names said nothing, so I named them from what's inside.", inPlace.map((d) => `${d.name} → ${d.renamed}`), true));
-  if (r.left.length) main.append(later(`Left where they were (${r.left.length})`, "I wasn't sure about these, so they stay. I won't ask about them again until they change.", r.left.map((s) => (s.why ? `${s.name} — ${s.why}` : s.name)), r.left.length <= OPEN_UP_TO));
+  if (r.left.length) main.append(later(`Left where they were (${r.left.length})`, "These fit no folder, or I couldn't look at them, so they stay.", r.left.map((s) => (s.why ? `${s.name} — ${s.why}` : s.name)), r.left.length <= OPEN_UP_TO));
   if (r.skipped.length) main.append(later(`Not touched (${r.skipped.length})`, "", r.skipped.map((s) => `${s.name} — ${s.why}`)));
   if (r.failed.length) main.append(later(`Couldn't move (${r.failed.length})`, "Open somewhere, or Windows said no.", r.failed.map((s) => `${s.name} — ${s.why}`), true, "err"));
   main.scrollTop = top;
@@ -78,7 +78,7 @@ function status(r: Report, moved: number, renamed: number) {
   const did = [moved && `moved ${plural(moved, "file")}`, renamed && `renamed ${renamed}`].filter(Boolean).join(", ");
   switch (r.stage) {
     case "running": line(`Looked at ${r.looked} of ${r.total}${did ? `: ${did}` : ""}`, r.note || "Everything stays on this PC."); break;
-    case "done": line(did ? `Done: ${did}` : "Done. Nothing needed moving.", r.left.length ? `${plural(r.left.length, "file")} I wasn't sure about stayed put. Nothing was sent anywhere.` : "Everything was done on this PC; nothing was sent anywhere."); break;
+    case "done": line(did ? `Done: ${did}` : "Done. Nothing needed moving.", r.left.length ? `${plural(r.left.length, "file")} stayed put. Nothing was sent anywhere.` : "Everything was done on this PC; nothing was sent anywhere."); break;
     case "stopped": line(`Stopped${did ? ` after I ${did}` : ""}`, "The files I didn't get to stay where they are."); break;
     case "undone": line("Put back", "Every file is back where it was, under its old name."); break;
   }
