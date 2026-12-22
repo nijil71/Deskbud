@@ -92,8 +92,9 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 
 - **Writing help anywhere.** Select text and press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> to rephrase it, make it polite or shorter, or explain it. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> fixes the spelling and grammar of whatever you're typing.
 - **Tidy folders and find anything.** Files are sorted by what's in them, and you can search your documents and pictures by their contents.
+- **“Hey buddy”** *(experimental)*. Say what you want, in your own words: open an app, search, type, play a video, set a timer. He sees what's on your screen, so “close this” and “where's the save button?” just work.
 - **A phone assistant** *(experimental)*. Ask your PC for a file, or for anything else, from Telegram.
-- **Runs on your PC.** A small open model downloads when you switch a helper on (1.3 GB for writing help). Or use your own: a .gguf file, Ollama, LM Studio, or a cloud API with your key. Turn on only the helpers you want. [How it works →](docs/AI.md)
+- **Deskbud Mind, our own model, on your PC.** One small model (1.3 GB) does all of it, and it reads the situation, not just your words: what's open, what's on screen, what you just asked. Nothing leaves your PC. Or use your own model: a .gguf file, Ollama, LM Studio, or a cloud API with your key. Turn on only the helpers you want. [How it works →](docs/AI.md)
 
 **[See every feature in detail →](docs/FEATURES.md)**
 

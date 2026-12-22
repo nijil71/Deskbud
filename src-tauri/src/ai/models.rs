@@ -1,10 +1,12 @@
 //! Deskbud's own models, downloaded when a feature that needs them is switched on: the switch is
 //! the one click. Only what's missing comes down, in the background, from where each project
-//! publishes it (models.json: pinned versions, sizes and SHA-256), never re-hosted by us.
+//! publishes it (models.json: pinned versions, sizes and SHA-256). Deskbud Mind is ours: it comes
+//! from its Hugging Face page, with a copy on the GitHub release as the `mirror`.
 //!
 //! What's needed comes from the settings and the PC's RAM (`plan`, a pure function):
-//!   writing help → the engine + the 2B ("Better writing": the 4B instead);
-//!   Tidy / Find / Phone on Deskbud's model → the 4B + its picture reader (8 GB of RAM or more);
+//!   writing help → the engine + Deskbud Mind;
+//!   Tidy / Find / Phone on Deskbud's model → Mind + its picture reader (6 GB of RAM or more);
+//!   "Hey buddy" → speech recognition of its own (ears.rs) + Mind (6 GB of RAM or more);
 //!   Find → the search model; Phone → speech to text (whisper).
 //! A model of your own (a file, a server, a cloud) needs nothing downloaded, except the engine to
 //! run a file.
@@ -47,6 +49,9 @@ pub struct Pack {
 #[derive(Clone, Debug, Deserialize)]
 pub struct FileSpec {
     pub url: String,
+    /// the same file elsewhere, tried when `url` keeps failing (the bytes and checksum are the same)
+    #[serde(default)]
+    pub mirror: Option<String>,
     pub sha256: String,
     pub size: u64,
     /// under %LOCALAPPDATA%\Deskbud: the file, or for a zip the folder it's unpacked into
@@ -76,8 +81,12 @@ pub fn pack(id: &str) -> Option<&'static Pack> {
     manifest().iter().find(|p| p.id == id)
 }
 
-/// Total RAM the 4B features need. A PC sold as 8 GB shows about 7.7 (some goes to the GPU).
-pub const BIG_RAM_MB: u64 = 7000;
+/// Total RAM Tidy, Find and Phone need: Mind and its picture reader take about 3 GB while they
+/// work. A PC sold as 6 GB shows about 5.8; one sold as 4 GB is too tight.
+pub const BRAIN_RAM_MB: u64 = 5500;
+/// "Hey buddy" keeps about 0.9 GB for its ears for as long as it's on, and Mind beside them: not
+/// on a 4 GB PC.
+pub const EARS_RAM_MB: u64 = 5500;
 
 /// What the settings need downloaded (in the order they come down: the engine, then the writing
 /// model, so writing help works soonest), and the features this PC hasn't the RAM for.
@@ -92,7 +101,7 @@ pub fn plan(c: &Cfg, total_ram_mb: u64) -> Plan {
     if !c.on {
         return p;
     }
-    let big_ok = total_ram_mb >= BIG_RAM_MB;
+    let brain_ok = total_ram_mb >= BRAIN_RAM_MB;
     let mut engine = false;
     let mut packs: Vec<&'static str> = Vec::new();
     let mut add = |id: &'static str| {
@@ -104,7 +113,7 @@ pub fn plan(c: &Cfg, total_ram_mb: u64) -> Plan {
         match c.models.writing {
             Choice::Default => {
                 engine = true;
-                add(if c.better_writing && big_ok { "big" } else { "small" });
+                add("mind");
             }
             Choice::File { .. } => engine = true,
             _ => {}
@@ -113,9 +122,9 @@ pub fn plan(c: &Cfg, total_ram_mb: u64) -> Plan {
     let thinking: Vec<&'static str> = [("tidy", c.tidy), ("find", c.find), ("phone", c.phone)].into_iter().filter(|x| x.1).map(|x| x.0).collect();
     if !thinking.is_empty() {
         match c.models.brain {
-            Choice::Default if big_ok => {
+            Choice::Default if brain_ok => {
                 engine = true;
-                add("big");
+                add("mind");
                 add("eyes");
             }
             Choice::Default => p.too_small = thinking,
@@ -136,6 +145,16 @@ pub fn plan(c: &Cfg, total_ram_mb: u64) -> Plan {
     if c.phone && !p.too_small.contains(&"phone") {
         add("voice");
     }
+    if c.talk {
+        if total_ram_mb >= EARS_RAM_MB {
+            add("ears");
+            // what's said is understood by Mind (mind.rs); the rules and the order model work without it
+            engine = true;
+            add("mind");
+        } else {
+            p.too_small.push("talk");
+        }
+    }
     if engine {
         packs.insert(0, "engine");
     }
@@ -145,9 +164,8 @@ pub fn plan(c: &Cfg, total_ram_mb: u64) -> Plan {
 
 /// What each feature would need on its own (with the model choices now), so its switch can show
 /// its download before it's on: {"writing": {"packs": [...], "too_small": bool}, ...}.
-/// "better_writing" is writing help on the bigger model.
 pub fn needs(c: &Cfg, total_ram_mb: u64) -> Value {
-    let base = Cfg { on: true, writing: false, fix_in_place: false, autofix: false, tidy: false, find: false, phone: false, prewarm: false, better_writing: c.better_writing, models: c.models.clone() };
+    let base = Cfg { on: true, writing: false, fix_in_place: false, autofix: false, tidy: false, find: false, phone: false, talk: false, prewarm: false, models: c.models.clone() };
     let one = |f: &str| {
         let mut x = base.clone();
         match f {
@@ -157,16 +175,13 @@ pub fn needs(c: &Cfg, total_ram_mb: u64) -> Value {
             "tidy" => x.tidy = true,
             "find" => x.find = true,
             "phone" => x.phone = true,
-            _ => {
-                x.writing = true;
-                x.better_writing = true;
-            }
+            _ => x.talk = true,
         }
         let p = plan(&x, total_ram_mb);
-        json!({ "packs": p.packs, "too_small": !p.too_small.is_empty() || (f == "better_writing" && total_ram_mb < BIG_RAM_MB) })
+        json!({ "packs": p.packs, "too_small": !p.too_small.is_empty() })
     };
     let mut o = serde_json::Map::new();
-    for f in ["writing", "fix_in_place", "autofix", "tidy", "find", "phone", "better_writing"] {
+    for f in ["writing", "fix_in_place", "autofix", "tidy", "find", "phone", "talk"] {
         o.insert(f.into(), one(f));
     }
     Value::Object(o)
@@ -277,6 +292,12 @@ pub enum Fail {
 /// Download one file into `base` (resuming its .part), check it, and put it in place.
 /// `progress(bytes so far)` is called about twice a second; returning false stops it.
 pub fn fetch(base: &Path, f: &FileSpec, progress: &mut dyn FnMut(u64) -> bool) -> Result<(), Fail> {
+    fetch_from(base, f, &f.url, progress)
+}
+
+/// `fetch` from this address: `f.url` or its mirror. A half-done .part goes on from either (the
+/// bytes are the same, and the checksum says so at the end).
+fn fetch_from(base: &Path, f: &FileSpec, url: &str, progress: &mut dyn FnMut(u64) -> bool) -> Result<(), Fail> {
     let err = |s: String| Fail::Error(s);
     let part = part_in(base, f);
     if let Some(d) = part.parent() {
@@ -317,7 +338,7 @@ pub fn fetch(base: &Path, f: &FileSpec, progress: &mut dyn FnMut(u64) -> bool) -
         let mut last = Instant::now();
         let r = crate::net::send_with(
             "GET",
-            &f.url,
+            url,
             &headers,
             None,
             Duration::from_secs(45),
@@ -504,8 +525,8 @@ pub fn waiting(role: Option<Role>) -> Option<String> {
     let c = aicfg::get();
     let want = plan(&c, engine::total_ram_mb());
     let ids: Vec<&str> = match role {
-        Some(Role::Writing) => vec!["engine", "small", "big"],
-        Some(Role::Brain) => vec!["engine", "big", "eyes"],
+        Some(Role::Writing) => vec!["engine", "mind"],
+        Some(Role::Brain) => vec!["engine", "mind", "eyes"],
         Some(Role::Embed) => vec!["engine", "search"],
         None => vec!["voice"],
     };
@@ -517,7 +538,7 @@ pub fn waiting(role: Option<Role>) -> Option<String> {
             Some(Role::Embed) => want.too_small.contains(&"find").then_some("find"),
             None => want.too_small.contains(&"phone").then_some("phone"),
         };
-        return feature.map(|_| "That needs a PC with 8 GB of RAM, or a model of your own: Settings → AI.".into());
+        return feature.map(|_| "That needs a PC with 6 GB of RAM or more, or a model of your own: Settings → AI.".into());
     }
     let g = st().lock().unwrap();
     if let Some((id, e)) = &g.error {
@@ -605,7 +626,9 @@ fn run(app: &AppHandle) -> bool {
                 send(app);
                 !CANCEL.load(Ordering::SeqCst) && plan_now().packs.contains(&id)
             };
-            match fetch(&base, f, &mut progress) {
+            // the first try from where it's published, the others from its mirror if it has one
+            let url = if tries > 0 { f.mirror.as_deref().unwrap_or(&f.url) } else { &f.url };
+            match fetch_from(&base, f, url, &mut progress) {
                 Err(Fail::Error(e)) if tries < 2 => {
                     tries += 1;
                     eprintln!("download {id}: {e} (trying again)");
@@ -696,13 +719,35 @@ mod tests {
     #[test]
     fn the_manifest_reads() {
         let ids: Vec<&str> = manifest().iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["engine", "small", "big", "eyes", "search", "voice"]);
+        assert_eq!(ids, ["engine", "mind", "eyes", "search", "voice", "ears"]);
         for p in manifest() {
             for f in &p.files {
                 assert_eq!(f.sha256.len(), 64, "{}", p.id);
-                assert!(f.url.starts_with("https://") && f.size > 1_000_000, "{}", p.id);
+                assert!(f.url.starts_with("https://") && f.size > 0, "{}", p.id);
+                assert!(f.mirror.as_deref().is_none_or(|m| m.starts_with("https://")), "{}", p.id);
                 assert_eq!(f.unzip, f.check.is_some(), "{}", p.id);
             }
+        }
+    }
+
+    #[test]
+    fn hey_buddy_needs_its_ears_and_mind() {
+        assert_eq!(plan(&Cfg { talk: true, ..on() }, GB8).packs, ["engine", "ears", "mind"]);
+        let p = plan(&Cfg { talk: true, ..on() }, GB4);
+        assert!(p.packs.is_empty() && p.too_small == ["talk"]);
+    }
+
+    /// A pack from nothing, really downloaded: DL_PACK=ears DL_TO=<an empty folder>
+    #[test]
+    #[ignore]
+    fn downloads_a_pack() {
+        let base = PathBuf::from(std::env::var("DL_TO").unwrap());
+        for f in &pack(&std::env::var("DL_PACK").unwrap()).unwrap().files {
+            let t = Instant::now();
+            let r = fetch(&base, f, &mut |_| true);
+            assert!(r.is_ok(), "{}: {:?}", f.url, r);
+            assert!(have_in(&base, f), "{}", f.save);
+            eprintln!("{} ({:.0} s)", f.save, t.elapsed().as_secs_f32());
         }
     }
 
@@ -716,43 +761,38 @@ mod tests {
     }
 
     #[test]
-    fn writing_alone_is_the_engine_and_the_2b() {
-        assert_eq!(plan(&Cfg { writing: true, ..on() }, GB8).packs, ["engine", "small"]);
-        assert_eq!(plan(&Cfg { fix_in_place: true, ..on() }, GB4).packs, ["engine", "small"]);
-        // better writing: the 4B when there's the RAM
-        assert_eq!(plan(&Cfg { writing: true, better_writing: true, ..on() }, GB8).packs, ["engine", "big"]);
-        assert_eq!(plan(&Cfg { writing: true, better_writing: true, ..on() }, GB4).packs, ["engine", "small"]);
+    fn writing_alone_is_the_engine_and_mind() {
+        assert_eq!(plan(&Cfg { writing: true, ..on() }, GB8).packs, ["engine", "mind"]);
+        assert_eq!(plan(&Cfg { fix_in_place: true, ..on() }, GB4).packs, ["engine", "mind"]);
     }
 
     #[test]
-    fn the_bigger_features_add_the_4b() {
-        assert_eq!(plan(&Cfg { tidy: true, ..on() }, GB8).packs, ["engine", "big", "eyes"]);
-        assert_eq!(plan(&Cfg { find: true, ..on() }, GB8).packs, ["engine", "big", "eyes", "search"]);
-        assert_eq!(plan(&Cfg { phone: true, ..on() }, GB8).packs, ["engine", "big", "eyes", "voice"]);
+    fn the_bigger_features_add_the_picture_reader() {
+        assert_eq!(plan(&Cfg { tidy: true, ..on() }, GB8).packs, ["engine", "mind", "eyes"]);
+        assert_eq!(plan(&Cfg { find: true, ..on() }, GB8).packs, ["engine", "mind", "eyes", "search"]);
+        assert_eq!(plan(&Cfg { phone: true, ..on() }, GB8).packs, ["engine", "mind", "eyes", "voice"]);
+        // one model serves them all
         let all = Cfg { writing: true, fix_in_place: true, tidy: true, find: true, phone: true, ..on() };
-        assert_eq!(plan(&all, GB8).packs, ["engine", "small", "big", "eyes", "search", "voice"]);
-        // with better writing the 4B serves both
-        assert_eq!(plan(&Cfg { better_writing: true, ..all }, GB8).packs, ["engine", "big", "eyes", "search", "voice"]);
+        assert_eq!(plan(&all, GB8).packs, ["engine", "mind", "eyes", "search", "voice"]);
     }
 
     #[test]
     fn each_switch_knows_its_download() {
         let n = needs(&Cfg::default(), GB8);
-        assert_eq!(n["writing"]["packs"], json!(["engine", "small"]));
+        assert_eq!(n["writing"]["packs"], json!(["engine", "mind"]));
         assert_eq!(n["autofix"]["packs"], json!([]));
-        assert_eq!(n["find"]["packs"], json!(["engine", "big", "eyes", "search"]));
-        assert_eq!(n["better_writing"]["packs"], json!(["engine", "big"]));
+        assert_eq!(n["find"]["packs"], json!(["engine", "mind", "eyes", "search"]));
+        assert_eq!(n["talk"]["packs"], json!(["engine", "ears", "mind"]));
         let n = needs(&Cfg::default(), GB4);
         assert_eq!(n["tidy"]["too_small"], json!(true));
-        assert_eq!(n["better_writing"]["too_small"], json!(true));
         assert_eq!(n["writing"]["too_small"], json!(false));
     }
 
     #[test]
-    fn under_8_gb_the_4b_features_wait() {
+    fn under_6_gb_the_seeing_features_wait() {
         let all = Cfg { writing: true, tidy: true, find: true, phone: true, ..on() };
         let p = plan(&all, GB4);
-        assert_eq!(p.packs, ["engine", "small"]);
+        assert_eq!(p.packs, ["engine", "mind"]);
         assert_eq!(p.too_small, ["tidy", "find", "phone"]);
     }
 
@@ -781,7 +821,7 @@ mod tests {
     #[test]
     fn a_file_is_there_at_its_full_size_only() {
         let base = scratch("have");
-        let f = FileSpec { url: "https://x/y.bin".into(), sha256: "0".repeat(64), size: 5, save: "m/y.bin".into(), unzip: false, strip: 0, check: None };
+        let f = FileSpec { url: "https://x/y.bin".into(), mirror: None, sha256: "0".repeat(64), size: 5, save: "m/y.bin".into(), unzip: false, strip: 0, check: None };
         assert!(!have_in(&base, &f));
         std::fs::create_dir_all(base.join("m")).unwrap();
         std::fs::write(base.join("m\\y.bin"), b"abc").unwrap();

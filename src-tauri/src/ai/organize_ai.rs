@@ -83,7 +83,7 @@ fn pick() -> Result<(PathBuf, Option<PathBuf>, bool), String> {
         return Err(format!("Your PC is low on memory ({:.1} GB free; the AI step needs at least {:.1}). Close a few apps and try again.", free as f64 / 1024.0, least as f64 / 1024.0));
     }
     let tight = free < full;
-    // "Qwen3.5-4B-IQ4_XS" → its projector "Qwen3.5-4B-mmproj-F16.gguf"
+    // "deskbud-mind-r9" → its picture reader "deskbud-mind-mmproj-F16.gguf"
     let proj = engine::mmproj_for(model);
     Ok((model.clone(), proj, tight))
 }

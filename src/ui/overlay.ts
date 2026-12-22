@@ -181,7 +181,7 @@ export class Overlay {
       const cur = this.current.opts;
       const sameKey = !!opts.key && opts.key === cur.key;
       // chatter never covers buttons; it waits (a few at most, they go stale anyway)
-      if (!opts.buttons?.length && !sameKey) {
+      if (!opts.buttons?.length && !sameKey && !opts.over) {
         if (this.queue.filter((q) => !q.opts.buttons?.length).length < 3) this.enqueue(entry);
         return;
       }
@@ -215,7 +215,7 @@ export class Overlay {
     clearTimeout(this.hideTimer);
     this.currentKey = opts.key ?? "";
     this.bubble.classList.toggle("thought", !!opts.thought);
-    if (opts.html) this.bubbleText.innerHTML = text; else this.bubbleText.innerHTML = iconize(text);
+    if (opts.html) this.bubbleText.innerHTML = text; else this.bubbleText.innerHTML = iconize(text).replace(/\n/g, "<br>");
     this.bubbleBtns.innerHTML = "";
     this.sticky = !!opts.buttons?.length;
     // buttons to click: he stays where he is so they don't walk off (at most a minute: one left

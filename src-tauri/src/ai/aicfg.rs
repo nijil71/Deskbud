@@ -37,8 +37,8 @@ pub struct Cfg {
     pub find: bool,
     /// the phone agent (experimental): does what you ask from Telegram
     pub phone: bool,
-    /// writing on the bigger model when there's room (else the small, quicker one)
-    pub better_writing: bool,
+    /// "Hey buddy" (experimental): the microphone, and understanding what you say on this PC
+    pub talk: bool,
     /// start the text model while you type, before you ask (experimental)
     pub prewarm: bool,
     /// which model each kind of work runs on
@@ -112,7 +112,7 @@ pub enum Choice {
 
 impl Default for Cfg {
     fn default() -> Self {
-        Cfg { on: false, writing: false, fix_in_place: false, autofix: false, tidy: false, find: false, phone: false, better_writing: false, prewarm: false, models: Models::default() }
+        Cfg { on: false, writing: false, fix_in_place: false, autofix: false, tidy: false, find: false, phone: false, talk: false, prewarm: false, models: Models::default() }
     }
 }
 
@@ -124,6 +124,7 @@ pub enum Feature {
     Tidy,
     Find,
     Phone,
+    Talk,
     Prewarm,
 }
 
@@ -138,6 +139,7 @@ impl Cfg {
                 Feature::Tidy => self.tidy,
                 Feature::Find => self.find,
                 Feature::Phone => self.phone,
+                Feature::Talk => self.talk,
                 // it warms the text model: only with something that uses it
                 Feature::Prewarm => self.prewarm && (self.writing || self.fix_in_place),
             }
@@ -153,7 +155,7 @@ impl Cfg {
             tidy: true,
             find: true,
             phone: old.agent_on,
-            better_writing: old.prefer != "small",
+            talk: false,
             prewarm: old.prewarm_on,
             models: Models::default(),
         }
@@ -165,7 +167,6 @@ struct Old {
     autofix_off: bool,
     prewarm_on: bool,
     agent_on: bool,
-    prefer: String,
 }
 
 fn file() -> PathBuf {
@@ -179,11 +180,17 @@ fn cell() -> &'static RwLock<Cfg> {
 
 fn load() -> Cfg {
     if let Ok(s) = std::fs::read_to_string(file()) {
-        if let Ok(c) = serde_json::from_str::<Cfg>(&s) {
+        if let Ok(mut c) = serde_json::from_str::<Cfg>(&s) {
+            // (before it had a switch here, voice was on when this file was there)
+            if !s.contains("\"talk\"") && engine::base_dir().join("voice").join("on").exists() {
+                c.talk = true;
+                save(&c);
+            }
             return c;
         }
     }
-    let had_models = engine::server_exe().exists() && !engine::text_models().is_empty();
+    // models from before AI was a choice lived in llm\models
+    let had_models = engine::server_exe().exists() && !engine::ggufs(&engine::llm_dir().join("models")).is_empty();
     let c = if had_models {
         let base = engine::base_dir();
         let agent_on = std::fs::read_to_string(base.join("agent.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v["on"].as_bool()).unwrap_or(true);
@@ -191,7 +198,6 @@ fn load() -> Cfg {
             autofix_off: base.join("autofix-off").exists(),
             prewarm_on: engine::llm_dir().join("prewarm-on").exists(),
             agent_on,
-            prefer: std::fs::read_to_string(engine::llm_dir().join("prefer.txt")).map(|s| s.trim().to_string()).unwrap_or_else(|_| "auto".into()),
         };
         Cfg::migrated(&old)
     } else {
@@ -249,7 +255,7 @@ pub fn update(app: &AppHandle, patch: &Value) {
     save(&now);
     resync_hotkeys();
     // a role's model changed: stop what runs the old one (the next use starts the right one)
-    if before.models.writing != now.models.writing || before.better_writing != now.better_writing {
+    if before.models.writing != now.models.writing {
         super::textfx::stop_server(app);
     }
     if before.models.brain != now.models.brain {
@@ -320,12 +326,14 @@ pub fn setup(app: &AppHandle) {
 const HK_WRITE: i32 = 0x7f01;
 const HK_FIX: i32 = 0x7f02;
 const HK_AUTOFIX: i32 = 0x7f03;
+/// hold to talk to him (voice.rs)
+const HK_TALK: i32 = 0x7f04;
 /// a message to the hotkey thread: take or give back keys for the settings now
 const WM_RESYNC: u32 = 0x8000 + 0x41; // WM_APP + 0x41
 
 static HOTKEY_THREAD: AtomicU32 = AtomicU32::new(0);
 
-fn resync_hotkeys() {
+pub(super) fn resync_hotkeys() {
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
     let t = HOTKEY_THREAD.load(Ordering::SeqCst);
@@ -367,7 +375,7 @@ fn hotkey_thread(app: AppHandle) {
             for id in held.drain(..) {
                 let _ = UnregisterHotKey(None, id);
             }
-            for (id, shift, vk, name) in wanted(&get()) {
+            for (id, shift, vk, name) in wanted(&get()).into_iter().chain(super::voice::on().then_some((HK_TALK, false, 0x42, "Ctrl+Alt+B"))) {
                 let m = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT | if shift { MOD_SHIFT } else { Default::default() };
                 match RegisterHotKey(None, id, m, vk) {
                     Ok(()) => held.push(id),
@@ -384,6 +392,7 @@ fn hotkey_thread(app: AppHandle) {
                 match msg.wParam.0 as i32 {
                     HK_WRITE => drop(std::thread::spawn(move || super::textfx::trigger(&app))),
                     HK_FIX => drop(std::thread::spawn(move || super::textfx::fix_in_place(&app))),
+                    HK_TALK => drop(std::thread::spawn(super::voice::hold)),
                     HK_AUTOFIX => super::autofix::set(&app, !super::autofix::enabled(), true),
                     _ => {}
                 }
@@ -398,8 +407,8 @@ mod tests {
 
     #[test]
     fn off_means_every_feature_off() {
-        let c = Cfg { on: false, writing: true, fix_in_place: true, autofix: true, tidy: true, find: true, phone: true, better_writing: true, prewarm: true, models: Models::default() };
-        for f in [Feature::Writing, Feature::FixInPlace, Feature::Autofix, Feature::Tidy, Feature::Find, Feature::Phone, Feature::Prewarm] {
+        let c = Cfg { on: false, writing: true, fix_in_place: true, autofix: true, tidy: true, find: true, phone: true, talk: true, prewarm: true, models: Models::default() };
+        for f in [Feature::Writing, Feature::FixInPlace, Feature::Autofix, Feature::Tidy, Feature::Find, Feature::Phone, Feature::Talk, Feature::Prewarm] {
             assert!(!c.has(f), "{f:?}");
         }
         assert!(wanted(&c).is_empty());
@@ -419,11 +428,11 @@ mod tests {
 
     #[test]
     fn an_existing_setup_keeps_its_features() {
-        let c = Cfg::migrated(&Old { autofix_off: true, prewarm_on: false, agent_on: true, prefer: "auto".into() });
-        assert!(c.on && c.writing && c.fix_in_place && c.tidy && c.find && c.phone && c.better_writing);
+        let c = Cfg::migrated(&Old { autofix_off: true, prewarm_on: false, agent_on: true });
+        assert!(c.on && c.writing && c.fix_in_place && c.tidy && c.find && c.phone);
         assert!(!c.autofix && !c.prewarm);
-        let c = Cfg::migrated(&Old { autofix_off: false, prewarm_on: true, agent_on: false, prefer: "small".into() });
-        assert!(c.autofix && c.prewarm && !c.phone && !c.better_writing);
+        let c = Cfg::migrated(&Old { autofix_off: false, prewarm_on: true, agent_on: false });
+        assert!(c.autofix && c.prewarm && !c.phone);
     }
 
     #[test]

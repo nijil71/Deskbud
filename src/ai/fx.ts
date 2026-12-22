@@ -31,7 +31,7 @@ const ACTS: Act[] = [
   { id: "rephrase", label: "Rephrase", replace: true, prompt: "Rewrite the text so it reads clearly and naturally. Keep the meaning and every fact: names, dates, numbers, problems and requests." },
   { id: "polite", label: "Polite", replace: true, prompt: "The text above is a message the user is about to send to someone. Rewrite it, still in the user's words to that person, so it sounds friendly and professional instead of blunt. Keep the same complaint, requests and deadline, same length or shorter. The user isn't sorry: no apologies, no thanks, no sign-off." },
   { id: "shorter", label: "Shorter", replace: true, prompt: "Make the text shorter and tighter, about half as long. Keep its point and every fact." },
-  { id: "fix", label: "Fix", replace: true, prompt: "Correct the spelling, grammar and punctuation. Change nothing else." }, // the 2B's; the 4B gets FIX_4B
+  { id: "fix", label: "Fix", replace: true, prompt: "Correct the mistakes in spelling, grammar, capitalisation and punctuation, such as their/they're, its/it's, a missing apostrophe or a lowercase i. Leave everything that is already correct as it is: the words, contractions like don't and I'll, commas, tone and line breaks." }, // textfx.rs FIX: the shorter "correct the spelling…" made models change correct text
   { id: "explain", label: "Explain", replace: false, prompt: "Explain the text in plain words, in at most three short sentences. If it's an error message or code, say what's wrong and the likely fix." },
   { id: "summary", label: "Summarise", replace: false, prompt: "Summarise the text in at most three short bullet points, each starting with \"• \"." },
 ];
@@ -265,7 +265,7 @@ async function open(o: Open) {
   pickVia = ""; openedAt = performance.now();
   ctl?.abort();
   // the model may have been stopped while this window sat hidden (5 idle minutes): check again
-  if (tauri) { warm = false; model = ""; }
+  if (tauri) warm = false;
   prefill(o);
   card.className = "";
   pick.hidden = false; pick.classList.remove("gone"); out.hidden = true;
@@ -319,7 +319,7 @@ async function run(a: Act | null, custom = "") {
   doodle.toggleAttribute("hidden", false); textEl.textContent = ""; textEl.className = ""; acts.innerHTML = "";
   boil(true);
   result = "";
-  const task = (port: number) => (a?.id === "fix" ? fixPrompt(port) : Promise.resolve(a ? a.prompt : `Change the text as asked: ${custom}`));
+  const task = (_port: number) => Promise.resolve(a ? a.prompt : `Change the text as asked: ${custom}`);
   // Explain and Summarise are three sentences or bullets; a rewrite can be as long as its text
   // (about 3 characters a token), and cutting it off would paste half of it
   const budget = a && !a.replace ? 220 : Math.min(1800, Math.round(cur.text.length / 3) + 120);
@@ -414,18 +414,6 @@ function prefill(o: Open) {
   })().catch(() => {}); // only a head start: the action works without it
 }
 
-// Fix wording per model (textfx.rs has the same pair and the measurements): the 4B with the short
-// one "fixed" correct text (don't → do not); the 2B with the long one left real mistakes in place.
-const FIX_4B = "Correct the mistakes in spelling, grammar, capitalisation and punctuation, such as their/they're, its/it's, a missing apostrophe or a lowercase i. Leave everything that is already correct as it is: the words, contractions like don't and I'll, commas, tone and line breaks.";
-let model = ""; // file name of the model the server loaded (textfx.rs picks the 4B when RAM allows)
-async function fixPrompt(port: number): Promise<string> {
-  if (cur?.remote) return FIX_4B; // a bigger model than the 2B: the careful wording
-  if (!model) {
-    try { model = ((await (await fetch(`http://127.0.0.1:${port}/v1/models`)).json()) as { data?: { id: string }[] }).data?.[0]?.id ?? ""; } catch { /* the short wording then */ }
-  }
-  return /2B/.test(model) || !model ? ACTS.find((x) => x.id === "fix")!.prompt : FIX_4B;
-}
-
 async function stream(taskFor: (port: number) => Promise<string>, text: string, port: number, budget: number) {
   if (cur?.remote) return streamRemote(await taskFor(port), text, budget);
   ctl = new AbortController();
@@ -435,7 +423,7 @@ async function stream(taskFor: (port: number) => Promise<string>, text: string, 
   const prompt = await template(text, task, port, ctl.signal);
   const res = await fetch(`http://127.0.0.1:${port}/completion`, {
     method: "POST", signal: ctl.signal, headers: { "content-type": "application/json" },
-    // Qwen3.5's non-thinking sampling (top_k 20, top_p 0.8, a presence penalty against loops),
+    // the non-thinking sampling Mind's base (Qwen3.5) was made for (top_k 20, top_p 0.8, a presence penalty against loops),
     // at a lower temperature: Fix and Polite stay closer to your words
     body: JSON.stringify({ prompt, stream: true, cache_prompt: true, n_predict: budget, temperature: 0.4, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.0 }),
   });

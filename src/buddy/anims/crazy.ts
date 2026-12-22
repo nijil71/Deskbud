@@ -9,6 +9,7 @@ import type { Buddy, Action } from "../buddy";
 import { arc, bump, clamp, easeIn, easeInOut, easeOut, easeOutBack, env, leave, pick, rand, seg, snapIn, type Pose } from "../pose";
 import { armsUp, gait, sit, typing } from "./util";
 import { CX, GROUND } from "../rig";
+import { boxPt, fallIfAloft, flames as burn, moveTo } from "./flight";
 
 /** The stunts "Go crazy" picks from. `moves` = he travels (not while a bubble with buttons is up). */
 export const STUNTS: { name: string; moves: boolean }[] = [
@@ -20,37 +21,12 @@ export const STUNTS: { name: string; moves: boolean }[] = [
   { name: "fireworks", moves: false },
 ];
 
-/** Point (lx, ly) in his own frame (rig px from his feet, y up is negative) → box coordinates,
- *  through the root transform the rig uses (feet translate, rotate, squash, mirror). */
-function boxPt(b: Buddy, p: Pose, lx: number, ly: number): [number, number] {
-  const f = b.facing < 0 ? -1 : 1;
-  const x = lx * p.sx * f, y = ly * p.sy;
-  const r = (p.rot * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
-  return [CX + p.x + x * c - y * s, GROUND + p.y + x * s + y * c];
-}
-
 /** Rotate the whole body `deg` about a point `c` rig px above his feet (the rig turns about the feet). */
 function pivot(p: Pose, deg: number, c: number) {
   const r = (deg * Math.PI) / 180;
   p.rot += deg;
   p.x += -c * Math.sin(r);
   p.y += c * (Math.cos(r) - 1);
-}
-
-/** Move him to (fx, fy) on screen, dragging live particles back so trails stay put. */
-function moveTo(b: Buddy, fx: number, fy: number) {
-  const w = b.world, s = w.scale;
-  b.fx.shift((fx - w.fx) / s, (fy - w.fy) / s);
-  w.fx = fx; w.fy = fy;
-}
-
-/** He's off the ground when the stunt ends early (dragged off, or something more important):
- *  let gravity have him rather than leave him hanging in the air. */
-function fallIfAloft(b: Buddy) {
-  const w = b.world;
-  if (b.dragging || w.fy >= w.floorY() - 2) { w.surface = { kind: "floor" }; return; }
-  w.launch(0, 0);
-  setTimeout(() => { if (!b.dragging && b.actionName !== "airborne" && b.actionName !== "dragged") void b.play("airborne", undefined, { force: true }); }, 0);
 }
 
 /** Room above his feet on this screen, in screen px (the top of the screen minus his height and a gap). */
@@ -96,14 +72,7 @@ export function registerCrazy(b: Buddy) {
       update(b, t, dt, p) {
         const w = b.world, s = w.scale;
         const nozzle = (sx: number) => boxPt(b, p, sx * 30, -28);
-        const flames = (rate: number, power: number) => {
-          for (const sx of [-1, 1]) {
-            if (Math.random() > dt * rate) continue;
-            const [x, y] = nozzle(sx), r = (p.rot * Math.PI) / 180;
-            b.fx.emit("flame", x, y, { vx: -Math.sin(r) * 160 * power + rand(-15, 15), vy: Math.cos(r) * 160 * power, life: 0.3, s: 0.9 * power, s1: 0.2 });
-            if (Math.random() < 0.3) b.fx.emit("smoke", x, y + 6, { vx: rand(-20, 20), vy: 30, life: 1.1, s: 0.5, s1: 1.6 });
-          }
-        };
+        const flames = (rate: number, power: number) => burn(b, p, dt, rate, power);
         if (t < T0) {
           // anticipation: crouch low, arms back, the engines sputter (a cough of smoke, then flame)
           const k = easeOut(seg(t, 0, 0.45));

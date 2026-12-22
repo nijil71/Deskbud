@@ -5,8 +5,9 @@
 //! Each feature still runs its own server (port, context size, slots and picture reader differ),
 //! but they all start through `spawn` and talk through `http`, so a fix lands everywhere at once.
 //!
-//! Files: %LOCALAPPDATA%\Deskbud\llm\bin\llama-server.exe (+ DLLs), llm\models\*.gguf (text
-//! models), llm\mmproj\*.gguf (picture readers), llm\embed\*.gguf (search), and whisper\.
+//! Files: %LOCALAPPDATA%\Deskbud\llm\bin\llama-server.exe (+ DLLs), llm\mind\*.gguf (Deskbud
+//! Mind, the one text model), llm\mmproj\*.gguf (picture readers), llm\embed\*.gguf (search),
+//! and whisper\.
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -45,7 +46,7 @@ pub fn total_ram_mb() -> u64 {
 
 /// Free RAM a model needs on top of its file: with repacking off its weights are only mapped from
 /// the file (pages Windows can drop and re-read, never pagefile), and the rest is about 1 GB
-/// (KV cache, recurrent state, buffers, tokenizer; measured 2026-12-08: 0.8-1.0 GB for the 4B).
+/// (KV cache, recurrent state, buffers, tokenizer; measured 2026-12-08: 0.8-1.0 GB for a 2.5 GB model).
 pub const MODEL_OVERHEAD_MB: u64 = 1300;
 
 // ------------------------------------------------------------------ model files
@@ -70,13 +71,15 @@ fn is_mmproj(p: &Path) -> bool {
     p.file_name().unwrap_or_default().to_string_lossy().to_lowercase().contains("mmproj")
 }
 
-/// The text models in llm\models, biggest (smartest) first.
+/// Deskbud's text model: Deskbud Mind, in llm\mind (models.rs downloads it). A model of your own
+/// is picked in Settings → AI instead (provider::model_file).
 pub fn text_models() -> Vec<(PathBuf, u64)> {
-    ggufs(&llm_dir().join("models"))
+    ggufs(&llm_dir().join("mind"))
 }
 
-/// A model's picture reader in llm\mmproj, if there is one: "Qwen3.5-4B-IQ4_XS.gguf" →
-/// "Qwen3.5-4B-mmproj-F16.gguf" (the same family), else one that names the same size ("-4b").
+/// A model's picture reader in llm\mmproj, if there is one: "deskbud-mind-r9.gguf" →
+/// "deskbud-mind-mmproj-F16.gguf" (the same family), else, for a model of your own, one that names
+/// the same size ("Model-2B-Q4.gguf" → "…-2b-…mmproj…").
 pub fn mmproj_for(model: &Path) -> Option<PathBuf> {
     let stem = model.file_stem()?.to_string_lossy().to_lowercase();
     let family = stem.rsplit_once('-').map(|(a, _)| a.to_string()).unwrap_or_else(|| stem.clone());
@@ -94,7 +97,7 @@ pub fn mmproj_for(model: &Path) -> Option<PathBuf> {
 /// The settings every CPU server shares. CPU only, on purpose: with Vulkan the model ran on the
 /// Iris Xe, the same GPU that draws the screen, and on 2026-12-08 that froze the laptop's screen
 /// (only a restart fixed it). On the CPU it writes as fast and loads 3x sooner.
-/// RAM (measured on the 4B 2026-12-08): repacking keeps a second, private copy of the weights:
+/// RAM (measured on a 2.5 GB model 2026-12-08): repacking keeps a second, private copy of the weights:
 /// off, 2275 → 974 MB at the same speed. The RAM prompt cache (8 GB by default) isn't needed for a
 /// slot to reuse its prompt: off. The KV cache in 8 bits halves it.
 pub const CPU_FLAGS: &[&str] = &["--device", "none", "-ngl", "0", "--no-repack", "-cram", "0", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"];
@@ -203,11 +206,27 @@ pub fn http(port: u16, method: &str, path: &str, body: &str, timeout: Duration) 
 /// `http`, saying why it failed, with its own wait to connect.
 pub fn http_with(port: u16, connect: Duration, method: &str, path: &str, body: &str, timeout: Duration) -> Result<(u16, String), String> {
     let mut s = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), connect).map_err(|e| format!("connect: {e}"))?;
-    s.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+    s.set_read_timeout(Some(timeout.min(Duration::from_millis(250)))).map_err(|e| e.to_string())?;
     let req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
     s.write_all(req.as_bytes()).map_err(|e| format!("send: {e}"))?;
     let mut out = Vec::new();
-    s.read_to_end(&mut out).map_err(|e| format!("read: {e}"))?;
+    let (t, mut b) = (std::time::Instant::now(), [0u8; 16384]);
+    loop {
+        match s.read(&mut b) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&b[..n]),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => {
+                // you've asked for something else since: hanging up makes the model stop on it too
+                if super::voice::called_off() || super::doer::called_off() {
+                    return Err("called off".into());
+                }
+                if t.elapsed() > timeout {
+                    return Err("read: timed out".into());
+                }
+            }
+            Err(e) => return Err(format!("read: {e}")),
+        }
+    }
     let out = String::from_utf8_lossy(&out).into_owned();
     let code = out.split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or("no HTTP status")?;
     Ok((code, out))

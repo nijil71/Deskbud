@@ -10,6 +10,9 @@
 //  • Text shortcuts (expand.rs): while they're on, each key down also goes to the expander, and
 //    mouse clicks tell it the caret may have moved. Same listener, so one registration per device.
 //
+//  • Taking over (ai/hands.rs): while he's clicking and typing for you, he's told that you touched the
+//    keyboard or mouse, so he asks before he goes on. Listened to only while he works.
+//
 //  • Dropped files: WebView2's HTML drag-and-drop gives the page File objects without paths.
 //    The page hands them back through `postMessageWithAdditionalObjects`, and WebView2 reveals the
 //    real path to the host (here). We send those paths back to the page.
@@ -61,14 +64,17 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                     CORR.fetch_add(1, Ordering::Relaxed);
                 }
                 if HELD.swap(kb.VKey, Ordering::Relaxed) != kb.VKey {
+                    crate::ai::hands::on_key(kb.VKey);
                     KEYS.fetch_add(1, Ordering::Relaxed);
                 }
             }
         }
         // any button down (left, right, middle, back, forward): the caret may have moved
-        if n != u32::MAX && ri.header.dwType == RIM_TYPEMOUSE.0 && !ri.header.hDevice.0.is_null() {
+        if n != u32::MAX && ri.header.dwType == RIM_TYPEMOUSE.0 {
+            let device = !ri.header.hDevice.0.is_null();
             let flags = unsafe { ri.data.mouse.Anonymous.Anonymous.usButtonFlags };
-            if flags & 0x0155 != 0 {
+            crate::ai::hands::on_mouse(device, flags & 0x0155 != 0, flags & 0x0C00 != 0);
+            if device && flags & 0x0155 != 0 {
                 crate::expand::on_click();
                 crate::ai::autofix::on_click();
             }
@@ -109,11 +115,15 @@ pub fn typing_worker(app: AppHandle, st: Arc<crate::Shared>) {
                 let counting = st.typing.load(Ordering::Relaxed) && st.visible.load(Ordering::Relaxed);
                 let expanding = crate::expand::enabled();
                 let expanding = expanding || crate::ai::autofix::enabled();
-                if (counting || expanding) != keys_on && register(hwnd, 0x06, counting || expanding) {
-                    keys_on = counting || expanding;
+                // while he's working on the PC: are you, too?
+                let hands = crate::ai::hands::wanted();
+                let keys = counting || expanding || hands;
+                if keys != keys_on && register(hwnd, 0x06, keys) {
+                    keys_on = keys;
                 }
-                if expanding != mouse_on && register(hwnd, 0x02, expanding) {
-                    mouse_on = expanding;
+                let mouse = expanding || hands;
+                if mouse != mouse_on && register(hwnd, 0x02, mouse) {
+                    mouse_on = mouse;
                 }
                 let n = KEYS.swap(0, Ordering::Relaxed);
                 let c = CORR.swap(0, Ordering::Relaxed);

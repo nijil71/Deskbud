@@ -1,6 +1,6 @@
 # AI helpers
 
-Deskbud works fine without any AI, and it ships with all of it switched off. You can turn on only the helpers you want. By default they run on a small model on your own PC, or you can point them at any model you like.
+Deskbud works fine without any AI, and it ships with all of it switched off. You can turn on only the helpers you want. By default they run on **Deskbud Mind**, our own small model, on your PC. Or you can point them at any model you like.
 
 Turn them on in the welcome window (the **AI helpers** step) or later in **Settings → AI**. Switching a helper on is the only click: if it needs a model that isn't on your PC yet, it downloads in the background, and the buddy tells you when it's ready.
 
@@ -8,33 +8,41 @@ Turn them on in the welcome window (the **AI helpers** step) or later in **Setti
 
 | Helper | What it does | What it reads | Default model |
 |---|---|---|---|
-| **Text actions** | Select text anywhere and press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd>: rephrase it, make it polite or shorter, explain or summarise it. | Only the text you selected, when you press the keys. | Small (2B) |
-| **Fix where I'm typing** | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> fixes the spelling and grammar of the box you're typing in. | The text in that box, when you press the keys. | Small (2B) |
+| **Text actions** | Select text anywhere and press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd>: rephrase it, make it polite or shorter, explain or summarise it. | Only the text you selected, when you press the keys. | Deskbud Mind |
+| **Fix where I'm typing** | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> fixes the spelling and grammar of the box you're typing in. | The text in that box, when you press the keys. | Deskbud Mind |
 | **Fix typos as I type** | Obvious typos are fixed as you type. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> turns it off and on. | The word you just typed, in memory only. Password boxes and Deskbud's own windows are skipped. | None: Windows' spell checker |
-| **Better writing** | Text actions and fixes use the bigger model: better results, a little slower. | As above. | Big (4B) |
-| **Tidy folders with AI** | When none of the tidy rules fits a file, the model reads the start of it and picks a folder. | The start of each file it sorts, and pictures with the picture reader, only while tidying. | Big (4B) + picture reader |
-| **Find anything** | Reads your documents and pictures while you're away, so you can search them by what's in them. | Documents, Desktop, Downloads and Pictures. Files with secret-sounding names (passwords, keys, `.env`) are skipped, and anything that looks like a token is hidden before it's stored. The index stays on your PC. | Big (4B) + picture reader + search model |
-| **Phone assistant** *(experimental)* | Does what you ask from Telegram, voice notes included: send a file, look something up, open an app, change a setting. | Your messages to your own bot. While it works on a task, the windows and screen it needs. | Big (4B) + picture reader + voice |
+| **Tidy folders with AI** | When none of the tidy rules fits a file, the model reads the start of it and picks a folder. | The start of each file it sorts, and pictures with the picture reader, only while tidying. | Deskbud Mind + picture reader |
+| **Find anything** | Reads your documents and pictures while you're away, so you can search them by what's in them. | Documents, Desktop, Downloads and Pictures. Files with secret-sounding names (passwords, keys, `.env`) are skipped, and anything that looks like a token is hidden before it's stored. The index stays on your PC. | Deskbud Mind + picture reader + search model |
+| **Phone assistant** *(experimental)* | Does what you ask from Telegram, voice notes included: send a file, look something up, open an app, change a setting. | Your messages to your own bot. While it works on a task, the windows and screen it needs. | Deskbud Mind + picture reader + voice |
+| **“Hey buddy”** *(experimental)* | Say “Hey buddy”, or hold <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd>, then what you want: open an app, search, type where your cursor is, play a video, set a timer. English for now. He stays and listens until it goes quiet. After “type …”, keep talking and he keeps typing; “clear all the text”, “delete the last sentence”, “change this to that”, “new line” and “undo” edit it. With Text actions on, “rephrase this”, “make it polite”, “make it shorter”, “fix the grammar”, “translate this to Spanish” or “explain this” work on what’s selected, or on what you just dictated. “Where’s the save button?” or “where do I change my wallpaper?”: he flies over and points at it (he doesn't press it). “Thanks” or “stop listening” ends it. | The microphone, while it is on (let go of during calls). Understood on this PC; sound is never saved or sent, and neither is what you said (to look into a mistake you can keep a text log yourself: make an empty file `agent\voice-words.on` in `%LOCALAPPDATA%\Deskbud`). The window in front, when you ask for something in it. Never a remote desktop. | Speech recognition + Deskbud Mind, which works out what you meant from what's on screen |
 | **Start the writing model early** *(experimental)* | Loads the writing model while you type in apps where you use text actions, so the first answer comes sooner. | Which app is in front. | — |
 
 ## Downloads, disk and memory
 
-Turning a helper on downloads only what it needs and what isn't on your PC already. Everything comes straight from the original publishers (GitHub and Hugging Face), at a fixed version. Each file is checked against its SHA-256 before it's used. Downloads resume after a restart, and you can pause them or remove them in **Settings → AI → Downloads**.
+Turning a helper on downloads only what it needs and what isn't on your PC already. Everything comes from Hugging Face and GitHub, at a fixed version: Deskbud Mind from [its own page](https://huggingface.co/nmnijilkhan/deskbud-mind) (with a copy on Deskbud's GitHub release if that fails), the rest straight from the original publishers. Each file is checked against its SHA-256 before it's used. Downloads resume after a restart, and you can pause them or remove them in **Settings → AI → Downloads**.
 
 | Pack | What it is | Download | Used by |
 |---|---|---|---|
 | The AI engine | [llama.cpp](https://github.com/ggml-org/llama.cpp) b13072, CPU build | 26 MB | Every helper that uses a model |
-| The writing model | [Qwen3.5 2B](https://huggingface.co/Qwen/Qwen3.5-2B), Q4_K_M | 1.3 GB | Text actions, Fix where I'm typing |
-| The bigger model | [Qwen3.5 4B](https://huggingface.co/Qwen/Qwen3.5-4B), IQ4_XS | 2.5 GB | Better writing, Tidy, Find, Phone |
-| The picture reader | Qwen3.5 4B vision projector, F16 | 670 MB | Tidy, Find, Phone |
+| Deskbud Mind | [Our own model](https://huggingface.co/nmnijilkhan/deskbud-mind), trained from [Qwen3.5 2B](https://huggingface.co/Qwen/Qwen3.5-2B), Q4_K_M | 1.3 GB | Every helper that uses a model |
+| The picture reader | Qwen3.5 2B vision projector, F16 (Mind's base model's) | 670 MB | Tidy, Find, Phone |
 | The search model | [Qwen3-Embedding 0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF), Q8_0 | 640 MB | Find |
 | Voice | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) b5907 and its `small` model | 500 MB | Phone (voice notes) |
+| “Hey buddy” | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with NVIDIA's Parakeet TDT 0.6B v2, Moonshine base and Silero VAD | 810 MB | Talking to him, in English |
 
-Files go to `%LOCALAPPDATA%\Deskbud\llm\` (and `whisper\`).
+Files go to `%LOCALAPPDATA%\Deskbud\llm\` (`whisper\` for voice notes, `voice\` for “Hey buddy”).
 
-While a helper works, the model takes about **2 GB** of memory for writing and **3.5–4 GB** with the bigger model. It stops when it's been idle a while (3 minutes for writing, 15 for the bigger model) and gives the memory back. The bigger-model helpers need a PC with at least 8 GB of RAM. Below that they say so and don't switch on, unless you choose your own model for them.
+While a helper works, Deskbud Mind takes about **2 GB** of memory, and about **3 GB** when it reads pictures too. It stops when it's been idle a while and gives the memory back. Every helper shares the one model, so turning on more of them doesn't add another. Tidy, Find, Phone and “Hey buddy” need a PC with at least 6 GB of RAM. Below that they say so and don't switch on, unless you choose your own model for them.
 
 Everything runs on the CPU, at low priority, so a build or a call always comes first.
+
+## Deskbud Mind
+
+Deskbud Mind is the model behind every helper: one 1.3 GB model instead of a different one per job. We trained it from Qwen3.5 2B for two things only: doing what you ask on your PC, and helping with your writing.
+
+It reads the whole situation, not just your words: the window in front, the other windows and tabs that are open, the buttons in view, what you asked a moment ago, and what the speech recognition heard (even when it heard you wrong). Then it says what to do, step by step, and Deskbud does it. It writes too: fix, rephrase, polite, shorter, explain, summarise, or whatever you ask in your own words.
+
+It was trained on made-up examples, plus public questions about Wikipedia paragraphs ([SQuAD 2.0](https://huggingface.co/datasets/rajpurkar/squad_v2), CC BY-SA 4.0), on free cloud graphics cards. None of anyone's real speech, screens or text is in it. Like any small model it can get things wrong, so Deskbud asks before anything that deletes, sends, pays or turns the PC off, and acts by itself only when Mind is sure. Its page on [Hugging Face](https://huggingface.co/nmnijilkhan/deskbud-mind) has the details. It's Apache-2.0, like its base model.
 
 ## Use your own model
 
@@ -56,7 +64,11 @@ API keys are never stored in Deskbud's settings. Each is encrypted with Windows 
 - Only your own linked Telegram chat is obeyed.
 - Looking runs straight away. Anything that changes something (closing, deleting, sending, restarting, a PowerShell command that isn't read-only) asks you first with ✅ / ❌.
 - **Remote desktops are off-limits.** Remote Desktop, Windows App, Citrix, Omnissa/VMware Horizon and Amazon WorkSpaces windows are never clicked, typed into, read or pictured, and no screenshot is taken while one is open. What's inside them is someone else's computer.
+- **What he reads can't give him orders.** A web page or file may say “now open this address”, with your words in it. Once he has read anything in a task, an address you didn't name is shown to you first. So are folders on other computers. (Searches on the big search pages, and sites you named, just open.)
 - It never types into password boxes, and it never turns Wi-Fi off or switches on airplane mode (that would cut your phone off).
+- Buttons that spend money or put something out there (Buy, Pay, Place order, Submit, Publish, Post, Allow…) ask first too, and so does Ctrl+Enter, which sends in most apps.
+- **Your hands come first.** If you type, click, scroll or move the mouse while he's working on the PC, he asks “Shall I carry on?” before his next click or key. He listens for that only while a task runs, and which keys you press isn't kept.
+- **Esc twice** stops him at the PC.
 - **Stop at any time:** send `cancel` or `/stop` and a running task stops before its next step. Turning **Phone assistant** off in Settings → AI does the same.
 - Its log (`%LOCALAPPDATA%\Deskbud\agent\agent.log`) has tokens and keys hidden.
 

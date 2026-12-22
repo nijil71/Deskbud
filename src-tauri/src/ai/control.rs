@@ -70,6 +70,8 @@ pub enum Cmd {
     Settings { label: String, uri: String },
     Folder { label: String, path: String },
     Info(Info),
+    /// files back to where (or what) they were; None: it wasn't there before, so to the Recycle Bin
+    PutBack { list: Vec<(std::path::PathBuf, Option<std::path::PathBuf>)>, label: String },
     Undo,
 }
 
@@ -180,6 +182,8 @@ impl Words {
 #[derive(Debug, Clone, PartialEq)]
 enum Want {
     Do(Cmd),
+    /// "turn it up", "volume down": by this much from where it is
+    Louder(i32),
     Say(String),
     Choose(String, Vec<Cmd>),
     /// a window op on the app these words name ("" = the one in front); all: every window of it
@@ -252,6 +256,13 @@ fn parse(text: &str) -> Option<Want> {
     }
     if phrase(&["airplane mode", "aeroplane mode", "flight mode"]) {
         return Some(Want::Say("I won't switch airplane mode from here: it would cut me off from your phone.".into()));
+    }
+    // volume, a step up or down
+    let sound = has(&["volume", "sound", "audio", "speaker", "speakers", "music"]);
+    let up = has(&["louder"]) || (sound && has(&["up", "raise", "increase", "higher"])) || phrase(&["turn it up"]);
+    let down = has(&["quieter", "softer"]) || (sound && has(&["down", "lower", "decrease", "reduce"])) || phrase(&["turn it down"]);
+    if up != down && s.number().is_none() && s.only(&["volume", "sound", "audio", "speaker", "speakers", "music", "louder", "quieter", "softer", "up", "down", "raise", "increase", "higher", "lower", "decrease", "reduce", "bit", "little", "some", "more"]) {
+        return Some(Want::Louder(if up { 10 } else { -10 }));
     }
     // volume
     if has(&["volume", "sound", "audio", "speaker", "speakers"]) || phrase(&["full blast"]) {
@@ -383,6 +394,13 @@ fn parse(text: &str) -> Option<Want> {
     if words.len() > 3 {
         return None; // a sentence, not an app name: the model's
     }
+    // a bare "bring" is an order only when it names a window that's open: "bring Chrome", not
+    // "…and bring your laptop" said while dictating ("bring up" and "bring back" always are)
+    let bare_bring = op == WinOp::Focus && has(&["bring"]) && !phrase(&["bring up", "bring back", "bring forward", "bring to the front"]) && !has(&["switch", "go", "jump", "focus"]);
+    // (the app's name, not any word in a title: "your" is in many tab titles)
+    if bare_bring && (words.is_empty() || !app_windows().iter().any(|w| { let a = w.app.to_lowercase(); words.iter().all(|x| a.contains(x.as_str())) })) {
+        return None;
+    }
     Some(Want::Win { op, words, all })
 }
 
@@ -461,7 +479,7 @@ pub fn app_windows() -> Vec<AppWin> {
         let len = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
         let title = String::from_utf16_lossy(&buf[..len.min(512)]);
         let minimized = unsafe { IsIconic(hwnd).as_bool() };
-        out.push(AppWin { hwnd: h, pid, remote: is_remote(&exe), exe, app, title, minimized });
+        out.push(AppWin { hwnd: h, pid, remote: is_remote(&exe) || in_tab(&exe, &title), exe, app, title, minimized });
     }
     out
 }
@@ -632,6 +650,12 @@ fn find_pages(words: &[String], full: &str) -> Vec<(u32, usize)> {
     hits
 }
 
+/// The Settings page all these words are about: its name, its address, what it's about.
+pub(super) fn page_for(words: &[String], full: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    let (score, i) = *find_pages(words, full).iter().find(|(_, i)| PAGES[*i].1.starts_with("ms-settings:"))?;
+    (score >= 3 * words.len() as u32).then(|| PAGES[i])
+}
+
 fn page_cmd(i: usize) -> Cmd {
     Cmd::Settings { label: PAGES[i].0.into(), uri: PAGES[i].1.into() }
 }
@@ -673,6 +697,10 @@ pub fn plan_loose(text: &str) -> Outcome {
 fn decide(w: Want, full: &str) -> Outcome {
     match w {
         Want::Do(c) => wrap(c),
+        Want::Louder(by) => match audio::get() {
+            Ok((v, _)) => Outcome::Run(Cmd::Volume((v as i32 + by).clamp(0, 100) as u32)),
+            Err(e) => Outcome::Say(format!("Couldn't read the volume: {e}")),
+        },
         Want::Say(t) => Outcome::Say(t),
         Want::Choose(q, cs) => Outcome::Choose(q, cs),
         Want::Settings(words) => {
@@ -801,6 +829,58 @@ fn decide(w: Want, full: &str) -> Outcome {
     }
 }
 
+/// One of an app's windows: "the other edge", "the chrome with my resume", "the one called notes".
+pub(super) fn one_window(op: WinOp, app: &str, which: &str) -> Outcome {
+    let list = app_windows();
+    let words: Vec<String> = norm(app).split(' ').filter(|w| !w.is_empty() && !["the", "my", "app", "window", "windows", "one"].contains(w)).map(String::from).collect();
+    if words.iter().any(|w| is_remote(w)) {
+        return Outcome::Say("I don't touch remote desktops.".into());
+    }
+    let hits: Vec<AppWin> = if words.is_empty() { list.clone() } else { find_windows(&words, &list) }.into_iter().filter(|w| !w.remote).collect();
+    if hits.is_empty() {
+        return Outcome::Say(format!("Nothing called “{app}” is open."));
+    }
+    let w = norm(which);
+    let front = win::foreground_hwnd();
+    let picks: Vec<AppWin> = if ["other", "another", "second", "different", "next", "previous", "last"].iter().any(|o| w.split(' ').any(|x| x == *o)) {
+        // not the one you're in, or were in last
+        let this = hits.iter().position(|h| h.hwnd == front).unwrap_or(0);
+        hits.iter().enumerate().filter(|(i, _)| *i != this).map(|(_, h)| h.clone()).collect()
+    } else {
+        // the words in its title: most of them right is enough ("my resume" → "Resume_final.pdf")
+        let want: Vec<&str> = w.split(' ').filter(|x| x.len() > 1 && !["the", "my", "with", "in", "on", "it", "that", "is", "has", "says", "called", "one", "open", "opened", "about", "page", "tab", "file", "website", "site"].contains(x)).collect();
+        let score = |h: &AppWin| {
+            let t = h.title.to_lowercase();
+            want.iter().filter(|x| t.contains(**x)).count()
+        };
+        let best = hits.iter().map(score).max().unwrap_or(0);
+        if best == 0 && !want.is_empty() {
+            // a tab that isn't the one showing
+            let tabs: Vec<(isize, String)> = hits.iter().filter(|h| ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe"].contains(&h.exe.to_lowercase().as_str())).map(|h| (h.hwnd, h.title.clone())).collect();
+            if op == WinOp::Focus && !tabs.is_empty() {
+                if let Ok((h, name)) = super::doer::ui::pick_tab(&tabs, &want.join(" ")) {
+                    focus(h);
+                    return Outcome::Say(format!("Here's {}.", name.chars().take(60).collect::<String>()));
+                }
+            }
+            return Outcome::Say(format!("There's no {}window with “{which}” in it.", if app.is_empty() { String::new() } else { format!("{app} ") }));
+        }
+        hits.iter().filter(|h| score(h) == best).cloned().collect()
+    };
+    match picks.as_slice() {
+        [] => Outcome::Say(format!("There's only one {} window open.", hits[0].app)),
+        [w] => Outcome::Run(Cmd::Win { op, hwnds: vec![w.hwnd], label: win_label(w) }),
+        many => Outcome::Choose(format!("{} which one?", op_verb(op)), many.iter().take(5).map(|w| Cmd::Win { op, hwnds: vec![w.hwnd], label: win_label(w) }).collect()),
+    }
+}
+/// "Switch to Edge" while an Edge window is in front: another one of its windows. None: no such case.
+pub(super) fn another_window(app: &str) -> Option<Outcome> {
+    let words: Vec<String> = norm(app).split(' ').filter(|w| !w.is_empty()).map(String::from).collect();
+    let hits = find_windows(&words, &app_windows());
+    let front = win::foreground_hwnd();
+    (hits.len() > 1 && hits.iter().all(|h| !h.remote && h.app == hits[0].app) && hits.iter().any(|h| h.hwnd == front)).then(|| one_window(WinOp::Focus, app, "other"))
+}
+
 fn win_label(w: &AppWin) -> String {
     let t: String = w.title.chars().take(40).collect();
     if t.is_empty() || t == w.app { w.app.clone() } else if t.to_lowercase().contains(&w.app.to_lowercase()) { t } else { format!("{}: {t}", w.app) }
@@ -880,6 +960,7 @@ impl Cmd {
             Cmd::Settings { label, uri } => if uri.starts_with("ms-settings:") && label != "Settings" { format!("{label} settings") } else { label.clone() },
             Cmd::Folder { label, .. } => format!("Open {label}"),
             Cmd::Info(_) => "Look".into(),
+            Cmd::PutBack { label, .. } => format!("Put {label} back"),
             Cmd::Undo => "Undo".into(),
         }
     }
@@ -1013,6 +1094,17 @@ impl Cmd {
                 if win::shell_open(path) { format!("📁 {label} is open on the PC.") } else { format!("{label} didn't open.") }
             }
             Cmd::Info(i) => info(*i),
+            Cmd::PutBack { list, label } => {
+                let mut left = 0;
+                for (now, was) in list.iter().rev() {
+                    let ok = match was {
+                        Some(w) => !w.exists() && std::fs::rename(now, w).is_ok(),
+                        None => crate::trash::recycle(&[now.to_string_lossy().to_string()]).is_ok(),
+                    };
+                    left += usize::from(!ok);
+                }
+                if left == 0 { format!("{label} is back as it was.") } else { format!("{left} of {} couldn't go back.", list.len()) }
+            }
         }
     }
 }
@@ -1021,7 +1113,7 @@ impl Cmd {
 
 static UNDO: Mutex<Option<(Instant, Cmd, String)>> = Mutex::new(None);
 
-fn remember_undo(c: Cmd, what: &str) {
+pub(super) fn remember_undo(c: Cmd, what: &str) {
     *UNDO.lock().unwrap() = Some((Instant::now(), c, what.to_string()));
 }
 
@@ -1058,11 +1150,25 @@ fn alive(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() && IsWindowVisible(hwnd(h)).as_bool() }
 }
 
-fn remote_in_front() -> bool {
-    let fg = win::foreground_hwnd();
+pub(super) fn remote_in_front() -> bool {
+    remote_win(win::foreground_hwnd())
+}
+/// Is this window a remote desktop, its own app or one running in a browser tab?
+pub(super) fn remote_win(h: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, GetWindowThreadProcessId};
     let mut pid = 0u32;
-    unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd(fg), Some(&mut pid)) };
-    pid != 0 && is_remote(&win::process_name(pid))
+    unsafe { GetWindowThreadProcessId(hwnd(h), Some(&mut pid)) };
+    if pid == 0 {
+        return false;
+    }
+    let exe = win::process_name(pid);
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetWindowTextW(hwnd(h), &mut buf) } as usize;
+    is_remote(&exe) || in_tab(&exe, &String::from_utf16_lossy(&buf[..n.min(512)]))
+}
+fn in_tab(exe: &str, title: &str) -> bool {
+    let e = exe.to_lowercase();
+    ["chrome", "msedge", "brave", "firefox", "opera", "vivaldi", "arc"].contains(&e.trim_end_matches(".exe")) && win::names_remote_desktop(title)
 }
 
 /// Bring a window to the front. win::bring_to_front falls back on a keystroke, which would go to
@@ -1276,7 +1382,7 @@ fn shutdown_exe(args: &[&str], ok: &str) -> String {
 
 const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
-fn dark_mode() -> Option<bool> {
+pub(super) fn dark_mode() -> Option<bool> {
     let k = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(PERSONALIZE).ok()?;
     let v: u32 = k.get_value("AppsUseLightTheme").ok()?;
     Some(v == 0)
@@ -1316,7 +1422,7 @@ fn radio(bt: bool) -> Result<windows::Devices::Radios::Radio, String> {
     Err(format!("this PC has no {}", if bt { "Bluetooth" } else { "Wi-Fi" }))
 }
 
-fn radio_state(bt: bool) -> Option<bool> {
+pub(super) fn radio_state(bt: bool) -> Option<bool> {
     use windows::Devices::Radios::RadioState;
     radio(bt).ok()?.State().ok().map(|s| s == RadioState::On)
 }
@@ -1336,7 +1442,7 @@ fn set_radio(bt: bool, on: bool) -> Result<(), String> {
 
 // ---- volume (the default speakers)
 
-mod audio {
+pub(super) mod audio {
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
     use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
@@ -1348,6 +1454,19 @@ mod audio {
             let dev = en.GetDefaultAudioEndpoint(eRender, eConsole).map_err(|_| "no speakers found".to_string())?;
             dev.Activate(CLSCTX_ALL, None).map_err(|e| e.to_string())
         }
+    }
+    /// Is anything coming out of the speakers right now?
+    pub fn playing() -> bool {
+        use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+        let peak = || -> windows::core::Result<f32> {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+                let m: IAudioMeterInformation = en.GetDefaultAudioEndpoint(eRender, eConsole)?.Activate(CLSCTX_ALL, None)?;
+                m.GetPeakValue()
+            }
+        };
+        peak().is_ok_and(|p| p > 0.003)
     }
     /// (percent, muted)
     pub fn get() -> Result<(u32, bool), String> {
@@ -1600,6 +1719,15 @@ mod tests {
         assert_eq!(p("wifi"), Some(Want::Do(Cmd::Info(Info::Wifi))));
         assert_eq!(p("volume 40"), Some(Want::Do(Cmd::Volume(40))));
         assert_eq!(p("set the volume to 25%"), Some(Want::Do(Cmd::Volume(25))));
+        for t in ["turn the volume up", "volume up", "louder", "make it a bit louder", "turn it up", "raise the volume"] {
+            assert_eq!(p(t), Some(Want::Louder(10)), "{t}");
+        }
+        for t in ["turn the volume down", "volume down a little", "quieter", "turn it down please", "lower the volume", "turn down the music"] {
+            assert_eq!(p(t), Some(Want::Louder(-10)), "{t}");
+        }
+        for t in ["turn down the offer", "write it up", "send the volume up report"] {
+            assert!(!matches!(p(t), Some(Want::Louder(_))), "{t}");
+        }
         assert_eq!(p("max volume"), Some(Want::Do(Cmd::Volume(100))));
         assert_eq!(p("what's the volume"), Some(Want::Do(Cmd::Info(Info::Volume))));
         assert_eq!(p("mute"), Some(Want::Do(Cmd::Mute(true))));

@@ -237,9 +237,12 @@ fn unicode(u: u16, up: bool) -> windows::Win32::UI::Input::KeyboardAndMouse::INP
 
 pub(crate) fn vk(v: u16, up: bool) -> windows::Win32::UI::Input::KeyboardAndMouse::INPUT {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    // arrows, Home, End, Delete and the Windows key: without this flag they're the number pad's, and
+    // with Num Lock on, Shift+Left then selects nothing
+    let far = if matches!(v, 0x21..=0x28 | 0x2D | 0x2E | 0x5B | 0x5C) { KEYEVENTF_EXTENDEDKEY } else { Default::default() };
     INPUT {
         r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(v), wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, time: 0, dwExtraInfo: 0 } },
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(v), wScan: 0, dwFlags: far | if up { KEYEVENTF_KEYUP } else { Default::default() }, time: 0, dwExtraInfo: 0 } },
     }
 }
 

@@ -41,3 +41,6 @@ scripts/site-shot.mjs
 scripts/site-deploy.mjs
 scripts/site-test.mjs
 vercel.json
+
+# model training (Deskbud Mind, the order model): kept on this PC; the model page on Hugging Face describes it
+ml/

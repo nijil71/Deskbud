@@ -25,8 +25,8 @@ const ROLES: { id: Role; title: string; text: string }[] = [
 ];
 
 const DEFAULT_MODEL: Record<Role, string> = {
-  writing: "Qwen3.5 2B (or the 4B with Better writing)",
-  brain: "Qwen3.5 4B, with its picture reader",
+  writing: "Deskbud Mind",
+  brain: "Deskbud Mind, with its picture reader",
   embed: "Qwen3 Embedding 0.6B",
 };
 
@@ -99,7 +99,7 @@ export const group = {
       const n = dl?.needs[f];
       if (i.checked && n?.too_small && !ownModel(f)) {
         i.checked = false;
-        H.toast("That needs 8 GB of RAM, or a model of your own (below)");
+        H.toast(f === "talk" ? "That needs 6 GB of RAM" : "That needs 6 GB of RAM, or a model of your own (below)");
         return;
       }
       setAi({ [f]: i.checked, ...(i.checked ? { on: true } : {}) });
@@ -107,8 +107,8 @@ export const group = {
 
     /** this helper runs on a model of yours, so this PC's RAM doesn't matter */
     const ownModel = (f: FeatureId) => {
-      if (!cfg) return false;
-      const r: Role = f === "writing" || f === "fix_in_place" || f === "better_writing" || f === "prewarm" ? "writing" : "brain";
+      if (!cfg || f === "talk") return false; // (his ears are always his own)
+      const r: Role = f === "writing" || f === "fix_in_place" || f === "prewarm" ? "writing" : "brain";
       return cfg.models[r].kind === "local" || cfg.models[r].kind === "cloud";
     };
 
@@ -134,7 +134,7 @@ export const group = {
         const n = dl.needs[f.id];
         const on = cfg.on && !!cfg[f.id];
         let text = "", cls = "";
-        if (n?.too_small && !ownModel(f.id)) { text = "Needs 8 GB of RAM"; cls = "err"; }
+        if (n?.too_small && !ownModel(f.id)) { text = "Needs 6 GB of RAM"; cls = "err"; }
         else if (n && n.packs.length) {
           const ps = dl.packs.filter((p) => n.packs.includes(p.id));
           const left = ps.filter((p) => p.state !== "ready");

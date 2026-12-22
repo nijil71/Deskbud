@@ -69,14 +69,13 @@ Every animation is built on always-on layers: breathing, random (double) blinks,
 
 ## AI helpers (optional)
 
-All of them are off until you switch them on, in the welcome or in **Settings → AI**, one by one. Each runs on a small open model that downloads when you switch it on, or on a model you choose (a .gguf file, Ollama, LM Studio, or a cloud API with your key). [docs/AI.md](AI.md) has what each one reads, the downloads and the memory they use.
+All of them are off until you switch them on, in the welcome or in **Settings → AI**, one by one. Each runs on Deskbud Mind, our own small model, which downloads when you switch the first one on, or on a model you choose (a .gguf file, Ollama, LM Studio, or a cloud API with your key). [docs/AI.md](AI.md) has what each one reads, the downloads and the memory they use.
 
 | Feature | What it does |
 |---|---|
 | **Text actions** | Select text in any app and press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd>. A card opens on the selection: **Rephrase**, **Polite**, **Shorter**, **Explain**, **Summarise**. The answer streams in as tracked changes, and **Replace** puts it back where it came from. |
 | **Fix where I'm typing** | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> fixes the spelling, grammar and punctuation of the box you're typing in, in place. |
 | **Fix typos as I type** | Obvious typos are fixed when you finish the word, using Windows' spell checker (no model). Password boxes and Deskbud's own windows are skipped. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> turns it off and on. |
-| **Better writing** | Writing help on the bigger (4B) model. |
 | **Tidy folders with AI** | When no tidy rule fits a file, the model reads its start (or looks at the picture) and picks a folder. Everything can be undone. |
 | **Find anything** | Indexes your Documents, Desktop, Downloads and Pictures by what's in them, while you're away. Files with secret-sounding names are skipped. |
 | **Phone assistant** *(experimental)* | Message your Telegram bot ("send me the March invoice", "what's using my RAM", voice notes too) and it does it on the PC. It asks before anything that changes something, never touches remote desktop windows, and `cancel` stops it. |

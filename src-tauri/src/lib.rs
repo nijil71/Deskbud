@@ -498,6 +498,11 @@ fn claude_hooks_set(on: bool) -> Result<bool, String> {
 }
 
 /// `deskbud.exe --cc <event>` from a Claude Code hook: record it and exit (see cc.rs).
+/// `deskbud --ears` (main.rs).
+pub fn ears_helper() {
+    ai::ears::helper();
+}
+
 /// `deskbud --page/--ask …` (main.rs). Returns the exit code.
 pub fn inbox_cli(args: &[String]) -> i32 {
     inbox::cli_main(args)

@@ -759,6 +759,10 @@ pub(super) fn read_only_ps(cmd: &str) -> bool {
     if c.is_empty() || c.contains(|ch: char| "&<>`\n".contains(ch)) || low.contains("invoke") || low.contains("iex") || low.contains("start-") || low.contains("-exec") {
         return false;
     }
+    // another computer: only looking there already tells it who you are
+    if super::addr::network(c) || low.contains("-computer") || low.contains("-cimsession") || low.contains("resolve-dns") || low.contains("test-net") || low.contains("test-conn") || low.contains("-online") {
+        return false;
+    }
     // `[math]::Round(…)` is the only .NET type; `@{n='MB';e={…}}` (a calculated column) the only `@`
     if low.match_indices('[').any(|(i, _)| !low[i..].starts_with("[math]::")) || low.match_indices('@').any(|(i, _)| !low[i..].starts_with("@{")) {
         return false;
@@ -1051,6 +1055,10 @@ mod tests {
             "$d = 'a'; $e = $d | Out-File x",
             "$d == 'a'",
             "Get-ChildItem $home",
+            "Get-Content '\\\\evil\\x'",
+            "Get-Content //evil/x",
+            "Get-Process -ComputerName evil",
+            "Get-Date | Select-Object @{n='x';e={Resolve-DnsName 'a.evil.com'}}",
         ] {
             assert!(!read_only_ps(no), "{no}");
         }

@@ -16,6 +16,9 @@ const OUT = arg("--out", join(tmpdir(), "deskbud-film"));
 const NAME = arg("--name", "film");
 const qs = new URLSearchParams({ a: anims, fps: arg("--fps", "30"), every: arg("--every", "2"), cell: arg("--cell", "0.42"), max: arg("--max", "28"), lead: arg("--lead", "0.6"), onion: process.argv.includes("--onion") ? "1" : "0" });
 
+if (arg("--bg")) qs.set("bg", arg("--bg"));       // white, dark or busy
+if (arg("--view")) qs.set("view", arg("--view")); // x,y,w,h of his drawing, for actions that leave his box
+
 const EDGE = ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe"].find(existsSync);
 if (!EDGE) { console.error("Microsoft Edge not found"); process.exit(1); }
 

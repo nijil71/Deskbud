@@ -535,10 +535,12 @@ pub fn mic_in_use() -> bool {
         let stop: u64 = k.get_value("LastUsedTimeStop").unwrap_or(1);
         start != 0 && stop == 0
     }
+    // his own ears (ai/ears.rs) aren't a call; Windows files them under our path, # for \
+    let own = std::env::current_exe().map(|p| p.to_string_lossy().replace('\\', "#")).unwrap_or_default();
     for name in root.enum_keys().flatten() {
         let Ok(k) = root.open_subkey(&name) else { continue };
         if name == "NonPackaged" {
-            for sub in k.enum_keys().flatten() {
+            for sub in k.enum_keys().flatten().filter(|s| !s.eq_ignore_ascii_case(&own)) {
                 if let Ok(sk) = k.open_subkey(&sub) {
                     if active(&sk) {
                         return true;
@@ -682,6 +684,100 @@ fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// All that's on the clipboard, whatever it is (text, a picture, files), to put back after
+/// borrowing it. None: it can't be read, or it's too big to copy.
+pub fn clipboard_save() -> Option<Vec<(u32, Vec<u8>)>> {
+    use windows::Win32::System::DataExchange::{EnumClipboardFormats, GetClipboardFormatNameW};
+    use windows::Win32::System::Memory::GlobalSize;
+    const MAX: usize = 120_000_000;
+    unsafe {
+        if !(0..6).any(|_| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(30)); false }) {
+            return None;
+        }
+        let (mut out, mut f, mut sum, mut whole) = (Vec::new(), 0u32, 0usize, true);
+        loop {
+            f = EnumClipboardFormats(f);
+            if f == 0 {
+                break;
+            }
+            // drawing handles, not memory: Windows makes a bitmap from the DIB again by itself
+            if [2, 3, 9, 14].contains(&f) || (0x80..=0x8E).contains(&f) || (0x300..=0x3FF).contains(&f) {
+                continue;
+            }
+            // these point back into the app that copied it, and are no use without it
+            let mut b = [0u16; 80];
+            let n = GetClipboardFormatNameW(f, &mut b).max(0) as usize;
+            let name = String::from_utf16_lossy(&b[..n]);
+            if f >= 0xC000 && ["DataObject", "Ole Private Data", "Object Descriptor", "Link Source", "Link Source Descriptor", "ObjectLink", "OwnerLink", "Embed Source", "Embedded Object"].contains(&name.as_str()) {
+                continue;
+            }
+            let Ok(h) = GetClipboardData(f) else { continue };
+            let g = HGLOBAL(h.0);
+            let n = GlobalSize(g);
+            sum += n;
+            if sum > MAX {
+                whole = false;
+                break;
+            }
+            let p = GlobalLock(g) as *const u8;
+            if n == 0 || p.is_null() {
+                continue;
+            }
+            out.push((f, std::slice::from_raw_parts(p, n).to_vec()));
+            let _ = GlobalUnlock(g);
+        }
+        let _ = CloseClipboard();
+        whole.then_some(out)
+    }
+}
+
+/// Put back what clipboard_save kept.
+pub fn clipboard_restore(all: &[(u32, Vec<u8>)]) -> bool {
+    unsafe {
+        if !(0..10).any(|_| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(30)); false }) {
+            return false;
+        }
+        let mut ok = EmptyClipboard().is_ok();
+        for (f, d) in all {
+            ok &= clipboard_put(*f, d);
+        }
+        let _ = CloseClipboard();
+        ok
+    }
+}
+/// One format, with the clipboard open.
+unsafe fn clipboard_put(f: u32, d: &[u8]) -> bool {
+    let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, d.len().max(1)) else { return false };
+    let p = GlobalLock(g) as *mut u8;
+    if p.is_null() {
+        return false;
+    }
+    std::ptr::copy_nonoverlapping(d.as_ptr(), p, d.len());
+    let _ = GlobalUnlock(g);
+    SetClipboardData(f, Some(HANDLE(g.0))).is_ok()
+}
+
+/// Text that's on the clipboard only for a moment: not for Win+V's history, the cloud or any
+/// clipboard app.
+pub fn set_clipboard_passing(text: &str) -> bool {
+    use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+    let t: Vec<u8> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    unsafe {
+        if !(0..6).any(|_| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(30)); false }) {
+            return false;
+        }
+        let ok = EmptyClipboard().is_ok() && clipboard_put(CF_UNICODETEXT, &t);
+        for n in ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"] {
+            let f = RegisterClipboardFormatW(PCWSTR(wide(n).as_ptr()));
+            if f != 0 {
+                clipboard_put(f, &0u32.to_le_bytes());
+            }
+        }
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
 pub fn set_clipboard_text(text: &str) -> bool {
     unsafe {
         if OpenClipboard(None).is_err() {
@@ -706,6 +802,37 @@ pub fn set_clipboard_text(text: &str) -> bool {
     }
 }
 
+/// These files on the clipboard, as if copied in Explorer: Ctrl+V puts them in a mail or a chat.
+pub fn set_clipboard_files(paths: &[std::path::PathBuf]) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    // DROPFILES: where the list starts, a point, two flags (the second: the names are wide)
+    let mut data: Vec<u8> = [20u32, 0, 0, 0, 1].iter().flat_map(|n| n.to_le_bytes()).collect();
+    for p in paths {
+        data.extend(p.as_os_str().encode_wide().chain([0]).flat_map(u16::to_le_bytes));
+    }
+    data.extend([0, 0]);
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        let ok = (|| {
+            EmptyClipboard().ok()?;
+            let g = GlobalAlloc(GMEM_MOVEABLE, data.len()).ok()?;
+            let p = GlobalLock(g) as *mut u8;
+            if p.is_null() {
+                return None;
+            }
+            std::ptr::copy_nonoverlapping(data.as_ptr(), p, data.len());
+            let _ = GlobalUnlock(g);
+            SetClipboardData(15, Some(HANDLE(g.0))).ok()?;
+            Some(())
+        })()
+        .is_some();
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
 // ---------------------------------------------------------------- shell
 
 fn wide(s: &str) -> Vec<u16> {
@@ -714,13 +841,25 @@ fn wide(s: &str) -> Vec<u16> {
 
 /// Open a file, folder, app, URL or URI (e.g. ms-screenclip:) with the shell.
 pub fn shell_open(target: &str) -> bool {
+    shell(target, "open", "")
+}
+/// What Explorer's menu does with a file: "print".
+pub fn shell_verb(target: &str, verb: &str) -> bool {
+    shell(target, verb, "")
+}
+/// A program by its name (as in Win+R), with what comes after it.
+pub fn shell_run(exe: &str, args: &str) -> bool {
+    shell(exe, "open", args)
+}
+fn shell(target: &str, verb: &str, args: &str) -> bool {
     let t = wide(target);
-    let op = wide("open");
+    let op = wide(verb);
+    let more = wide(args);
     unsafe {
         // ShellExecute needs COM on the calling thread (URI handlers like ms-screenclip:)
         use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        let r = ShellExecuteW(None, PCWSTR(op.as_ptr()), PCWSTR(t.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        let r = ShellExecuteW(None, PCWSTR(op.as_ptr()), PCWSTR(t.as_ptr()), if args.is_empty() { PCWSTR::null() } else { PCWSTR(more.as_ptr()) }, PCWSTR::null(), SW_SHOWNORMAL);
         r.0 as isize > 32
     }
 }
@@ -800,6 +939,31 @@ pub fn is_remote_desktop(exe: &str) -> bool {
 pub fn names_remote_desktop(text: &str) -> bool {
     let l = text.to_lowercase();
     l.contains("remote desktop") || l.split(|c: char| !c.is_alphanumeric() && c != '-').any(is_remote_desktop)
+}
+
+/// It runs as administrator and we don't: Windows drops our keys on their way there, without a word.
+pub fn above_us(pid: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe fn elevated(p: HANDLE) -> Option<bool> {
+        let mut t = HANDLE::default();
+        OpenProcessToken(p, TOKEN_QUERY, &mut t).ok()?;
+        let (mut e, mut n) = (TOKEN_ELEVATION::default(), 0u32);
+        let ok = GetTokenInformation(t, TokenElevation, Some(&mut e as *mut _ as *mut c_void), std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut n).is_ok();
+        let _ = CloseHandle(t);
+        ok.then_some(e.TokenIsElevated != 0)
+    }
+    unsafe {
+        if elevated(GetCurrentProcess()) != Some(false) {
+            return false;
+        }
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        // (its token can't even be opened from below: that says it, too)
+        let up = elevated(p).unwrap_or(true);
+        let _ = CloseHandle(p);
+        up
+    }
 }
 
 /// Executable file name (e.g. "ms-teams.exe") of a process, lower-cased.
