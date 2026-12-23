@@ -496,7 +496,7 @@ export class Overlay {
 
     // header: what's going on right now, with its one action (Stop a focus round)
     const head = div("mh", m);
-    head.innerHTML = `<div class="mh-t"><b>${M.title}</b><span>${M.status}</span></div>`;
+    head.innerHTML = `<div class="mh-t"><b>${esc(M.title)}</b><span>${esc(M.status)}</span></div>`;
     if (M.statusAct) {
       const e = item("mh-a", head, `${icon(M.statusAct.icon)}<span>${M.statusAct.label}</span>`, M.statusAct.label, "status");
       e.onclick = act(M.statusAct);
@@ -525,9 +525,11 @@ export class Overlay {
     if (M.alerts.length) {
       const g = group("ma", "Needs you");
       M.alerts.forEach((it, k) => {
-        const e = item("ma-b", g, `${icon(it.icon)}<span>${it.label}</span>`, it.label, `alert${k}`);
+        // (meeting titles, questions and repo names: text, never markup)
+        const e = item(`ma-b${it.expands ? " ma-more" : ""}`, g, `${icon(it.icon)}<span>${esc(it.label)}</span>`, it.label, `alert${k}`);
         if (it.tip) { e.dataset.tip = it.tip; e.setAttribute("aria-description", it.tip); }
-        e.onclick = act(it);
+        if (it.expands) { e.setAttribute("aria-expanded", "false"); e.onclick = (ev) => { ev.stopPropagation(); it.fn(); }; }
+        else e.onclick = act(it);
       });
     }
 
@@ -549,6 +551,18 @@ export class Overlay {
       const e = item(`mseg-b${on ? " on" : ""}`, seg, `${icon(o.icon)}<span>${o.label}</span>`, o.label, `mode-${o.value}`, "menuitemradio");
       e.setAttribute("aria-checked", String(on));
       e.onclick = (ev) => { ev.stopPropagation(); if (!on) M.seg.pick(o.value); };
+    }
+
+    // how long, while he's quiet
+    if (M.seg.sub) {
+      const g = group("mc mc-q", "Quiet for how long");
+      for (const o of M.seg.sub) {
+        const e = item(`mc-b${o.on ? " on" : ""}`, g, `<span>${o.label}</span>`, o.label, `sub-${o.label}`, "menuitemradio");
+        e.setAttribute("aria-checked", String(o.on));
+        e.setAttribute("aria-label", o.aria);
+        e.dataset.tip = o.aria;
+        e.onclick = (ev) => { ev.stopPropagation(); if (!o.on) o.fn(); };
+      }
     }
 
     // switches stay open so you see them flip; the hint is always there, so rows never jump
@@ -772,7 +786,9 @@ export interface MenuModel {
   /** things that want you right now (Claude, a question, the shelf…): their own group, first */
   alerts: MenuAct[];
   items: MenuAct[];
-  seg: { value: string; options: { value: string; label: string; icon: string }[]; pick: (v: string) => void };
+  seg: { value: string; options: { value: string; label: string; icon: string }[]; pick: (v: string) => void;
+    /** choices that belong to the picked mode (how long Quiet lasts), in a row under it */
+    sub?: { label: string; aria: string; on: boolean; fn: () => void }[] };
   /** `hint` is always shown, in both states, so the row never changes height */
   /** `short`: the tile's label when the full one won't fit (the full one is still read out and shown in the hint) */
   toggles: { label: string; short?: string; icon: string; on: boolean; fn: () => void; hint: string }[];

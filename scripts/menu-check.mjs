@@ -156,7 +156,7 @@ try {
     const listTop = Math.round(m.querySelector('.ml').getBoundingClientRect().top - m.getBoundingClientRect().top);
     const chips = [...m.querySelectorAll('.mc-b')].map((e) => e.dataset.label);
     const headH = m.querySelector('.mh').getBoundingClientRect().height, chipH = m.querySelector('.mc')?.getBoundingClientRect().height;
-    return { tiles, rows, clipped, list, listTop, chips, headH, chipH, h: Math.round(m.getBoundingClientRect().height), small };
+    return { alerts: m.querySelectorAll('.ma-b').length, tiles, rows, clipped, list, listTop, chips, headH, chipH, h: Math.round(m.getBoundingClientRect().height), small };
   })()`);
   const off = await layout();
   await js("window.st.focus = true; window.ui.refreshMenu()"); await wait(100);
@@ -167,7 +167,17 @@ try {
   check("focus lengths are one click away (10, 15, 25, 45, 60 min, Custom)", ["10", "15", "25", "45", "60", "Custom"].every((l) => off.chips.includes(l)), off.chips.join(", "));
   check("a running round offers +5 min and a way to the break", on.chips.includes("+5 min") && on.chips.some((l) => /break/i.test(l)), on.chips.join(", "));
   check("the list doesn't move when a round starts", off.listTop === on.listTop, `${off.listTop} → ${on.listTop} (header ${off.headH} → ${on.headH}, chips ${off.chipH} → ${on.chipH})`);
-  await js("window.st.shh = true; window.st.keep = !window.st.keep; window.ui.refreshMenu()"); await wait(100);
+  await js("document.querySelector('[data-key=\"alert2\"]').click()"); await wait(80);
+  check("more than three alerts fold to two and \"n more\", which opens the rest in place", on.alerts === 3 && (await js("document.querySelectorAll('.ma-b').length")) === 6 && (await js("document.querySelector('.menu').classList.contains('show')")));
+  await js("window.st.more = false; window.st.focus = false; window.ui.refreshMenu()"); await wait(60);
+  await js("document.querySelector('[data-key=\"mode-quiet\"]').click()"); await wait(80);
+  const quiet = await js("[...document.querySelectorAll('.mc-q .mc-b')].map((b) => b.dataset.label + ' ' + b.getAttribute('aria-checked')).join()");
+  check("Quiet starts with an hour, and offers longer right under it", quiet === "1 hour true,Until tomorrow false,Always false", quiet);
+  await shot("menu-quiet");
+  check("no label is cut off while quiet", (await layout()).clipped.length === 0);
+  await js("document.querySelector('[data-key=\"mode-work\"]').click()"); await wait(80);
+  check("picking another mode ends Quiet", await js("!document.querySelector('.mc-q') && document.querySelector('[data-key=\"mode-work\"]').getAttribute('aria-checked') === 'true'"));
+  await js("window.st.keep = !window.st.keep; window.ui.refreshMenu()"); await wait(100);
   const flipped = await layout();
   check("switch rows keep their height when flipped", JSON.stringify(off.rows) === JSON.stringify(flipped.rows), `${off.rows} → ${flipped.rows}`);
   await js("window.st.alerts = false; window.ui.refreshMenu()"); await wait(100);
@@ -176,7 +186,7 @@ try {
   check("the list doesn't shift when alerts come and go", JSON.stringify(off.list) === JSON.stringify(noAlerts.list));
   check("no label is cut off", off.clipped.length === 0 && on.clipped.length === 0, [...off.clipped, ...on.clipped].join(" | "));
   check("every target is at least 24 px tall", off.small.length === 0, off.small.join(", "));
-  console.log(`menu height: ${off.h}px with 6 alerts and 4 switches, ${noAlerts.h}px without alerts`);
+  console.log(`menu height: ${off.h}px with 6 alerts (folded), ${noAlerts.h}px without alerts`);
   console.log(`screenshots: ${OUT}`);
 } finally {
   await cleanup();

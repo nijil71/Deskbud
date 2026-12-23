@@ -19,9 +19,12 @@ const ui = new Overlay(document.getElementById("stage")!, b);
 b.start();
 
 // a model shaped like main.ts menuModel(), with state the checks can flip
-const st = { focus: false, keep: true, shh: false, mode: "work", alerts: true, clicked: "" };
+const st = { more: false, focus: false, keep: true, shh: false, mode: "work", alerts: true, clicked: "" };
 const hit = (label: string) => () => { st.clicked = label; };
 w.st = st;
+/** like main.ts menuAlerts(): more than three, and the rest wait behind "n more" */
+const fold = (l: any[]) => st.more || l.length <= 3 ? l : [...l.slice(0, 2), { label: `${l.length - 2} more`, icon: "dots", expands: true, tip: "The rest", fn: () => { st.more = true; ui.refreshMenu(); } }];
+const quiet = (hour: boolean) => () => { st.shh = hour; if (!hour) st.mode = "quiet"; else if (st.mode === "quiet") st.mode = "work"; ui.refreshMenu(); };
 w.model = () => ({
   title: "Good morning",
   status: st.focus ? "Focus on · 18:42" : "Keeping you green",
@@ -31,14 +34,14 @@ w.model = () => ({
     { label: "Note", icon: "note", fn: hit("Note") },
     { label: "Snip", icon: "camera", fn: hit("Snip") },
   ],
-  alerts: st.alerts ? [
+  alerts: fold(st.alerts ? [
     { label: "Answer: Deploy to production?", icon: "chat", fn: hit("Answer"), tip: "The question that's waiting for you" },
     { label: "Claude · 1 working, 1 needs you", icon: "laptop", fn: hit("Claude"), tip: "Sessions" },
     { label: "Claude plan · 62% used", icon: "zap", fn: hit("Plan"), tip: "Your window" },
     { label: "Shelf · 3", icon: "box", fn: hit("Shelf"), tip: "Files" },
     { label: "Loose ends · 2", icon: "folder", fn: hit("Loose"), tip: "Repos" },
     { label: "Download copied link…", icon: "download", fn: hit("Download"), tip: "Save" },
-  ] : [],
+  ] : []),
   items: [
     { label: "Copy text…", icon: "copy", fn: hit("Copy text"), tip: "Snip an area and its text goes to your clipboard" },
     { label: "Pin a snip…", icon: "monitor", fn: hit("Pin"), tip: "Keep a snip on top" },
@@ -50,16 +53,21 @@ w.model = () => ({
     { label: "News", icon: "news", fn: hit("News"), tip: "Hacker News" },
     { label: "Nap", icon: "moon", fn: hit("Nap"), tip: "Nap" },
     { label: "Surprise me", icon: "dice", fn: hit("Surprise"), tip: "A trick" },
-    { label: "Animation lab…", icon: "film", fn: hit("Lab"), tip: "Animations" },
+    { label: "Animations…", icon: "film", fn: hit("Lab"), tip: "Animations" },
   ],
   chips: st.focus
     ? [{ label: "+5 min", aria: "Make this round 5 minutes longer", fn: hit("+5 min") }, { label: "Break now", aria: "End this round and start the break", fn: hit("Break now") }]
     : [10, 15, 25, 45, 60].map((m) => ({ label: String(m), aria: `Focus for ${m} minutes`, on: m === 25, fn: hit(`${m} min`) })),
   custom: st.focus ? undefined : { value: 25, on: false, fn: (m: number) => hit(`custom ${m} min`)() },
-  seg: { value: st.mode, options: [{ value: "work", label: "Work", icon: "briefcase" }, { value: "chill", label: "Chill", icon: "sparkles" }, { value: "quiet", label: "Quiet", icon: "mute" }], pick: (v: string) => { st.mode = v; ui.refreshMenu(); } },
+  seg: {
+    sub: st.shh || st.mode === "quiet" ? [
+      { label: "1 hour", aria: "Quiet for 1 hour", on: st.shh, fn: quiet(true) },
+      { label: "Until tomorrow", aria: "Quiet until 9:00 AM tomorrow", on: false, fn: () => {} },
+      { label: "Always", aria: "Quiet until you pick another mode", on: !st.shh, fn: quiet(false) },
+    ] : undefined,
+    value: st.shh ? "quiet" : st.mode, options: [{ value: "work", label: "Work", icon: "briefcase" }, { value: "chill", label: "Chill", icon: "sparkles" }, { value: "quiet", label: "Quiet", icon: "mute" }], pick: (v: string) => { if (v === "quiet") quiet(true)(); else { st.shh = false; st.mode = v; ui.refreshMenu(); } } },
   toggles: [
     { label: "Keep Teams green", short: "Teams green", icon: "dot", on: st.keep, hint: st.keep ? "Nudges input while you're away" : "Teams may show you as Away", fn: () => { st.keep = !st.keep; ui.refreshMenu(); } },
-    { label: "Pause chatter for 1 hour", short: "Quiet 1 h", icon: "zzz", on: st.shh, hint: st.shh ? "Until 3:30 PM; meetings get through" : "No bubbles; meetings get through", fn: () => { st.shh = !st.shh; ui.refreshMenu(); } },
     { label: "Turn down background apps", short: "Calm apps", icon: "leaf", on: true, hint: "OneDrive, Steam +1 on low power", fn: () => {} },
     { label: "Music paused for the call", short: "Music paused", icon: "music", on: true, hint: "Spotify · plays again after", fn: () => {} },
     { label: "Background noise", short: "Noise", icon: "volume", on: false, hint: "Brown noise", fn: () => {} },

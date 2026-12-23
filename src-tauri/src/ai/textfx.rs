@@ -323,7 +323,7 @@ pub(super) fn trigger(app: &AppHandle) {
     // Ctrl, Alt, R: still down, they'd turn our Ctrl+C into Ctrl+Alt+C
     // which app: the card opens on the action you pick most there (fx.ts usual())
     let exe = foreground_exe();
-    win::wait_keys_released(&[0x11, 0x12, 0x52], Duration::from_millis(900));
+    win::wait_keys_released(&crate::hotkeys::held("writing"), Duration::from_millis(900));
     let (text, rect, lines) = match uia_selection() {
         Some((t, r, ls)) if !t.trim().is_empty() => (t, r, ls),
         // never a Ctrl+C in a console: with nothing selected it stops the running program
@@ -667,7 +667,7 @@ pub(super) fn fix_in_place(app: &AppHandle) {
     }
     let Some(w) = win::foreground() else { return }; // None for Deskbud's own windows
     let fg = win::foreground_hwnd();
-    win::wait_keys_released(&[0x11, 0x12, 0x46], Duration::from_millis(900));
+    win::wait_keys_released(&crate::hotkeys::held("fix"), Duration::from_millis(900));
     if !have_model() {
         say(app, &super::models::waiting(Some(Role::Writing)).unwrap_or_else(|| "Fixing needs a model: Settings → AI.".into()));
         return;

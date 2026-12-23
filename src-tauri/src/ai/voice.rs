@@ -184,7 +184,7 @@ fn stop() {
     }
 }
 
-/// Ctrl+Alt+B went down: listen for as long as B is held.
+/// The talk hotkey went down: listen for as long as its key is held.
 pub fn hold() {
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     if !on() || HELD.swap(true, Ordering::SeqCst) {
@@ -192,7 +192,8 @@ pub fn hold() {
     }
     if READY.load(Ordering::SeqCst) && tell("hold") {
         let t = Instant::now();
-        while unsafe { GetAsyncKeyState(0x42) } as u16 & 0x8000 != 0 && t.elapsed() < Duration::from_secs(60) {
+        let key = crate::hotkeys::combo("talk").map_or(0x42, |c| c.vk) as i32;
+        while unsafe { GetAsyncKeyState(key) } as u16 & 0x8000 != 0 && t.elapsed() < Duration::from_secs(60) {
             std::thread::sleep(Duration::from_millis(12));
         }
         std::thread::sleep(Duration::from_millis(250)); // the key often comes up before the last word is out

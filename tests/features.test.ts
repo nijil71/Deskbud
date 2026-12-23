@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isVideoLink } from "../src/shared/links.ts";
 import { ClaudeWatcher, WaitAlarm, WAIT_SOUND_AFTER, DONE_SHOW_MS, fmtDur, countLabel, type ClaudeEvent } from "../src/services/claude.ts";
-import { MENU_ITEMS, MENU_DEFAULTS, menuShows } from "../src/shared/menu.ts";
+import { MENU_ITEMS, MENU_DEFAULTS, menuShows, menuPlace, splitMenu } from "../src/shared/menu.ts";
+import { HOTKEYS, comboFrom, useHotkeys, withKeys } from "../src/shared/hotkeys.ts";
+import { topLine, type TopInput } from "../src/ui/topline.ts";
 
 test("video links: single videos yes, channels/home pages/other sites no", () => {
   for (const u of ["https://www.youtube.com/watch?v=abc", "https://youtu.be/abc", "https://www.youtube.com/shorts/abc",
@@ -72,6 +74,16 @@ test("menu: defaults keep today's menu; saved choices win; new entries use their
   assert.equal(menuShows({ clipboard: true, weather: false }, "clipboard"), true);
   assert.equal(menuShows({ clipboard: true, weather: false }, "weather"), false);
   assert.equal(menuShows({ weather: false }, "lab"), MENU_DEFAULTS.lab, "saved before 'lab' existed");
+});
+
+test("menu: entries go in the menu, under More, or off; a lone leftover doesn't get a More of its own", () => {
+  assert.equal(menuPlace({}, "copytext"), "menu");
+  assert.equal(menuPlace({}, "weather"), "more", "settings saved before places existed keep today's menu");
+  assert.equal(menuPlace({ menu: { weather: true }, menuFirst: { weather: true } }, "weather"), "menu");
+  assert.equal(menuPlace({ menu: { copytext: false }, menuFirst: { copytext: true } }, "copytext"), "off");
+  const at = (p: Record<string, "menu" | "more" | "off">) => splitMenu(Object.keys(p), (k) => p[k]);
+  assert.deepEqual(at({ a: "more", b: "menu", c: "off", d: "more" }), { first: ["b"], rest: ["a", "d"] });
+  assert.deepEqual(at({ a: "more", b: "menu", c: "off" }), { first: ["b", "a"], rest: [] });
 });
 
 test("durations read nicely", () => {
@@ -446,4 +458,36 @@ test("old Do not disturb becomes Quiet mode; Chattiness is folded into the mode"
   assert.equal(c.mode, "chill");
   // already Quiet: stays Quiet, remembers the default to go back to
   assert.equal(migrate({ ...fresh(), mode: "quiet" } as any, { dnd: true }).mode, "quiet");
+});
+
+test("hotkeys: pressing keys makes a hotkey, unless other apps would lose something", () => {
+  const p = (code: number, mods = "ca") => comboFrom({ ctrl: mods.includes("c"), alt: mods.includes("a"), shift: mods.includes("s"), meta: mods.includes("w"), code });
+  assert.deepEqual(p(77), { keys: "Ctrl+Alt+M" });
+  assert.deepEqual(p(32, "cas"), { keys: "Ctrl+Alt+Shift+Space" });
+  assert.deepEqual(p(120, "s"), { keys: "Shift+F9" });
+  assert.deepEqual(p(18, "ca"), { holding: "Ctrl+Alt" });
+  for (const bad of [p(67, "c"), p(65, "s"), p(115, "a"), p(115, "c"), p(123), p(77, "caw"), p(186), p(46)]) assert.ok("error" in bad, JSON.stringify(bad));
+});
+
+test("hotkeys: texts name the keys you have, and no two start the same", () => {
+  assert.equal(new Set(HOTKEYS.map((h) => h.keys)).size, HOTKEYS.length);
+  useHotkeys({ mic: "Shift+F9" });
+  assert.equal(withKeys("{{mic}} and {{kbd:pin}}, {{nope}}"), "Shift+F9 and <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd>, {{nope}}");
+  useHotkeys(undefined);
+  assert.equal(withKeys("{{mic}}"), "Ctrl+Alt+M");
+});
+
+test("menu's top line: the one thing worth knowing now", () => {
+  const base: TopInput = { focus: null, inCall: false, micMuted: false, meeting: null, quiet: null, calendar: false, green: true, greeting: "Good morning" };
+  const soon = { title: "Standup", mins: 12, at: "2:00 PM", today: true };
+  const t = (o: Partial<TopInput>) => { const r = topLine({ ...base, ...o }); return `${r.title} | ${r.status}`; };
+  assert.equal(t({}), "Good morning | Keeping you green");
+  assert.equal(t({ calendar: true }), "Good morning | No more meetings today");
+  assert.equal(t({ calendar: true, meeting: { ...soon, mins: 200 } }), "Good morning | Free until 2:00 PM");
+  assert.equal(t({ calendar: true, meeting: { ...soon, mins: 1200, today: false } }), "Good morning | No more meetings today");
+  assert.equal(t({ meeting: soon, quiet: "3:30 PM" }), "Standup | In 12 min, at 2:00 PM");
+  assert.equal(t({ meeting: { ...soon, mins: -2 }, inCall: true }), "You're in a call | Your mic is on");
+  assert.equal(t({ meeting: { ...soon, mins: 5 }, inCall: true }), "Standup | In 5 min, at 2:00 PM");
+  assert.equal(t({ quiet: "" }), "Keeping quiet | Until you say so");
+  assert.equal(t({ focus: { work: true, paused: false, left: "18:42" }, meeting: soon }), "Focusing | 18:42 left");
 });

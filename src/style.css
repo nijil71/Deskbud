@@ -93,7 +93,7 @@ html, body {
 /* header */
 .menu .mh { display: flex; align-items: center; gap: 6px; padding: 2px 2px 2px 4px; height: 36px; box-sizing: border-box; flex: none; } /* fixed: the Stop button mustn't move the menu */
 .menu .mh-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
-.menu .mh-t b { font-size: var(--fs-3); font-weight: 700; }
+.menu .mh-t b { font-size: var(--fs-3); font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu .mh-t span { font-size: var(--fs-2); font-weight: 500; color: var(--ui-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .menu .mh-a { flex: none; gap: 5px; padding: 5px 9px; border-radius: 8px; font-size: var(--fs-3); font-weight: 600; background: var(--m-soft); }
 .menu .mh-a .i { width: 13px; height: 13px; }
@@ -138,6 +138,8 @@ html, body {
 .menu .ma-b .i { color: var(--ui-ink); }
 .menu .ma-b span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+.menu .ma-more, .menu .ma-more .i { color: var(--ui-muted); }
+
 /* compact list */
 .menu .ml { display: grid; grid-template-columns: 1fr 1fr; gap: 1px 4px; }
 .menu .ml-b { padding: 6px 7px; border-radius: 8px; font-size: var(--fs-3); font-weight: 500; min-height: 28px; }
@@ -163,6 +165,9 @@ html, body {
 .menu .mseg-b .i { width: 13px; height: 13px; }
 .menu .mseg-b.on { background: var(--ui-bg); color: var(--ui-ink); box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 0 0 1px var(--m-line); cursor: default; }
 .menu .mseg-b.on .i { color: var(--ui-ink); }
+
+/* how long Quiet lasts */
+.mc-q { grid-auto-columns: auto; grid-template-columns: 1fr 1.5fr 1fr; }
 
 /* switch rows */
 /* switches: quick toggle tiles, two to a row (like Windows' Quick Settings); what each does is in its hint */

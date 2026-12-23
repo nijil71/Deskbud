@@ -1,36 +1,56 @@
-// The right-click menu's list section: which entries exist and which are on by default.
-// Settings → "Right-click menu" lets you switch each one on or off (settings.menu[id]).
+// The right-click menu's list section: which entries exist, which are on by default, and which show
+// straight away instead of waiting behind "More…". In the order the menu lists them.
+// Settings → Right-click menu puts each one in the menu, under More, or off (settings.menu[id] and
+// settings.menuFirst[id]).
 // The big tiles (Focus, Note, Snip), the header buttons, the mode picker and the switches are always there;
 // "Download copied link" still appears on its own when there is one.
 
+/** `kind`: "alert" and "switch" entries have a place of their own in the menu, so they're only on or off.
+ *  `live`: only there while it has something to show. */
 export const MENU_ITEMS = [
-  { id: "claude", label: "Claude sessions", icon: "laptop", on: true, hint: "Only while a Claude Code session is working or needs you" },
-  { id: "weather", label: "Weather", icon: "cloud", on: true },
-  { id: "news", label: "News", icon: "news", on: true },
-  { id: "ports", label: "Dev servers", icon: "plug", on: true, hint: "Only while one is running: what's on which port, with Stop" },
-  { id: "updates", label: "App updates", icon: "download", on: true, hint: "Only when apps have updates: update them in one click (uses winget)" },
-  { id: "bright", label: "Brightness", icon: "sun", on: true, hint: "Every screen's brightness, external monitors too" },
-  { id: "copytext", label: "Copy text", icon: "copy", on: true },
-  { id: "pinsnip", label: "Pin a snip", icon: "camera", on: true, hint: "Snip an area and keep it floating on top" },
-  { id: "phone", label: "Phone", icon: "phone", on: true, hint: "Only once Telegram is linked (Settings → Phone): send text, links and files to your phone" },
-  { id: "clipboard", label: "Clipboard", icon: "clipboard", on: false },
-  { id: "reminders", label: "Reminders", icon: "clock", on: false },
-  { id: "noise", label: "Background noise", icon: "volume", on: true, hint: "Brown noise, rain or waves, any time" },
-  { id: "day", label: "My day", icon: "comic", on: true },
-  { id: "brief", label: "Today's brief", icon: "calendar", on: true, hint: "Meetings ahead, your longest free stretch, GitHub and loose ends" },
-  { id: "launcher", label: "Launcher", icon: "rocket", on: true },
-  { id: "nap", label: "Nap / Wake up", icon: "moon", on: true },
-  { id: "surprise", label: "Surprise me", icon: "dice", on: true },
-  { id: "crazy", label: "Go crazy", icon: "zap", on: true, hint: "A random stunt: jetpack loop, headspin, DVD bounce, zoomies, ninja, fireworks" },
-  { id: "lab", label: "Animation lab", icon: "film", on: false },
-] as const;
+  { id: "claude", label: "Claude sessions", icon: "laptop", on: true, kind: "alert", live: true, hint: "While a session is working or needs you" },
+  { id: "ports", label: "Dev servers", icon: "plug", on: true, first: true, live: true, hint: "While one runs: its port, and Stop" },
+  { id: "updates", label: "App updates", icon: "download", on: true, first: true, live: true, hint: "When apps have updates (uses winget)" },
+  { id: "bright", label: "Brightness", icon: "sun", on: true, first: true, live: true, hint: "With a second screen" },
+  { id: "copytext", label: "Copy text", icon: "copy", on: true, first: true, hint: "Copies the text in an area you snip" },
+  { id: "pinsnip", label: "Pin a snip", icon: "monitor", on: true, first: true, hint: "Keeps a snip floating on top" },
+  { id: "phone", label: "Phone", icon: "phone", on: true, first: true, live: true, hint: "Once Telegram is linked under Phone" },
+  { id: "clipboard", label: "Clipboard", icon: "clipboard", on: false, hint: "Your last 30 copies" },
+  { id: "launcher", label: "Launcher", icon: "rocket", on: true, first: true, hint: "Open apps, folders and sites" },
+  { id: "reminders", label: "Reminders", icon: "clock", on: false, hint: "Water, stretch and eye breaks" },
+  { id: "day", label: "My day", icon: "comic", on: true, first: true, hint: "Comic, standup notes, weekly report" },
+  { id: "brief", label: "Today's brief", icon: "calendar", on: true, hint: "Meetings, free time and loose ends" },
+  { id: "weather", label: "Weather", icon: "cloud", on: true, hint: "The weather in your city" },
+  { id: "news", label: "News", icon: "news", on: true, hint: "A story from Hacker News" },
+  { id: "nap", label: "Nap", icon: "moon", on: true, hint: "He naps until you wake him" },
+  { id: "surprise", label: "Surprise me", icon: "dice", on: true, hint: "A random trick" },
+  { id: "crazy", label: "Go crazy", icon: "zap", on: true, hint: "A random stunt, like a jetpack loop" },
+  { id: "lab", label: "Animations", icon: "film", on: false, hint: "Play any of his animations" },
+  { id: "noise", label: "Background noise", icon: "volume", on: true, kind: "switch", hint: "Brown noise, rain or waves, any time" },
+] as const satisfies readonly { id: string; label: string; icon: string; on: boolean; hint: string; first?: boolean; live?: boolean; kind?: "alert" | "switch" }[];
 
 export type MenuItemId = (typeof MENU_ITEMS)[number]["id"];
+/** where an entry is: in the menu, behind "More…", or nowhere */
+export type MenuPlace = "menu" | "more" | "off";
 
 export const MENU_DEFAULTS: Record<string, boolean> = Object.fromEntries(MENU_ITEMS.map((m) => [m.id, m.on]));
+export const MENU_FIRST_DEFAULTS: Record<string, boolean> = Object.fromEntries(MENU_ITEMS.map((m) => [m.id, "first" in m]));
 
 /** Is this entry switched on? Unknown or missing ids fall back to the catalogue default. */
 export function menuShows(menu: Record<string, boolean> | undefined, id: MenuItemId): boolean {
   const v = menu?.[id];
   return typeof v === "boolean" ? v : MENU_DEFAULTS[id];
+}
+
+export function menuPlace(s: { menu?: Record<string, boolean>; menuFirst?: Record<string, boolean> }, id: MenuItemId): MenuPlace {
+  if (!menuShows(s.menu, id)) return "off";
+  const v = s.menuFirst?.[id];
+  return (typeof v === "boolean" ? v : MENU_FIRST_DEFAULTS[id]) ? "menu" : "more";
+}
+
+/** The list as the menu draws it: what shows straight away, and what waits behind "More…". One leftover
+ *  isn't worth a "More…" row of its own, so it joins the list. */
+export function splitMenu<T>(list: T[], place: (t: T) => MenuPlace): { first: T[]; rest: T[] } {
+  const first = list.filter((t) => place(t) === "menu"), rest = list.filter((t) => place(t) === "more");
+  return rest.length <= 1 ? { first: [...first, ...rest], rest: [] } : { first, rest };
 }

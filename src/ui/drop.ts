@@ -7,6 +7,7 @@
 //   files, links, text → "To phone" when Telegram is linked with the handoff on (src/services/phone.ts)
 //   any convertible file → "Convert" to another format (jpg→png, mov→mp4, wav→mp3, docx→pdf…), see src-tauri/src/convert.rs
 // File paths come from WebView2 via postMessageWithAdditionalObjects (see src-tauri/src/input.rs).
+import { keysOf } from "../shared/hotkeys";
 import { PRIO } from "./prio.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -110,7 +111,7 @@ async function pin(ui: Overlay, name: string, target: string) {
     dup = s.launcher.some((i) => i.target.toLowerCase() === target.toLowerCase());
     if (!dup) s.launcher.push({ name: short(name, 40), target });
   });
-  ui.say(dup ? "Already in your launcher 👍" : "Pinned! Press Ctrl+Alt+Space to launch it 🚀", { ms: 3000 });
+  ui.say(dup ? "Already in your launcher 👍" : `Pinned! Press ${keysOf("launcher")} to launch it 🚀`, { ms: 3000 });
 }
 
 const open = (ui: Overlay, target: string) =>

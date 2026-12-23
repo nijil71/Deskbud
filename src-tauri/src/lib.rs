@@ -25,6 +25,7 @@ mod ports;
 mod apps;
 mod bright;
 mod hearing;
+mod hotkeys;
 mod shelf;
 mod trash;
 mod update;
@@ -351,47 +352,15 @@ fn clip_pin(st: St, text: String, on: bool) -> Result<Vec<String>, String> {
     Ok(p.clone())
 }
 
-/// Ctrl+Alt+V: put the clipboard's text back without its formatting, then paste it.
+/// The plain-paste hotkey: put the clipboard's text back without its formatting, then paste it.
 fn paste_plain(st: &Shared) {
     let Some((text, _)) = win::clipboard_text() else { return };
     if !win::set_clipboard_text(&text) {
         return;
     }
     st.clip_skip_seq.store(win::clipboard_seq(), Ordering::Relaxed);
-    // VK_CONTROL, VK_MENU (Alt), V
-    win::wait_keys_released(&[0x11, 0x12, 0x56], Duration::from_millis(1500));
+    win::wait_keys_released(&hotkeys::held("paste"), Duration::from_millis(1500));
     win::send_ctrl_v();
-}
-
-/// Turn the Ctrl+Alt+V hotkey on or off (Settings; AltGr+V types a character on some layouts).
-#[tauri::command]
-fn set_plain_paste(app: AppHandle, on: bool) -> Result<(), String> {
-    use tauri_plugin_global_shortcut::GlobalShortcutExt;
-    let gs = app.global_shortcut();
-    let sc = plain_paste_shortcut();
-    match (on, gs.is_registered(sc)) {
-        (true, false) => gs.register(sc).map_err(|e| format!("Ctrl+Alt+V is taken by another app ({e})")),
-        (false, true) => gs.unregister(sc).map_err(|e| e.to_string()),
-        _ => Ok(()),
-    }
-}
-
-fn mic_shortcut() -> tauri_plugin_global_shortcut::Shortcut {
-    use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
-    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyM)
-}
-
-/// Turn the Ctrl+Alt+M mic-mute hotkey on or off (Settings).
-#[tauri::command]
-fn set_mic_hotkey(app: AppHandle, on: bool) -> Result<(), String> {
-    use tauri_plugin_global_shortcut::GlobalShortcutExt;
-    let gs = app.global_shortcut();
-    let sc = mic_shortcut();
-    match (on, gs.is_registered(sc)) {
-        (true, false) => gs.register(sc).map_err(|e| format!("Ctrl+Alt+M is taken by another app ({e})")),
-        (false, true) => gs.unregister(sc).map_err(|e| e.to_string()),
-        _ => Ok(()),
-    }
 }
 
 /// Mute (true), unmute (false) or toggle (null) the microphone; returns the new state.
@@ -403,11 +372,6 @@ async fn mic_mute(on: Option<bool>) -> Result<bool, String> {
 #[tauri::command]
 async fn mic_muted() -> Option<bool> {
     tauri::async_runtime::spawn_blocking(win::mic_muted).await.ok().flatten()
-}
-
-fn plain_paste_shortcut() -> tauri_plugin_global_shortcut::Shortcut {
-    use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
-    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyV)
 }
 
 #[tauri::command]
@@ -915,25 +879,7 @@ fn pin_save(app: AppHandle, window: tauri::WebviewWindow) -> Result<String, Stri
     Ok(out.to_string_lossy().into_owned())
 }
 
-fn pin_shortcut() -> tauri_plugin_global_shortcut::Shortcut {
-    use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
-    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyT)
-}
-
-/// Turn the Ctrl+Alt+T "keep this window on top" hotkey on or off (Settings).
-#[tauri::command]
-fn set_pin_hotkey(app: AppHandle, on: bool) -> Result<(), String> {
-    use tauri_plugin_global_shortcut::GlobalShortcutExt;
-    let gs = app.global_shortcut();
-    let sc = pin_shortcut();
-    match (on, gs.is_registered(sc)) {
-        (true, false) => gs.register(sc).map_err(|e| format!("Ctrl+Alt+T is taken by another app ({e})")),
-        (false, true) => gs.unregister(sc).map_err(|e| e.to_string()),
-        _ => Ok(()),
-    }
-}
-
-/// Ctrl+Alt+T: the window you're in stays on top (or goes back to normal). The buddy says which.
+/// The keep-on-top hotkey: the window you're in stays on top (or goes back to normal). The buddy says which.
 fn toggle_pin_foreground(app: &AppHandle) {
     let v = match win::foreground() {
         None => serde_json::json!({ "error": "none" }),
@@ -1069,7 +1015,8 @@ fn open_panel_inner(app: &AppHandle, tab: &str) {
     std::thread::spawn(move || {
         let res = WebviewWindowBuilder::new(&app, "panel", WebviewUrl::App(url.into()))
             .title("Deskbud")
-            .inner_size(440.0, 600.0)
+            // room for Settings' section list beside the section itself; narrower, the list moves on top
+            .inner_size(760.0, 620.0)
             .min_inner_size(360.0, 420.0)
             .decorations(false)
             .shadow(true)
@@ -1376,7 +1323,7 @@ fn build_tray(app: &AppHandle, st: &Arc<Shared>) -> tauri::Result<()> {
             &MenuItem::with_id(app, "reminders", "Reminders", true, None::<&str>)?,
             &MenuItem::with_id(app, "notes", "Notes", true, None::<&str>)?,
             &MenuItem::with_id(app, "clipboard", "Clipboard history", true, None::<&str>)?,
-            &MenuItem::with_id(app, "launcher", "Launcher (Ctrl+Alt+Space)", true, None::<&str>)?,
+            &MenuItem::with_id(app, "launcher", "Launcher", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &hide,
             &dnd,
@@ -1525,7 +1472,10 @@ pub fn run() {
             pin_image,
             pin_data,
             pin_save,
-            set_pin_hotkey,
+            hotkeys::hotkeys_set,
+            hotkeys::hotkeys_status,
+            hotkeys::hotkeys_pause,
+            hotkeys::hotkey_check,
             set_hitbox,
             set_keepalive,
             get_keepalive,
@@ -1540,11 +1490,9 @@ pub fn run() {
             clip_history,
             clip_pins,
             clip_pin,
-            set_plain_paste,
             set_window_rect,
             open_welcome,
             claude_present,
-            set_mic_hotkey,
             mic_mute,
             mic_muted,
             clip_set,
@@ -1589,39 +1537,7 @@ pub fn run() {
                 }
             }
 
-            {
-                use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-                handle.plugin(
-                    tauri_plugin_global_shortcut::Builder::new()
-                        .with_handler(|app, sc, ev| {
-                            if ev.state() != ShortcutState::Pressed {
-                                return;
-                            }
-                            if *sc == mic_shortcut() {
-                                let app = app.clone();
-                                std::thread::spawn(move || {
-                                    let v = match win::mic_mute(None) {
-                                        Ok(m) => serde_json::json!({ "muted": m }),
-                                        Err(e) => serde_json::json!({ "error": e }),
-                                    };
-                                    let _ = app.emit_to("main", "mic-mute", v);
-                                });
-                            } else if *sc == plain_paste_shortcut() {
-                                let st = app.state::<Arc<Shared>>().inner().clone();
-                                std::thread::spawn(move || paste_plain(&st));
-                            } else if *sc == pin_shortcut() {
-                                toggle_pin_foreground(app);
-                            } else {
-                                open_panel_inner(app, "launcher");
-                            }
-                        })
-                        .build(),
-                )?;
-                let sc = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::Space);
-                if let Err(e) = handle.global_shortcut().register(sc) {
-                    eprintln!("hotkey: {e}");
-                }
-            }
+            hotkeys::start(handle.clone());
 
             build_tray(&handle, &shared)?;
             std::thread::spawn(pin::clean_temp);

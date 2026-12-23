@@ -1,4 +1,5 @@
 // Panel window: focus timer, reminders & meetings, notes, clipboard, phone, launcher, settings, animation lab.
+import { HOTKEYS, HOTKEY_DEFAULTS, comboFrom, keyCaps, keysOf, withKeys, type HotkeyId } from "../shared/hotkeys";
 import "./panel.css";
 import qrcode from "qrcode-generator";
 import { invoke } from "@tauri-apps/api/core";
@@ -18,7 +19,8 @@ const extraDay = Object.values(import.meta.glob<{ day?: (d: string) => string }>
 import { summarizeWeek, weeksWithData, weekStart, weekDays, addDays, timesheet, timesheetCsv, timesheetMarkdown, type History } from "../services/report";
 import { comicSvg, comicPng } from "../comic/comic";
 import { icon } from "../shared/icons";
-import { MENU_ITEMS, menuShows } from "../shared/menu";
+import { MENU_ITEMS, MENU_DEFAULTS, MENU_FIRST_DEFAULTS, menuPlace, splitMenu, type MenuItemId, type MenuPlace } from "../shared/menu";
+import type { Preview } from "./preview";
 import type { FocusState } from "../services/focus";
 import { NOISE_KINDS, type NoiseKind } from "../services/noise";
 import { linkName, type CalState } from "../services/calendar";
@@ -118,6 +120,7 @@ function show(route: string) {
   if (tab === "settings") settingsAt = at ?? "";
   current = TABS.some((t) => t[0] === tab) ? tab as Tab : "focus";
   cleanup.forEach((f) => f()); cleanup = [];
+  if (current !== "settings") view.classList.remove("two");
   renderTabs();
   // a quick rise when you switch tabs; none for the launcher, which you open with a hotkey to type into
   view.classList.remove("enter");
@@ -414,7 +417,7 @@ async function clipboard() {
   view.innerHTML = `
     <div class="row gap"><input id="cq" class="grow" placeholder="Search clipboard history…"><button class="btn" id="cc" title="Clears recent copies; pinned clips stay">Clear recent</button></div>
     <ul class="list clips" id="cl"></ul>
-    <div class="setting"><span class="grow"><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>V</kbd> pastes as plain text<small>Pastes what you copied without its fonts, colours or links. Turn off if AltGr+V types a character on your keyboard.</small></span><label class="switch"><input type="checkbox" id="pp" ${S.plainPaste ? "checked" : ""}><i></i></label></div>
+    <div class="setting"><span class="grow">${keyCaps(keysOf("paste"))} pastes as plain text<small>Without fonts, colours or links. <a href="#" data-go="settings:keys">Change the keys</a></small></span><label class="switch"><input type="checkbox" id="pp" ${S.plainPaste ? "checked" : ""}><i></i></label></div>
     <div class="setting"><span class="grow">Smart clipboard<small>When you copy a token, a timestamp, a colour, JSON or encoded text, I say what it is: when a token expires, what time a timestamp is here, the colour as a swatch, with buttons to prettify JSON or decode text. It all happens on this PC; a token itself is never shown or stored. Click a note away twice and that kind stops.</small></span><label class="switch"><input type="checkbox" id="scl" ${S.smartClip ? "checked" : ""}><i></i></label></div>`;
   $<HTMLInputElement>("#pp").onchange = (e) => { S.plainPaste = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#scl").onchange = (e) => { S.smartClip = (e.target as HTMLInputElement).checked; save(); };
@@ -1109,16 +1112,29 @@ view.addEventListener("click", (e) => {
 const GH = { row, hint, sw, subs, esc, icon, toast };
 /** Settings groups added from other parts of the app: each draws its cards, then wires them up
  *  (what `bind` returns runs when Settings closes). They sit after Phone. */
-interface ExtraGroup { id: string; label: string; html: (h: typeof GH) => string; bind: (view: HTMLElement, h: typeof GH) => (() => void) | void }
+interface ExtraGroup { id: string; label: string; icon: string; about: string; html: (h: typeof GH) => string; bind: (view: HTMLElement, h: typeof GH) => (() => void) | void }
 const EXTRA_GROUPS: ExtraGroup[] = [];
 EXTRA_GROUPS.push(...Object.values(import.meta.glob<{ group?: ExtraGroup }>("../ai/*.panel.ts", { eager: true })).flatMap((m) => (m.group ? [m.group] : [])));
 
-const SGROUPS: [string, string][] = [
-  ["basics", "Basics"], ["buddy", "Buddy"], ["day", "Work day"], ["focus", "Focus"], ["calls", "Calls"],
-  ["keys", "Shortcuts"], ["phone", "Phone"], ...EXTRA_GROUPS.map((g): [string, string] => [g.id, g.label]), ["dev", "Developers"], ["app", "App"],
+/** the sections, in the list's order: id, name, icon, and what's in it */
+const SGROUPS: [string, string, string, string][] = [
+  ["basics", "Basics", "gear", "The few things most people change."],
+  ["buddy", "Buddy", "faceSmile", "How he looks, and what he gets up to."],
+  ["menu", "Right-click menu", "pointer", "What you get when you right-click him."],
+  ["day", "Work day", "briefcase", "Breaks, meetings and your morning brief."],
+  ["focus", "Focus", "headphones", "Fewer distractions while a round runs."],
+  ["calls", "Calls", "volume", "Staying Available, and calmer calls."],
+  ["keys", "Shortcuts", "zap", "Hotkeys, and short codes that become text."],
+  ["phone", "Phone", "phone", "Alerts and files, through a Telegram bot of your own."],
+  ...EXTRA_GROUPS.map((g): [string, string, string, string] => [g.id, g.label, g.icon, g.about]),
+  ["dev", "Developers", "terminal", "Claude Code, GitHub and your own scripts."],
+  ["app", "App", "monitor", "Privacy, updates and quitting."],
 ];
-/** the Settings section to scroll to when it opens ("settings:phone") */
+/** the Settings section to open ("settings:phone"); without one, the section you were last in */
 let settingsAt = "";
+let sectionNow = "basics";
+/** the buddy trying on what you pick (Settings → Buddy) */
+let preview: Preview | null = null;
 
 async function settings() {
   const K = S.keep, N = S.news, A = S.activity;
@@ -1138,18 +1154,24 @@ async function settings() {
   const lunch = mem.lunchMin == null ? "still learning" : `${String(Math.floor(mem.lunchMin / 60)).padStart(2, "0")}:${String(mem.lunchMin % 60).padStart(2, "0")}`;
   const mutedN = Object.keys(mem.muted).length;
   const bday = S.birthday && /^\d{2}-\d{2}$/.test(S.birthday) ? `${new Date().getFullYear()}-${S.birthday}` : "";
-  const group = (g: string, body: string) => `<div class="sgroup" data-g="${g}"><h2 class="sg-h">${SGROUPS.find((x) => x[0] === g)![1]}</h2>${body}</div>`;
+  const group = (g: string, body: string) => {
+    const [, name, , about] = SGROUPS.find((x) => x[0] === g)!;
+    return `<div class="sgroup" data-g="${g}"><h2 class="sg-h">${name}</h2><p class="sg-p">${about}</p>${body}</div>`;
+  };
 
-  view.innerHTML = `
-    <div class="snav">
-      <input id="sq" class="search sq" type="search" placeholder="Search settings…" aria-label="Search settings" autocomplete="off">
-      <div class="sjump" role="navigation" aria-label="Settings sections">${SGROUPS.map(([g, l]) => `<button class="sj" data-j="${g}">${l}</button>`).join("")}</div>
-    </div>
+  preview?.destroy(); preview = null;
+  view.classList.add("two");
+  view.innerHTML = `<div class="sset">
+    <aside class="snav">
+      <input id="sq" class="search sq" type="search" placeholder="Search" aria-label="Search settings" autocomplete="off">
+      <div class="sjump" role="navigation" aria-label="Settings sections">${SGROUPS.map(([g, l, ic]) => `<button class="sj" data-j="${g}">${icon(ic)}<span>${l}</span></button>`).join("")}</div>
+    </aside>
+    <div class="sbody" tabindex="-1">
     <p class="muted sq-none" hidden>Nothing matches. Try a shorter word, or look in Help.</p>
 
     ${group("basics", `
     <section class="card">
-      ${row("How much he speaks up", hint("Chill chats most. Work stays calm on the taskbar. Quiet sits still.", "Chill: full personality, climbs windows, up to 5 bubbles of his own an hour. Work: at most 2. Quiet: no chatter or reminders. In every mode, meetings and Claude asking for you still get through, and keep-alive keeps working. Right-click him for Quiet for 1 hour."),
+      ${row("How much he speaks up", hint("Chill chats most. Work stays calm on the taskbar. Quiet sits still.", "Chill: full personality, climbs windows, up to 5 bubbles of his own an hour. Work: at most 2. Quiet: no chatter or reminders. In every mode, meetings and Claude asking for you still get through, and keep-alive keeps working. Right-click him and pick Quiet to have him quiet for an hour, or until tomorrow."),
         `<span class="seg" role="radiogroup" aria-label="Mode">${(["chill", "work", "quiet"] as const).map((m) => `<button class="segb ${S.mode === m ? "on" : ""}" data-mode="${m}" role="radio" aria-checked="${S.mode === m}">${m === "work" ? icon("briefcase") + " Work" : m === "chill" ? icon("sparkles") + " Chill" : icon("mute") + " Quiet"}</button>`).join("")}</span>`)}
       ${row("My work hours", hint("His day, your reminders and keep-alive follow these.", "Coffee at the start, a meal break mid-shift, wrap-up at the end, then the comic and standup notes."),
         `<span class="row gap"><input type="time" id="ks" aria-label="Work hours start" value="${tm(K.startMin)}"> – <input type="time" id="kn" aria-label="Work hours end" value="${tm(K.endMin)}"></span>`)}
@@ -1159,6 +1181,19 @@ async function settings() {
     </section>`)}
 
     ${group("buddy", `
+    <section class="card look-card">
+      <div class="try-on" id="tryon" aria-hidden="true"><i class="try-bar"></i></div>
+      <div class="look-opts">
+        <h3>${icon("palette")} His look</h3>
+        <div class="looks">
+          ${(["ink", "night", "color"] as const).map((s) => `<button class="look ${S.skin === s ? "on" : ""}" data-skin="${s}" aria-pressed="${S.skin === s}"><i class="sk-${s}"></i>${s === "ink" ? "Ink" : s === "night" ? "Night" : "Color"}</button>`).join("")}
+        </div>
+        ${row("Accessory", "", `<select id="acc" aria-label="Accessory">${[["auto", "Automatic"], ["none", "None"], ["cap", "Cap"], ["headphones", "Headphones"], ["sunglasses", "Sunglasses"], ["crown", "Crown"], ["party", "Party hat"]].map(([v, l]) => `<option value="${v}" ${S.accessory === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
+        ${row("Size", "", `<input type="range" id="sz" aria-label="Size" min="0.7" max="1.4" step="0.05" value="${S.size}">`)}
+        ${row("Outline", hint("A light edge, so dark wallpapers don't swallow him."), sw("outl", S.outline))}
+      </div>
+    </section>
+
     <section class="card buddy-card">
       <h3>${icon("user")} You & your buddy</h3>
       <div class="stats">
@@ -1172,19 +1207,9 @@ async function settings() {
     </section>
 
     <section class="card">
-      <h3>${icon("palette")} His look</h3>
-      <div class="skins">
-        ${(["ink", "night", "color"] as const).map((s) => `<button class="skin ${S.skin === s ? "on" : ""}" data-skin="${s}"><i class="sk-${s}"></i>${s === "ink" ? "Ink" : s === "night" ? "Night" : "Color"}</button>`).join("")}
-      </div>
-      ${row("Accessory", "", `<select id="acc">${[["auto", "Automatic"], ["none", "None"], ["cap", "Cap"], ["headphones", "Headphones"], ["sunglasses", "Sunglasses"], ["crown", "Crown"], ["party", "Party hat"]].map(([v, l]) => `<option value="${v}" ${S.accessory === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
-      ${row("Size", "", `<input type="range" id="sz" min="0.7" max="1.4" step="0.05" value="${S.size}">`)}
-      ${row("Outline", hint("A thin light edge, so he stays visible on dark wallpapers."), sw("outl", S.outline))}
-      ${row("Smooth movement", hint("Smoother walking and climbing. Turn off if anything looks odd.", "He moves inside a see-through window that covers his screen, instead of the window moving with him."), sw("smv", S.smoothMove))}
-    </section>
-
-    <section class="card">
       <h3>${icon("hand")} What he gets up to</h3>
       ${row("Roam around & climb windows", "", sw("ro", S.roam))}
+      ${row("Smooth movement", hint("Smoother walking and climbing. Turn off if anything looks odd.", "He moves inside a see-through window that covers his screen, instead of the window moving with him."), sw("smv", S.smoothMove))}
       ${row("React to my desktop", hint("He grabs files you copy, catches downloads and screenshots, holds up a USB stick when you plug it in.", "Plus: sweeps up when you empty the Recycle Bin, warns when your drive is nearly full or the internet drops, and points out Caps Lock. Each comes with buttons: zip what you copied, eject the drive, open the download."), sw("desk", S.deskReact))}
       ${row("Stay on one screen", hint("With more than one monitor, he stays where you put him.", "No wandering over and no following you. Drag him to another screen and he stays there instead."), sw("one", S.oneScreen))}
       ${row("Daily life", hint("He gets bored, curious or tired, and does something about it.", "A coffee by the clock, a book in his favourite spot (where you pet him most), a wander, a visit to your window, a nap. Off: he just picks little things at random."), sw("life", S.life))}
@@ -1208,6 +1233,8 @@ async function settings() {
         ${row("My interests", hint("Stories about these get through sooner. Comma separated."), "")}
         <input id="nkw" class="full" placeholder="e.g. rust, tauri, claude, windows" value="${esc(N.keywords.join(", "))}">`)}
     </section>`)}
+
+    ${group("menu", menuEditorHtml())}
 
     ${group("day", workdayHtml())}
 
@@ -1256,8 +1283,14 @@ async function settings() {
     ${group("keys", `
     <section class="card">
       <h3>${icon("zap")} Hotkeys</h3>
-      ${row("<kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>M</kbd> mutes your microphone", hint("In every app. A red tag shows next to your buddy while it's muted."), sw("mich", S.micHotkey))}
-      ${row("<kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> keeps a window on top", hint("Handy for a call, a calculator or notes. Press again to let go."), sw("pinh", S.pinHotkey))}
+      <p class="muted hk-p">They work in any app. Click the keys to change them.</p>
+      ${HOTKEYS.filter((h) => !("ai" in h)).map(hotkeyRow).join("")}
+    </section>
+
+    <section class="card">
+      <h3>${icon("sparkles")} AI helpers' hotkeys</h3>
+      <p class="muted hk-p">Each is only taken while its helper is on, in <a href="#" data-go="settings:ai">AI</a>.</p>
+      ${HOTKEYS.filter((h) => "ai" in h).map(hotkeyRow).join("")}
     </section>
 
     <section class="card">
@@ -1268,12 +1301,6 @@ async function settings() {
         <div class="row gap"><button class="btn" id="snadd">${icon("pencil")} Add a shortcut</button></div>
         <p class="muted">Start them with a symbol like <code>;</code> so they never go off inside normal words. <code>{date}</code>, <code>{time}</code> and <code>{clipboard}</code> fill themselves in.</p>
         <p class="muted warn" id="snwarn"></p>`)}
-    </section>
-
-    <section class="card">
-      <h3>${icon("pointer")} Right-click menu</h3>
-      <p class="muted">What's in the list when you right-click your buddy. Focus, Note, Snip, the mode picker and the switches are always there.</p>
-      ${MENU_ITEMS.map((m) => `<div class="setting"><span class="grow">${icon(m.icon)} ${m.label}${"hint" in m ? `<small>${m.hint}</small>` : ""}</span>${`<label class="switch"><input type="checkbox" class="menu-it" data-id="${m.id}" ${menuShows(S.menu, m.id) ? "checked" : ""}><i></i></label>`}</div>`).join("")}
     </section>`)}
 
     ${group("phone", `
@@ -1328,37 +1355,46 @@ async function settings() {
       ${row("Check for updates", hint("About twice a day, asks GitHub whether a newer version exists."), sw("upd", S.updates.check))}
       ${subs("usubs", S.updates.check, row("Install updates automatically", hint("When your PC is locked or you've been away 10 minutes.", "Downloads in the background, checks it against the release's checksum, and installs it, never during a call or focus round. Settings and notes are kept. Off: you get a Download button instead."), sw("updAuto", S.updates.auto)))}
       <div class="row gap"><button class="btn" id="summon">Bring buddy here</button><button class="btn" id="openlab">${icon("film")} Animation lab</button><span class="grow"></span><button class="btn danger" id="quit">Quit Deskbud</button></div>
-    </section>`)}`;
+    </section>`)}
+    </div></div>`;
 
-  // ---- section menu: jump to a group; the one you're reading is lit
-  const nav = $(".snav");
-  const jump = (g: string, smooth = true) => {
-    const el = view.querySelector<HTMLElement>(`.sgroup[data-g="${g}"]`);
-    if (!el) return;
-    const top = view.scrollTop + el.getBoundingClientRect().top - view.getBoundingClientRect().top - nav.offsetHeight - 10;
-    view.scrollTo({ top: Math.max(0, top), behavior: smooth ? "smooth" : "auto" });
+  // ---- the section list: one section at a time
+  const body = $(".sbody");
+  const open = (g: string) => {
+    if (!SGROUPS.some((x) => x[0] === g)) g = "basics";
+    sectionNow = g;
+    $$(".sgroup").forEach((el) => (el.hidden = el.dataset.g !== g));
+    $$(".sj").forEach((b) => {
+      const on = b.dataset.j === g;
+      b.classList.toggle("on", on);
+      if (on) { b.setAttribute("aria-current", "page"); b.scrollIntoView({ block: "nearest", inline: "nearest" }); } else b.removeAttribute("aria-current");
+    });
+    body.scrollTop = 0;
+    tryOn();
   };
-  $$(".sj").forEach((b) => (b.onclick = () => jump(b.dataset.j!)));
+  $$(".sj").forEach((b) => (b.onclick = () => {
+    if (sq.value) { sq.value = ""; sq.dispatchEvent(new Event("input")); } // a click in the list ends the search
+    open(b.dataset.j!);
+  }));
   $$<HTMLAnchorElement>("[data-go]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); show(a.dataset.go!); }));
-  const lit = () => {
-    const edge = view.getBoundingClientRect().top + nav.offsetHeight + 24;
-    let on = SGROUPS[0][0];
-    for (const g of $$(".sgroup")) if (!g.hidden && g.getBoundingClientRect().top <= edge) on = g.dataset.g!;
-    // scrolled to the bottom: the last section is the one you're reading
-    if (view.scrollTop + view.clientHeight >= view.scrollHeight - 4) on = [...$$(".sgroup")].filter((g) => !g.hidden).pop()?.dataset.g ?? on;
-    $$(".sj").forEach((b) => { const o = b.dataset.j === on; if (b.classList.contains("on") !== o) { b.classList.toggle("on", o); } });
-  };
-  view.addEventListener("scroll", lit, { passive: true });
-  cleanup.push(() => view.removeEventListener("scroll", lit));
-  lit();
-  for (const g of EXTRA_GROUPS) { const off = g.bind(view, GH); if (off) cleanup.push(off); }
-  if (settingsAt) {
-    const at = settingsAt; settingsAt = "";
-    jump(at, false);
-    // cards above it fill in after a moment (calendar, GitHub): stay on it
-    setTimeout(() => { if (current === "settings") jump(at, false); }, 350);
-  }
 
+  /** he's only loaded, and only moves, while his section is on screen */
+  let previewLoad = false;
+  const lookNow = (react?: "skin" | "hat" | "size") => preview?.look({ skin: S.skin, accessory: S.accessory, outline: S.outline, size: +$<HTMLInputElement>("#sz").value }, react);
+  const tryOn = () => {
+    const box = $("#tryon"), seen = box.offsetParent !== null;
+    if (preview) { preview.show(seen); return; }
+    if (!seen || previewLoad) return;
+    previewLoad = true;
+    void import("./preview").then(({ mountPreview }) => {
+      if (!box.isConnected) return; // left Settings while he was loading
+      preview = mountPreview(box);
+      lookNow();
+      preview.show(box.offsetParent !== null);
+    }).catch((e) => console.warn("preview:", e));
+  };
+  cleanup.push(() => { preview?.destroy(); preview = null; });
+  for (const g of EXTRA_GROUPS) { const off = g.bind(view, GH); if (off) cleanup.push(off); }
   // ---- search: every word has to appear in a card's title or in one of its rows (hints included);
   // a card whose title matches shows whole, otherwise only its matching rows
   const sq = $<HTMLInputElement>("#sq");
@@ -1367,26 +1403,36 @@ async function settings() {
     const words = norm(sq.value).trim().split(" ").filter(Boolean);
     const has = (t: string) => words.every((w) => norm(t).includes(w));
     view.classList.toggle("searching", words.length > 0);
+    if (!words.length) { // done searching: back to the section you were in, whole
+      $$(".sgroup .card, .sgroup .setting, .sgroup > p.muted").forEach((el) => (el.hidden = false));
+      $$(".sj").forEach((b) => b.classList.remove("none"));
+      $<HTMLElement>(".sq-none").hidden = true;
+      return open(sectionNow);
+    }
     let any = false;
     $$(".sgroup").forEach((g) => {
       let gAny = false;
       g.querySelectorAll<HTMLElement>(".card").forEach((c) => {
         const rows = [...c.querySelectorAll<HTMLElement>(".setting")];
-        const whole = !words.length || has(c.querySelector("h3")?.textContent ?? "") || has(g.querySelector(".sg-h")?.textContent ?? "");
+        const whole = has(c.querySelector("h3")?.textContent ?? "") || has(g.querySelector(".sg-h")?.textContent ?? "");
         let hit = whole;
         rows.forEach((r) => { const m = whole || has(r.textContent ?? ""); r.hidden = !m; hit ||= m; });
         if (!hit && has(c.textContent ?? "")) { hit = true; rows.forEach((r) => (r.hidden = false)); }
         c.hidden = !hit; gAny ||= hit;
       });
-      g.querySelectorAll<HTMLElement>(":scope > p.muted").forEach((p) => (p.hidden = words.length > 0));
+      g.querySelectorAll<HTMLElement>(":scope > p.muted").forEach((p) => (p.hidden = true));
       g.hidden = !gAny; any ||= gAny;
+      $(`.sj[data-j="${g.dataset.g}"]`).classList.toggle("none", !gAny);
     });
     $<HTMLElement>(".sq-none").hidden = any;
-    $<HTMLElement>(".sjump").hidden = words.length > 0;
-    lit();
+    $$(".sj").forEach((b) => { b.classList.remove("on"); b.removeAttribute("aria-current"); });
+    body.scrollTop = 0;
+    tryOn();
   };
   sq.onkeydown = (e) => { if (e.key === "Escape" && sq.value) { e.stopPropagation(); sq.value = ""; sq.dispatchEvent(new Event("input")); } };
   cleanup.push(() => view.classList.remove("searching"));
+  open(settingsAt || sectionNow);
+  settingsAt = "";
 
   // ---- Basics
   const chk = (id: string, f: (v: boolean) => void) => ($<HTMLInputElement>(id).onchange = (e) => { f((e.target as HTMLInputElement).checked); save(); });
@@ -1395,7 +1441,7 @@ async function settings() {
     f((e.target as HTMLInputElement).value.split(",").map((k) => k.trim()).filter(Boolean).slice(0, max)); save(); toast(msg);
   });
   const mins = (v: string) => { const [h, m] = v.split(":").map(Number); return h * 60 + m; };
-  $$(".segb").forEach((b) => (b.onclick = () => { S.mode = b.dataset.mode as Settings["mode"]; S.shhUntil = 0; $$(".segb").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); }); save(); }));
+  $$(".segb[data-mode]").forEach((b) => (b.onclick = () => { S.mode = b.dataset.mode as Settings["mode"]; S.shhUntil = 0; $$(".segb[data-mode]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); }); save(); }));
   $<HTMLInputElement>("#ks").onchange = (e) => { K.startMin = mins((e.target as HTMLInputElement).value); save(); };
   $<HTMLInputElement>("#kn").onchange = (e) => { K.endMin = mins((e.target as HTMLInputElement).value); save(); };
   $<HTMLInputElement>("#as").onchange = async (e) => {
@@ -1411,10 +1457,15 @@ async function settings() {
   $<HTMLInputElement>("#bd").onchange = (e) => { const v = (e.target as HTMLInputElement).value; S.birthday = v ? v.slice(5) : ""; save(); };
   const um = document.getElementById("unmute");
   if (um) um.onclick = async () => { const m = await loadMemory(); m.muted = {}; m.dismissed = {}; await saveMemory(m); toast("All suggestions unmuted"); settings(); };
-  $$(".skin").forEach((b) => (b.onclick = () => { S.skin = b.dataset.skin as Settings["skin"]; $$(".skin").forEach((x) => x.classList.toggle("on", x === b)); save(); }));
-  sel("#acc", (v) => (S.accessory = v as Settings["accessory"]));
-  $<HTMLInputElement>("#sz").onchange = (e) => { S.size = +(e.target as HTMLInputElement).value; save(); };
-  chk("#outl", (v) => (S.outline = v));
+  $$(".look").forEach((b) => (b.onclick = () => {
+    S.skin = b.dataset.skin as Settings["skin"];
+    $$(".look").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+    lookNow("skin"); save();
+  }));
+  sel("#acc", (v) => { S.accessory = v as Settings["accessory"]; lookNow("hat"); });
+  $<HTMLInputElement>("#sz").oninput = () => lookNow(); // here as you drag; the one on your desktop when you let go
+  $<HTMLInputElement>("#sz").onchange = (e) => { S.size = +(e.target as HTMLInputElement).value; lookNow("size"); save(); };
+  chk("#outl", (v) => { S.outline = v; lookNow(); });
   chk("#smv", (v) => (S.smoothMove = v));
   chk("#ro", (v) => (S.roam = v));
   chk("#one", (v) => (S.oneScreen = v));
@@ -1444,6 +1495,9 @@ async function settings() {
   sel("#nms", (v) => (N.minScore = +v));
   list("#nkw", 20, (v) => (N.keywords = v), "Interests saved");
 
+  // ---- Right-click menu
+  bindMenuEditor();
+
   // ---- Work day
   bindWorkday();
 
@@ -1468,10 +1522,8 @@ async function settings() {
   chk("#hear", (v) => (S.hearing = v));
 
   // ---- Shortcuts
-  chk("#mich", (v) => (S.micHotkey = v));
-  chk("#pinh", (v) => (S.pinHotkey = v));
+  bindHotkeys();
   bindSnippets();
-  $$<HTMLInputElement>(".menu-it").forEach((el) => (el.onchange = () => { S.menu = { ...S.menu, [el.dataset.id!]: el.checked }; save(); }));
 
   // ---- Phone
   bindTelegram();
@@ -1522,6 +1574,165 @@ async function settings() {
   $("#summon").onclick = () => emit("tray", "summon");
   $("#openlab").onclick = () => show("lab");
   $("#quit").onclick = () => invoke("quit");
+}
+
+/** the switch each of his own hotkeys has (the AI helpers' come and go with the helper) */
+const HK_ON: Partial<Record<HotkeyId, "launcherHotkey" | "micHotkey" | "pinHotkey" | "plainPaste">> = { launcher: "launcherHotkey", mic: "micHotkey", pin: "pinHotkey", paste: "plainPaste" };
+
+function hotkeyRow(h: (typeof HOTKEYS)[number]) {
+  const on = HK_ON[h.id];
+  return `<div class="setting hk" data-hk="${h.id}"><span class="grow">${h.label}<small>${h.hint}</small><small class="hk-say" aria-live="polite" hidden></small></span>
+    <button class="mini hk-back" title="Back to ${HOTKEY_DEFAULTS[h.id]}" aria-label="Back to ${HOTKEY_DEFAULTS[h.id]}" hidden>${icon("repeat")}</button>
+    <button class="hk-keys"></button>
+    ${on ? `<label class="switch"><input type="checkbox" aria-label="${h.label}" ${S[on] ? "checked" : ""}><i></i></label>` : ""}</div>`;
+}
+
+/** Settings → Shortcuts: change a hotkey by pressing the new one. Rust says which ones other apps have. */
+function bindHotkeys() {
+  type St = { id: HotkeyId; state: "on" | "taken" | "off"; types: string | null };
+  let states: St[] = [];
+  let stop: (() => void) | null = null; // set while listening for new keys
+  const rowOf = (id: string) => view.querySelector<HTMLElement>(`[data-hk="${id}"]`)!;
+  const say = (id: string, text: string, bad = false) => { const s = rowOf(id).querySelector<HTMLElement>(".hk-say")!; s.textContent = text; s.hidden = !text; s.classList.toggle("bad", bad); };
+
+  const draw = (h: (typeof HOTKEYS)[number]) => {
+    const r = rowOf(h.id), keys = S.hotkeys[h.id], b = r.querySelector<HTMLElement>(".hk-keys")!, st = states.find((x) => x.id === h.id);
+    b.innerHTML = keyCaps(keys);
+    b.setAttribute("aria-label", `${h.label}: ${keys}. Change`);
+    b.classList.remove("rec");
+    r.querySelector<HTMLElement>(".hk-back")!.hidden = keys === h.keys;
+    if (st?.state === "taken") say(h.id, "Another app has these keys. Pick others.", true);
+    else if (st?.state === "on" && st.types) say(h.id, `These keys also type “${st.types}” on one of your keyboards.`, true);
+    else say(h.id, "");
+  };
+  const drawAll = () => { if (!stop) HOTKEYS.forEach(draw); };
+
+  const set = (id: HotkeyId, keys: string) => { S.hotkeys = { ...S.hotkeys, [id]: keys }; states = states.filter((s) => s.id !== id); return save(); };
+  /** whose keys these are already, if they're one of his */
+  const owner = (keys: string, id: HotkeyId) => HOTKEYS.find((h) => h.id !== id && S.hotkeys[h.id] === keys);
+
+  const record = (h: (typeof HOTKEYS)[number]) => {
+    stop?.();
+    const b = rowOf(h.id).querySelector<HTMLElement>(".hk-keys")!;
+    const ask = () => { b.textContent = "Press the keys…"; };
+    b.classList.add("rec");
+    ask();
+    say(h.id, "Esc keeps the ones you have.");
+    void invoke("hotkeys_pause", { on: true }).catch(() => {});
+    let busy = false;
+    const key = async (e: KeyboardEvent) => {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (busy) return;
+      if (e.type === "keyup") { if (b.textContent!.includes("…")) ask(); return; }
+      if (e.key === "Escape" || e.key === "Tab") { stop?.(); return; }
+      const gr = e.getModifierState("AltGraph"); // AltGr is Ctrl+Alt, but the browser reports it on its own
+      const c = comboFrom({ ctrl: e.ctrlKey || gr, alt: e.altKey || gr, shift: e.shiftKey, meta: e.metaKey, code: e.keyCode });
+      if ("holding" in c) { if (c.holding) b.innerHTML = `${keyCaps(c.holding)} + …`; return; }
+      if ("error" in c) { say(h.id, c.error, true); return; }
+      b.innerHTML = keyCaps(c.keys);
+      const mine = owner(c.keys, h.id);
+      if (mine) { say(h.id, `That's already “${mine.label}”. Pick another.`, true); return; }
+      busy = true;
+      const k = await invoke<{ ok: boolean; free: boolean }>("hotkey_check", { keys: c.keys }).catch(() => null);
+      busy = false;
+      if (!stop) return; // left meanwhile
+      if (k && !k.free) { say(h.id, "Another app has those. Pick others.", true); return; }
+      if (c.keys !== S.hotkeys[h.id]) { await set(h.id, c.keys); toast(`${h.label}: ${c.keys}`); }
+      stop?.();
+    };
+    const away = () => stop?.();
+    const timer = window.setTimeout(away, 15_000); // Rust takes them back by itself after 20 s
+    document.addEventListener("keydown", key, true);
+    document.addEventListener("keyup", key, true);
+    window.addEventListener("blur", away);
+    b.addEventListener("blur", away);
+    stop = () => {
+      stop = null;
+      clearTimeout(timer);
+      document.removeEventListener("keydown", key, true);
+      document.removeEventListener("keyup", key, true);
+      window.removeEventListener("blur", away);
+      b.removeEventListener("blur", away);
+      void invoke("hotkeys_pause", { on: false }).catch(() => {});
+      if (b.isConnected) drawAll();
+    };
+  };
+
+  for (const h of HOTKEYS) {
+    const r = rowOf(h.id), b = r.querySelector<HTMLElement>(".hk-keys")!, on = HK_ON[h.id];
+    b.onclick = () => { if (b.classList.contains("rec")) stop?.(); else { b.focus(); record(h); } };
+    r.querySelector<HTMLElement>(".hk-back")!.onclick = () => {
+      const mine = owner(h.keys, h.id);
+      if (mine) { say(h.id, `${h.keys} is “${mine.label}” now. Change that one first.`, true); return; }
+      void set(h.id, h.keys);
+      draw(h);
+    };
+    if (on) r.querySelector<HTMLInputElement>(".switch input")!.onchange = (e) => { S[on] = (e.target as HTMLInputElement).checked; void save(); };
+  }
+  const got = (l: St[] | null) => { states = l ?? []; if (view.querySelector("[data-hk]")) drawAll(); };
+  const un = listen<St[]>("hotkeys", (e) => got(e.payload));
+  void invoke<St[]>("hotkeys_status").then(got).catch(() => {});
+  drawAll();
+  cleanup.push(() => { stop?.(); void un.then((f) => f()); });
+}
+
+/** Settings → Right-click menu: a small copy of the menu, and where each entry goes in it. */
+function menuEditorHtml() {
+  const choice = (m: (typeof MENU_ITEMS)[number]) => {
+    const opts: [MenuPlace, string][] = "kind" in m ? [["menu", "On"], ["off", "Off"]] : [["menu", "Menu"], ["more", "More"], ["off", "Off"]];
+    return `<span class="seg pick" role="radiogroup" aria-label="${m.label}">${opts.map(([v, l]) => `<label class="segb"><input type="radio" name="mi-${m.id}" value="${v}"><span>${l}</span></label>`).join("")}</span>`;
+  };
+  return `<div class="med">
+      <div class="med-see"><div id="mprev"></div></div>
+      <section class="card med-list">
+        <p class="muted med-p"><b>Menu</b> shows it straight away. <b>More</b> keeps it one click further, so the menu stays short.</p>
+        ${MENU_ITEMS.map((m) => `<div class="setting" data-mi="${m.id}"><span class="ico">${icon(m.icon)}</span><span class="grow">${m.label}<small>${m.hint}</small></span>${choice(m)}</div>`).join("")}
+        <div class="row-btns"><button class="btn" id="mreset">Back to the usual menu</button></div>
+      </section>
+    </div>`;
+}
+
+function bindMenuEditor() {
+  // "alert" and "switch" entries have only On and Off
+  const placeOf = (m: (typeof MENU_ITEMS)[number]): MenuPlace => { const p = menuPlace(S, m.id); return p === "more" && "kind" in m ? "menu" : p; };
+  const draw = () => {
+    for (const m of MENU_ITEMS) $<HTMLInputElement>(`input[name="mi-${m.id}"][value="${placeOf(m)}"]`).checked = true;
+    const { first, rest } = splitMenu(MENU_ITEMS.filter((m) => !("kind" in m)), placeOf);
+    const ordered = [...first.filter((m) => placeOf(m) === "menu"), ...first.filter((m) => placeOf(m) === "more")];
+    const it = (m: (typeof MENU_ITEMS)[number]) => `<span class="mp-i ${"live" in m ? "live" : ""}" data-pi="${m.id}">${icon(m.icon)}<em>${m.label}</em></span>`;
+    const on = (id: MenuItemId) => menuPlace(S, id) !== "off";
+    $("#mprev").innerHTML = `<div class="mp" role="img" aria-label="Your menu: ${ordered.map((m) => m.label).join(", ")}${rest.length ? `. Under More: ${rest.map((m) => m.label).join(", ")}` : ""}">
+      <div class="mp-t"><span class="ink">${icon("headphones")}Focus</span><span>${icon("note")}Note</span><span>${icon("camera")}Snip</span></div>
+      ${on("claude") ? `<div class="mp-a"><span class="mp-i live" data-pi="claude">${icon("laptop")}<em>Claude · 1 working</em></span></div>` : ""}
+      <div class="mp-l">${ordered.map(it).join("")}${rest.length ? `<span class="mp-i" data-pi-more>${icon("dots")}<em>More (${rest.length})…</em></span>` : ""}</div>
+      <div class="mp-m"><span class="${S.mode === "chill" ? "on" : ""}">Chill</span><span class="${S.mode === "work" ? "on" : ""}">Work</span><span class="${S.mode === "quiet" ? "on" : ""}">Quiet</span></div>
+      <div class="mp-s"><span>Teams green</span>${on("noise") ? `<span data-pi="noise">Noise</span>` : ""}</div>
+      <div class="mp-f"><span>Settings…</span><span>Help…</span><span>Hide</span></div>
+    </div>
+    <p class="muted center">Faded ones only show while there's something in them.</p>`;
+  };
+  /** point at an entry in the small menu while you're on its row */
+  const mark = (id: string | null) => {
+    $$("#mprev .hl").forEach((e) => e.classList.remove("hl"));
+    if (id) (view.querySelector(`#mprev [data-pi="${id}"]`) ?? (menuPlace(S, id as MenuItemId) === "more" ? view.querySelector("#mprev [data-pi-more]") : null))?.classList.add("hl");
+  };
+  $$("[data-mi]").forEach((r) => {
+    const id = r.dataset.mi!;
+    r.onmouseenter = () => mark(id);
+    r.onmouseleave = () => mark(null);
+    r.addEventListener("focusin", () => mark(id));
+    r.addEventListener("focusout", () => mark(null));
+    r.onchange = (e) => {
+      const v = (e.target as HTMLInputElement).value as MenuPlace;
+      S.menu = { ...S.menu, [id]: v !== "off" };
+      if (v !== "off") S.menuFirst = { ...S.menuFirst, [id]: v === "menu" };
+      save(); draw(); mark(id);
+    };
+  });
+  $("#mreset").onclick = () => { S.menu = { ...MENU_DEFAULTS }; S.menuFirst = { ...MENU_FIRST_DEFAULTS }; save(); draw(); toast("Back to the usual menu"); };
+  // a mode picked under Basics shows in the small menu too
+  $$(".segb[data-mode]").forEach((b) => b.addEventListener("click", draw));
+  draw();
 }
 
 /** Settings → Text shortcuts: the list, edited in place (saved as you go). */
@@ -1725,7 +1936,7 @@ function help() {
         ${found.filter((h) => h.group === g).map((h) => `
           <div class="help-it">
             <span class="ico">${icon(h.icon)}</span>
-            <span class="grow"><b>${esc(h.title)}</b><span class="help-tx">${esc(h.text)}</span><small>${esc(h.how)}</small></span>
+            <span class="grow"><b>${esc(h.title)}</b><span class="help-tx">${esc(withKeys(h.text))}</span><small>${esc(withKeys(h.how))}</small></span>
             ${h.try ? `<button class="btn" data-try="${h.id}">${esc(h.try.label ?? "Open")}</button>` : ""}
           </div>`).join("")}
       </section>`).join("");

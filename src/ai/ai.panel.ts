@@ -4,6 +4,7 @@
 //    a cloud API with your key (with a Test button, and a plain warning about what leaves the PC)
 //  • the downloads: progress, Cancel, Retry, Remove
 // The settings live in ai.json (aicfg.rs); downloads in models.rs.
+import { withKeys } from "../shared/hotkeys";
 import { emit, listen } from "@tauri-apps/api/event";
 import { onAiCfg, setAi, type AiCfg, type Choice, type Role } from "./aicfg";
 import { FEATURES, costLine, downloadFor, size, type DlState, type FeatureId } from "./aiplan";
@@ -63,22 +64,24 @@ const CSS = `
 export const group = {
   id: "ai",
   label: "AI",
+  icon: "sparkles",
+  about: "Optional helpers, on this PC. Off until you switch them on.",
   html: (H: Helpers) => `
     <section class="card">
       <h3>${H.icon("sparkles")} AI helpers</h3>
       ${H.row("Use AI helpers", H.hint("Off: no model runs, no hotkeys are taken and nothing downloads.", "Everything runs on this PC on Deskbud's own models, downloaded when you switch a helper on, unless you pick a model of your own below. Each helper is its own switch."), H.sw("aion", false))}
       ${H.subs("aisubs", false, FEATURES.map((f) => H.row(
         `${f.title}${f.experimental ? `<span class="ai-tag">Experimental</span>` : ""}`,
-        H.hint(f.text, f.more),
+        H.hint(withKeys(f.text), withKeys(f.more)),
         `<span class="ai-st" data-st="${f.id}"></span>${H.sw(`aif-${f.id}`, false, `data-f="${f.id}"`)}`,
         "", `aiw-${f.id}`)).join(""))}
     </section>
-    <section class="card">
+    <section class="card when-on off" id="aiModels">
       <h3>${H.icon("wand")} Models</h3>
       <p class="muted">Deskbud's own models run on this PC. You can use your own instead: a .gguf file, a model server such as Ollama or LM Studio, or a cloud API with your key.</p>
       <div id="aiRoles"></div>
     </section>
-    <section class="card">
+    <section class="card when-on off" id="aiDownloads">
       <h3>${H.icon("download")} Downloads</h3>
       <p class="muted" id="aiDlSum"></p>
       <div id="aiDl"></div>
@@ -112,6 +115,12 @@ export const group = {
       return cfg.models[r].kind === "local" || cfg.models[r].kind === "cloud";
     };
 
+    /** models and downloads only matter once the helpers are on (or while something's still on the disk to remove) */
+    const drawCards = () => {
+      document.getElementById("aiModels")?.classList.toggle("off", !cfg?.on);
+      document.getElementById("aiDownloads")?.classList.toggle("off", !cfg?.on && !dl?.packs.some((p) => p.done > 0 || p.state === "ready"));
+    };
+
     const drawSwitches = () => {
       if (!cfg) return;
       master.checked = cfg.on;
@@ -123,6 +132,7 @@ export const group = {
         q(`#aiw-${f.id}`)?.classList.toggle("dim", !!f.needs && !f.needs.some((n) => cfg![n]));
       }
       drawStatus();
+      drawCards();
     };
 
     /** each switch's note: its download before it's on; its download's progress, or Ready, after */
@@ -301,7 +311,7 @@ export const group = {
     }));
     void emit("ai:get");
     const on = <T>(ev: string, f: (p: T) => void) => listen<T>(ev, (e) => f(e.payload)).then((u) => offs.push(u));
-    void on<DlState>("ai:dl", (p) => { dl = p; drawStatus(); drawDownloads(); });
+    void on<DlState>("ai:dl", (p) => { dl = p; drawStatus(); drawDownloads(); drawCards(); });
     void on<{ role: Role; ok: boolean; ms?: number; text?: string; sees?: boolean; cloud?: boolean; error?: string }>("ai:tested", (t) => {
       if (t.ok) out(t.role, `Works · ${((t.ms ?? 0) / 1000).toFixed(1)} s${t.sees === true ? " · sees pictures" : t.sees === false && t.role !== "embed" ? " · can't see pictures" : ""}${t.cloud ? " · cloud" : ""}`, "ok");
       else out(t.role, t.error ?? "It didn't answer", "bad");

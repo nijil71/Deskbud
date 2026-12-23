@@ -47,7 +47,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 | Convert a file | Drop it on him and press **Convert…** |
 | Copy text from the screen | Right-click → **Copy text**, then select an area |
 | Focus for 10, 15, 45… minutes | **Right-click** → pick a length under the Focus tile |
-| Make him quiet | Right-click → **Quiet 1 h**, or pick **Quiet** in the mode picker (right-click or Settings) |
+| Make him quiet | Right-click → **Quiet**: for an hour, until tomorrow, or always |
 
 ## What he does
 
@@ -148,7 +148,7 @@ Settings → **My work hours**. The default is Monday–Friday, 09:00–18:00. Y
 
 ### He's too chatty / I'm in a meeting
 
-Right-click → **Quiet 1 h** silences him for an hour. For good, pick a mode: **Chill** (full personality), **Work** (calm) or **Quiet** (no chatter or reminders; meetings and Claude asking for you still get through). It's in his right-click menu, in Settings, and **Quiet mode** is in the tray. He also goes quiet by himself when your microphone is in use.
+Right-click → **Quiet** silences him for an hour; the row under it makes that until tomorrow or always. His modes: **Chill** (full personality), **Work** (calm) or **Quiet** (no chatter or reminders; meetings and Claude asking for you still get through). It's in his right-click menu, in Settings, and **Quiet mode** is in the tray. He also goes quiet by himself when your microphone is in use.
 
 ### How do I uninstall?
 

@@ -9,12 +9,12 @@
 //! a choice) the features in use stay on, taken from the old switches (autofix-off, prewarm-on,
 //! agent.json). Anywhere else everything starts off.
 //!
-//! Hotkeys live here too, in one thread, so a feature switched off gives its keys back at once:
+//! Which helpers' hotkeys to hold is decided here (hotkeys.rs takes them), so a feature switched off
+//! gives its keys back at once. The keys they start with:
 //! Ctrl+Alt+R (text actions), Ctrl+Alt+F (fix in place), Ctrl+Alt+Shift+F (auto-fix on/off).
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{OnceLock, RwLock};
 use tauri::{AppHandle, Emitter, Listener};
 
@@ -318,87 +318,50 @@ pub fn setup(app: &AppHandle) {
             update(&a, &v);
         }
     });
-    hotkey_thread(app.clone());
 }
 
 // ------------------------------------------------------------------ hotkeys
 
-const HK_WRITE: i32 = 0x7f01;
-const HK_FIX: i32 = 0x7f02;
-const HK_AUTOFIX: i32 = 0x7f03;
-/// hold to talk to him (voice.rs)
-const HK_TALK: i32 = 0x7f04;
-/// a message to the hotkey thread: take or give back keys for the settings now
-const WM_RESYNC: u32 = 0x8000 + 0x41; // WM_APP + 0x41
-
-static HOTKEY_THREAD: AtomicU32 = AtomicU32::new(0);
-
+/// Take or give back keys for the settings now (hotkeys.rs has the thread, and which keys they are).
 pub(super) fn resync_hotkeys() {
-    use windows::Win32::Foundation::{LPARAM, WPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
-    let t = HOTKEY_THREAD.load(Ordering::SeqCst);
-    if t != 0 {
-        unsafe {
-            let _ = PostThreadMessageW(t, WM_RESYNC, WPARAM(0), LPARAM(0));
-        }
-    }
+    crate::hotkeys::resync();
 }
 
-/// Which keys the settings want: (id, modifiers, key, name).
-fn wanted(c: &Cfg) -> Vec<(i32, bool, u32, &'static str)> {
-    let mut v = Vec::new();
-    if c.has(Feature::Writing) {
-        v.push((HK_WRITE, false, 0x52, "Ctrl+Alt+R")); // R
-    }
-    // Ctrl+Alt+F takes the shortcut from every app while it's on (Outlook's "forward as attachment")
-    if c.has(Feature::FixInPlace) {
-        v.push((HK_FIX, false, 0x46, "Ctrl+Alt+F"));
-    }
-    // auto-fix's on/off key: while any writing help is on, so it can be switched back on too
-    if c.on && (c.writing || c.fix_in_place || c.autofix) {
-        v.push((HK_AUTOFIX, true, 0x46, "Ctrl+Alt+Shift+F"));
+/// Whose keys to hold now.
+pub(crate) fn wanted_hotkeys() -> Vec<&'static str> {
+    let mut v = wanted(&get());
+    if super::voice::on() {
+        v.push("talk");
     }
     v
 }
 
-fn hotkey_thread(app: AppHandle) {
-    use windows::Win32::System::Threading::GetCurrentThreadId;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};
-    use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, PeekMessageW, MSG, PM_NOREMOVE, WM_HOTKEY};
-    std::thread::spawn(move || unsafe {
-        // a message queue first, so a resync posted right away isn't lost
-        let mut msg = MSG::default();
-        let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
-        HOTKEY_THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
-        let mut held: Vec<i32> = Vec::new();
-        let sync = |held: &mut Vec<i32>| {
-            for id in held.drain(..) {
-                let _ = UnregisterHotKey(None, id);
-            }
-            for (id, shift, vk, name) in wanted(&get()).into_iter().chain(super::voice::on().then_some((HK_TALK, false, 0x42, "Ctrl+Alt+B"))) {
-                let m = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT | if shift { MOD_SHIFT } else { Default::default() };
-                match RegisterHotKey(None, id, m, vk) {
-                    Ok(()) => held.push(id),
-                    Err(e) => eprintln!("{name}: {e}"),
-                }
-            }
-        };
-        sync(&mut held);
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if msg.message == WM_RESYNC {
-                sync(&mut held);
-            } else if msg.message == WM_HOTKEY {
-                let app = app.clone();
-                match msg.wParam.0 as i32 {
-                    HK_WRITE => drop(std::thread::spawn(move || super::textfx::trigger(&app))),
-                    HK_FIX => drop(std::thread::spawn(move || super::textfx::fix_in_place(&app))),
-                    HK_TALK => drop(std::thread::spawn(super::voice::hold)),
-                    HK_AUTOFIX => super::autofix::set(&app, !super::autofix::enabled(), true),
-                    _ => {}
-                }
-            }
-        }
-    });
+fn wanted(c: &Cfg) -> Vec<&'static str> {
+    let mut v = Vec::new();
+    if c.has(Feature::Writing) {
+        v.push("writing");
+    }
+    if c.has(Feature::FixInPlace) {
+        v.push("fix");
+    }
+    // auto-fix's on/off key: while any writing help is on, so it can be switched back on too
+    if c.on && (c.writing || c.fix_in_place || c.autofix) {
+        v.push("autofix");
+    }
+    v
+}
+
+/// One of them was pressed.
+pub(crate) fn hotkey(app: &AppHandle, id: &str) {
+    let app = app.clone();
+    match id {
+        "writing" => drop(std::thread::spawn(move || super::textfx::trigger(&app))),
+        "fix" => drop(std::thread::spawn(move || super::textfx::fix_in_place(&app))),
+        // hold to talk to him (voice.rs)
+        "talk" => drop(std::thread::spawn(super::voice::hold)),
+        "autofix" => super::autofix::set(&app, !super::autofix::enabled(), true),
+        _ => {}
+    }
 }
 
 #[cfg(test)]
@@ -418,10 +381,9 @@ mod tests {
     #[test]
     fn each_feature_takes_only_its_keys() {
         let c = Cfg { on: true, writing: true, ..Default::default() };
-        let ids: Vec<i32> = wanted(&c).iter().map(|w| w.0).collect();
-        assert_eq!(ids, vec![HK_WRITE, HK_AUTOFIX]);
+        assert_eq!(wanted(&c), ["writing", "autofix"]);
         let c = Cfg { on: true, autofix: true, ..Default::default() };
-        assert_eq!(wanted(&c).iter().map(|w| w.0).collect::<Vec<_>>(), vec![HK_AUTOFIX]);
+        assert_eq!(wanted(&c), ["autofix"]);
         // pre-warm needs something that uses the text model
         assert!(!Cfg { on: true, prewarm: true, tidy: true, ..Default::default() }.has(Feature::Prewarm));
     }

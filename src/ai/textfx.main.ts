@@ -3,6 +3,7 @@
 //    sits and writes with a pencil, and when a fix lands he pushes his glasses up.
 //  • Right-click → Writing help: what the model is doing, its hotkeys, auto-fix on/off, and which
 //    model to use (Auto picks the biggest that fits in free RAM).
+import { keysOf } from "../shared/hotkeys";
 import { emit, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { icon } from "../shared/icons";
@@ -218,7 +219,7 @@ export function init(ctx: object) {
         <kbd>Ctrl Alt R</kbd><span>Rewrite, polish, explain what you selected</span>
         <kbd>Ctrl Alt F</kbd><span>Fix the spelling where you're typing</span>
       </div>
-      <div class="wh-row" data-af>${icon("check", "i ie")}<span>Auto-fix typos<em>In your browser, as you type. Ctrl+Alt+Shift+F</em></span><i class="wh-sw ${s.autofix ? "on" : ""}"></i></div>
+      <div class="wh-row" data-af>${icon("check", "i ie")}<span>Auto-fix typos<em>In your browser, as you type. ${keysOf("autofix")}</em></span><i class="wh-sw ${s.autofix ? "on" : ""}"></i></div>
       ${kept}${warmRow}${hist}
       <div class="wh-row" data-ai>${icon("gear", "i ie")}<span>AI settings<em>Which helpers are on, your own model, downloads</em></span></div>`;
     el.querySelector<HTMLElement>("[data-ai]")?.addEventListener("click", () => void invoke("open_panel", { tab: "settings:ai" }).catch(() => {}));

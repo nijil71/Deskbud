@@ -5,6 +5,7 @@
 //  • If what you asked for is something he does himself (dance, the weather), he does it lit up, and
 //    then he's listening again.
 //  • Right-click → Listen for "Hey buddy": the microphone's switch.
+import { keysOf } from "../shared/hotkeys";
 import { emit, listen } from "@tauri-apps/api/event";
 import { registerVoice, type VoiceNow, type VoiceState } from "../buddy/anims/voice";
 import { registerPoint } from "../buddy/anims/point";
@@ -187,6 +188,6 @@ export function init(ctx: object) {
   void listen<typeof is>("ears:is", (e) => { is = e.payload; c.ui.refreshMenu(); }).then(() => emit("ears:get"));
   c.menu(() => !is.installed ? null : is.on
     ? { label: "Stop listening", icon: "mic", tip: "Turns my ears and the microphone off", fn: () => void emit("ears:set", { on: false }) }
-    : { label: "Listen for “Hey buddy”", icon: "mic", tip: "Say “Hey buddy, open Chrome”, or hold Ctrl+Alt+B and talk. Your voice is understood on this PC and never saved",
-        fn: () => { void emit("ears:set", { on: true }); say("I'm all ears. Say “Hey buddy”, or hold Ctrl+Alt+B and talk. I keep nothing I hear.", { ms: 8000 }); } });
+    : { label: "Listen for “Hey buddy”", icon: "mic", tip: `Say “Hey buddy, open Chrome”, or hold ${keysOf("talk")} and talk. Your voice is understood on this PC and never saved`,
+        fn: () => { void emit("ears:set", { on: true }); say(`I'm all ears. Say “Hey buddy”, or hold ${keysOf("talk")} and talk. I keep nothing I hear.`, { ms: 8000 }); } });
 }
