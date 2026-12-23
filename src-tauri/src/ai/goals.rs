@@ -170,6 +170,21 @@ fn is_on(s: &Step) -> Did {
 fn asks_off(p: &str) -> bool {
     has(p, &["off", "disabled", "turned off", "disconnected"])
 }
+/// "Is the calculator open?", "is Chrome running": known without a model.
+pub fn asked_open(o: &str) -> Option<String> {
+    let p = plain(o);
+    let w = p.strip_prefix("is ")?;
+    let w = [" still open", " already open", " open", " still running", " running", " open right now"].iter().find_map(|e| w.strip_suffix(e))?;
+    let w = ["the ", "a "].iter().find_map(|x| w.strip_prefix(x)).unwrap_or(w);
+    let w = w.strip_suffix(" app").unwrap_or(w);
+    if w.is_empty() || w.split(' ').count() > 3 || w.split(' ').any(|x| ["my", "this", "that", "it", "any", "anything", "something", "there", "still", "everything"].contains(&x)) {
+        return None;
+    }
+    match app_open(w) {
+        Some(a) => Some(format!("Yes, {a} is open.")),
+        None => super::agent::resolve_open(w).filter(|t| !t.1.starts_with("http")).map(|t| format!("No, {} isn't open.", t.0)),
+    }
+}
 fn app_open(w: &str) -> Option<String> {
     let w = w.trim_end_matches(" app").trim();
     (w.len() > 2).then(|| control::app_windows().into_iter().find(|x| plain(&x.app).split(' ').any(|a| a == w) || plain(&x.app) == w || plain(x.exe.trim_end_matches(".exe")) == w)).flatten().map(|x| x.app)
@@ -663,6 +678,7 @@ fn translate(s: &Step) -> Did {
 // ------------------------------------------------------------------ sums
 
 /// A sum as people say it: "fifteen percent of eighty", "12 times 9", "the square root of 81".
+/// ("Fifty into fifty" is times: that's how much of the world says it. The answer shows it as ×.)
 pub fn sum(q: &str) -> Option<f64> {
     let p = q.to_lowercase().replace('×', " times ").replace('÷', " divided by ").replace('%', " percent ").replace('+', " plus ").replace(" x ", " times ").replace('*', " times ").replace('/', " divided by ").replace('-', " - ").replace('–', " - ").replace(',', "");
     let w: Vec<String> = p.split_whitespace().map(|w| w.trim_end_matches(['?', '.', '!'])).map(|w| if ["percentage", "percents"].contains(&w) { "percent" } else { w }.to_string()).filter(|w| !w.is_empty() && !["what", "what's", "is", "the", "a", "how", "much", "equals", "equal", "to", "and", "plus?", "calculate", "work", "out", "please", "are", "whats"].contains(&w.as_str())).collect();
@@ -701,9 +717,9 @@ fn product(w: &[&str], i: &mut usize) -> Option<f64> {
     let mut v = one(w, i)?;
     while *i < w.len() {
         match w[*i] {
-            "times" | "multiplied" | "of" => {
+            "times" | "multiplied" | "of" | "into" => {
                 *i += 1;
-                if w.get(*i) == Some(&"by") {
+                if matches!(w.get(*i), Some(&"by" | &"with")) {
                     *i += 1;
                 }
                 v *= one(w, i)?;
@@ -804,13 +820,30 @@ fn figure(w: &[&str], i: &mut usize) -> Option<f64> {
     }
     any.then_some(all + part)
 }
+fn worked_out(q: &str) -> Option<String> {
+    let n = |v: f64| {
+        let t = format!("{v:.4}");
+        t.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    let v = sum(q)?;
+    if let Some((a, b)) = q.to_lowercase().split_once(" into ").and_then(|(a, b)| Some((sum(a)?, sum(b)?))) {
+        return Some(format!("{} × {} is {}.", n(a), n(b), n(v)));
+    }
+    Some(format!("That's {}.", n(v)))
+}
+/// "What's 50 times 50": asked in so many words, so no model has to read it first.
+pub fn asked_sum(o: &str) -> Option<String> {
+    let l = o.trim().to_lowercase().replace('’', "'");
+    let q = ["what is ", "what's ", "whats ", "how much is ", "calculate ", "work out "].iter().find_map(|s| l.strip_prefix(s))?;
+    // ("what is one of two" isn't one, and neither is "what's 50")
+    let ops = ["times", "multiplied", "into", "x", "plus", "minus", "divided", "percent", "percentage", "squared", "cubed", "power", "root", "half", "quarter", "double", "twice"];
+    let is = q.contains(['+', '*', '×', '÷', '/', '%', '-']) || q.split(|c: char| !c.is_alphanumeric()).any(|w| ops.contains(&w));
+    if is { worked_out(q) } else { None }
+}
 fn calc(s: &Step) -> Did {
     let q = if s.slot("q").is_empty() { &s.said } else { s.slot("q") };
-    match sum(q) {
-        Some(v) => {
-            let t = format!("{:.4}", v);
-            Did::Done(format!("That's {}.", t.trim_end_matches('0').trim_end_matches('.')))
-        }
+    match worked_out(q) {
+        Some(t) => Did::Done(t),
         // money, miles, a word problem: the web works those out
         None => Did::Say(format!("search google for {q}")),
     }
@@ -1048,11 +1081,22 @@ mod tests {
         for (q, v) in [
             ("fifteen percent of eighty", 12.0), ("fifteen percentage of eighty", 12.0), ("12 times 9", 108.0), ("a hundred divided by four", 25.0), ("the square root of 81", 9.0), ("20 plus 5 minus 3", 22.0), ("half of ninety", 45.0), ("two hundred and fifty three point five plus one", 254.5), ("what's 7 x 8?", 56.0),
             ("three thousand two hundred minus 200", 3000.0), ("80 minus 15 percent", 68.0), ("twelve squared", 144.0), ("2 plus 3 times 4", 14.0), ("1,200 / 12", 100.0), ("twice thirty five", 70.0), ("2 to the power of 10", 1024.0),
+            ("What is fifty into fifty", 2500.0), ("50 * 50", 2500.0), ("6 multiplied with 7", 42.0),
         ] {
             assert!(sum(q).is_some_and(|x| (x - v).abs() < 1e-6), "{q}: {:?}", sum(q));
         }
         for q in ["five dollars in euros", "how many days until christmas", "five plus", "my age", "12 miles in km", "one divided by zero"] {
             assert_eq!(sum(q), None, "{q}");
+        }
+    }
+
+    #[test]
+    fn sums_asked() {
+        for (q, a) in [("What is fifty into fifty?", "50 × 50 is 2500."), ("what is 50 * 50", "That's 2500."), ("What's fifteen percent of eighty", "That's 12."), ("how much is 7 x 8?", "That's 56."), ("calculate 10 / 4", "That's 2.5.")] {
+            assert_eq!(asked_sum(q).as_deref(), Some(a), "{q}");
+        }
+        for q in ["what is one of two", "what's 50", "what is the capital of France", "how many times does five go into a hundred", "what's 12 miles in km", "fifty times fifty", "what is one divided by zero", "what is covid-19"] {
+            assert_eq!(asked_sum(q), None, "{q}");
         }
     }
 

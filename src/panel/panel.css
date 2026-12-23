@@ -428,7 +428,7 @@ main.searching .when-on.off { display: block; }
 .subs > input.full { margin-bottom: 6px; }
 
 /* a hint's "More" */
-.more-b { font: inherit; font-size: inherit; font-weight: 600; color: var(--ink); background: none; border: 0; padding: 0; margin-left: 2px; cursor: pointer; text-decoration: underline; text-decoration-color: var(--hair-2); text-underline-offset: 2px; }
+.more-b { font: inherit; font-size: inherit; font-weight: 600; color: var(--ink); background: none; border: 0; padding: 5px 2px; margin: -5px 0 -5px 2px; cursor: pointer; text-decoration: underline; text-decoration-color: var(--hair-2); text-underline-offset: 2px; }
 .more-b:hover { text-decoration-color: currentColor; }
 .more-b:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
 .more-t .cmd { display: flex; }

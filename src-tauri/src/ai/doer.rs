@@ -1542,19 +1542,38 @@ fn pc(req: &str) -> String {
     }
 }
 
+/// The window in front, looked at once as a picture, for when its text won't do (look.rs).
+pub(super) fn look_here(ask: &str) -> String {
+    super::voice::step("👀 looking at the screen");
+    if !super::agent::brain::want_eyes() {
+        return "I can't look right now: my picture reader didn't start. It needs some free memory.".into();
+    }
+    *TARGET.lock().unwrap() = None;
+    if let Some(f) = super::screen::front().filter(|f| !f.remote) {
+        set_target(f.hwnd);
+    }
+    let t = look_at(ask, 700);
+    *LAST.lock().unwrap() = Some((Instant::now(), ask.to_string(), t.clone()));
+    t
+}
+
 /// The screen, described by the model's own eyes (brain slot 2).
 fn look(question: &str) -> String {
+    look_at(question, 1280)
+}
+/// `most`: the picture's long side. 700 is read in a third of the time of 1280, without the small print.
+fn look_at(question: &str, most: u32) -> String {
     if !super::agent::brain::want_eyes() {
         return "I can't see the screen right now (not enough free memory for the picture reader). Use windows and read instead.".into();
     }
     let q = if question.trim().is_empty() { "Describe what it shows." } else { question };
     // the window being worked in, if there is one (less to read, and nothing else of theirs)
     let (jpg, what) = match target().filter(|h| !super::control::app_windows().iter().any(|w| w.hwnd == *h && w.minimized)) {
-        Some(h) => match eyes::shot(h, 1280) {
+        Some(h) => match eyes::shot(h, most) {
             Ok((j, _)) => (j, format!("This is the “{}” window on the user's PC.", title_of(h))),
             Err(e) => return e,
         },
-        None => match super::agent::screen_jpg(1280) {
+        None => match super::agent::screen_jpg(most) {
             Ok(j) => (j, "This is the user's screen.".to_string()),
             Err(e) => return e,
         },
@@ -2390,6 +2409,47 @@ pub(super) mod ui {
         n.trim_start_matches(|c: char| !c.is_alphanumeric()).split_whitespace().collect::<Vec<_>>().join(" ")
     }
     /// A browser window's own tabs (not those inside the page, like a site's topic chips). Read only.
+    /// The names of what can be pressed in a window, as you see them, each once.
+    pub fn buttons(hwnd: isize) -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        for (k, n, _) in controls(hwnd).unwrap_or_default() {
+            let n = super::clip(n.lines().next().unwrap_or("").trim(), 40);
+            if ["button", "checkbox", "option", "dropdown"].contains(&k) && !n.is_empty() && !v.contains(&n) {
+                v.push(n);
+            }
+        }
+        v
+    }
+    /// The one control you can press with exactly this name. None: there isn't one, or a few.
+    pub fn only(hwnd: isize, name: &str) -> Option<String> {
+        if super::is_remote_win(hwnd) {
+            return None;
+        }
+        let p = super::super::callname::plain(name);
+        // (a browser lists nothing of its page the first time it's asked)
+        for again in [false, true] {
+            if again {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
+            let (a, w) = root(hwnd)?;
+            unsafe {
+                // the page itself, whatever the browser has open over it (its own tips count as dialogs)
+                let from = page(&a, &w).unwrap_or(w);
+                let hits: Vec<String> = [UIA_ButtonControlTypeId, UIA_HyperlinkControlTypeId, UIA_MenuItemControlTypeId]
+                    .into_iter()
+                    .flat_map(|t| of_type(&a, &from, t))
+                    .filter(|e| super::super::callname::plain(&nm(e)) == p && !e.CurrentIsOffscreen().is_ok_and(|b| b.as_bool()))
+                    .map(|e| nm(&e))
+                    .collect();
+                match &hits[..] {
+                    [one] => return Some(one.clone()),
+                    [] => {}
+                    _ => return None,
+                }
+            }
+        }
+        None
+    }
     pub fn browser_tabs(hwnd: isize) -> Vec<String> {
         let Some((a, w)) = root(hwnd) else { return Vec::new() };
         unsafe {
@@ -2957,6 +3017,52 @@ pub(super) mod ui {
         }
     }
 
+    /// What the window shows to read, and where: its texts, lists and fields, without its buttons and
+    /// menus. In one go, like fast_text.
+    pub fn content(hwnd: isize) -> Vec<super::super::look::Bit> {
+        let mut out: Vec<super::super::look::Bit> = Vec::new();
+        let (Some((a, w)), Some(wr)) = (root(hwnd), super::eyes::rect(hwnd)) else { return out };
+        let wide = (wr.right - wr.left).max(1) as f32;
+        unsafe {
+            let w = dialog(&a, &w).unwrap_or(w);
+            let Ok(cr) = a.CreateCacheRequest() else { return out };
+            for id in [UIA_NamePropertyId, UIA_ValueValuePropertyId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_ControlTypePropertyId, UIA_BoundingRectanglePropertyId] {
+                let _ = cr.AddProperty(id);
+            }
+            let Ok(cond) = a.CreateTrueCondition() else { return out };
+            let Ok(arr) = w.FindAllBuildCache(TreeScope_Descendants, &cond, &cr) else { return out };
+            let flag = |e: &IUIAutomationElement, id| e.GetCachedPropertyValue(id).ok().and_then(|v| bool::try_from(&v).ok()).unwrap_or(false);
+            for i in 0..arr.Length().unwrap_or(0).min(5000) {
+                let Ok(e) = arr.GetElement(i) else { continue };
+                let k = e.CachedControlType().unwrap_or_default();
+                let field = [UIA_EditControlTypeId, UIA_DocumentControlTypeId].contains(&k);
+                if !field && ![UIA_TextControlTypeId, UIA_ListItemControlTypeId, UIA_DataItemControlTypeId, UIA_TreeItemControlTypeId, UIA_HyperlinkControlTypeId].contains(&k) || flag(&e, UIA_IsOffscreenPropertyId) || flag(&e, UIA_IsPasswordPropertyId) {
+                    continue;
+                }
+                let Ok(r) = e.CachedBoundingRectangle() else { continue };
+                if r.bottom <= r.top || r.right <= r.left || r.bottom <= wr.top || r.top >= wr.bottom {
+                    continue;
+                }
+                let value = || e.GetCachedPropertyValue(UIA_ValueValuePropertyId).ok().and_then(|v| windows::core::BSTR::try_from(&v).ok()).map(|b| b.to_string()).unwrap_or_default();
+                // (a page's value is its address)
+                let t = if field { Some(value()).filter(|v| !v.contains("://") || v.contains(' ')).unwrap_or_default() } else { e.CachedName().map(|b| b.to_string()).unwrap_or_default() };
+                let t = super::clip(&t.split_whitespace().collect::<Vec<_>>().join(" "), if field { 700 } else { 300 });
+                // a list item says again what the texts in it say
+                if t.is_empty() || out.iter().rev().take(12).any(|o| o.text == t || o.text.contains(&t)) {
+                    continue;
+                }
+                out.push(super::super::look::Bit { text: t, x: ((r.left + r.right) / 2 - wr.left) as f32 / wide, y: (r.top + r.bottom) / 2, h: r.bottom - r.top });
+            }
+            // an editor or a document keeps its words in one place
+            if out.iter().map(|o| o.text.chars().count()).sum::<usize>() < 120 {
+                if let Ok(t) = page_text(hwnd, false) {
+                    out.extend(t.lines().map(str::trim).filter(|l| !l.is_empty()).take(60).enumerate().map(|(i, l)| super::super::look::Bit { text: super::clip(l, 300), x: 0.5, y: i as i32 * 20, h: 16 }));
+                }
+            }
+        }
+        out
+    }
+
     /// Everything the window shows as text (control names and values, a page's visible text).
     pub fn all_text(hwnd: isize) -> String {
         let mut t = String::new();
@@ -3401,6 +3507,12 @@ pub(super) mod ui {
         }
     }
     /// Is the cursor in something that takes text?
+    /// The keyboard is on something that a space or Enter presses: words typed there press it once for
+    /// every space ("Send", four times, 2026-12-23). None: it isn't, or the app doesn't say.
+    pub fn on_a_button() -> Option<String> {
+        let (k, n, takes) = focused()?;
+        (!takes && ["button", "checkbox", "option", "menu item", "tab", "link", "dropdown"].contains(&k)).then(|| if n.is_empty() { format!("a {k}") } else { format!("the {k} “{}”", super::clip(&n, 40)) })
+    }
     pub fn typing_spot() -> bool {
         focused().is_some_and(|f| f.2)
     }
@@ -3709,7 +3821,14 @@ pub(super) mod ui {
         if focused_is_password() {
             return Err("password".into());
         }
-        put(crate::win::foreground_hwnd(), t).map_err(|e| format!("Not typed: {e}"))
+        let h = crate::win::foreground_hwnd();
+        if crate::win::is_minimized(h) {
+            return Err("No window is in front. Click where you want it and ask me again.".into());
+        }
+        if let Some(b) = on_a_button() {
+            return Err(format!("Your cursor is on {b}, not in a text box. Click where you want it and ask me again."));
+        }
+        put(h, t).map_err(|e| format!("Not typed: {e}"))
     }
     /// A key with no long wait after it, for a few in a row.
     pub fn press(spec: &str) -> bool {

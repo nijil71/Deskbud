@@ -177,6 +177,21 @@ fn what(w: &[&str], from: usize, to: usize) -> String {
         _ => r,
     }
 }
+/// Written, not made up on the spot: a small model asked for one says "Deskbud a joke" (2026-12-23).
+const JOKES: &[&str] = &[
+    "Why did the computer go to the doctor? It had a virus.",
+    "I told my screen a secret. Now it's all over the place.",
+    "Why was the keyboard so tired? It had two shifts.",
+    "What do you call a computer that sings? A Dell.",
+    "Why did the scarecrow get a promotion? He was outstanding in his field.",
+    "I'd tell you a joke about the cloud, but it's over your head.",
+    "Why don't programmers like nature? Too many bugs.",
+    "What's a computer's favourite snack? Microchips.",
+    "Why was the maths book sad? It had too many problems.",
+    "I tried to catch some fog yesterday. Mist.",
+    "Why did the mouse stay home? It didn't click with anyone.",
+    "Parallel lines have so much in common. Shame they'll never meet.",
+];
 const ABOUT: &str = "about ";
 /// "to call mum", "about the oven".
 fn of(what: &str) -> String {
@@ -267,6 +282,10 @@ fn parse_at(text: &str, now: (u32, u32)) -> Option<Act> {
     ];
     if let Some((_, a, s)) = do_it.iter().find(|(l, ..)| is(l)) {
         return play(a, s);
+    }
+    if is(&["tell me a joke", "tell a joke", "tell me another joke", "tell me another one", "another joke", "tell me something funny", "say something funny", "make me laugh", "do you know a joke", "do you know any jokes", "got any jokes", "a joke", "joke"]) {
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 7) as usize;
+        return Some(Act::Say(JOKES[n % JOKES.len()]));
     }
     let talk: &[(&[&str], &str)] = &[
         (&["hello", "hi", "hey", "hi there", "hello there", "good morning", "good afternoon", "good evening", "yo"], "Hi! What can I do for you?"),

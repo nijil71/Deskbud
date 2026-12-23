@@ -465,6 +465,9 @@ pub fn app_windows() -> Vec<AppWin> {
         let mut class = [0u16; 64];
         let n = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
         let class = String::from_utf16_lossy(&class[..n.min(64)]);
+        let mut buf = [0u16; 512];
+        let len = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
+        let title = String::from_utf16_lossy(&buf[..len.min(512)]);
         let app = if le == "explorer.exe" {
             if class != "CabinetWClass" {
                 continue; // the desktop and the taskbar
@@ -472,12 +475,12 @@ pub fn app_windows() -> Vec<AppWin> {
             "File Explorer".to_string()
         } else if ["textinputhost.exe", "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe", "lockapp.exe"].contains(&le.as_str()) {
             continue;
+        } else if le == "applicationframehost.exe" {
+            // Calculator, Settings, Clock…: Windows hosts them, and only the title says which it is
+            title.rsplit(" - ").next().unwrap_or(&title).trim().to_string()
         } else {
             super::agent::app_label(pid)
         };
-        let mut buf = [0u16; 512];
-        let len = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
-        let title = String::from_utf16_lossy(&buf[..len.min(512)]);
         let minimized = unsafe { IsIconic(hwnd).as_bool() };
         out.push(AppWin { hwnd: h, pid, remote: is_remote(&exe) || in_tab(&exe, &title), exe, app, title, minimized });
     }
@@ -1542,7 +1545,7 @@ fn disk_line() -> String {
         let (mut free, mut total) = (0u64, 0u64);
         if unsafe { GetDiskFreeSpaceExW(windows::core::PCWSTR(w.as_ptr()), Some(&mut free), Some(&mut total), None) }.is_ok() && total > 0 {
             let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
-            out.push(format!("💽 {}: {:.0} GB free of {:.0} GB", &root[..2], gb(free), gb(total)));
+            out.push(format!("💽 {}: {:.0} GB free of {:.0} GB", &root[..1], gb(free), gb(total)));
         }
     }
     if out.is_empty() { "💽 Couldn't read the disks.".into() } else { out.join("\n") }

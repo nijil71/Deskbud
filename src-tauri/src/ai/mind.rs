@@ -13,6 +13,7 @@ use super::engine;
 use super::orders::Step;
 use serde_json::json;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -159,7 +160,8 @@ pub fn is_up() -> bool {
 
 fn up() -> bool {
     let mut s = SERVER.lock().unwrap();
-    if s.is_some() && engine::healthy(PORT) {
+    // (a test uses the app's, when that's running: two don't fit beside a day's work)
+    if (s.is_some() || cfg!(test)) && engine::healthy(PORT) {
         return true;
     }
     let Some(m) = file() else { return false };
@@ -231,7 +233,7 @@ fn browser(w: &AppWin) -> bool {
     ["chrome", "msedge", "brave", "firefox", "opera", "vivaldi", "arc"].contains(&w.exe.to_lowercase().trim_end_matches(".exe"))
 }
 /// A title as short as the ones it learned from: "(3) Inbox - Gmail - Google Chrome" → "Inbox - Gmail".
-fn short(t: &str) -> String {
+pub fn short(t: &str) -> String {
     let mut t = t.replace('\u{200b}', "");
     if t.starts_with('(') {
         if let Some(i) = t.find(") ").filter(|&i| t[1..i].chars().all(|c| c.is_ascii_digit())) {
@@ -242,6 +244,10 @@ fn short(t: &str) -> String {
         if let Some(x) = t.strip_suffix(s) {
             t = x.to_string();
         }
+    }
+    // (Edge puts "Memory usage - 85 MB" after a tab's name)
+    if let Some(i) = t.find(" - Memory usage") {
+        t.truncate(i);
     }
     if let Some(i) = t.find(" and ").filter(|&i| t[i..].contains(" more page")) {
         t.truncate(i);
@@ -266,13 +272,52 @@ pub fn look_ahead(after: Duration) {
     if !on() {
         return;
     }
+    let n = AHEAD_OF.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         std::thread::sleep(after);
         let fg = crate::win::foreground_hwnd();
         if let Some(s) = screen_lines() {
-            *AHEAD.lock().unwrap() = Some((Instant::now(), fg, s));
+            *AHEAD.lock().unwrap() = Some((Instant::now(), fg, s.clone()));
+            if super::voice::listening() {
+                read_ahead(&s, n);
+            }
         }
     });
+}
+
+/// The start of what it's told, the same whatever you say: the screen and what came before.
+fn start(screen: &str) -> String {
+    let before = BEFORE.lock().unwrap().join("; ");
+    format!("{screen}\nbefore: {}\nlearned: -", if before.trim().is_empty() { "-" } else { &before })
+}
+fn prompt(s: &str) -> String {
+    format!("<|im_start|>system\n{ASK}<|im_end|>\n<|im_start|>user\n{s}")
+}
+/// Goes up when something's asked, or the screen is read again: what was being read ahead is dropped.
+static AHEAD_OF: AtomicU64 = AtomicU64::new(0);
+/// The model reads that start while you're still talking, and keeps it: then only your words are left
+/// to read. (Reading was most of the 5 s an order took, 2026-12-23.) A piece at a time, since the model
+/// finishes what it's given: an order never waits on more than half a second of an old screen.
+fn read_ahead(screen: &str, n: u64) {
+    if !up() {
+        return;
+    }
+    let t = Instant::now();
+    let text = json!({ "content": prompt(&start(screen)), "add_special": true, "parse_special": true }).to_string();
+    let Ok(v) = engine::post_json(PORT, "/tokenize", &text, Duration::from_secs(5)) else { return };
+    let Some(toks) = v["tokens"].as_array() else { return };
+    // the last ones could join up with what comes after them, and it keeps only an exact start
+    let all = toks.len().saturating_sub(2);
+    let (mut at, mut read) = (0, 0);
+    while at < all && AHEAD_OF.load(Ordering::SeqCst) == n {
+        at = (at + 48).min(all);
+        let body = json!({ "prompt": toks[..at], "n_predict": 0, "temperature": 0, "cache_prompt": true }).to_string();
+        match engine::post_json(PORT, "/completion", &body, Duration::from_secs(20)) {
+            Ok(v) => read += v["timings"]["prompt_n"].as_u64().unwrap_or(0),
+            Err(e) => return super::agent::log(&format!("mind: reading ahead: {e}")),
+        }
+    }
+    super::agent::log(&format!("mind: read the screen ahead, {at} of {all} tokens ({read} new) in {} ms", t.elapsed().as_millis()));
 }
 
 /// The seven lines it reads (ml/mind/SPEC.md). None when the window in front is a remote desktop.
@@ -284,12 +329,11 @@ fn situation(heard: &str, done: &str) -> Option<String> {
         None => screen_lines()?,
     };
     let dash = |s: String| if s.trim().is_empty() { "-".to_string() } else { s };
-    let before = BEFORE.lock().unwrap().join("; ");
     let asked = ASKED.lock().unwrap().take().unwrap_or_default();
     let saved = if can("saved") { nearest(heard).iter().map(|(n, t)| format!("{n} = {t}")).collect::<Vec<_>>().join("; ") } else { String::new() };
     let saved = if saved.is_empty() { String::new() } else { format!("\nsaved: {saved}") };
     let done = if done.is_empty() { String::new() } else { format!("\ndone: {done}") };
-    Some(format!("{screen}\nbefore: {}\nlearned: -{saved}{done}\nasked: {}\nheard: {}", dash(before), dash(asked), heard.to_lowercase().trim()))
+    Some(format!("{}{saved}{done}\nasked: {}\nheard: {}", start(&screen), dash(asked), heard.to_lowercase().trim()))
 }
 
 /// front, open and view.
@@ -299,7 +343,7 @@ fn screen_lines() -> Option<String> {
     if control::app_windows().iter().any(|w| w.hwnd == fg && w.remote) {
         return None;
     }
-    let front = ws.iter().find(|w| w.hwnd == fg).or_else(|| ws.iter().find(|w| !w.minimized));
+    let front = ws.iter().find(|w| w.hwnd == fg && !w.minimized).or_else(|| ws.iter().find(|w| !w.minimized));
     let dash = |s: String| if s.trim().is_empty() { "-".to_string() } else { s };
     let front_line = front.map(|f| format!("{} | {}", name(f), short(&f.title))).unwrap_or_default();
     let view = front.map(|f| ui::view(f.hwnd, browser(f), 25).join(" | ")).unwrap_or_default();
@@ -343,23 +387,29 @@ pub struct Read {
     pub sure: f32,
     pub took: Duration,
 }
+/// Under this nothing it says is done, or asked about (voice.rs, long.rs, answer_to).
+pub const LEAST: f32 = 0.6;
 pub fn read(heard: &str) -> Option<Read> {
-    ask(|| situation(heard, ""))
+    ask(LEAST, || situation(heard, ""))
 }
 /// In the middle of a long task (long.rs): the screen as it is now, and what was done so far.
 pub fn read_on(heard: &str, done: &str) -> Option<Read> {
     *AHEAD.lock().unwrap() = None;
-    ask(|| situation(heard, done))
+    ask(LEAST, || situation(heard, done))
 }
 /// Which lines of a page answer a question (ml/mind/PAGES.md), from 1. None of them: empty.
 pub fn which_lines(page: &str, lines: &[String], q: &str) -> Option<Vec<usize>> {
+    which_lines_sure(page, lines, q).map(|x| x.0)
+}
+/// …and how sure it is of them.
+pub fn which_lines_sure(page: &str, lines: &[String], q: &str) -> Option<(Vec<usize>, f32)> {
     let l = lines.iter().enumerate().map(|(i, l)| format!("{} {l}", i + 1)).collect::<Vec<_>>().join("\n");
-    let r = ask(|| Some(format!("page: {page}\n{l}\nquestion: {}", q.to_lowercase())))?;
+    let r = ask(0.0, || Some(format!("page: {page}\n{l}\nquestion: {}", q.to_lowercase())))?;
     super::agent::log(&format!("mind: read a page of {} lines in {} ms, {:.0}% sure", lines.len(), r.took.as_millis(), r.sure * 100.0));
     if r.lines[0] == "all" {
-        return Some((1..=lines.len().min(6)).collect());
+        return Some(((1..=lines.len().min(6)).collect(), r.sure));
     }
-    Some(runs(&r.lines[0]).into_iter().filter(|n| (1..=lines.len()).contains(n)).take(20).collect())
+    Some((runs(&r.lines[0]).into_iter().filter(|n| (1..=lines.len()).contains(n)).take(20).collect(), r.sure))
 }
 /// "4, 7-9" → 4 7 8 9
 fn runs(t: &str) -> Vec<usize> {
@@ -370,37 +420,60 @@ fn runs(t: &str) -> Vec<usize> {
         Some(a..=b.min(a + 40))
     }).flatten().collect()
 }
-fn ask(s: impl FnOnce() -> Option<String>) -> Option<Read> {
+/// Something done with a text (textfx.rs's layout, which it learned), told as it's written: `on` gets
+/// each piece, false is enough.
+pub fn tell(text: &str, task: &str, most: u32, on: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
+    AHEAD_OF.fetch_add(1, Ordering::SeqCst);
+    if !up() {
+        return Err("Deskbud Mind isn't running".into());
+    }
+    let body = json!({ "messages": [{ "role": "system", "content": super::textfx::SYSTEM }, { "role": "user", "content": super::textfx::user_turn(text, task) }], "temperature": 0, "max_tokens": most, "stream": true, "chat_template_kwargs": { "enable_thinking": false } }).to_string();
+    engine::stream(PORT, "/v1/chat/completions", &body, Duration::from_secs(40), &mut |v| v["choices"][0]["delta"]["content"].as_str().is_none_or(&mut *on))
+}
+/// `least`: less sure than this, its answer isn't used. It only gets less sure as it writes, so then it
+/// stops there (one went on for 5 s to come out 10% sure, 2026-12-23).
+fn ask(least: f32, s: impl FnOnce() -> Option<String>) -> Option<Read> {
     if !on() {
         return None;
     }
     let t0 = Instant::now();
+    AHEAD_OF.fetch_add(1, Ordering::SeqCst);
     if !up() {
         return None;
     }
     let s = s()?;
-    let prompt = format!("<|im_start|>system\n{ASK}<|im_end|>\n<|im_start|>user\n{s}<|im_end|>\n<|im_start|>assistant\n");
-    let body = json!({ "prompt": prompt, "n_predict": if can("long") { 240 } else { 120 }, "temperature": 0, "stop": ["<|im_end|>"], "n_probs": 1, "cache_prompt": true }).to_string();
-    let v = match engine::post_json(PORT, "/completion", &body, Duration::from_secs(20)) {
-        Ok(v) => v,
-        Err(e) => {
-            super::agent::log(&format!("mind: {e}"));
-            return None;
+    let prompt = format!("{}<|im_end|>\n<|im_start|>assistant\n", prompt(&s));
+    let body = json!({ "prompt": prompt, "n_predict": if can("long") { 240 } else { 120 }, "temperature": 0, "stop": ["<|im_end|>"], "n_probs": 1, "cache_prompt": true, "stream": true }).to_string();
+    let (mut lp, mut text, mut n, mut end) = (0.0f64, String::new(), 0, json!({}));
+    let (mut first, mut cut) = (None, false);
+    let got = engine::stream(PORT, "/completion", &body, Duration::from_secs(20), &mut |v| {
+        first.get_or_insert_with(|| t0.elapsed());
+        text += v["content"].as_str().unwrap_or_default();
+        for c in v["completion_probabilities"].as_array().into_iter().flatten() {
+            lp += chance(c);
+            n += 1;
         }
-    };
-    let mut lp = 0.0f64;
-    for c in v["completion_probabilities"].as_array().into_iter().flatten() {
-        if let Some(l) = c["logprob"].as_f64() {
-            lp += l;
-        } else if let Some(p) = c["probs"][0]["prob"].as_f64() {
-            lp += p.max(1e-9).ln();
+        if v["stop"] == true {
+            end = v["timings"].clone();
+            return false;
         }
+        cut = (lp.exp() as f32) < least;
+        !cut
+    });
+    if let Err(e) = got {
+        super::agent::log(&format!("mind: {e}"));
+        return None;
     }
-    let lines: Vec<String> = v["content"].as_str()?.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).take(12).collect();
+    let took = t0.elapsed();
+    super::agent::log(&format!(
+        "mind: {} tokens left to read, first word after {} ms; wrote {n} in {} ms{}",
+        end["prompt_n"].as_u64().map_or("?".into(), |n| n.to_string()), first.unwrap_or(took).as_millis(), (took - first.unwrap_or(took)).as_millis(), if cut { ", too unsure to go on" } else { "" }
+    ));
+    let lines: Vec<String> = text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).take(12).collect();
     if lines.is_empty() {
         return None;
     }
-    Some(Read { lines, sure: lp.exp() as f32, took: t0.elapsed() })
+    Some(Read { lines, sure: lp.exp() as f32, took })
 }
 
 /// What a line asks for: ("win_close", [("app", "Chrome")]). A correction ("fix | …") is the order it corrects to.
@@ -410,6 +483,11 @@ pub fn parse(line: &str) -> (String, Vec<(String, String)>) {
     let act = parts.next().unwrap_or("").trim().to_string();
     (act, parts.filter_map(|p| p.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect())
 }
+/// What one token of its answer had for a chance.
+fn chance(c: &serde_json::Value) -> f64 {
+    c["logprob"].as_f64().or_else(|| c["probs"][0]["prob"].as_f64().map(|p| p.max(1e-9).ln())).unwrap_or(0.0)
+}
+
 /// Its lines as steps for tasks.rs.
 pub fn steps(r: &Read, heard: &str) -> Vec<Step> {
     r.lines.iter().map(|l| parse(l)).map(|(intent, slots)| Step { said: heard.to_string(), intent, slots, sure: r.sure }).collect()
@@ -466,6 +544,66 @@ fn choices(q: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Stopping once it's too unsure changes nothing that's done. Only reads: nothing is done.
+    /// Needs a Mind: cargo test ... stops_early -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn stops_early() {
+        let all = std::fs::read_to_string("../ml/mind/r10_test.txt").unwrap().replace("\r\n", "\n");
+        let cases: Vec<String> = all.split("\n\n").filter_map(|b| Some(b.split_once("\n=> ")?.0.lines().filter(|l| !l.starts_with('#')).collect::<Vec<_>>().join("\n"))).collect();
+        let (mut full, mut cut, mut stopped, mut wrong) = (0, 0, 0, 0);
+        for c in cases.iter().step_by((cases.len() / 40).max(1)) {
+            ask(0.0, || Some(c.clone())); // (read already, so only the writing is compared)
+            let a = ask(0.0, || Some(c.clone())).unwrap();
+            let b = ask(LEAST, || Some(c.clone()));
+            let same = if a.sure >= LEAST { b.as_ref().is_some_and(|b| b.lines == a.lines && (b.sure - a.sure).abs() < 0.02) } else { b.as_ref().is_none_or(|b| b.sure < LEAST) };
+            wrong += usize::from(!same);
+            if a.sure < LEAST {
+                stopped += 1;
+                full += a.took.as_millis();
+                cut += b.as_ref().map_or(0, |b| b.took.as_millis());
+                println!("EARLY {:.0}% {} ms → {} ms {:?}", a.sure * 100.0, a.took.as_millis(), b.map_or(0, |b| b.took.as_millis()), a.lines);
+            } else if !same {
+                println!("EARLY DIFFERENT {:?} {:?}", a.lines, b.map(|b| b.lines));
+            }
+        }
+        println!("EARLY {stopped} unsure: {full} → {cut} ms in all; {wrong} came out different");
+        assert_eq!(wrong, 0);
+    }
+
+    /// How long it takes to understand what's said, without and with the screen read ahead. Only reads:
+    /// nothing is done. Needs a Mind: cargo test ... ahead_or_not -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn ahead_or_not() {
+        let said = ["which apps do i have open", "get me the calculator", "close the browser", "make it a bit louder", "what tabs have i got open", "open my downloads folder"];
+        let screen = |i: usize| format!("front: Brave | Inbox - Gmail {i}\nopen: Brave (YouTube {i}, Docs, Calendar), Teams (General), Notepad, File Explorer (Downloads)\nview: button Compose | link Inbox | link Starred | link Sent | link Drafts | edit Search mail | button Settings | button Reply {i} | button Forward | link Invoice 2041 is overdue | link Lunch on Thursday | link Build failed on main | link Your boarding pass | button Archive | button Delete | tab Primary | tab Promotions | tab Social | link More | button Refresh page | check Select all | button Older | button Newer");
+        let mut same = 0;
+        for (i, t) in said.iter().enumerate() {
+            let full = |s: &str| format!("{}\nasked: -\nheard: {t}", start(s));
+            // (the first lines too, or the second go would find them read)
+            let other = ask(0.0, || Some(full(&format!("front: Notepad | {i}\nopen: -\nview: -")))).unwrap();
+            drop(other);
+            let cold = ask(0.0, || Some(full(&screen(i)))).unwrap();
+            ask(0.0, || Some(full(&format!("front: Word | {i}\nopen: -\nview: -")))).unwrap();
+            let n = AHEAD_OF.fetch_add(1, Ordering::SeqCst) + 1;
+            let a = Instant::now();
+            read_ahead(&screen(i), n);
+            let a = a.elapsed();
+            let warm = ask(0.0, || Some(full(&screen(i)))).unwrap();
+            same += usize::from(cold.lines == warm.lines);
+            println!("AHEAD {t}: {} ms → {} ms ({} ms ahead); {:?} {:.0}% / {:?} {:.0}%", cold.took.as_millis(), warm.took.as_millis(), a.as_millis(), cold.lines, cold.sure * 100.0, warm.lines, warm.sure * 100.0);
+        }
+        println!("AHEAD the same answer {same} of {}", said.len());
+        // the screen changes while it's being read: the order doesn't wait for the old one
+        let n = AHEAD_OF.fetch_add(1, Ordering::SeqCst) + 1;
+        let h = std::thread::spawn(move || read_ahead(&screen(77), n));
+        std::thread::sleep(Duration::from_millis(400));
+        let r = ask(0.0, || Some("front: Notepad | notes\nopen: -\nview: button File\nbefore: -\nlearned: -\nasked: -\nheard: close it".into())).unwrap();
+        println!("AHEAD changed screen: {} ms {:?}", r.took.as_millis(), r.lines);
+        h.join().unwrap();
+    }
 
     #[test]
     fn titles_are_short() {

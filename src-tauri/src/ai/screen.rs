@@ -42,11 +42,12 @@ impl Front {
     }
 }
 
-/// The window in front; when that's him or the bare desktop, the one right behind.
+/// The window in front; when that's him, the bare desktop or one that's just been minimized (Windows
+/// can leave the keyboard with it), the one right behind.
 pub fn front() -> Option<Front> {
     let ws = control::app_windows();
     let h = crate::win::foreground_hwnd();
-    let w = ws.iter().find(|w| w.hwnd == h).or_else(|| ws.iter().find(|w| !w.minimized && !w.exe.to_lowercase().starts_with("deskbud")))?;
+    let w = ws.iter().find(|w| w.hwnd == h && !w.minimized).or_else(|| ws.iter().find(|w| !w.minimized && !w.exe.to_lowercase().starts_with("deskbud")))?;
     Some(Front { hwnd: w.hwnd, exe: w.exe.to_lowercase().trim_end_matches(".exe").into(), app: w.app.clone(), title: w.title.clone(), remote: w.remote, exact: w.hwnd == h, open: ws.iter().filter(|w| !w.remote).map(|w| plain(&w.app)).filter(|a| a.len() > 2).collect() })
 }
 
@@ -811,7 +812,7 @@ fn exe_of(h: isize) -> String {
 fn ready_to_type(h: isize) -> bool {
     let exe = exe_of(h);
     // terminals and Excel's cells take typing without saying so
-    if ui::TERMINALS.contains(&exe.as_str()) || exe == "excel" {
+    if ui::on_a_button().is_none() && (ui::TERMINALS.contains(&exe.as_str()) || exe == "excel") {
         return true;
     }
     if ui::typing_spot() {
@@ -876,6 +877,17 @@ pub(super) fn compose(ask: &str) -> Result<String, String> {
     if t.is_empty() { Err("I came up empty on that one.".into()) } else { Ok(t) }
 }
 
+thread_local! {
+    /// The button you just said yes to: he doesn't ask about the same one twice.
+    static AGREED: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+pub fn agreed(name: &str) {
+    AGREED.with(|a| *a.borrow_mut() = name.to_string());
+}
+/// What a button like this does can't be taken back.
+pub fn is_final(name: &str) -> bool {
+    final_word(name) || doer::commits(name)
+}
 /// Clicking these can't be taken back.
 fn final_word(name: &str) -> bool {
     let n = name.to_lowercase();
@@ -982,7 +994,7 @@ pub fn run(a: &Act, f: &Front, sure: bool) -> Did {
             Did::Done(say.to_string())
         }
         Act::Click(name) => {
-            if (final_word(name) || super::doer::costs(name) || super::doer::commits(name)) && !sure {
+            if (final_word(name) || super::doer::costs(name) || super::doer::commits(name)) && !sure && AGREED.with(|a| plain(&a.borrow()) != plain(name)) {
                 return Did::Sure(format!("Click “{name}”?"), a.clone());
             }
             click(f, name, sure)
@@ -1079,7 +1091,8 @@ fn click(f: &Front, name: &str, sure: bool) -> Did {
     // …else the one whose name has those words in it, or that's behind a menu he knows
     if let Some((v, i, surely)) = board::find(f.hwnd, &f.exe, name) {
         let it = &v[i];
-        if !sure && (!surely || final_word(&it.name) || doer::commits(&it.name)) {
+        let agreed = AGREED.with(|a| plain(&a.borrow()) == plain(&it.name));
+        if !sure && !agreed && (!surely || final_word(&it.name) || doer::commits(&it.name)) {
             return Did::Sure(format!("Click “{}”?", it.name), Act::Click(it.name.clone()));
         }
         if let Some(d) = it.el.as_ref().filter(|_| !sure).and_then(|e| careful::agrees(&it.name, ui::dialog_of(it.kind, e))) {

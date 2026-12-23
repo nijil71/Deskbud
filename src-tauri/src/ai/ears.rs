@@ -29,6 +29,8 @@ const LOOKS: [f32; 5] = [0.65, 0.9, 1.2, 1.5, 1.9];
 const EVERY: f32 = 0.7;
 /// How far back each look goes: his name said between two looks is whole in the second.
 const WINDOW: f32 = 2.3;
+/// The better recogniser, in the middle of talk: no more often than this.
+const GOOD_EVERY: f32 = 1.3;
 /// This much quiet ends a request that's whole ("mute", "open Chrome")…
 const QUIET: f32 = 0.45;
 /// …this much anything else: people stop for breath in the middle of what they say…
@@ -194,6 +196,8 @@ struct Ears<'a> {
     next_look: usize,
     /// the better recogniser had its look at this bit of talking
     twice: bool,
+    /// when it last had one in the middle of talk
+    asked_good: usize,
     /// talking before this was dealt with already
     done_to: usize,
     mode: Mode,
@@ -238,8 +242,8 @@ impl<'a> Ears<'a> {
         let d = dir();
         let e = Ears {
             vad: lib.vad(&d.join("silero_vad.onnx"))?,
-            fast: lib.moonshine(&d.join("fast"), 2)?,
-            good: lib.parakeet(&d.join("good"), 4)?,
+            fast: lib.moonshine(&d.join("fast"), 1)?,
+            good: lib.parakeet(&d.join("good"), 2)?,
             say: Box::new(say),
             apps: super::agent::start_apps().iter().map(|(n, _)| plain(n).split(' ').map(str::to_string).collect()).collect(),
             buf: Vec::with_capacity(RATE * 50),
@@ -251,6 +255,7 @@ impl<'a> Ears<'a> {
             last_voice: 0,
             next_look: usize::MAX,
             twice: false,
+            asked_good: 0,
             done_to: 0,
             mode: Mode::Waiting,
             req: None,
@@ -394,12 +399,15 @@ impl<'a> Ears<'a> {
                 look(&t, "fast");
                 // The fast one writes "a body" or nothing for his name with many voices. The good one
                 // costs four times as much: it's asked when that happened, and once about the start
-                // of anything said.
+                // of anything said. In the middle of talk only "hey buddy" counts, and a look every
+                // GOOD_EVERY has all of it: more often is only the processor running hot in a meeting.
                 let start = whole && !self.twice && said > n(1.1);
-                if hey.is_none() && (callname::nearly(&t) || start || (whole && ended)) {
+                let maybe = if whole { callname::nearly(&t) } else { callname::nearly_hey(&t) && self.fed - self.asked_good > n(GOOD_EVERY) };
+                if hey.is_none() && (maybe || start || (whole && ended && !self.twice)) {
                     let t = self.good.text(&clip);
                     look(&t, "good");
                     hey = called(&t);
+                    self.asked_good = self.fed;
                 }
                 self.twice |= start;
                 if let Some(hey) = hey {
@@ -774,6 +782,32 @@ fn listen() -> Result<(), String> {
     }
 }
 
+/// What each sound file comes to, as the listener tells the app: its first request, if he was called.
+#[cfg(test)]
+pub(super) fn hear_files(files: &[PathBuf]) -> Vec<Option<Value>> {
+    let lib = Lib::open(&dir().join("bin")).unwrap();
+    super::orders::start(|_| {});
+    let got = std::cell::RefCell::new(None);
+    let mut ears = Ears::new(&lib, |v| {
+        if v["ev"] == "heard" && got.borrow().is_none() {
+            *got.borrow_mut() = Some(v);
+        }
+    })
+    .unwrap();
+    files
+        .iter()
+        .map(|f| {
+            ears.mode = Mode::Waiting;
+            ears.gap();
+            ears.floor = -50.0;
+            tests::wav(f).chunks(RATE / 50).for_each(|c| ears.hear(c));
+            let mut v = got.borrow_mut().take()?;
+            v["steps"] = json!(super::orders::read(v["text"].as_str().unwrap_or_default()));
+            Some(v)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -802,6 +836,36 @@ mod tests {
         assert!((0.45..0.55).contains(&peak), "{peak}");
         assert_eq!(slower(&[0.1; 100], SLOWER).len(), 100);
         assert!(slower(&vec![0.0; RATE], SLOWER).iter().all(|x| *x == 0.0));
+    }
+
+    fn cpu() -> f32 {
+        use windows::Win32::Foundation::FILETIME;
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+        let mut f = [FILETIME::default(); 4];
+        let [a, b, c, d] = &mut f;
+        unsafe { GetProcessTimes(GetCurrentProcess(), a, b, c, d).unwrap() };
+        let s = |x: &FILETIME| (((x.dwHighDateTime as u64) << 32) + x.dwLowDateTime as u64) as f32 / 1e7;
+        s(&f[2]) + s(&f[3])
+    }
+    /// What one look for his name costs, by recogniser and threads (EARS_WAV: some talk):
+    /// cargo test --release ears::tests::cost -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn cost() {
+        let a = wav(&PathBuf::from(std::env::var("EARS_WAV").unwrap()));
+        let lib = Lib::open(&dir().join("bin")).unwrap();
+        for good in [false, true] {
+            for th in [1, 2, 4] {
+                let m = if good { lib.parakeet(&dir().join("good"), th) } else { lib.moonshine(&dir().join("fast"), th) }.unwrap();
+                m.text(&a[..RATE]);
+                std::thread::sleep(Duration::from_millis(500));
+                let (c, t) = (cpu(), Instant::now());
+                for i in 0..20 {
+                    m.text(&a[i * n(2.0)..i * n(2.0) + n(2.3)]);
+                }
+                println!("COST {} {th} threads: {:.0} ms, {:.0} ms of processor", if good { "good" } else { "fast" }, t.elapsed().as_millis() as f32 / 20.0, (cpu() - c) * 50.0);
+            }
+        }
     }
 
     /// Whole conversations (EARS_SESS: a folder with truth.json, see the events in it), fed like
@@ -932,7 +996,7 @@ mod tests {
             writeln!(out, "{}\t{}", f.file_stem().unwrap().to_string_lossy(), asr.text(&a).replace(['\t', '\n'], " ").trim()).unwrap();
         }
     }
-    fn wav(p: &std::path::Path) -> Vec<f32> {
+    pub fn wav(p: &std::path::Path) -> Vec<f32> {
         let b = std::fs::read(p).unwrap();
         let i = b.windows(4).position(|w| w == b"data").unwrap() + 8;
         b[i..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect()

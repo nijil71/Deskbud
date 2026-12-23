@@ -232,6 +232,47 @@ pub fn http_with(port: u16, connect: Duration, method: &str, path: &str, body: &
     Ok((code, out))
 }
 
+/// POST a JSON body and get what comes of it as it's written, an event at a time; false hangs up,
+/// which stops the model too.
+pub fn stream(port: u16, path: &str, body: &str, timeout: Duration, on: &mut dyn FnMut(&Value) -> bool) -> Result<(), String> {
+    let mut s = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(500)).map_err(|e| format!("connect: {e}"))?;
+    s.set_read_timeout(Some(Duration::from_millis(250))).map_err(|e| e.to_string())?;
+    s.write_all(format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).map_err(|e| format!("send: {e}"))?;
+    let (t, mut b, mut buf, mut ok) = (std::time::Instant::now(), [0u8; 4096], Vec::new(), false);
+    loop {
+        if super::voice::called_off() {
+            return Err("called off".into());
+        }
+        if t.elapsed() > timeout {
+            return Err("read: timed out".into());
+        }
+        match s.read(&mut b) {
+            Ok(0) => return if ok { Ok(()) } else { Err("no answer".into()) },
+            Ok(n) => buf.extend_from_slice(&b[..n]),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => continue,
+            Err(e) => return Err(format!("read: {e}")),
+        }
+        // whole lines only: a letter can be cut in two between reads
+        while let Some(i) = buf.iter().position(|c| *c == b'\n') {
+            let line: Vec<u8> = buf.drain(..=i).collect();
+            let line = String::from_utf8_lossy(&line);
+            if line.starts_with("HTTP/") && !line.contains(" 200") {
+                return Err(line.trim().to_string());
+            }
+            let Some(d) = line.trim().strip_prefix("data: ") else { continue };
+            if d == "[DONE]" {
+                return Ok(());
+            }
+            if let Ok(v) = serde_json::from_str::<Value>(d) {
+                ok = true;
+                if !on(&v) {
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
 /// The body of a whole response.
 pub fn body(resp: &str) -> &str {
     resp.split_once("\r\n\r\n").map(|x| x.1).unwrap_or("")

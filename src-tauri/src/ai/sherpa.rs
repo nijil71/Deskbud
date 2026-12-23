@@ -134,6 +134,15 @@ fn hotwords(dir: &Path) -> Option<(P, P)> {
     Some((keep("hot.txt", HOT.join("\n") + "\n")?, keep("bpe.vocab", vocab)?))
 }
 
+/// The threads of a model spin while they wait for each other: 4.2 s of processor for a look at 2.3 s
+/// of talk that takes 0.8 s on one thread, and all day long when there's a meeting next door
+/// (2026-12-23). The engine takes this only from a file. None (it can't be written): it spins.
+fn patient(dir: &Path) -> Option<P> {
+    let p = dir.join("cpu.cfg");
+    let text = "SessionConfig.session.intra_op.allow_spinning=0\n";
+    (std::fs::read_to_string(&p).is_ok_and(|t| t == text) || std::fs::write(&p, text).is_ok()).then(|| c(format!("cpu:{}", p.to_string_lossy())))
+}
+
 impl Lib {
     /// `dir` holds sherpa-onnx-c-api.dll and onnxruntime.dll.
     pub fn open(dir: &Path) -> Result<Lib, String> {
@@ -156,13 +165,13 @@ impl Lib {
         Err("not loaded".into())
     }
 
-    fn recognizer(&self, threads: i32, tokens: P, set: impl FnOnce(&mut Config)) -> Result<Asr<'_>, String> {
+    fn recognizer(&self, dir: &Path, threads: i32, tokens: P, set: impl FnOnce(&mut Config)) -> Result<Asr<'_>, String> {
         // every field left out is null or 0, which the C API reads as "the default"
         let mut k: Config = unsafe { std::mem::zeroed() };
         k.feat = Feat { rate: 16000, dim: 80 };
         k.model.tokens = tokens;
         k.model.threads = threads;
-        k.model.provider = c("cpu");
+        k.model.provider = patient(dir).unwrap_or_else(|| c("cpu"));
         k.decoding = c("greedy_search");
         set(&mut k);
         let r = unsafe { (self.0.rec_new)(&k) };
@@ -171,7 +180,7 @@ impl Lib {
 
     /// Moonshine v2 (encoder + merged decoder).
     pub fn moonshine(&self, dir: &Path, threads: i32) -> Result<Asr<'_>, String> {
-        self.recognizer(threads, path(dir, "tokens.txt"), |k| {
+        self.recognizer(dir, threads, path(dir, "tokens.txt"), |k| {
             let m = &mut k.model;
             m.moonshine.encoder = path(dir, "encoder_model.ort");
             m.moonshine.merged = path(dir, "decoder_model_merged.ort");
@@ -182,7 +191,7 @@ impl Lib {
     /// (exactly right on 86% of spoken commands, 80% without it and the silence in ears.rs;
     /// measured 2026-12-16 on 152 clips). A score of 2 and up makes it repeat itself.
     pub fn parakeet(&self, dir: &Path, threads: i32) -> Result<Asr<'_>, String> {
-        self.recognizer(threads, path(dir, "tokens.txt"), |k| {
+        self.recognizer(dir, threads, path(dir, "tokens.txt"), |k| {
             if let Some((hot, vocab)) = hotwords(dir) {
                 k.decoding = c("modified_beam_search");
                 k.max_active_paths = 4;

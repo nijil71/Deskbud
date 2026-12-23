@@ -25,6 +25,7 @@ pub mod index;
 pub mod keepwords;
 pub mod keys;
 mod long;
+mod look;
 mod matcher;
 mod mind;
 pub mod models;

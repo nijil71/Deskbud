@@ -1,5 +1,5 @@
 // Organise, the buddy's side (loaded by main.ts from src/ai/*.main.ts).
-//  • Right-click him → Organise this folder… tidies the folder open in File Explorer.
+//  • Right-click him → Tidy a folder… tidies the folder open in File Explorer.
 //  • Or right-click any folder in Explorer → Organise with Deskbud (organize.rs registers it).
 //  • It runs on its own: he thinks while it works, with a small progress bubble (Stop), then holds up
 //    a box and says what he did, with Undo, What moved and Open folder.
@@ -30,7 +30,7 @@ export function init(c: Ctx) {
   // closed the bubble? the menu is the way back to it
   c.menu(() => running
     ? { label: `Tidying ${name}… show progress`, icon: "folder", tip: "Where it's up to, with Stop", fn: () => emit("org:report-open") }
-    : { label: "Organise this folder…", icon: "folder", tip: "Tidy the folder open in File Explorer. Or right-click any folder → Organise with Deskbud.", fn: () => emit("org:open", {}) });
+    : { label: "Tidy a folder…", icon: "folder", tip: "Tidy the folder open in File Explorer. Or right-click any folder → Organise with Deskbud.", fn: () => emit("org:open", {}) });
   c.menu(() => !running && last ? { label: `What I tidied in ${last}`, icon: "check", tip: "Where every file went, and Undo", fn: () => emit("org:report-open") } : null);
   const say = (text: string) => c.ui.say(text, { ms: 5000, prio: c.PRIO.high, key: "organize" });
 

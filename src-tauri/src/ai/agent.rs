@@ -685,6 +685,14 @@ impl Plan {
         let line = line.trim().lines().next()?.trim();
         let (tool, rest) = line.split_once(' ').unwrap_or((line, ""));
         let rest = rest.trim();
+        // Deskbud Mind falls back on the way it was taught to answer: "open | app=Notepad"
+        let plain: String;
+        let rest = if rest.starts_with('|') {
+            plain = super::mind::parse(line).1.into_iter().map(|(_, v)| v).collect::<Vec<_>>().join(" ");
+            plain.trim()
+        } else {
+            rest
+        };
         if !VOICE_TOOLS.contains(&tool) {
             return None;
         }
@@ -1185,7 +1193,7 @@ pub(super) mod brain {
     use serde_json::Value;
     use std::path::PathBuf;
     use std::process::Child;
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::{Mutex, OnceLock, RwLock};
     use std::time::{Duration, Instant};
 
     /// Deskbud's own; tests set AGENT_BRAIN_PORT to run beside it
@@ -1218,6 +1226,10 @@ pub(super) mod brain {
         /// it can see (started with its picture reader)
         sees: bool,
     }
+
+    /// Read: something is being asked. Write: it's starting again with its picture reader, which
+    /// waits for the answers under way and holds up new ones meanwhile.
+    static ASKING: RwLock<()> = RwLock::new(());
 
     fn slots_dir() -> PathBuf {
         super::agent_dir().join("slots")
@@ -1327,13 +1339,30 @@ pub(super) mod brain {
         engine::spawn(&engine::Launch { port: port(), args: &args, background: false }).map_err(|e| format!("couldn't start it ({e})"))
     }
 
-    /// Up and answering, started if needed: the best model that fits in the RAM free now.
+    /// Up and answering, started if needed: the best model that fits in the RAM free now. Without its
+    /// picture reader, which few tasks need and takes 0.7 GB (want_eyes).
     fn ensure() -> Result<PathBuf, String> {
+        ensure_with(false)
+    }
+    /// `eyes`: with its picture reader, started again for it if need be and there's room.
+    fn ensure_with(eyes: bool) -> Result<PathBuf, String> {
         let model = {
             let mut g = st().lock().unwrap();
             g.last = Some(Instant::now());
             let alive = g.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
-            if alive {
+            // stopping it gives its own memory back; the picture reader needs ~700 MB more
+            let proj = if alive && eyes && !g.sees && engine::free_ram_mb() >= 1000 { g.model.as_deref().and_then(mmproj) } else { None };
+            if let (Some(p), Some(model)) = (&proj, g.model.clone()) {
+                super::log("agent model: starting again with eyes, for a task that needs to see");
+                if let Some(mut c) = g.child.take() {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
+                g.child = Some(spawn(&model, Some(p))?);
+                g.cached = [false; 4];
+                g.sees = true;
+                model
+            } else if alive {
                 g.model.clone().ok_or("no model")?
             } else {
                 let cands = candidates();
@@ -1346,7 +1375,7 @@ pub(super) mod brain {
                     return Err(format!("{:.1} GB free, it needs {:.1}", free as f64 / 1024.0, least as f64 / 1024.0));
                 };
                 // it sees only with room for its picture reader too
-                let proj = mmproj(&model).filter(|_| free >= MIN_FREE_MB + 800);
+                let proj = mmproj(&model).filter(|_| eyes && free >= MIN_FREE_MB + 800);
                 let child = spawn(&model, proj.as_deref())?;
                 super::log(&format!("agent model starting: {}{} ({:.1} GB free)", model.file_name().unwrap_or_default().to_string_lossy(), if proj.is_some() { " + eyes" } else { "" }, free as f64 / 1024.0));
                 g.child = Some(child);
@@ -1475,31 +1504,14 @@ pub(super) mod brain {
         slots.iter().any(|slot| !slots_dir().join(slot_file(&model, *slot)).exists())
     }
 
-    /// Can it look at pictures right now (started with its picture reader)?
-    pub fn sees() -> bool {
+    /// A task needs to see: the picture reader is loaded now, if it isn't and there's room, and stays
+    /// until the model stops. True when it can see.
+    pub fn want_eyes() -> bool {
         if let Some(r) = provider::remote(Role::Brain) {
             return r.vision;
         }
-        ensure().is_ok() && st().lock().unwrap().sees
-    }
-
-    /// A task needs to see: if the model is running without its picture reader (memory was short
-    /// when it started) and there's room now, start it again with it. True when it can see.
-    pub fn want_eyes() -> bool {
-        if provider::remote(Role::Brain).is_some() {
-            return sees();
-        }
-        let blind = {
-            let mut g = st().lock().unwrap();
-            let alive = g.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
-            alive && !g.sees && g.model.as_ref().is_some_and(|m| mmproj(m).is_some())
-        };
-        // stopping it gives its own memory back; the picture reader needs ~800 MB more
-        if blind && engine::free_ram_mb() >= 1000 {
-            super::log("agent model: starting again with eyes, for a task that needs to see");
-            stop();
-        }
-        sees()
+        let _alone = ASKING.write().unwrap_or_else(|e| e.into_inner());
+        ensure_with(true).is_ok() && st().lock().unwrap().sees
     }
 
     /// On one slot: 0 the router, 1 the doer, 2 looking and writing, 3 asked aloud (see spawn).
@@ -1509,6 +1521,7 @@ pub(super) mod brain {
             let v: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
             return provider::chat(&r, &v, Duration::from_secs(240));
         }
+        let _asking = ASKING.read().unwrap_or_else(|e| e.into_inner());
         let model = ensure()?;
         {
             let mut g = st().lock().unwrap();
@@ -1863,6 +1876,10 @@ pub(super) fn is_question(ask: &str) -> bool {
     } {
         return true;
     }
+    // "do you know…" asks; "do the lights" and "do it again" tell
+    if let ["do", x, ..] = w.as_slice() {
+        return ["i", "you", "we", "they", "these", "those", "any", "people"].contains(x);
+    }
     ["which", "what", "what's", "whats", "where", "where's", "who", "why", "how", "when", "is", "are", "am", "does", "did", "do", "has", "have"].contains(&first) && !t.starts_with("how about")
 }
 
@@ -1877,6 +1894,28 @@ fn no_filler(ask: &str) -> String {
         t = rest.trim_start();
     }
     t.to_string()
+}
+
+/// "Look at my screen and tell me what's on it", "what's on my screen": an answer takes looking, and
+/// looking changes nothing.
+fn wants_look(ask: &str) -> bool {
+    let t = no_filler(ask);
+    let w: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let w = match w.as_slice() {
+        ["please", rest @ ..] | ["can" | "could" | "would" | "will", "you", "please", rest @ ..] | ["can" | "could" | "would" | "will", "you", rest @ ..] => rest,
+        w => w,
+    };
+    let looks = is_question(ask) || w.first().is_some_and(|f| ["look", "describe", "read", "see", "check", "tell"].contains(f));
+    // ("look at my screen and close everything" is more than looking)
+    let only = w.split(|x| ["and", "then"].contains(x)).skip(1).filter_map(|c| c.first()).all(|f| ["tell", "describe", "explain", "say", "read", "summarize", "summarise", "what", "whats", "let"].contains(f));
+    looks && only && w.iter().any(|x| ["screen", "screens"].contains(x))
+}
+/// He's told to look (look.rs): the names of the open windows won't do for an answer.
+pub(super) fn told_to_look(ask: &str) -> bool {
+    let t = no_filler(ask).replace('\'', "");
+    let w: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let whats_on = w.first().is_some_and(|f| ["what", "whats"].contains(f)) && w.windows(3).any(|x| x[0] == "on" && ["my", "the", "this"].contains(&x[1]) && x[2] == "screen");
+    wants_look(ask) && (whats_on || w.iter().any(|w| ["look", "describe", "read"].contains(w)))
 }
 
 /// "Can you see me?", "what are you?": about him, not the PC.
@@ -2693,52 +2732,15 @@ pub(super) fn app_label(pid: u32) -> String {
 /// Every app with a window on the desktop, minimized ones too, in z-order (front first):
 /// (app name, how many windows, all minimized).
 fn open_apps() -> Vec<(String, usize, bool)> {
-    use windows::core::BOOL;
-    use windows::Win32::Foundation::{HWND, LPARAM};
-    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
-    use windows::Win32::UI::WindowsAndMessaging::*;
-    unsafe extern "system" fn cb(h: HWND, l: LPARAM) -> BOOL {
-        let v = &mut *(l.0 as *mut Vec<(u32, bool)>);
-        if !IsWindowVisible(h).as_bool() || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.0.is_null()) {
-            return BOOL(1);
-        }
-        if GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 || GetWindowTextLengthW(h) == 0 {
-            return BOOL(1);
-        }
-        let mut cloaked: u32 = 0;
-        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut std::ffi::c_void, 4);
-        if cloaked != 0 {
-            return BOOL(1);
-        }
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(h, Some(&mut pid));
-        v.push((pid, IsIconic(h).as_bool()));
-        BOOL(1)
-    }
-    let mut v: Vec<(u32, bool)> = Vec::new();
-    unsafe {
-        let _ = EnumWindows(Some(cb), LPARAM(&mut v as *mut _ as isize));
-    }
-    let me = std::process::id();
     let mut apps: Vec<(String, usize, bool)> = Vec::new();
-    for (pid, min) in v {
-        let exe = win::process_name(pid).to_lowercase();
-        if pid == me || exe.is_empty() || ["explorer.exe", "textinputhost.exe", "applicationframehost.exe", "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe"].contains(&exe.as_str()) {
-            continue;
-        }
-        if exe.starts_with("deskbud") {
-            continue; // the buddy himself
-        }
-        let name = app_label(pid);
-        if name.is_empty() {
-            continue;
-        }
-        match apps.iter_mut().find(|a| a.0 == name) {
+    for w in super::control::app_windows() {
+        match apps.iter_mut().find(|a| a.0 == w.app) {
             Some(a) => {
                 a.1 += 1;
-                a.2 &= min;
+                a.2 &= w.minimized;
             }
-            None => apps.push((name, 1, min)),
+            None if w.app.is_empty() => {}
+            None => apps.push((w.app, 1, w.minimized)),
         }
     }
     apps
@@ -2792,7 +2794,7 @@ pub(super) fn status(ask: &str) -> String {
     }
     if front || all || apps {
         if let Some(f) = win::foreground() {
-            let exe = app_label(f.pid);
+            let exe = super::screen::front().filter(|x| x.exact).map_or_else(|| app_label(f.pid), |x| x.app);
             let title: String = f.title.chars().take(70).collect();
             out.push(format!("👉 In front: {exe}{}", if title.is_empty() || title == exe { String::new() } else { format!(" ({title})") }));
         } else if front {
@@ -3406,6 +3408,41 @@ pub(super) enum Voiced {
     Working,
     /// what you meant, in words the quick commands know
     Again(String),
+    /// he isn't sure he heard you right: the question, and what a yes does
+    Check(String, Box<dyn FnOnce() -> Voiced + Send>),
+}
+
+/// What the plan would change, as a question. None: it only answers or looks, or it asks on its own
+/// further on (files, `control`).
+fn changes(p: &Plan, ask: &str) -> Option<String> {
+    let asks = is_question(ask);
+    Some(match p.tool.as_str() {
+        // (a question goes to the doer instead, which asks before it changes anything)
+        "media" | "mic" | "brightness" | "lock" | "play" if asks => return None,
+        "media" => match p.text.as_str() {
+            "next" => "Skip to the next track?",
+            "previous" => "Go back a track?",
+            "mute" => "Mute or unmute the sound?",
+            "volume_up" => "Turn the volume up?",
+            "volume_down" => "Turn the volume down?",
+            _ => "Play or pause what's on?",
+        }
+        .into(),
+        "mic" => (if p.text != "unmute" { "Mute your microphone?" } else { "Turn your microphone on?" }).into(),
+        "brightness" => format!("Set the brightness to {}%?", p.count.min(100)),
+        "lock" => "Lock the PC?".into(),
+        "open" => format!("Open {}?", resolve_open(&p.text)?.0),
+        "play" if !p.text.is_empty() => format!("Play {}?", p.text),
+        "remind" if !p.text.is_empty() => format!("Set a reminder: {}?", p.text),
+        "control" if p.text == "undo" => "Undo the last thing I did?".into(),
+        "control" if !asks && p.text.to_lowercase().split(' ').any(|w| w == "this") => format!("Did you mean “{}”?", p.text),
+        _ => return None,
+    })
+}
+/// He says what he heard, so you can tell a wrong guess from a wrong word.
+pub(super) fn heard_as(ask: &str, q: &str) -> String {
+    let short: String = ask.chars().take(80).collect();
+    format!("I heard “{}{}”. {q}", short.trim(), if short.len() < ask.len() { "…" } else { "" })
 }
 
 /// Your own words first; the model's when yours name no window that's open ("make notepad take up
@@ -3456,15 +3493,24 @@ pub(super) fn about(q: &str, kind: &str) -> Vec<PathBuf> {
     hits.into_iter().take(n).map(|h| h.path).collect()
 }
 
-/// What no quick command knew. Sending things to your phone makes no sense here: files open instead.
-pub(super) fn by_voice(ask: &str) -> Voiced {
+/// What no quick command knew. `unsure`: the small models couldn't tell what you want either, so it
+/// may be heard wrong, and what this one makes of it is asked before it's done. (It always makes
+/// something of it: "what's my battery", heard as "Hey Billy, one side of it", pressed a media key.)
+pub(super) fn by_voice(ask: &str, unsure: bool) -> Voiced {
     super::index::yield_now();
-    let p = match rules(ask, false) {
-        Some(p) => p,
+    let (p, unsure) = match rules(ask, false) {
+        Some(p) => (p, false),
+        // one look answers it: a whole task around that took a minute and a half
+        None if told_to_look(ask) && !super::doer::busy() => {
+            log("voice: told to look at the screen");
+            remember(true, ask);
+            let t = super::look::look(ask);
+            return Voiced::Say(if super::voice::called_off() { String::new() } else { t });
+        }
         None => match plan_with_model(ask, true) {
             // "stop", while it was thinking: nothing's done any more
             Ok(_) if super::voice::called_off() => return Voiced::Say(String::new()),
-            Ok(p) => p,
+            Ok(p) => (p, unsure),
             Err(e) => {
                 log(&format!("voice: model failed: {e}"));
                 return Voiced::Cant(if e.contains("low on memory") || e.contains("GB free") { "The PC is almost out of memory, so I can't think that one through. Close a few apps and ask me again? The quick things still work.".into() } else { "I couldn't work that one out. Try saying it another way?".into() });
@@ -3473,8 +3519,24 @@ pub(super) fn by_voice(ask: &str) -> Voiced {
     };
     log(&format!("voice: the model says {}", p.tool));
     remember(true, ask);
-    let p = Plan { ask: ask.to_string(), ..p };
+    carry(ask, Plan { ask: ask.to_string(), ..p }, unsure)
+}
+
+/// Sending things to your phone makes no sense here: files open instead.
+fn carry(ask: &str, p: Plan, unsure: bool) -> Voiced {
+    // the same again, once you've said yes
+    let check = |q: &str| {
+        log("voice: not sure he heard that right: he asks first");
+        let (ask, p) = (ask.to_string(), p.clone());
+        Voiced::Check(heard_as(&ask, q), Box::new(move || carry(&ask, p, false)))
+    };
+    if let Some(q) = changes(&p, ask).filter(|_| unsure) {
+        return check(&q);
+    }
     let doer = || {
+        if unsure && !is_question(ask) && !wants_look(ask) {
+            return check("Shall I do that?");
+        }
         super::doer::run_here(ask);
         Voiced::Working
     };
@@ -3485,6 +3547,7 @@ pub(super) fn by_voice(ask: &str) -> Voiced {
         let open = |f: &Path| if win::shell_open(&f.to_string_lossy()) { format!("Opening {}.", name(f)) } else { format!("{} didn't open.", name(f)) };
         match found.as_slice() {
             [] => Voiced::Cant(format!("I couldn't find {what}.")),
+            [one] if unsure => check(&format!("Open {}?", name(one))),
             [one] => Voiced::Say(open(one)),
             many => Voiced::Pick("Which one should I open?".into(), many.iter().take(4).map(|f| (name(f), { let f = f.clone(); Box::new(move || open(&f)) as Do })).collect()),
         }
@@ -3500,7 +3563,8 @@ pub(super) fn by_voice(ask: &str) -> Voiced {
             Some(super::control::Outcome::Run(c)) => format!("Sorry about that. {}", c.run()),
             _ => "Sorry about that. There's nothing for me to put back.".into(),
         }),
-        "reply" if !about_him(ask) && (cant(&p.say) || guesses_about_pc(ask, &p.say)) => return doer(),
+        // (whoever answers this hasn't seen the screen)
+        "reply" if !about_him(ask) && (cant(&p.say) || guesses_about_pc(ask, &p.say) || wants_look(ask)) => return doer(),
         "reply" => Voiced::Say(p.say.clone()),
         "ask" => Voiced::Say(if p.say.is_empty() { "Can you tell me a bit more?".into() } else { p.say.clone() }),
         "open" => match resolve_open(&p.text) {
@@ -3562,6 +3626,7 @@ pub(super) fn by_voice(ask: &str) -> Voiced {
                 o if too_much(&o, ask) => if asks { return doer() } else { lost() },
                 Outcome::Run(c) if !meant(&c) => lost(),
                 Outcome::Choose(_, cs) if !cs.iter().any(meant) => lost(),
+                Outcome::Run(c) if unsure && !asks && !matches!(c, Cmd::Info(_)) => return check(&format!("{}?", c.label())),
                 Outcome::Run(c) if !asks || matches!(c, Cmd::Info(_) | Cmd::Settings { .. } | Cmd::Folder { .. }) => Voiced::Say(c.run()),
                 Outcome::Say(t) if !t.starts_with("I can't") => Voiced::Say(t),
                 Outcome::Confirm(c) if !asks => Voiced::Pick(format!("{}?", c.label()), vec![("Yes".into(), Box::new(move || c.run())), ("No".into(), Box::new(|| "OK, I left it.".into()))]),
@@ -3572,7 +3637,7 @@ pub(super) fn by_voice(ask: &str) -> Voiced {
         "pc" | "search" | "read_text" | "screenshot" => return doer(),
         "play" if !p.text.is_empty() => return Voiced::Again(format!("play {}", p.text)),
         "remind" if !p.text.is_empty() => return Voiced::Again(remind_words(&p.text)),
-        _ => Voiced::Cant("I can only do that one from your phone for now.".into()),
+        _ => Voiced::Cant("I couldn't work that one out. Try saying it another way?".into()),
     };
     if let Voiced::Say(t) | Voiced::Cant(t) = &out {
         remember(false, t);
@@ -4273,6 +4338,43 @@ mod tests {
         assert_eq!(now, was);
     }
 
+    /// Starts without the picture reader, gets it when something has to be looked at, and reads a
+    /// made-up picture (no screen). AGENT_BRAIN_PORT=18483 … eyes_only_when_needed -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn eyes_only_when_needed() {
+        assert!(std::env::var("AGENT_BRAIN_PORT").is_ok(), "beside the app's own");
+        let mem = |what: &str| {
+            std::thread::sleep(Duration::from_secs(1));
+            println!("EYES {what}: {} MB free on the PC", super::super::engine::free_ram_mb());
+        };
+        let ask = || brain::chat_slot(&voice_request("it's way too loud in here"), brain::VOICE_SLOT).expect("model")["choices"][0]["message"]["content"].to_string();
+        mem("before");
+        println!("EYES {}", ask());
+        mem("without");
+        // asked while it starts again: it waits, and isn't cut off
+        let other = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            brain::chat_slot(&voice_request("mute it"), brain::VOICE_SLOT).is_ok()
+        });
+        let t = Instant::now();
+        assert!(brain::want_eyes(), "no picture reader, or no room for it");
+        println!("EYES loaded in {:.1} s", t.elapsed().as_secs_f32());
+        assert!(other.join().unwrap(), "the other request was cut off");
+        mem("with");
+        let img = image::RgbImage::from_fn(320, 240, |x, _| if x < 160 { image::Rgb([220, 20, 20]) } else { image::Rgb([20, 20, 220]) });
+        let mut jpg = std::io::Cursor::new(Vec::new());
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 90).encode_image(&img).unwrap();
+        let t = Instant::now();
+        let said = super::super::doer::eyes::ask_image(jpg.get_ref(), "Which two colours is this picture?", 40, None).unwrap().to_lowercase();
+        println!("EYES saw “{said}” in {:.1} s", t.elapsed().as_secs_f32());
+        assert!(said.contains("red") && said.contains("blue"));
+        let t = Instant::now();
+        assert!(brain::want_eyes() && t.elapsed() < Duration::from_secs(3), "it's there already");
+        println!("EYES {}", ask());
+        brain::stop();
+    }
+
     /// One ask, timed (prompt-cache tests): AGENT_PORT=8490 AGENT_ASK="hi" cargo test … time_one -- --ignored
     #[test]
     #[ignore]
@@ -4292,11 +4394,51 @@ mod tests {
     }
 
     #[test]
+    fn minds_own_way_of_answering() {
+        let p = |l: &str| Plan::from_line(l).unwrap();
+        assert_eq!((p("open | app=Notepad").text, p("open Notepad").text), ("Notepad".into(), "Notepad".into()));
+        assert_eq!((p("reply | text=Hello there.").say, p("reply Yes | no").say), ("Hello there.".into(), "Yes | no".into()));
+        assert_eq!(p("find | name=invoice | kind=pdf").kind, "pdf");
+    }
+    #[test]
+    fn looking_takes_eyes() {
+        for t in ["look at my screen and tell me what's on it", "what's on my screen right now", "can you describe my screen", "Read the screen to me"] {
+            assert!(wants_look(t), "{t}");
+        }
+        assert!(told_to_look("Look at my screen and tell me what's on it") && told_to_look("can you describe my screen") && told_to_look("what's on my screen right now") && !told_to_look("which screen am I on") && !told_to_look("why is my screen so dark"));
+        for t in ["look at my screen and close everything", "read my screen then send it to Sam", "turn off the screen", "do the this way", "move chrome to the other screen", "can you lock the screen", "what's the capital of France", "look at that"] {
+            assert!(!wants_look(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn unsure_he_asks_first() {
+        let p = |tool: &str, text: &str| Plan { text: text.into(), ..Plan::new(tool) };
+        for (t, x) in [("media", "next"), ("media", "volume_up"), ("mic", "mute"), ("lock", ""), ("open", "notepad"), ("play", "lofi"), ("remind", "the oven at five"), ("control", "undo"), ("control", "close this")] {
+            let q = match carry("Hey Billy, one side of it", p(t, x), true) {
+                Voiced::Check(q, _) => q,
+                _ => panic!("{t} {x}: did it unasked"),
+            };
+            assert!(q.starts_with("I heard “Hey Billy, one side of it”. ") && q.ends_with('?'), "{q}");
+        }
+        // what needs the doer, too
+        assert!(matches!(carry("one side of it", p("pc", ""), true), Voiced::Check(..)));
+        // an answer changes nothing
+        let said = Plan { say: "Paris.".into(), ..Plan::new("reply") };
+        assert!(matches!(carry("the capital of France", said, true), Voiced::Say(t) if t == "Paris."));
+        assert!(changes(&p("status", ""), "how is my pc").is_none() && changes(&p("media", "next"), "is anything playing").is_none());
+        // no app of that name: nothing to ask about
+        assert!(changes(&p("open", "| app=zzqqy"), "one side of it").is_none());
+        assert!(heard_as(&"é".repeat(200), "Lock the PC?").contains("é…”"));
+    }
+
+    #[test]
     fn questions_dont_change_things() {
         assert!(is_question("Which screen currently are in?"));
         assert!(is_question("is bluetooth on"));
         assert!(is_question("what's using my ram"));
         assert!(!is_question("can you turn on dark mode"));
+        assert!(is_question("do I have any meetings") && !is_question("do the this way") && !is_question("do it again"));
         assert!(!is_question("minimize chrome"));
         assert!(!is_question("could you switch the whole thing to the dark look"));
         // 2026-12-16: "Uh can you see the screen" minimized every window

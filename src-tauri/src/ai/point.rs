@@ -23,7 +23,7 @@ pub enum Ask {
     Doing(String),
 }
 
-const NOUN: &[&str] = &["button", "buttons", "icon", "link", "tab", "menu", "option", "setting", "settings", "box", "field", "checkbox", "switch", "toggle", "slider", "dropdown"];
+pub const NOUN: &[&str] = &["button", "buttons", "icon", "link", "tab", "menu", "option", "setting", "settings", "box", "field", "checkbox", "switch", "toggle", "slider", "dropdown"];
 /// What you do in an app, not in town ("where can I buy stamps").
 const VERBS: &[&str] = &[
     "change", "turn", "switch", "set", "adjust", "enable", "disable", "click", "press", "tap", "save", "export", "print", "sign", "log", "upload", "download", "add", "edit", "delete", "remove", "attach", "type", "write", "search", "create", "make",
@@ -237,7 +237,20 @@ pub fn by_model(a: &Ask, f: &Front) -> Result<(Rect, String), String> {
 }
 
 /// Which of these controls is it for? None: none of them.
+/// Asked as a question about a page whose lines are the buttons, which is what Deskbud Mind learned.
 fn choose(names: &[(&str, &str)], ask: &str) -> Result<Option<usize>, String> {
+    if super::mind::on() {
+        let mut seen: Vec<&str> = vec![];
+        let of: Vec<usize> = names.iter().enumerate().filter(|(_, (k, n))| !matches!(*k, "text" | "document" | "list item" | "tree item" | "item") && n.chars().count() > 1 && !seen.contains(n) && { seen.push(n); true }).map(|(i, _)| i).take(60).collect();
+        let lines: Vec<String> = of.iter().map(|i| short(names[*i].1)).collect();
+        let (n, sure) = super::mind::which_lines_sure("App | Buttons", &lines, ask.trim_end_matches('?')).ok_or("the model didn't answer")?;
+        super::agent::log(&format!("point: {} picked, {:.0}% sure", n.len(), sure * 100.0));
+        // (a wrong button pointed at is worse than "I can't see that")
+        return Ok(n.first().filter(|_| sure >= 0.6).and_then(|n| of.get(n - 1)).copied());
+    }
+    choose_big(names, ask)
+}
+fn choose_big(names: &[(&str, &str)], ask: &str) -> Result<Option<usize>, String> {
     let mut seen: Vec<&str> = vec![];
     let of: Vec<usize> = names.iter().enumerate().filter(|(_, (k, n))| {
         !matches!(*k, "text" | "document" | "list item" | "tree item" | "item") && n.chars().count() > 1 && !seen.contains(n) && { seen.push(n); true }

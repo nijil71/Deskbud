@@ -198,7 +198,11 @@ fn words(s: &Step) -> Option<String> {
         "select_text" => of("select", "what", "select all"),
         "replace_text" => format!("replace {} with {}", if s.slot("old").is_empty() { "this word" } else { s.slot("old") }, s.slot("new")),
         "paste" => "paste".into(),
-        "where" => format!("where is the {}", s.slot("q").trim_start_matches("the ")),
+        // (it's on the screen, or it wouldn't be this: not something to look up)
+        "where" => {
+            let q = s.slot("q").trim_start_matches("the ");
+            format!("where is the {q}{}", if point::NOUN.iter().any(|n| q.ends_with(n)) { "" } else { " button" })
+        }
         "timers" => "show my timers".into(),
         "timers_stop" => "cancel my timers".into(),
         "weather" => "what's the weather".into(),

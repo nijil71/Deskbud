@@ -32,7 +32,7 @@ Turning a helper on downloads only what it needs and what isn't on your PC alrea
 
 Files go to `%LOCALAPPDATA%\Deskbud\llm\` (`whisper\` for voice notes, `voice\` for “Hey buddy”).
 
-While a helper works, Deskbud Mind takes about **2 GB** of memory, and about **3 GB** when it reads pictures too. It stops when it's been idle a while and gives the memory back. Every helper shares the one model, so turning on more of them doesn't add another. Tidy, Find, Phone and “Hey buddy” need a PC with at least 6 GB of RAM. Below that they say so and don't switch on, unless you choose your own model for them.
+While a helper works, Deskbud Mind takes about **2 GB** of memory, and about **3 GB** when it reads pictures too. For the phone assistant and “Hey buddy”, the picture reader is loaded only when a task needs a picture, so that first look takes longer. “Look at my screen” reads the text of the window in front instead, which takes seconds. It stops when it's been idle a while and gives the memory back. Every helper shares the one model, so turning on more of them doesn't add another. Tidy, Find, Phone and “Hey buddy” need a PC with at least 6 GB of RAM. Below that they say so and don't switch on, unless you choose your own model for them.
 
 Everything runs on the CPU, at low priority, so a build or a call always comes first.
 
@@ -70,7 +70,10 @@ API keys are never stored in Deskbud's settings. Each is encrypted with Windows 
 - **“OK” is as serious as what it answers.** In a dialog about deleting, replacing, sending, paying or allowing something, any button but Cancel, No, Close or Save asks first, and the question quotes the dialog. Enter, Space and Y on it count as that button.
 - **Enter in a chat asks first when it's his own idea**, in a task he works out step by step, because it may send. So does Enter in any other box on a web page that isn't a search box or the address bar. Typing never asks, and neither does your own “press enter” or “send it”: that was your yes.
 - **Long tasks, a look at a time.** “What's the biggest file in Downloads, and delete it”: Deskbud Mind plans as far as it can see, looks at what came of that, then goes on. (It needs a Mind that was taught this; the first one, r9, plans once.) It looks again at most six times, never repeats a step that failed, and says what it couldn't do. After it has looked, anything that isn't in your own words or your own files (an address, an app, a file, a button that buys, sends or deletes) asks first.
+- **Not sure he heard you, he asks.** When you talk to him and Deskbud Mind isn't sure what you want, it's asked a second time, in another way, and always picks something. If that would change or open something, he says what he heard and asks before he does it. Answers don't ask.
 - **It never throws work away by itself.** “Close it and don't save” presses Don't save only because you said so. Otherwise the app's own question stays on the screen for you.
+- **He types only into text boxes.** If the keyboard is on a button, a link or a checkbox, he says so and types nothing: a space there would press it.
+- **Answers from your screen are its own words.** Ask “when does my flight leave?” with the booking open, and he reads out the line that says it. He never makes one up; when the window doesn't say, he looks elsewhere.
 - **He checks what a click did.** If nothing on the screen changed, he says so instead of “done”, and he never clicks twice to be sure.
 - **Your hands come first.** If you type, click, scroll or move the mouse while he's working on the PC, he asks “Shall I carry on?” before his next click or key. He listens for that only while a task runs, and which keys you press isn't kept.
 - **Esc twice** stops him at the PC.

@@ -361,6 +361,9 @@ pub fn windows() -> Vec<WinInfo> {
 }
 
 /// The foreground window's handle (0 if none), ours included.
+pub fn is_minimized(hwnd: isize) -> bool {
+    unsafe { IsIconic(HWND(hwnd as *mut _)).as_bool() }
+}
 pub fn foreground_hwnd() -> isize {
     unsafe { GetForegroundWindow().0 as isize }
 }
