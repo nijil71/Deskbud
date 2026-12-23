@@ -161,9 +161,27 @@ const SLIDES: Slide[] = [
   },
 ];
 
-const n = Math.max(1, Math.min(SLIDES.length, Number(new URLSearchParams(location.search).get("slide") ?? 1)));
-const s = SLIDES[n - 1];
-w.slideCount = SLIDES.length;
+// gallery.html?set=kaggle: the Kaggle writeup card (voice and the order model), not part of the PH gallery
+const KAGGLE: Slide[] = [
+  {
+    kicker: "On-device AI · Windows",
+    head: "Say the goal. He does every step.",
+    sub: "One sentence, up to ten steps. A <b>23 MB model I trained</b> understands it in <b>~6 ms</b>, on your own PC. Not sure? He asks first. Bigger jobs go to Deskbud Mind, our own model, on your PC.",
+    pills: ["94% on 500 blind orders", "~6 ms", "23 MB", "No cloud", "Open source"],
+    props: light(18, 330, 250, 160, "Chat · Anna",
+      `<div style="padding:16px 14px;display:flex;flex-direction:column;gap:10px;font:600 14px Segoe UI">` +
+      `<span style="align-self:flex-start;background:#eef1f6;color:#3b4357;padding:8px 12px;border-radius:14px">standup in 10?</span>` +
+      `<span style="align-self:flex-end;background:#4f7be8;color:#fff;padding:8px 12px;border-radius:14px">I'm running late</span></div>`),
+    x: 400, anim: "voice", args: { get: () => ({ state: "done", level: 0 }) }, wait: 1600, lift: 95,
+    say: `<div class="steps"><i>🎙️ “close word, text anna i'm running late, put on some lo-fi and remind me about standup at ten”</i>` +
+      `<ol><li>Closed <b>Word</b></li><li>Texted <b>Anna</b>: “I'm running late”</li><li>Playing <b>lo-fi</b></li><li>Reminder: <b>standup</b> at 10:00</li></ol>` +
+      `<small>4 steps from one sentence · all on this PC</small></div>`,
+  },
+];
+const SET = new URLSearchParams(location.search).get("set") === "kaggle" ? KAGGLE : SLIDES;
+const n = Math.max(1, Math.min(SET.length, Number(new URLSearchParams(location.search).get("slide") ?? 1)));
+const s = SET[n - 1];
+w.slideCount = SET.length;
 
 $("kicker").textContent = s.kicker;
 $("head").textContent = s.head;
@@ -181,7 +199,7 @@ stage.style.left = `${X - CX * SCALE}px`;
 stage.style.top = `${DESK_H - BAR - GROUND * SCALE}px`;
 
 const b = new Buddy(stage);
-registerCore(b); registerLife(b); registerWork(b); registerPlay(b); registerClaude(b);
+registerCore(b); registerLife(b); registerWork(b); registerPlay(b); registerClaude(b); (await import("../buddy/anims/voice")).registerVoice(b);
 await b.world.init();
 const ui = new Overlay(stage, b);
 b.start();

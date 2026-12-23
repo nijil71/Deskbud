@@ -19,17 +19,17 @@ export interface AiCfg {
   tidy: boolean;
   find: boolean;
   phone: boolean;
-  better_writing: boolean;
+  talk: boolean;
   prewarm: boolean;
   models: Record<Role, Choice>;
   /** which roles have a cloud key saved (never the keys) */
   keys: Record<Role, boolean>;
 }
 
-export type AiFeature = "writing" | "fix_in_place" | "autofix" | "tidy" | "find" | "phone" | "prewarm";
+export type AiFeature = "writing" | "fix_in_place" | "autofix" | "tidy" | "find" | "phone" | "talk" | "prewarm";
 
 const OFF: AiCfg = {
-  on: false, writing: false, fix_in_place: false, autofix: false, tidy: false, find: false, phone: false, better_writing: false, prewarm: false,
+  on: false, writing: false, fix_in_place: false, autofix: false, tidy: false, find: false, phone: false, talk: false, prewarm: false,
   models: { writing: { kind: "default" }, brain: { kind: "default" }, embed: { kind: "default" } },
   keys: { writing: false, brain: false, embed: false },
 };

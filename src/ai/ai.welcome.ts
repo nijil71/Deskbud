@@ -11,7 +11,7 @@ import { AI_CARDS, aiFrom, applyAi, aiSummary, costLine, downloadFor, type AiId,
 
 /** what he acts out as a card is picked */
 const ACTS: Record<AiId, [string, unknown?]> = {
-  writing: ["typeAlong"], autofix: ["typeAlong"], tidy: ["holdUp", { prop: "box", dur: 60 }], find: ["think"], phone: ["holdSign", { text: "📱 on it", dur: 60 }],
+  writing: ["typeAlong"], autofix: ["typeAlong"], tidy: ["holdUp", { prop: "box", dur: 60 }], find: ["think"], phone: ["holdSign", { text: "📱 on it", dur: 60 }], talk: ["wave"],
 };
 
 interface Ctx {
@@ -63,7 +63,7 @@ export function step(ctx: Ctx) {
       const small = tooSmall(id);
       c.disabled = small && !picked.has(id);
       const note = c.querySelector("small")!;
-      note.textContent = small ? "Needs 8 GB of RAM" : AI_CARDS.find((x) => x.id === id)!.text;
+      note.textContent = small ? "Needs 6 GB of RAM" : AI_CARDS.find((x) => x.id === id)!.text;
     });
     const p = el.querySelector("#aiCost");
     if (p) p.textContent = cost();

@@ -355,6 +355,19 @@ export class Rig {
     if (widest > MAXW) t.setAttribute("font-size", String(Math.max(8, Math.floor((two ? 12.5 : 14) * (MAXW / widest)))));
   }
 
+  /** The shapes that make up his silhouette as they are now, for the light behind him (aura.ts).
+   *  `line`: drawn as a stroke this wide; without it, filled. */
+  *outline(): Generator<{ el: SVGGraphicsElement; line?: number }> {
+    const g = (el: Element) => el as SVGGraphicsElement;
+    for (const L of this.legs) { yield { el: g(L.path), line: 11 }; yield { el: g(L.foot) }; }
+    for (const A of this.arms) { yield { el: g(A.path), line: 9 }; yield { el: g(A.hand.firstElementChild!) }; }
+    for (const e of this.torso.querySelectorAll(":scope > .shirt, .skin, .hair")) yield { el: g(e) };
+    // a hat, or something in his hand
+    for (const box of [this.hatG, this.arms[0].prop, this.arms[1].prop]) {
+      for (const e of box.querySelectorAll("path, rect, circle, ellipse, line")) yield e.getAttribute("fill") === "none" || e.classList.contains("ln") ? { el: g(e), line: 4 } : { el: g(e) };
+    }
+  }
+
   /** Approximate hit box of the character (window CSS px). */
   bbox(p: Pose) {
     const cx = CX + p.x, top = HIP_Y + p.y - 140 * p.sy;

@@ -1,7 +1,8 @@
 // Settings shared by the buddy window and the panel window (tauri-plugin-store).
+import { HOTKEY_DEFAULTS, useHotkeys } from "./hotkeys.ts";
 import type { NewsCfg } from "../services/news";
 import { GUARD_DEFAULTS } from "../services/guard.ts";
-import { MENU_DEFAULTS } from "./menu.ts";
+import { MENU_DEFAULTS, MENU_FIRST_DEFAULTS } from "./menu.ts";
 import type { NoiseKind } from "../services/noise.ts";
 import type { WaitSound } from "../services/waitsound.ts";
 import { SNIPPET_DEFAULTS, type Snippet } from "../services/snippets.ts";
@@ -108,13 +109,19 @@ export interface Settings {
   updates: { check: boolean; auto: boolean };
   /** right-click menu entries switched on or off, by id (see shared/menu.ts) */
   menu: Record<string, boolean>;
-  /** Ctrl+Alt+V pastes the clipboard as plain text (off for layouts where AltGr+V types a character) */
+  /** …and which of those show straight away, instead of behind "More…" */
+  menuFirst: Record<string, boolean>;
+  /** the keys for each hotkey, by id (shared/hotkeys.ts); the switches below turn each on or off */
+  hotkeys: Record<string, string>;
+  /** a hotkey opens the Launcher */
+  launcherHotkey: boolean;
+  /** a hotkey pastes the clipboard as plain text */
   plainPaste: boolean;
   /** smart clipboard: a word about what you copied (a JWT's expiry, a timestamp, a colour, JSON…), services/insight.ts */
   smartClip: boolean;
-  /** Ctrl+Alt+M mutes / unmutes the microphone for every app */
+  /** a hotkey mutes / unmutes the microphone for every app */
   micHotkey: boolean;
-  /** Ctrl+Alt+T keeps the window you're in above all others (press again to undo) */
+  /** a hotkey keeps the window you're in above all others (press again to undo) */
   pinHotkey: boolean;
   /** smooth movement: a see-through window covers his monitor and he moves inside it */
   smoothMove: boolean;
@@ -193,6 +200,9 @@ export const DEFAULTS: Settings = {
   firstSteps: { done: [], off: true, since: 0 },
   updates: { check: true, auto: true },
   menu: { ...MENU_DEFAULTS },
+  menuFirst: { ...MENU_FIRST_DEFAULTS },
+  hotkeys: { ...HOTKEY_DEFAULTS },
+  launcherHotkey: true,
   plainPaste: true,
   smartClip: true,
   micHotkey: true,
@@ -217,7 +227,9 @@ function merge<T>(base: T, over: any): T {
 export async function loadSettings(): Promise<Settings> {
   const s = await store();
   const raw = await s.get<any>("settings");
-  return migrate(merge(DEFAULTS, raw), raw);
+  const v = migrate(merge(DEFAULTS, raw), raw);
+  useHotkeys(v.hotkeys);
+  return v;
 }
 
 /** Settings saved by older versions, in today's terms. "Do not disturb" was Quiet mode under another
@@ -231,6 +243,7 @@ export function migrate(v: Settings, raw: any): Settings {
 }
 
 export async function saveSettings(v: Settings) {
+  useHotkeys(v.hotkeys);
   const s = await store();
   await s.set("settings", v);
   await s.save();
@@ -261,7 +274,7 @@ export function assignDeep<T extends object>(target: T, src: T): T {
 }
 
 export function onSettings(cb: (s: Settings) => void) {
-  return listen<Settings>("settings-changed", (e) => cb(merge(DEFAULTS, e.payload)));
+  return listen<Settings>("settings-changed", (e) => { const v = merge(DEFAULTS, e.payload); useHotkeys(v.hotkeys); cb(v); });
 }
 
 export async function loadNotes(): Promise<Note[]> {

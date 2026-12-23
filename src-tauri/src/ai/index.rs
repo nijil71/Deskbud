@@ -28,7 +28,7 @@ const EMBED_PORT: u16 = 8488;
 const DIM: usize = 512;
 /// You count as away after this long without touching the keyboard or mouse.
 const AWAY: Duration = Duration::from_secs(4 * 60);
-/// The vision model (4B + its picture reader) needs about this much memory free to run well.
+/// The vision model (Mind + its picture reader, ~2.4 GB while it reads) needs about this much memory free to run well.
 const VISION_FREE_MB: u64 = 2500;
 /// A phone message pauses indexing this long (the agent's own model wants the memory).
 const YIELD_FOR: Duration = Duration::from_secs(10 * 60);
@@ -522,22 +522,11 @@ fn llm() -> PathBuf {
     engine::llm_dir()
 }
 
-/// The vision model: the 4B text model with its picture reader.
+/// The vision model: the model you picked (Settings → AI), else Deskbud Mind, with its picture reader.
 fn vision_files() -> Option<(PathBuf, PathBuf)> {
-    if let Some(m) = provider::model_file(Role::Brain).filter(|p| p.exists()) {
-        let proj = engine::mmproj_for(&m)?;
-        return Some((m, proj));
-    }
-    let d = llm();
-    let model = std::fs::read_dir(d.join("models")).ok()?.flatten().map(|e| e.path()).find(|p| {
-        let n = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-        n.contains("4b") && n.ends_with(".gguf")
-    })?;
-    let proj = std::fs::read_dir(d.join("mmproj")).ok()?.flatten().map(|e| e.path()).find(|p| {
-        let n = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-        n.contains("4b") && n.contains("mmproj")
-    })?;
-    Some((model, proj))
+    let m = provider::model_file(Role::Brain).filter(|p| p.exists()).or_else(|| engine::text_models().into_iter().next().map(|m| m.0))?;
+    let proj = engine::mmproj_for(&m)?;
+    Some((m, proj))
 }
 
 fn embed_file() -> Option<PathBuf> {
@@ -563,7 +552,7 @@ fn ensure_vision() -> Result<(), Skip> {
             if free < VISION_FREE_MB {
                 return Err(Skip::Later(format!("{:.1} GB free, pictures need {:.1}", free as f64 / 1024.0, VISION_FREE_MB as f64 / 1024.0)));
             }
-            let (model, proj) = vision_files().ok_or_else(|| Skip::Later("no vision model (the 4B and its mmproj)".into()))?;
+            let (model, proj) = vision_files().ok_or_else(|| Skip::Later("no vision model (Deskbud Mind and its picture reader)".into()))?;
             let args: Vec<String> = [
                 "-m", &model.to_string_lossy(), "--mmproj", &proj.to_string_lossy(), "--image-max-tokens", "256", "--no-mmproj-offload",
                 "-c", "4096", "-np", "1", "-t", "6", "-tb", "10", "--device", "none", "-ngl", "0", "--no-repack", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0",

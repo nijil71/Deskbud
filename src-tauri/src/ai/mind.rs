@@ -1,0 +1,519 @@
+//! Deskbud Mind: a small model made for this (ml/mind) that reads the whole situation, not just the
+//! words: the window in front, what else is open (a browser's tabs too), the controls in view, what
+//! was said just before and his own open question. It answers with actions, one per line
+//! ("win_close | app=Chrome"), in the same words as the order model (orders.rs), so tasks.rs does
+//! them with the same checks, and what it's unsure of is asked or left to the big model.
+//!
+//! It's on when its model file is in %LOCALAPPDATA%\Deskbud\llm\mind\ (any .gguf), and off again
+//! with an empty file called `off` next to it. Everything stays on the PC: the screen it reads goes
+//! to its own server on localhost and nowhere else, and remote desktops are never read.
+use super::control::{self, AppWin};
+use super::doer::ui;
+use super::engine;
+use super::orders::Step;
+use serde_json::json;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+pub const PORT: u16 = 8490;
+/// What it was trained with (ml/mind/train.py ASK): the same words, or it answers worse.
+const ASK: &str = "You run a Windows PC for someone who speaks to you. Speech recognition mishears. Answer with the actions only.";
+
+pub fn dir() -> PathBuf {
+    engine::llm_dir().join("mind")
+}
+fn file() -> Option<PathBuf> {
+    engine::ggufs(&dir()).into_iter().next().map(|x| x.0)
+}
+/// Its model file is there, and it isn't switched off.
+pub fn on() -> bool {
+    !dir().join("off").exists() && file().is_some()
+}
+/// What the model was trained to read and do beyond the seven lines, from `<model>.json` next to it:
+/// {"screens": true, "saved": true, "write": true}. A model without the file gets only the seven.
+pub fn can(what: &str) -> bool {
+    let Some(f) = file() else { return false };
+    std::fs::read_to_string(f.with_extension("json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).is_some_and(|v| v[what] == true)
+}
+
+// ------------------------------------------------------------------ what you asked him to keep
+
+/// %LOCALAPPDATA%\Deskbud\agent\memory.json: [{"name", "text"}]. On this PC only.
+fn memory_file() -> PathBuf {
+    engine::base_dir().join("agent").join("memory.json")
+}
+fn kept() -> Vec<(String, String)> {
+    let t = std::fs::read_to_string(memory_file()).unwrap_or_default();
+    serde_json::from_str::<Vec<serde_json::Value>>(&t).unwrap_or_default().iter().filter_map(|v| Some((v["name"].as_str()?.to_string(), v["text"].as_str()?.to_string()))).collect()
+}
+fn keep_all(v: &[(String, String)]) {
+    let j: Vec<serde_json::Value> = v.iter().map(|(n, t)| json!({ "name": n, "text": t })).collect();
+    let _ = std::fs::create_dir_all(memory_file().parent().unwrap());
+    let _ = std::fs::write(memory_file(), serde_json::to_string_pretty(&j).unwrap_or_default());
+}
+/// Keep it (a newer one with the same name replaces the old).
+pub fn remember(name: &str, text: &str) {
+    let mut v = kept();
+    v.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+    v.push((name.to_string(), text.to_string()));
+    keep_all(&v);
+}
+pub fn recall(name: &str) -> Option<String> {
+    let k = kept();
+    let low = name.to_lowercase();
+    k.iter().find(|(n, _)| n.to_lowercase() == low).or_else(|| k.iter().find(|(n, _)| n.to_lowercase().contains(&low) || low.contains(&n.to_lowercase()))).map(|x| x.1.clone())
+}
+pub fn forget(name: &str) -> bool {
+    let mut v = kept();
+    let n0 = v.len();
+    v.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+    keep_all(&v);
+    v.len() < n0
+}
+/// The three kept things nearest to what was said, for the `saved:` line.
+fn nearest(heard: &str) -> Vec<(String, String)> {
+    let w: Vec<String> = heard.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|x| x.len() > 2).map(String::from).collect();
+    let mut k: Vec<(usize, (String, String))> = kept().into_iter().map(|x| (w.iter().filter(|t| x.0.to_lowercase().contains(t.as_str())).count(), x)).collect();
+    k.sort_by(|a, b| b.0.cmp(&a.0));
+    k.into_iter().take(3).map(|x| x.1).collect()
+}
+
+/// `screens:` with two monitors or more: "1: Brave, Teams; 2: VS Code" (the main one is 1, the
+/// others left to right; the window in front of each first).
+fn screens_line(ws: &[AppWin]) -> Option<String> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut m = crate::win::monitors();
+    if m.len() < 2 {
+        return None;
+    }
+    m.sort_by_key(|x| (!x.primary, x.bounds.x));
+    let mut on: Vec<Vec<String>> = vec![Vec::new(); m.len()];
+    for w in ws.iter().filter(|w| !w.minimized) {
+        let mut r = RECT::default();
+        if unsafe { GetWindowRect(HWND(w.hwnd as *mut _), &mut r) }.is_err() {
+            continue;
+        }
+        let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+        if let Some(i) = m.iter().position(|x| cx >= x.bounds.x && cx < x.bounds.x + x.bounds.w && cy >= x.bounds.y && cy < x.bounds.y + x.bounds.h) {
+            let n = name(w);
+            if !on[i].contains(&n) {
+                on[i].push(n);
+            }
+        }
+    }
+    Some(on.iter().enumerate().filter(|(_, v)| !v.is_empty()).map(|(i, v)| format!("{}: {}", i + 1, v.join(", "))).collect::<Vec<_>>().join("; "))
+}
+
+static SERVER: Mutex<Option<engine::Server>> = Mutex::new(None);
+
+/// Load it ahead (when he starts listening), so the first order doesn't wait for it.
+pub fn warm() {
+    if on() {
+        std::thread::spawn(|| {
+            up();
+        });
+    }
+}
+/// He stopped listening: its memory goes back (unless you're writing with it).
+pub fn stop() {
+    if WROTE.lock().unwrap().is_some_and(|t| t.elapsed() < WRITE_IDLE) {
+        return;
+    }
+    *SERVER.lock().unwrap() = None;
+}
+
+/// It also does the writing (Ctrl+Alt+R, Fix, rewording by voice: textfx.rs) when its model was
+/// taught to: one model in memory instead of two.
+pub fn writes() -> bool {
+    on() && can("write")
+}
+static WROTE: Mutex<Option<Instant>> = Mutex::new(None);
+/// Written with and not listening: it stops after this long.
+const WRITE_IDLE: Duration = Duration::from_secs(10 * 60);
+/// Up for a writing job or a Telegram message: starts it if needed, and counts as a use.
+pub fn up_for_writing() -> bool {
+    touch();
+    static IDLE: std::sync::Once = std::sync::Once::new();
+    IDLE.call_once(|| {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(30));
+            let idle = WROTE.lock().unwrap().is_some_and(|t| t.elapsed() >= WRITE_IDLE);
+            if idle && !super::voice::listening() {
+                *WROTE.lock().unwrap() = None;
+                stop();
+            }
+        });
+    });
+    up()
+}
+/// Still writing: keep it from the idle stop.
+pub fn touch() {
+    *WROTE.lock().unwrap() = Some(Instant::now());
+}
+/// Running and answering.
+pub fn is_up() -> bool {
+    SERVER.lock().map(|s| s.is_some()).unwrap_or(false) && engine::healthy(PORT)
+}
+
+fn up() -> bool {
+    let mut s = SERVER.lock().unwrap();
+    if s.is_some() && engine::healthy(PORT) {
+        return true;
+    }
+    let Some(m) = file() else { return false };
+    let loading = s.as_mut().is_some_and(|x| matches!(x.0.try_wait(), Ok(None)));
+    if !loading {
+        if engine::free_ram_mb() < 1200 {
+            super::agent::log("mind: not enough free memory to load it");
+            return false;
+        }
+        let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        let mut args: Vec<String> = ["-m", &m.to_string_lossy(), "-c", "4096", "-np", "1", "-t", &(n / 2).max(2).to_string(), "-tb", &n.to_string()].iter().map(|x| x.to_string()).collect();
+        args.extend(engine::CPU_FLAGS.iter().map(|x| x.to_string()));
+        match engine::spawn(&engine::Launch { port: PORT, args: &args, background: false }) {
+            Ok(c) => *s = Some(engine::Server(c)),
+            Err(e) => {
+                super::agent::log(&format!("mind: {e}"));
+                return false;
+            }
+        }
+    }
+    let ok = engine::wait_healthy(PORT, &mut s.as_mut().unwrap().0, Duration::from_secs(60), || true);
+    if let Err(e) = &ok {
+        super::agent::log(&format!("mind: {e}"));
+        *s = None;
+    }
+    ok.is_ok()
+}
+
+// ------------------------------------------------------------------ what it's told
+
+/// The last few things said and what came of them: `you "open chrome" > opened Chrome`.
+static BEFORE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// What was just said, until it's known what came of it.
+static SAID: Mutex<Option<String>> = Mutex::new(None);
+/// His own open question, from the last answer.
+static ASKED: Mutex<Option<String>> = Mutex::new(None);
+
+/// Something was said to him (whoever ends up doing it).
+pub fn said(heard: &str) {
+    *SAID.lock().unwrap() = Some(heard.to_lowercase());
+}
+/// What it came to: "Closed Chrome.", "Nothing called Spotify is open."
+pub fn came_to(t: &str) {
+    let Some(h) = SAID.lock().unwrap().take() else { return };
+    let t: String = t.trim().trim_end_matches('.').chars().take(60).collect();
+    let mut b = BEFORE.lock().unwrap();
+    b.push(format!("you \"{h}\" > {}", if t.is_empty() { "done".into() } else { t.to_lowercase() }));
+    let n = b.len();
+    if n > 4 {
+        b.drain(..n - 4);
+    }
+    // what he did changed the screen: read it again once it has
+    *AHEAD.lock().unwrap() = None;
+    look_ahead(Duration::from_millis(900));
+}
+/// He asked this; the next thing said is the answer to it, or not.
+pub fn asked(q: &str) {
+    *ASKED.lock().unwrap() = Some(q.to_string());
+}
+
+/// How the apps are called: what people say, not "Google Chrome" or "msedge".
+fn name(w: &AppWin) -> String {
+    let e = w.exe.to_lowercase();
+    let e = e.trim_end_matches(".exe");
+    let known = [("chrome", "Chrome"), ("msedge", "Edge"), ("brave", "Brave"), ("firefox", "Firefox"), ("opera", "Opera"), ("vivaldi", "Vivaldi"), ("code", "VS Code"), ("ms-teams", "Teams"), ("notepad", "Notepad"), ("explorer", "File Explorer"), ("winword", "Word"), ("excel", "Excel"), ("powerpnt", "PowerPoint"), ("outlook", "Outlook"), ("olk", "Outlook"), ("spotify", "Spotify"), ("whatsapp", "WhatsApp"), ("whatsapp.root", "WhatsApp"), ("telegram", "Telegram"), ("slack", "Slack"), ("discord", "Discord"), ("systemsettings", "Settings"), ("windowsterminal", "Terminal"), ("vlc", "VLC"), ("zoom", "Zoom"), ("figma", "Figma"), ("notion", "Notion"), ("obsidian", "Obsidian"), ("calculatorapp", "Calculator")];
+    known.iter().find(|k| k.0 == e).map(|k| k.1.to_string()).unwrap_or_else(|| w.app.clone())
+}
+fn browser(w: &AppWin) -> bool {
+    ["chrome", "msedge", "brave", "firefox", "opera", "vivaldi", "arc"].contains(&w.exe.to_lowercase().trim_end_matches(".exe"))
+}
+/// A title as short as the ones it learned from: "(3) Inbox - Gmail - Google Chrome" → "Inbox - Gmail".
+fn short(t: &str) -> String {
+    let mut t = t.replace('\u{200b}', "");
+    if t.starts_with('(') {
+        if let Some(i) = t.find(") ").filter(|&i| t[1..i].chars().all(|c| c.is_ascii_digit())) {
+            t = t[i + 2..].to_string();
+        }
+    }
+    for s in [" - Google Chrome", " - Microsoft Edge", " - Brave", " - Mozilla Firefox", " - Opera", " - Visual Studio Code", " - Notepad", " - Microsoft Teams", " - Word", " - Excel", " - Outlook", " - PowerPoint", " - Pinned", " - Audio playing", " - Muted"] {
+        if let Some(x) = t.strip_suffix(s) {
+            t = x.to_string();
+        }
+    }
+    if let Some(i) = t.find(" and ").filter(|&i| t[i..].contains(" more page")) {
+        t.truncate(i);
+    }
+    // Teams and others put your name and address after the first part
+    if let Some(i) = t.find(" | ") {
+        t.truncate(i);
+    }
+    let t = t.replace(',', "");
+    let t = t.trim();
+    if t.chars().count() <= 45 {
+        return t.to_string();
+    }
+    let cut: String = t.chars().take(45).collect();
+    cut.rsplit_once(' ').map(|x| x.0.to_string()).unwrap_or(cut)
+}
+
+/// The screen, read ahead (when he's called, and after he's done something): the order needn't wait
+/// for it. (when, the window in front then, its lines)
+static AHEAD: Mutex<Option<(Instant, isize, String)>> = Mutex::new(None);
+pub fn look_ahead(after: Duration) {
+    if !on() {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(after);
+        let fg = crate::win::foreground_hwnd();
+        if let Some(s) = screen_lines() {
+            *AHEAD.lock().unwrap() = Some((Instant::now(), fg, s));
+        }
+    });
+}
+
+/// The seven lines it reads (ml/mind/SPEC.md). None when the window in front is a remote desktop.
+fn situation(heard: &str, done: &str) -> Option<String> {
+    let fg = crate::win::foreground_hwnd();
+    let ahead = AHEAD.lock().unwrap().take().filter(|(t, h, _)| t.elapsed() < Duration::from_secs(8) && *h == fg).map(|x| x.2);
+    let screen = match ahead {
+        Some(s) => s,
+        None => screen_lines()?,
+    };
+    let dash = |s: String| if s.trim().is_empty() { "-".to_string() } else { s };
+    let before = BEFORE.lock().unwrap().join("; ");
+    let asked = ASKED.lock().unwrap().take().unwrap_or_default();
+    let saved = if can("saved") { nearest(heard).iter().map(|(n, t)| format!("{n} = {t}")).collect::<Vec<_>>().join("; ") } else { String::new() };
+    let saved = if saved.is_empty() { String::new() } else { format!("\nsaved: {saved}") };
+    let done = if done.is_empty() { String::new() } else { format!("\ndone: {done}") };
+    Some(format!("{screen}\nbefore: {}\nlearned: -{saved}{done}\nasked: {}\nheard: {}", dash(before), dash(asked), heard.to_lowercase().trim()))
+}
+
+/// front, open and view.
+fn screen_lines() -> Option<String> {
+    let ws: Vec<AppWin> = control::app_windows().into_iter().filter(|w| !w.remote).collect();
+    let fg = crate::win::foreground_hwnd();
+    if control::app_windows().iter().any(|w| w.hwnd == fg && w.remote) {
+        return None;
+    }
+    let front = ws.iter().find(|w| w.hwnd == fg).or_else(|| ws.iter().find(|w| !w.minimized));
+    let dash = |s: String| if s.trim().is_empty() { "-".to_string() } else { s };
+    let front_line = front.map(|f| format!("{} | {}", name(f), short(&f.title))).unwrap_or_default();
+    let view = front.map(|f| ui::view(f.hwnd, browser(f), 25).join(" | ")).unwrap_or_default();
+    // open: each app once, with its tabs (a browser) or its other windows
+    let mut apps: Vec<String> = Vec::new();
+    for w in &ws {
+        let n = name(w);
+        if !apps.contains(&n) {
+            apps.push(n);
+        }
+    }
+    let mut open = Vec::new();
+    for a in apps {
+        let members: Vec<&AppWin> = ws.iter().filter(|w| name(w) == a).collect();
+        let mut parts: Vec<String> = Vec::new();
+        for w in &members {
+            let is_front = front.is_some_and(|f| f.hwnd == w.hwnd);
+            let names = if browser(w) { ui::browser_tabs(w.hwnd) } else if is_front { Vec::new() } else { vec![w.title.clone()] };
+            for n in names {
+                let n = short(&n);
+                if !n.is_empty() && n != a && !parts.contains(&n) && !(is_front && front.is_some_and(|f| short(&f.title) == n)) {
+                    parts.push(n);
+                }
+            }
+        }
+        parts.truncate(6);
+        let only_front = front.is_some_and(|f| name(f) == a) && members.len() == 1;
+        if !parts.is_empty() {
+            open.push(format!("{a} ({})", parts.join(", ")));
+        } else if !only_front {
+            open.push(a);
+        }
+    }
+    let screens = if can("screens") { screens_line(&ws).map(|s| format!("\nscreens: {s}")).unwrap_or_default() } else { String::new() };
+    Some(format!("front: {}\nopen: {}{screens}\nview: {}", dash(front_line), dash(open.join(", ")), dash(view)))
+}
+
+/// What it read: its lines, and how sure it is of all of them together.
+pub struct Read {
+    pub lines: Vec<String>,
+    pub sure: f32,
+    pub took: Duration,
+}
+pub fn read(heard: &str) -> Option<Read> {
+    ask(|| situation(heard, ""))
+}
+/// In the middle of a long task (long.rs): the screen as it is now, and what was done so far.
+pub fn read_on(heard: &str, done: &str) -> Option<Read> {
+    *AHEAD.lock().unwrap() = None;
+    ask(|| situation(heard, done))
+}
+/// Which lines of a page answer a question (ml/mind/PAGES.md), from 1. None of them: empty.
+pub fn which_lines(page: &str, lines: &[String], q: &str) -> Option<Vec<usize>> {
+    let l = lines.iter().enumerate().map(|(i, l)| format!("{} {l}", i + 1)).collect::<Vec<_>>().join("\n");
+    let r = ask(|| Some(format!("page: {page}\n{l}\nquestion: {}", q.to_lowercase())))?;
+    super::agent::log(&format!("mind: read a page of {} lines in {} ms, {:.0}% sure", lines.len(), r.took.as_millis(), r.sure * 100.0));
+    if r.lines[0] == "all" {
+        return Some((1..=lines.len().min(6)).collect());
+    }
+    Some(runs(&r.lines[0]).into_iter().filter(|n| (1..=lines.len()).contains(n)).take(20).collect())
+}
+/// "4, 7-9" → 4 7 8 9
+fn runs(t: &str) -> Vec<usize> {
+    t.split(',').filter_map(|p| {
+        let mut n = p.trim().split('-').map(|x| x.trim().parse::<usize>());
+        let a = n.next()?.ok()?;
+        let b = n.next().and_then(|x| x.ok()).unwrap_or(a);
+        Some(a..=b.min(a + 40))
+    }).flatten().collect()
+}
+fn ask(s: impl FnOnce() -> Option<String>) -> Option<Read> {
+    if !on() {
+        return None;
+    }
+    let t0 = Instant::now();
+    if !up() {
+        return None;
+    }
+    let s = s()?;
+    let prompt = format!("<|im_start|>system\n{ASK}<|im_end|>\n<|im_start|>user\n{s}<|im_end|>\n<|im_start|>assistant\n");
+    let body = json!({ "prompt": prompt, "n_predict": if can("long") { 240 } else { 120 }, "temperature": 0, "stop": ["<|im_end|>"], "n_probs": 1, "cache_prompt": true }).to_string();
+    let v = match engine::post_json(PORT, "/completion", &body, Duration::from_secs(20)) {
+        Ok(v) => v,
+        Err(e) => {
+            super::agent::log(&format!("mind: {e}"));
+            return None;
+        }
+    };
+    let mut lp = 0.0f64;
+    for c in v["completion_probabilities"].as_array().into_iter().flatten() {
+        if let Some(l) = c["logprob"].as_f64() {
+            lp += l;
+        } else if let Some(p) = c["probs"][0]["prob"].as_f64() {
+            lp += p.max(1e-9).ln();
+        }
+    }
+    let lines: Vec<String> = v["content"].as_str()?.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).take(12).collect();
+    if lines.is_empty() {
+        return None;
+    }
+    Some(Read { lines, sure: lp.exp() as f32, took: t0.elapsed() })
+}
+
+/// What a line asks for: ("win_close", [("app", "Chrome")]). A correction ("fix | …") is the order it corrects to.
+pub fn parse(line: &str) -> (String, Vec<(String, String)>) {
+    let l = line.strip_prefix("fix | ").unwrap_or(line);
+    let mut parts = l.split(" | ");
+    let act = parts.next().unwrap_or("").trim().to_string();
+    (act, parts.filter_map(|p| p.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect())
+}
+/// Its lines as steps for tasks.rs.
+pub fn steps(r: &Read, heard: &str) -> Vec<Step> {
+    r.lines.iter().map(|l| parse(l)).map(|(intent, slots)| Step { said: heard.to_string(), intent, slots, sure: r.sure }).collect()
+}
+/// Its answers that aren't something to do: they're about his question, or not for him.
+pub fn talk(act: &str) -> bool {
+    ["none", "think", "look", "ask", "yes", "no", "pick", "answer", "say", "remember", "recall", "forget"].contains(&act)
+}
+
+/// You answered his question ("Close which? 1. Gmail, 2. Outlook"): what that comes to.
+pub fn answer_to(heard: &str, reply: &str, q: &str) -> super::tasks::Did {
+    use super::tasks::Did;
+    asked(q);
+    let Some(r) = read(reply) else { return Did::Model };
+    if r.sure < 0.6 {
+        return Did::Model;
+    }
+    let (act, slots) = parse(&r.lines[0]);
+    let r = match act.as_str() {
+        "no" | "none" => return Did::Cant("OK, I left it.".into()),
+        // a choice: what was asked, with that one named
+        "pick" => {
+            let n: usize = slots.iter().find(|s| s.0 == "n").and_then(|s| s.1.trim().parse().ok()).unwrap_or(0);
+            let Some(c) = choices(q).into_iter().nth(n.wrapping_sub(1)) else { return Did::Model };
+            match read(&format!("{heard} {c}")) {
+                Some(r) if r.sure >= 0.6 && !talk(&parse(&r.lines[0]).0) => r,
+                _ => return Did::Model,
+            }
+        }
+        a if talk(a) => return Did::Model,
+        _ => r,
+    };
+    let mut last = Did::Model;
+    for s in steps(&r, reply) {
+        last = super::tasks::run(&s);
+        if !matches!(last, Did::Done(_) | Did::Opened(_)) {
+            break;
+        }
+    }
+    last
+}
+/// "Close which? 1. Gmail, 2. Outlook" → ["Gmail", "Outlook"]
+fn choices(q: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, part) in q.split(|c: char| c.is_ascii_digit()).enumerate().skip(1) {
+        let p = part.trim_start_matches(['.', ')']).trim().trim_end_matches([',', '?', '.']).trim();
+        if !p.is_empty() && i <= 9 {
+            out.push(p.to_string());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_are_short() {
+        assert_eq!(short("(3) Inbox - Gmail - Google Chrome"), "Inbox - Gmail");
+        assert_eq!(short("Chat | General | Contoso | someone@example.com"), "Chat");
+        assert_eq!(short("YouTube - Brave"), "YouTube");
+    }
+    #[test]
+    fn lines_are_steps() {
+        assert_eq!(parse("fix | tab_close | q=Outlook"), ("tab_close".into(), vec![("q".into(), "Outlook".into())]));
+        assert_eq!(parse("remind | what=call mum | when=at 6"), ("remind".into(), vec![("what".into(), "call mum".into()), ("when".into(), "at 6".into())]));
+        assert_eq!(parse("mute").0, "mute");
+        assert_eq!((runs("4, 7-9"), runs("none"), runs("6")), (vec![4, 7, 8, 9], vec![], vec![6]));
+        assert_eq!(choices("Close which? 1. Gmail, 2. Outlook"), vec!["Gmail", "Outlook"]);
+    }
+}
+
+#[cfg(test)]
+mod live {
+    /// Reads the real screen (never clicks or types) and asks the model: cargo test --lib mind::live -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn reads_this_screen() {
+        for heard in ["close this tab", "open notepad", "scroll down", "mute"] {
+            let t = std::time::Instant::now();
+            let s = super::screen_lines().expect("front is a remote desktop");
+            let took = t.elapsed();
+            let count = |k: &str| s.lines().find(|l| l.starts_with(k)).map_or(0, |l| l.matches(" | ").count() + 1);
+            let r = super::read(heard).expect("no answer");
+            println!("{heard:?}: screen {} ms, view {} items, open {} chars; answer {} ({:.0}% sure) in {} ms", took.as_millis(), count("view:"), s.lines().nth(1).map_or(0, |l| l.len()), r.lines.iter().map(|l| super::parse(l).0).collect::<Vec<_>>().join("+"), r.sure * 100.0, r.took.as_millis());
+        }
+        super::stop();
+    }
+}
+#[cfg(test)]
+mod timing {
+    #[test]
+    #[ignore]
+    fn where_the_time_goes() {
+        let t = std::time::Instant::now();
+        let ws = super::control::app_windows();
+        println!("windows {} ms ({} of them)", t.elapsed().as_millis(), ws.len());
+        for w in ws.iter().filter(|w| !w.remote) {
+            let t = std::time::Instant::now();
+            let n = if super::browser(w) { super::ui::browser_tabs(w.hwnd).len() } else { 0 };
+            let t1 = t.elapsed();
+            let v = super::ui::view(w.hwnd, super::browser(w), 25).len();
+            println!("{}: tabs {n} in {} ms, view {v} in {} ms", super::name(w), t1.as_millis(), (t.elapsed() - t1).as_millis());
+        }
+    }
+}

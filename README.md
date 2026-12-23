@@ -47,7 +47,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 | Convert a file | Drop it on him and press **Convert…** |
 | Copy text from the screen | Right-click → **Copy text**, then select an area |
 | Focus for 10, 15, 45… minutes | **Right-click** → pick a length under the Focus tile |
-| Make him quiet | Right-click → **Quiet 1 h**, or pick **Quiet** in the mode picker (right-click or Settings) |
+| Make him quiet | Right-click → **Quiet**: for an hour, until tomorrow, or always |
 
 ## What he does
 
@@ -92,8 +92,9 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 
 - **Writing help anywhere.** Select text and press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> to rephrase it, make it polite or shorter, or explain it. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> fixes the spelling and grammar of whatever you're typing.
 - **Tidy folders and find anything.** Files are sorted by what's in them, and you can search your documents and pictures by their contents.
+- **“Hey buddy”** *(experimental)*. Say what you want, in your own words: open an app, search, type, play a video, set a timer. He sees what's on your screen, so “close this” and “where's the save button?” just work.
 - **A phone assistant** *(experimental)*. Ask your PC for a file, or for anything else, from Telegram.
-- **Runs on your PC.** A small open model downloads when you switch a helper on (1.3 GB for writing help). Or use your own: a .gguf file, Ollama, LM Studio, or a cloud API with your key. Turn on only the helpers you want. [How it works →](docs/AI.md)
+- **Deskbud Mind, our own model, on your PC.** One small model (1.3 GB) does all of it, and it reads the situation, not just your words: what's open, what's on screen, what you just asked. Nothing leaves your PC. Or use your own model: a .gguf file, Ollama, LM Studio, or a cloud API with your key. Turn on only the helpers you want. [How it works →](docs/AI.md)
 
 **[See every feature in detail →](docs/FEATURES.md)**
 
@@ -147,7 +148,7 @@ Settings → **My work hours**. The default is Monday–Friday, 09:00–18:00. Y
 
 ### He's too chatty / I'm in a meeting
 
-Right-click → **Quiet 1 h** silences him for an hour. For good, pick a mode: **Chill** (full personality), **Work** (calm) or **Quiet** (no chatter or reminders; meetings and Claude asking for you still get through). It's in his right-click menu, in Settings, and **Quiet mode** is in the tray. He also goes quiet by himself when your microphone is in use.
+Right-click → **Quiet** silences him for an hour; the row under it makes that until tomorrow or always. His modes: **Chill** (full personality), **Work** (calm) or **Quiet** (no chatter or reminders; meetings and Claude asking for you still get through). It's in his right-click menu, in Settings, and **Quiet mode** is in the tray. He also goes quiet by himself when your microphone is in use.
 
 ### How do I uninstall?
 

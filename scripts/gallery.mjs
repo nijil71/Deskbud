@@ -21,7 +21,8 @@ if (!EDGE) { console.error("Microsoft Edge not found"); process.exit(1); }
 
 const server = await createServer({ server: { port: 1433, strictPort: false }, logLevel: "error" });
 await server.listen();
-const base = `http://localhost:${server.config.server.port}/gallery.html`;
+const SET = arg("--set", "");   // --set kaggle → the Kaggle writeup card
+const base = `http://localhost:${server.config.server.port}/gallery.html${SET ? `?set=${SET}&` : "?"}`;
 const profile = mkdtempSync(join(tmpdir(), "deskbud-gallery-"));
 const port = 9300 + Math.floor(Math.random() * 500);
 const edge = spawn(EDGE, ["--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run", "--hide-scrollbars", `--window-size=${SIZE.w},${SIZE.h}`, "about:blank"], { stdio: "ignore" });
@@ -63,7 +64,7 @@ try {
   let count = Infinity;
   for (let n = 1; n <= count; n++) {
     if (ONLY && Number(ONLY) !== n) { if (count === Infinity) count = 99; continue; }
-    await send("Page.navigate", { url: `${base}?slide=${n}` });
+    await send("Page.navigate", { url: `${base}slide=${n}` });
     for (let i = 0; i < 200 && !(await js("!!window.slideReady")); i++) await wait(100);
     if (!(await js("!!window.slideReady"))) throw new Error(`slide ${n} didn't get ready (see src/dev/gallery.ts)`);
     count = Math.min(count, await js("window.slideCount"));

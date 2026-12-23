@@ -626,52 +626,67 @@ pub fn pick(all: &[Session], now: u64) -> Vec<Session> {
     live
 }
 
-/// One session, as HTML. Pure (unit-tested).
+/// Claude's words on one line, its `code` and **bold** shown as such (only where they pair up).
+fn md_line(s: &str) -> String {
+    let bold = |x: &str| {
+        let p: Vec<&str> = x.split("**").collect();
+        if p.len() % 2 == 0 { h(x) } else { p.iter().enumerate().map(|(i, t)| if i % 2 == 1 && !t.is_empty() { format!("<b>{}</b>", h(t)) } else { h(t) }).collect() }
+    };
+    let p: Vec<&str> = s.split('`').collect();
+    if p.len() % 2 == 0 {
+        return bold(s);
+    }
+    p.iter().enumerate().map(|(i, t)| if i % 2 == 1 && !t.is_empty() { format!("<code>{}</code>", h(t)) } else { bold(t) }).collect()
+}
+
+/// A command's first line, short; "…" when there's more.
+fn short_cmd(d: &str) -> String {
+    let lines: Vec<&str> = d.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let first = lines.first().copied().unwrap_or("");
+    let c = clip(first, 80);
+    if lines.len() > 1 && !c.ends_with('…') { format!("{c} …") } else { c }
+}
+
+/// "(3s)", or nothing for a step quicker than a second.
+fn took(ms: u64) -> String {
+    if ms < 1000 { String::new() } else { format!(" ({})", dur(ms)) }
+}
+
+/// One session, as HTML: what you asked and what Claude last said fold open on a tap. Pure
+/// (unit-tested).
 pub fn format_session(s: &Session, label: &str, title: &str, said: &str, now: u64) -> String {
-    let mut out = String::new();
-    match s.state.as_str() {
-        "waiting" => out += &format!("⏸ <b>{}</b> · needs you ({})", h(label), ago(now.saturating_sub(s.wait_at))),
-        "working" => out += &format!("▶️ <b>{}</b> · working {}", h(label), if s.started > 0 { dur(now.saturating_sub(s.started)) } else { String::new() }),
-        _ => out += &format!(
+    let mut out = match s.state.as_str() {
+        "waiting" => format!("⏸ <b>{}</b> · needs you · {}", h(label), ago(now.saturating_sub(s.wait_at))),
+        "working" => format!("▶️ <b>{}</b> · working{}", h(label), if s.started > 0 { format!(" · {}", dur(now.saturating_sub(s.started))) } else { String::new() }),
+        _ => format!(
             "✅ <b>{}</b> · finished {}{}",
             h(label),
             ago(now.saturating_sub(s.stopped)),
-            if s.started > 0 && s.stopped > s.started { format!(" (took {})", dur(s.stopped - s.started)) } else { String::new() }
+            if s.started > 0 && s.stopped > s.started { format!(" · took {}", dur(s.stopped - s.started)) } else { String::new() }
         ),
-    }
-    out = out.trim_end().to_string();
+    };
     if !title.is_empty() {
         out += &format!("\n<i>{}</i>", h(&clip(title, 90)));
     }
     if !s.prompt.is_empty() {
-        out += &format!("\n<b>You asked:</b> “{}”", h(&clip(&s.prompt, 220)));
+        out += &format!("\n\n💬 <b>You asked</b>\n<blockquote expandable>{}</blockquote>", h(&clip(&s.prompt, 600)));
     }
     let step_line = |st: &Step| {
-        let mut l = h(&st.text);
-        if st.agent {
-            l = format!("[agent] {l}");
-        }
-        l
+        let l = h(&st.text);
+        if st.agent { format!("[agent] {l}") } else { l }
     };
+    let detail = |st: &Step| if st.detail.is_empty() { String::new() } else { format!("\n<code>{}</code>", h(&short_cmd(&st.detail))) };
     match s.state.as_str() {
         "waiting" => {
-            out += &format!("\n<b>Waiting for you:</b> {}", h(&s.wait_msg));
+            out += &format!("\n\n✋ <b>Waiting for you</b>\n{}", h(&s.wait_msg));
             if let Some(st) = s.step.as_ref().filter(|st| st.done == 0) {
-                out += &format!("\n<b>Wants to:</b> {}", step_line(st));
-                if !st.detail.is_empty() {
-                    out += &format!("\n<code>{}</code>", h(&st.detail));
-                }
+                out += &format!("\nWants to: {}{}", step_line(st), detail(st));
             }
         }
         "working" => match s.step.as_ref() {
-            Some(st) if st.done == 0 => {
-                out += &format!("\n<b>Now:</b> {} ({})", step_line(st), dur(now.saturating_sub(st.at)));
-                if !st.detail.is_empty() {
-                    out += &format!("\n<code>{}</code>", h(&st.detail));
-                }
-            }
-            Some(st) => out += &format!("\n<b>Now:</b> thinking about the next step ({})", dur(now.saturating_sub(st.done))),
-            None => out += "\n<b>Now:</b> thinking",
+            Some(st) if st.done == 0 => out += &format!("\n\n⚙️ <b>Now</b>{}\n{}{}", took(now.saturating_sub(st.at)), step_line(st), detail(st)),
+            Some(st) => out += &format!("\n\n⚙️ <b>Now</b>{}\nThinking about the next step", took(now.saturating_sub(st.done))),
+            None => out += "\n\n⚙️ <b>Now</b>\nThinking",
         },
         _ => {}
     }
@@ -682,15 +697,14 @@ pub fn format_session(s: &Session, label: &str, title: &str, said: &str, now: u6
     }
     before.extend(s.recent.iter());
     if !before.is_empty() {
-        out += if s.state == "done" { "\n<b>Last steps:</b>" } else { "\n<b>Before that:</b>" };
+        out += if s.state == "done" { "\n\n🕘 <b>Last steps</b>" } else { "\n\n🕘 <b>Before that</b>" };
         for st in before.iter().take(4) {
-            let took = if st.done > st.at { format!(" ({})", dur(st.done - st.at)) } else { String::new() };
-            out += &format!("\n• {}{took}", step_line(st));
+            out += &format!("\n• {}{}", step_line(st), if st.done > st.at { took(st.done - st.at) } else { String::new() });
         }
     }
     if !s.todos.is_empty() {
         let done = s.todos.iter().filter(|t| t.status == "completed").count();
-        out += &format!("\n<b>Plan:</b> {done} of {} done", s.todos.len());
+        out += &format!("\n\n📋 <b>Plan</b> · {done} of {} done", s.todos.len());
         // around the first unfinished one, six at most
         let first = s.todos.iter().position(|t| t.status != "completed").unwrap_or(s.todos.len());
         let start = first.saturating_sub(1).min(s.todos.len().saturating_sub(6));
@@ -704,7 +718,7 @@ pub fn format_session(s: &Session, label: &str, title: &str, said: &str, now: u6
         }
     }
     if !said.is_empty() {
-        out += &format!("\n<b>Claude said:</b> “{}”", h(&clip(said, 280)));
+        out += &format!("\n\n🗨 <b>Claude said</b>\n<blockquote expandable>{}</blockquote>", md_line(&clip(said, 700)));
     }
     out
 }
@@ -743,7 +757,7 @@ pub fn format_report(list: &[Session], extras: &dyn Fn(&Session) -> (String, Str
             left = list.len() - i;
             break;
         }
-        out += "\n\n";
+        out += if i == 0 { "\n\n" } else { "\n\n──────────\n\n" };
         out += &block;
     }
     if left > 0 {
@@ -886,19 +900,23 @@ mod tests {
         let r = format_report(&[s.clone()], &|_| ("Phone tab".into(), "Rust compiles <clean>.".into()), 121_000, "21:04:12");
         assert_eq!(
             r,
-            "<b>Claude</b>: 1 session\n\n▶️ <b>Deskbud</b> · working 2m 0s\n<i>Phone tab</i>\n<b>You asked:</b> “add a phone tab”\n<b>Now:</b> Run local test release build (1m 40s)\n<code>npm run release -- test</code>\n<b>Before that:</b>\n• Editing src/panel.ts (2s)\n<b>Claude said:</b> “Rust compiles &lt;clean&gt;.”\n\n<i>Updated 21:04:12</i>"
+            "<b>Claude</b>: 1 session\n\n▶️ <b>Deskbud</b> · working · 2m 0s\n<i>Phone tab</i>\n\n💬 <b>You asked</b>\n<blockquote expandable>add a phone tab</blockquote>\n\n⚙️ <b>Now</b> (1m 40s)\nRun local test release build\n<code>npm run release -- test</code>\n\n🕘 <b>Before that</b>\n• Editing src/panel.ts (2s)\n\n🗨 <b>Claude said</b>\n<blockquote expandable>Rust compiles &lt;clean&gt;.</blockquote>\n\n<i>Updated 21:04:12</i>"
         );
         // waiting: what it wants to do
         let mut w = s.clone();
         apply(&mut w, "notify", &ev(json!({"message":"Claude needs your permission to use Bash"})), 61_000);
         let r = format_session(&w, "Deskbud", "", "", 121_000);
-        assert!(r.starts_with("⏸ <b>Deskbud</b> · needs you (1 min ago)\n"), "{r}");
-        assert!(r.contains("<b>Waiting for you:</b> Claude needs your permission to use Bash\n<b>Wants to:</b> Run local test release build\n<code>npm run release -- test</code>"), "{r}");
+        assert!(r.starts_with("⏸ <b>Deskbud</b> · needs you · 1 min ago\n"), "{r}");
+        assert!(r.contains("✋ <b>Waiting for you</b>\nClaude needs your permission to use Bash\nWants to: Run local test release build\n<code>npm run release -- test</code>"), "{r}");
         // done
         apply(&mut s, "stop", &ev(json!({})), 1_901_000);
         let r = format_session(&s, "Deskbud", "", "", 2_081_000);
-        assert!(r.starts_with("✅ <b>Deskbud</b> · finished 3 min ago (took 31m 40s)"), "{r}");
-        assert!(r.contains("<b>Last steps:</b>\n• Run local test release build (31m 20s)\n• Editing src/panel.ts (2s)"), "{r}");
+        assert!(r.starts_with("✅ <b>Deskbud</b> · finished 3 min ago · took 31m 40s"), "{r}");
+        assert!(r.contains("🕘 <b>Last steps</b>\n• Run local test release build (31m 20s)\n• Editing src/panel.ts (2s)"), "{r}");
+        // a long script: its first line, short; Claude's `code` and **bold** shown as such
+        assert_eq!(short_cmd("python - <<'EOF'\nimport sys\nEOF"), "python - <<'EOF' …");
+        assert_eq!(md_line("Fixed **two** bugs in `a<b>.rs`"), "Fixed <b>two</b> bugs in <code>a&lt;b&gt;.rs</code>");
+        assert_eq!(md_line("2*3 and a lone ` here"), "2*3 and a lone ` here");
         assert!(format_report(&[], &|_| (String::new(), String::new()), 0, "09:00:00").starts_with("💤 No Claude Code sessions"));
     }
 
@@ -918,6 +936,13 @@ mod tests {
         assert_eq!(transcript_extras(&p.to_string_lossy()), ("Phone status for Claude".into(), "Rust compiles. Now the log.".into()));
         let _ = std::fs::remove_file(&p);
         assert_eq!(transcript_extras("C:/nowhere/at/all.jsonl"), (String::new(), String::new()));
+    }
+
+    /// The report from this PC's sessions, as /claude would send it (cargo test -- --ignored).
+    #[test]
+    #[ignore]
+    fn prints_the_report_here() {
+        println!("{}", report());
     }
 
     #[test]

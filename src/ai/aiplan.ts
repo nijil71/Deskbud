@@ -5,12 +5,13 @@
 //  • the welcome step's cards, and how picking them changes the settings (only what you changed)
 import type { AiCfg } from "./aicfg.ts";
 
-export type FeatureId = "writing" | "fix_in_place" | "autofix" | "better_writing" | "tidy" | "find" | "phone" | "prewarm";
+export type FeatureId = "writing" | "fix_in_place" | "autofix" | "tidy" | "find" | "phone" | "talk" | "prewarm";
 
 export interface Feature {
   id: FeatureId;
   icon: string;
   title: string;
+  /** ({{id}} is a hotkey: show it with withKeys) */
   text: string;
   /** the longer story: what it reads, what it takes over */
   more: string;
@@ -20,20 +21,20 @@ export interface Feature {
 }
 
 export const FEATURES: Feature[] = [
-  { id: "writing", icon: "pencil", title: "Text actions", text: "Select text, press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd>: rephrase it, make it polite or shorter, explain or summarise it.",
+  { id: "writing", icon: "pencil", title: "Text actions", text: "Select text, press {{kbd:writing}}: rephrase it, make it polite or shorter, explain or summarise it.",
     more: "The model only sees the text you selected, when you press the keys." },
-  { id: "fix_in_place", icon: "check", title: "Fix where I'm typing", text: "<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> fixes the spelling and grammar of the box you're typing in.",
-    more: "While it's on, Ctrl+Alt+F is taken from other apps (Outlook uses it to forward as an attachment)." },
+  { id: "fix_in_place", icon: "check", title: "Fix where I'm typing", text: "{{kbd:fix}} fixes the spelling and grammar of the box you're typing in.",
+    more: "While it's on, {{fix}} is taken from other apps (Outlook uses Ctrl+Alt+F to forward as an attachment). You can change it in Shortcuts." },
   { id: "autofix", icon: "zap", title: "Fix typos as I type", text: "Obvious typos, fixed as you type. No download: it uses Windows' spell checker.",
-    more: "It looks at the word you just typed, in memory only. Ctrl+Alt+Shift+F switches it off and on. Deskbud's own windows and password boxes are skipped." },
-  { id: "better_writing", icon: "sparkles", title: "Better writing", text: "Writing help on the bigger model: better results, a little slower.", needs: ["writing", "fix_in_place"],
-    more: "With little memory free it falls back to the small model for that moment." },
+    more: "It looks at the word you just typed, in memory only. {{autofix}} switches it off and on. Deskbud's own windows and password boxes are skipped." },
   { id: "tidy", icon: "folder", title: "Tidy folders with AI", text: "When no rule fits a file, the model reads it and picks where it goes.",
     more: "It reads the start of each file it sorts (pictures too, with the picture reader), only when you tidy." },
   { id: "find", icon: "search", title: "Find anything", text: "Reads your documents and pictures while you're away, so you can search them by what's in them.",
     more: "Its index stays on this PC. It reads your Documents, Desktop, Downloads and Pictures; files with secret-sounding names (passwords, keys) are skipped." },
   { id: "phone", icon: "phone", title: "Phone assistant", text: "Does what you ask from Telegram, voice notes too: send a file, look something up, run an app.", experimental: true,
     more: "Needs your Telegram bot (Settings → Phone). Only your own chat is obeyed, and it asks you before anything risky. Remote desktop windows are never touched." },
+  { id: "talk", icon: "mic", title: "“Hey buddy”", text: "Call him and say what you want: open an app, search, type, play a video, set a timer. Or hold {{kbd:talk}}.", experimental: true,
+    more: "English for now. Your voice is understood on this PC: it's never saved or sent, and the microphone is let go while you're in a call. With the phone assistant on too, harder requests go to its model. Remote desktop windows are never touched." },
   { id: "prewarm", icon: "coffee", title: "Start the writing model early", text: "Loads it while you type, so the first answer comes sooner.", experimental: true, needs: ["writing", "fix_in_place"],
     more: "It learns which apps you use text actions in, and warms up there. Uses memory while it waits." },
 ];
@@ -65,9 +66,10 @@ export function downloadFor(ids: FeatureId[], dl: DlState): { bytes: number; pac
 
 /** About how much memory the models take while they work, in GB (0: none). */
 export function memoryFor(packs: string[]): number {
-  if (packs.includes("big")) return packs.includes("eyes") || packs.includes("search") ? 4 : 3.5;
-  if (packs.includes("small")) return 2;
-  return 0;
+  const ears = packs.includes("ears") ? 1 : 0;
+  // Deskbud Mind ~1.7 GB while it works, its picture reader ~0.7 more, the search model ~0.6
+  if (!packs.includes("mind")) return ears;
+  return ears + 2 + (packs.includes("eyes") ? 0.5 : 0) + (packs.includes("search") ? 0.5 : 0);
 }
 
 export const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
@@ -84,7 +86,7 @@ export function costLine(ids: FeatureId[], dl: DlState): string {
 
 // ------------------------------------------------------------------ the welcome step
 
-export type AiId = "writing" | "autofix" | "tidy" | "find" | "phone";
+export type AiId = "writing" | "autofix" | "tidy" | "find" | "phone" | "talk";
 
 export const AI_CARDS: { id: AiId; icon: string; title: string; text: string; features: FeatureId[]; experimental?: boolean }[] = [
   { id: "writing", icon: "pencil", title: "Writing help", text: "Rephrase, shorten or fix text in any app.", features: ["writing", "fix_in_place"] },
@@ -92,6 +94,7 @@ export const AI_CARDS: { id: AiId; icon: string; title: string; text: string; fe
   { id: "tidy", icon: "folder", title: "Tidy folders", text: "Sorts the files no rule fits.", features: ["tidy"] },
   { id: "find", icon: "search", title: "Find anything", text: "Search your files by what's in them.", features: ["find"] },
   { id: "phone", icon: "phone", title: "Phone assistant", text: "Ask from Telegram, voice notes too.", features: ["phone"], experimental: true },
+  { id: "talk", icon: "mic", title: "“Hey buddy”", text: "Say it, then what you want. In English.", features: ["talk"], experimental: true },
 ];
 
 /** Which cards today's settings amount to (none while AI is off): Continue without touching

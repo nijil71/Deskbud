@@ -3,6 +3,7 @@
 //    sits and writes with a pencil, and when a fix lands he pushes his glasses up.
 //  • Right-click → Writing help: what the model is doing, its hotkeys, auto-fix on/off, and which
 //    model to use (Auto picks the biggest that fits in free RAM).
+import { keysOf } from "../shared/hotkeys";
 import { emit, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { icon } from "../shared/icons";
@@ -19,7 +20,7 @@ interface Ctx {
 
 /** A rewrite pasted over your text (Replace or Ctrl+Alt+F), kept in memory by textfx.rs (last 10). */
 interface Rewrite { at: number; app: string; how: string; before: string; after: string }
-interface Status { state: "missing" | "asleep" | "waking" | "ready"; model: string; models: { label: string; mb: number }[]; prefer: string; autofix: boolean; history?: Rewrite[]; kept?: string[];
+interface Status { state: "missing" | "asleep" | "waking" | "ready"; model: string; models: { label: string; mb: number }[]; autofix: boolean; history?: Rewrite[]; kept?: string[];
   /** pre-warm (prewarm.rs): its switch and counter */
   prewarm?: { on: boolean; warmed: number; used: number; unused: number; cold: number } }
 
@@ -163,6 +164,20 @@ export function init(ctx: object) {
     });
   });
 
+  // ---- a web page with a lot to read (pagesum.rs, once a page): offer a summary of it
+  // "Not now" three times in a row stops the offer; a summary taken starts the count again.
+  void listen<{ hwnd: number; title: string }>("fx:page-offer", (e) => {
+    if (!st || st.state === "missing" || (nope.page ?? 0) >= 3) return;
+    if (c.voice.mode === "quiet" || c.voice.inCall || c.buddy.hidden || c.ui.bubbleVisible) return;
+    c.ui.say("Lots to read here. Want a summary of this page?", {
+      key: "fx-page", ms: 8000, prio: c.PRIO.normal,
+      buttons: [
+        { label: "Summarise", primary: true, fn: () => { nope.page = 0; localStorage.setItem("fx-nope", JSON.stringify(nope)); void emit("fx:summarize-page", { hwnd: e.payload.hwnd }); } },
+        { label: "Not now", fn: () => { nope.page = (nope.page ?? 0) + 1; localStorage.setItem("fx-nope", JSON.stringify(nope)); } },
+      ],
+    });
+  });
+
   // ---- right-click → Writing help
   c.menu(() => {
     if (!st || st.state === "missing" || !(aiHas("writing") || aiHas("fix_in_place") || aiHas("autofix"))) return null;
@@ -185,13 +200,6 @@ export function init(ctx: object) {
     const line = s.state === "ready" ? `Ready <small>· ${esc(s.model)} model loaded</small>`
       : s.state === "waking" ? `Waking up <small>· loading ${esc(s.model)}</small>`
       : `Asleep <small>· wakes when you use it</small>`;
-    const sizes = s.models.map((m) => m.label);
-    const big = sizes[0] ?? "", small = sizes[sizes.length - 1] ?? "";
-    const seg = sizes.length > 1 ? `<small>Model</small><div class="wh-seg">${[
-      ["auto", "Auto", "The careful one when there's memory to spare; the fast one in a call, on battery or when memory is tight"],
-      ["small", `Fast (${small})`, "Quicker, lighter, less careful"],
-      ["large", `Careful (${big})`, "Better writing, slower, more memory"],
-    ].map(([v, l, t]) => `<button data-p="${v}" title="${esc(t)}" class="${s.prefer === v ? "on" : ""}">${esc(l)}</button>`).join("")}</div>` : "";
     // words you undid twice: auto-fix leaves them alone; × fixes them again
     const kept = s.kept?.length ? `<div class="wh-kept"><em>Leaves alone:</em>${s.kept.map((w) => `<button data-k="${esc(w)}" title="Fix &quot;${esc(w)}&quot; again">${esc(w)}<b>×</b></button>`).join("")}</div>` : "";
     // pre-warm: its switch, and once it has numbers, whether it earns its RAM
@@ -211,11 +219,11 @@ export function init(ctx: object) {
         <kbd>Ctrl Alt R</kbd><span>Rewrite, polish, explain what you selected</span>
         <kbd>Ctrl Alt F</kbd><span>Fix the spelling where you're typing</span>
       </div>
-      <div class="wh-row" data-af>${icon("check", "i ie")}<span>Auto-fix typos<em>In your browser, as you type. Ctrl+Alt+Shift+F</em></span><i class="wh-sw ${s.autofix ? "on" : ""}"></i></div>
-      ${kept}${warmRow}${seg}${hist}
+      <div class="wh-row" data-af>${icon("check", "i ie")}<span>Auto-fix typos<em>In your browser, as you type. ${keysOf("autofix")}</em></span><i class="wh-sw ${s.autofix ? "on" : ""}"></i></div>
+      ${kept}${warmRow}${hist}
       <div class="wh-row" data-ai>${icon("gear", "i ie")}<span>AI settings<em>Which helpers are on, your own model, downloads</em></span></div>`;
     el.querySelector<HTMLElement>("[data-ai]")?.addEventListener("click", () => void invoke("open_panel", { tab: "settings:ai" }).catch(() => {}));
-    el.querySelectorAll<HTMLElement>("[data-af], [data-p], [data-h], [data-k], [data-pw], [data-ai]").forEach((b) => b.addEventListener("pointerdown", (e) => e.stopPropagation()));
+    el.querySelectorAll<HTMLElement>("[data-af], [data-h], [data-k], [data-pw], [data-ai]").forEach((b) => b.addEventListener("pointerdown", (e) => e.stopPropagation()));
     el.querySelector<HTMLElement>("[data-pw]")?.addEventListener("click", () => void emit("fx:prewarm-set", { on: !s.prewarm?.on }));
     // fix that word again
     el.querySelectorAll<HTMLButtonElement>("[data-k]").forEach((b) => b.addEventListener("click", () => void emit("af:forget", { word: b.dataset.k })));
@@ -227,6 +235,5 @@ export function init(ctx: object) {
       b.textContent = "Copied"; b.classList.add("done");
     }));
     el.querySelector<HTMLElement>("[data-af]")?.addEventListener("click", () => void emit("af:set", { on: !s.autofix }));
-    el.querySelectorAll<HTMLButtonElement>("[data-p]").forEach((b) => b.addEventListener("click", () => void emit("fx:prefer", { v: b.dataset.p })));
   }
 }

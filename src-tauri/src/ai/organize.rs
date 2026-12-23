@@ -335,10 +335,12 @@ fn finish(app: &AppHandle, id: u64, name: &str) {
     let Some(rep) = g.report.as_mut().filter(|r| r.id == id) else { return };
     let stopped = rep.looked < rep.total;
     rep.stage = if stopped { "stopped" } else { "done" }.into();
-    // remember the unsure ones, so the next tidy of this folder doesn't ask the model again
+    // remember the ones it looked at and found no folder for, so the next tidy of this folder
+    // doesn't ask the model again. Not the ones it never looked at: AI sorting was off, or the PC
+    // was low on memory, and they were skipped for good after that
     let dir = PathBuf::from(&rep.dir);
     let mut seen = seen_load();
-    for l in &rep.left {
+    for l in rep.left.iter().filter(|l| l.why.ends_with(FITS_NOWHERE) || l.why == SKIPPED_UNSURE) {
         seen.insert(seen_key(&dir, &l.name), now_ms());
     }
     seen_save(&seen);
@@ -389,7 +391,7 @@ fn undo_run(app: &AppHandle, id: u64) {
 
 /// Bumped whenever the sorting changes: a better organizer should look at the files the old one
 /// wasn't sure about (the memory made a re-test skip every file it had left before).
-const SORTER_VERSION: u32 = 11;
+const SORTER_VERSION: u32 = 12;
 fn seen_file() -> PathBuf {
     let old = journal_dir().join("unsure.json");
     if old.exists() {
@@ -397,6 +399,8 @@ fn seen_file() -> PathBuf {
     }
     journal_dir().join(format!("unsure-v{SORTER_VERSION}.json"))
 }
+/// How the reason ends for a file the model looked at and found no folder for.
+pub const FITS_NOWHERE: &str = "fits no folder";
 /// Words used for the files the memory skipped; the report offers to look at them again.
 pub const SKIPPED_UNSURE: &str = "I wasn't sure last time either";
 fn seen_key(dir: &Path, name: &str) -> String {

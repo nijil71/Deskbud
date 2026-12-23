@@ -30,6 +30,13 @@ export const HAND_PROPS: Record<string, Prop> = {
     <path d="M-26 -33 l21 2.2" ${S} stroke-width="3.6"/>
     <path d="M-26 -25 l9 1 M-26 -20 l9 1 M-26 -15 l9 1 M-14 -24 l8 1 v9 l-8 -1z M-26 -9 l21 2.2 M-26 -4 l21 2.2" ${S} stroke-width="1.3"/>
     <path d="M5 -36.5 l21 -2.2 M5 -30 l21 -2.2 M5 -25 l21 -2.2 M5 -20 l13 -1.4 M5 -12 l21 -2.2 M5 -7 l21 -2.2 M5 -2 l15 -1.6" ${S} stroke-width="1.3"/></g>` },
+  // a fan's foam finger: his arms are short, and this reads from across the room
+  // (the index finger at the edge of a wide mitt, three curled ones beside it and a thumb: one finger
+  // out of the middle of a fist says something else)
+  finger: { upright: false, svg: `
+    <path d="M-19 8 L-20 -54 q0 -10 9 -10 q9 0 9 10 L-2 -30 q10 -4 15 2 q9 0 9 8 q5 4 2 11 q1 7 -5 9 q-9 8 -20 7 q-18 2 -27 -9z" fill="#ffb224" ${S}/>
+    <path d="M-2 -30 q-2 8 2 13 M13 -28 q-4 4 -3 9 M22 -20 q-6 2 -7 7 M24 -9 q-6 0 -8 4" fill="none" ${S} stroke-width="2.2"/>
+    <path d="M-20 -14 q-11 -4 -14 -13 q-1 -7 6 -6 q5 1 8 8" fill="#ffb224" ${S}/>` },
   pencil: { upright: false, svg: `
     <path d="M-2 0 l0 -2 l20 -8 l3 6 l-20 8z" ${A} ${S} stroke-width="2.2"/>
     <path d="M18 -10 l6 -2 l-3 6z" ${I}/>` },

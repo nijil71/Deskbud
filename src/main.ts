@@ -32,7 +32,7 @@ import { addHeard, hoursText, hoursAllowed, recentLevel, LOUD_DB, SAFE_DB, EMPTY
 import { icon } from "./shared/icons";
 import { chime } from "./services/focus";
 import { NOISE_KINDS } from "./services/noise";
-import { menuShows, type MenuItemId } from "./shared/menu";
+import { menuShows, menuPlace, splitMenu, type MenuItemId } from "./shared/menu";
 import { flushBeforeQuit, loadSession, onBeforeQuit, saveSession } from "./services/session";
 import { ocrSnip } from "./ui/ocr";
 import { Quests } from "./ui/quests";
@@ -44,6 +44,9 @@ import { Remember } from "./buddy/memory";
 import { Overlay, PRIO, type MenuModel, type MenuAct } from "./ui/overlay";
 import { W, H, CX, GROUND } from "./buddy/rig";
 import { greetWord } from "./shared/shift";
+import { HOTKEYS, keysOf } from "./shared/hotkeys";
+import { topLine } from "./ui/topline";
+import { joinMeeting } from "./services/calendar";
 import { repairPlan, movingOnPurpose } from "./buddy/repair";
 import { loadSettings, onSettings, patchSettings, today, SKINS, type Settings } from "./shared/settings";
 
@@ -227,7 +230,7 @@ svg.addEventListener("pointerup", (e) => {
 
 svg.addEventListener("contextmenu", (e) => {
   e.preventDefault();
-  menuMore = false; // the menu opens short each time
+  menuMore = alertsMore = false; // the menu opens short each time
   // right-click again = close (the pointerdown just before this may already have closed it)
   if (ui.menuOpen || performance.now() - ui.menuClosedAt < 300) { ui.closeMenu(); return; }
   const r = stage.getBoundingClientRect(), sc = r.width / W || 1;
@@ -252,6 +255,18 @@ function greeting() {
 
 const mmss = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return `${(s / 60) | 0}:${String(s % 60).padStart(2, "0")}`; };
 
+/** Which keys to take (src-tauri/src/hotkeys.rs); only sent when they changed. The AI helpers' are taken
+ *  only while each helper is on, which Rust knows. */
+let hotkeysSent = "";
+function pushHotkeys(s: Settings) {
+  const on: Record<string, boolean> = { launcher: s.launcherHotkey, mic: s.micHotkey, pin: s.pinHotkey, paste: s.plainPaste };
+  const keys = Object.fromEntries(HOTKEYS.map((h) => [h.id, (on[h.id] ?? true) ? s.hotkeys[h.id] : ""]));
+  const sent = JSON.stringify(keys);
+  if (sent === hotkeysSent) return;
+  hotkeysSent = sent;
+  invoke("hotkeys_set", { keys }).catch((e) => console.warn("hotkeys:", e));
+}
+
 /** What the right-click menu shows right now. Re-run on every settings change while it's open. */
 function menuModel(): MenuModel {
   const f = brain.focus;
@@ -268,18 +283,34 @@ function menuModel(): MenuModel {
   }, { force: true });
   const until = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-  const status = f.running
-    ? `${f.s.phase === "work" ? "Focus" : "Break"} ${f.s.paused ? "paused" : "on"} · ${mmss(f.s.paused ? f.s.remaining : f.s.endsAt - Date.now())}`
-    : shushed ? `Quiet until ${until(settings.shhUntil)}`
-    : keepOn ? "Keeping you green" : "Keep Teams green is off";
+  // the one thing worth knowing now, with its button; a meeting shown here isn't repeated below
+  const nm = brain.nextMeeting();
+  const top = topLine({
+    focus: f.running ? { work: f.s.phase === "work", paused: f.s.paused, left: mmss(f.s.paused ? f.s.remaining : f.s.endsAt - Date.now()) } : null,
+    inCall: voice.inCall, micMuted,
+    meeting: nm ? { title: nm.title, mins: Math.round((nm.at - Date.now()) / 60_000), at: until(nm.at), today: new Date(nm.at).toDateString() === new Date().toDateString() } : null,
+    quiet: shushed ? until(settings.shhUntil) + (new Date(settings.shhUntil).toDateString() === new Date().toDateString() ? "" : " tomorrow") : settings.mode === "quiet" ? "" : null,
+    calendar: hasCalendar(), green: keepOn,
+    greeting: settings.userName ? `${greetWord()}, ${settings.userName}` : greetWord(),
+  });
+  const topAct: MenuAct | undefined = top.about === "focus" ? { label: "Stop", icon: "stop", fn: () => f.cmd("stop") }
+    : top.about !== "meeting" ? undefined
+    : nm!.url ? { label: "Join", icon: "external", fn: () => void joinMeeting(nm!.url).then((ok) => { if (!ok) oops("open the meeting link")(null); }) }
+    : { label: "Details", icon: "calendar", fn: () => brain.showNextMeeting() };
+
+  // quiet: for an hour, until the morning, or until you say
+  const morning = new Date();
+  if (morning.getHours() >= 5) morning.setDate(morning.getDate() + 1); // past midnight, "tomorrow" is after you've slept
+  morning.setHours(0, settings.keep.startMin, 0, 0);
+  const quietTill = (ms: number) => patchSettings((s) => { if (s.mode === "quiet") s.mode = s.modeBefore ?? "work"; s.shhUntil = ms; }).catch(oops("change quiet time"));
 
   // meeting hush: only during a call, and only when it's on in Settings
   const hushRow = voice.inCall && settings.hush.on && (brain.hushed.length > 0 || brain.hushSkipped);
 
   return {
-    title: greetWord(),
-    status,
-    statusAct: f.running ? { label: "Stop", icon: "stop", fn: () => f.cmd("stop") } : undefined,
+    title: top.title,
+    status: top.status,
+    statusAct: topAct,
     // three tiles, always: the first one follows the focus timer
     tiles: [
       !f.running
@@ -295,28 +326,29 @@ function menuModel(): MenuModel {
       value: settings.focus.work, on: !FOCUS_CHIPS.includes(settings.focus.work),
       fn: (m) => { f.cmd("start", m); if (settings.focus.work !== m) patchSettings((s) => { s.focus.work = m; }).catch(() => {}); },
     },
-    alerts: menuAlerts(),
+    alerts: menuAlerts(top.about === "meeting"),
     items: menuItems(panel, oops, asleep),
     seg: {
-      value: settings.mode,
+      value: shushed ? "quiet" : settings.mode,
       // one scale, loudest to quietest (it's also what Do not disturb and Chattiness used to be)
       options: [
         { value: "chill", label: "Chill", icon: "sparkles" },
         { value: "work", label: "Work", icon: "briefcase" },
         { value: "quiet", label: "Quiet", icon: "mute" },
       ],
-      pick: (v) => brain.setMode(v as Settings["mode"], true).catch(oops("change mode")),
+      // Quiet starts with an hour, so he's never silenced for good by accident; the row under it changes how long
+      pick: (v) => v === "quiet" ? quietTill(Date.now() + 60 * 60_000) : brain.setMode(v as Settings["mode"], true).catch(oops("change mode")),
+      sub: shushed || settings.mode === "quiet" ? [
+        { label: "1 hour", aria: "Quiet for 1 hour. Meetings and Claude still get through", on: shushed && settings.shhUntil < morning.getTime(), fn: () => quietTill(Date.now() + 60 * 60_000) },
+        { label: "Until tomorrow", aria: `Quiet until ${until(morning.getTime())} tomorrow. Meetings and Claude still get through`, on: shushed && settings.shhUntil >= morning.getTime(), fn: () => quietTill(morning.getTime()) },
+        { label: "Always", aria: "Quiet until you pick another mode. Meetings and Claude still get through", on: !shushed, fn: () => patchSettings((s) => { if (s.mode !== "quiet") s.modeBefore = s.mode; s.mode = "quiet"; s.shhUntil = 0; }).catch(oops("change mode")) },
+      ] : undefined,
     },
     toggles: [
       {
         label: "Keep Teams green", short: "Teams green", icon: "dot", on: keepOn,
         hint: keepOn ? "Nudges input while you're away" : "Teams may show you as Away",
         fn: () => patchSettings((s) => { s.keep.enabled = !keepOn; }).catch(oops("change keep-alive")),
-      },
-      {
-        label: "Quiet for 1 hour", short: "Quiet 1 h", icon: "zzz", on: shushed,
-        hint: shushed ? `Until ${until(settings.shhUntil)}; meetings and Claude still get through` : "Quiet mode for an hour; meetings and Claude still get through",
-        fn: () => (shushed ? brain.unshh(true) : brain.shh(60, true)).catch(oops("change quiet time")),
       },
       ...(hushRow ? [{
         label: "Meeting hush: background apps turned down", short: "Meeting hush", icon: "leaf", on: !brain.hushSkipped,
@@ -336,7 +368,7 @@ function menuModel(): MenuModel {
       }] : []),
       // only when it matters: you're in a call, or the mic is already muted
       ...(voice.inCall || micMuted ? [{
-        label: "Mute microphone", short: "Mute mic", icon: "micOff", on: micMuted, hint: settings.micHotkey ? "Ctrl + Alt + M" : "Every app hears silence",
+        label: "Mute microphone", short: "Mute mic", icon: "micOff", on: micMuted, hint: settings.micHotkey ? keysOf("mic") : "Every app hears silence",
         fn: () => { invoke<boolean>("mic_mute", { on: !micMuted }).then((m) => showMic(m, true)).catch(oops("mute the microphone")); },
       }] : []),
     ],
@@ -371,13 +403,13 @@ function focusChips(): MenuModel["chips"] {
 }
 
 /** Things that want you right now. Their own group at the top of the list, so the rest never moves. */
-function menuAlerts(): MenuAct[] {
+function menuAlerts(meetingOnTop: boolean): MenuAct[] {
   const cc = claude ? countLabel(claude.counts()) : "";
   const plan = brain.usageLabel;
   // the next meeting, once it's within the hour (Join from its bubble)
   const nm = brain.nextMeeting(), nmIn = nm ? Math.round((nm.at - Date.now()) / 60_000) : 0;
   const all: (MenuAct | null)[] = [
-    nm && nmIn <= 60 ? {
+    nm && nmIn <= 60 && !meetingOnTop ? {
       label: `${nmIn <= 0 ? "Now" : nmIn < 60 ? `In ${nmIn} min` : "In 1 h"}: ${nm.title.length > 22 ? nm.title.slice(0, 21) + "…" : nm.title}`,
       icon: "clock", fn: () => brain.showNextMeeting(), tip: nm.url ? "Your next meeting. Click for the Join button" : "Your next meeting",
     } : null,
@@ -389,16 +421,23 @@ function menuAlerts(): MenuAct[] {
     brain.loose.length ? { label: `Loose ends · ${brain.loose.length}`, icon: "folder", fn: () => void brain.checkLoose(true, true), tip: "Repos with uncommitted or unpushed work" } : null,
     copiedVideo ? { label: "Download copied link…", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo), tip: "Save the video you copied, as MP4 or MP3" } : null,
   ];
-  return all.filter((a): a is MenuAct => !!a);
+  const list = all.filter((a): a is MenuAct => !!a);
+  if (alertsMore || list.length <= 3) return list;
+  // more than three stop reading as "needs you": the first two, and the rest a click away
+  const rest = list.slice(2);
+  return [...list.slice(0, 2), {
+    label: `${rest.length} more`, icon: "dots", expands: true, tip: rest.map((a) => a.label.replace(/…$/, "")).join(", "),
+    fn: () => { alertsMore = true; ui.refreshMenu(); },
+  }];
 }
 
-/** The list shows these first; the rest of what you switched on waits behind "More…", so the menu
- *  stays short (the live ones, like Dev servers, only appear while they have something). */
-const MENU_FIRST: MenuItemId[] = ["ports", "updates", "bright", "copytext", "pinsnip", "phone", "day", "launcher"];
 /** "More…" was opened (until the menu closes) */
 let menuMore = false;
+/** …and so was "n more" under what needs you */
+let alertsMore = false;
 
-/** The list section: the entries you switched on in Settings → Right-click menu. "…" = opens more. */
+/** The list section: the entries you put in the menu in Settings → Right-click menu, then "More…" with the
+ *  ones you put there, so the menu stays short. "…" = opens more. */
 function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (e: unknown) => void, asleep: boolean): MenuAct[] {
   const all: [MenuItemId, MenuAct][] = [
     ...(devPorts.length ? [["ports", { label: `Dev servers · ${devPorts.length}`, icon: "plug", fn: showPorts, tip: "What's running on which port. Open it, or stop the one in your way" }]] as [MenuItemId, MenuAct][] : []),
@@ -406,10 +445,10 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     // only with a second screen: on a laptop alone, Windows' own slider already does this
     ...(brain.multiScreen ? [["bright", { label: "Brightness…", icon: "sun", fn: () => void showBrightness(), tip: "Every screen's brightness, external monitors too" }]] as [MenuItemId, MenuAct][] : []),
     ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
-    ["pinsnip", { label: "Pin a snip…", icon: "monitor", fn: pinSnip, tip: "Snip an area and keep it floating on top. Ctrl+Alt+T keeps any window on top" }],
+    ["pinsnip", { label: "Pin a snip…", icon: "monitor", fn: pinSnip, tip: `Snip an area and keep it floating on top.${settings.pinHotkey ? ` ${keysOf("pin")} keeps any window on top` : ""}` }],
     ...(phoneLinked() ? [["phone", { label: "Phone…", icon: "phone", fn: panel("phone"), tip: "Send text, links and files to your phone, and see what came from it" }]] as [MenuItemId, MenuAct][] : []),
-    ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: "Your last 30 copies. Ctrl+Alt+V pastes as plain text" }],
-    ["launcher", { label: "Launcher…", icon: "rocket", fn: panel("launcher"), tip: "Open apps, folders and sites. Ctrl+Alt+Space from anywhere" }],
+    ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: `Your last 30 copies.${settings.plainPaste ? ` ${keysOf("paste")} pastes as plain text` : ""}` }],
+    ["launcher", { label: "Launcher…", icon: "rocket", fn: panel("launcher"), tip: `Open apps, folders and sites.${settings.launcherHotkey ? ` ${keysOf("launcher")} from anywhere` : ""}` }],
     ["reminders", { label: "Reminders…", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns" }],
     ["day", { label: "My day…", icon: "comic", fn: panel("day"), tip: "Your day as a comic, standup notes and the weekly report" }],
     ["brief", { label: "Today's brief", icon: "calendar", fn: () => void brain.showBrief(true), tip: "Meetings ahead, your longest free stretch, GitHub and loose ends" }],
@@ -418,14 +457,14 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ["nap", { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }), tip: asleep ? "Wake him up" : "He naps until you wake him" }],
     ["surprise", { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }), tip: "A random trick" }],
     ["crazy", { label: "Go crazy", icon: "zap", fn: () => void goCrazy(), tip: "A stunt: jetpack, headspin, DVD bounce, zoomies, ninja or fireworks" }],
-    ["lab", { label: "Animation lab…", icon: "film", fn: panel("lab"), tip: "Play any of his animations" }],
+    ["lab", { label: "Animations…", icon: "film", fn: panel("lab"), tip: "Play any of his animations" }],
   ];
-  const shown = all.filter(([id]) => menuShows(settings.menu, id));
-  const first = shown.filter(([id]) => MENU_FIRST.includes(id)), rest = shown.filter(([id]) => !MENU_FIRST.includes(id));
-  for (const f of extraMenu) { const it = f(); if (it) first.push(["ai" as MenuItemId, it]); }
-  // one leftover isn't worth a "More…" row of its own
-  if (menuMore || rest.length <= 1) return [...first, ...rest].map(([, it]) => it);
-  return [...first.map(([, it]) => it), {
+  // what the AI helpers add sits with the entries that show straight away
+  const ai = extraMenu.flatMap((f) => { const it = f(); return it ? [it] : []; });
+  const { first, rest } = splitMenu(all, ([id]) => menuPlace(settings, id));
+  const top = first.filter(([id]) => menuPlace(settings, id) === "menu"), last = first.filter(([id]) => menuPlace(settings, id) !== "menu");
+  if (menuMore || !rest.length) return [...top.map(([, it]) => it), ...ai, ...[...last, ...rest].map(([, it]) => it)];
+  return [...top.map(([, it]) => it), ...ai, {
     label: `More (${rest.length})…`, icon: "dots", expands: true, tip: rest.map(([, it]) => it.label.replace(/…$/, "")).join(", "),
     fn: () => { menuMore = true; ui.refreshMenu(); },
   }];
@@ -693,7 +732,7 @@ function chipsTick() {
   // in a call (or still muted after one): mute / unmute the microphone
   ui.setChip("mic", !ok || !(voice.inCall || micMuted) ? null : {
     icon: micMuted ? "micOff" : "mic", alert: micMuted, on: micMuted, tip: micMuted ? "Unmute mic" : "Mute mic",
-    label: micMuted ? "Your mic is muted. Click to unmute" : `Mute your mic${settings.micHotkey ? " (Ctrl+Alt+M)" : ""}`,
+    label: micMuted ? "Your mic is muted. Click to unmute" : `Mute your mic${settings.micHotkey ? ` (${keysOf("mic")})` : ""}`,
     fn: () => { invoke<boolean>("mic_mute", { on: !micMuted }).then((m) => showMic(m, true)).catch((e) => ui.say(`Couldn't change the microphone: ${escHtml(String(e))} 😕`, { html: true, ms: 3500 })); },
   });
 
@@ -896,14 +935,14 @@ function pinSnip() {
   });
 }
 
-/** Ctrl+Alt+T (Rust): the window you're in now stays on top, or goes back to normal. */
+/** The keep-on-top hotkey (Rust): the window you're in now stays on top, or goes back to normal. */
 function onPinWindow(p: { on?: boolean; title?: string; error?: string }) {
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
   const t = p.title ?? "";
   const name = `<b>${esc(t.length > 36 ? t.slice(0, 35) + "…" : t)}</b>`;
-  if (p.error === "none") ui.say("Click the window you want on top, then press Ctrl+Alt+T 📌", { ms: 3500 });
+  if (p.error === "none") ui.say(`Click the window you want on top, then press ${keysOf("pin")} 📌`, { ms: 3500 });
   else if (p.error) ui.say(`Windows won't let me pin ${name}. It's probably running as administrator 😕`, { html: true, ms: 4500 });
-  else ui.say(p.on ? `📌 ${name} stays on top<br><small>Ctrl+Alt+T again to let it go</small>` : `${name} is back to normal`, { html: true, ms: p.on ? 3200 : 2200 });
+  else ui.say(p.on ? `📌 ${name} stays on top<br><small>${keysOf("pin")} again to let it go</small>` : `${name} is back to normal`, { html: true, ms: p.on ? 3200 : 2200 });
 }
 
 /** Which Claude Code sessions are working or waiting, and for how long. */
@@ -1041,9 +1080,7 @@ function showInsight(i: Insight) {
 async function boot() {
   settings = await loadSettings();
   invoke("set_capture_hidden", { hidden: settings.hideFromCapture }).catch(() => {});
-  invoke("set_plain_paste", { on: settings.plainPaste }).catch((e) => console.warn("plain paste hotkey:", e));
-  invoke("set_mic_hotkey", { on: settings.micHotkey }).catch((e) => console.warn("mic hotkey:", e));
-  invoke("set_pin_hotkey", { on: settings.pinHotkey }).catch((e) => console.warn("pin hotkey:", e));
+  pushHotkeys(settings);
   invoke("snippets_set", { on: settings.snippets.on, list: settings.snippets.list }).catch((e) => console.warn("text shortcuts:", e));
   applyLook(settings);
   await buddy.world.init();
@@ -1095,7 +1132,7 @@ async function boot() {
   startUpdateChecks(buddy, ui, () => ({ away: brain.presence.locked || brain.awayMs >= 10 * 60_000, busy: voice.inCall || brain.focus.running || claudeBusy() }));
   brain.calendar.onChange = () => ui.refreshMenu();
   await brain.calendar.start();
-  // Microphone: Ctrl+Alt+M (Rust) or the menu switch toggles it; a poll catches changes made elsewhere.
+  // Microphone: its hotkey (Rust) or the menu switch toggles it; a poll catches changes made elsewhere.
   await listen<{ on?: boolean; title?: string; error?: string }>("pin-window", (e) => onPinWindow(e.payload));
   await listen<{ muted?: boolean; error?: string }>("mic-mute", (e) => {
     if (e.payload.error) { ui.say(`Couldn't mute: ${e.payload.error} 😕`, { ms: 3000 }); return; }
@@ -1259,9 +1296,7 @@ async function boot() {
     invoke("set_typing", { on: s.play.typing }).catch(() => {});
     invoke("set_dnd", { on: s.mode === "quiet" });
     invoke("set_capture_hidden", { hidden: s.hideFromCapture }).catch(() => {});
-    invoke("set_plain_paste", { on: s.plainPaste }).catch((e) => console.warn("plain paste hotkey:", e));
-    invoke("set_mic_hotkey", { on: s.micHotkey }).catch((e) => console.warn("mic hotkey:", e));
-    invoke("set_pin_hotkey", { on: s.pinHotkey }).catch((e) => console.warn("pin hotkey:", e));
+    pushHotkeys(s);
     ui.refreshMenu(); // a switch in the menu flipped: show its new state
   });
 

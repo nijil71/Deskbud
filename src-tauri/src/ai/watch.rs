@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::win;
 
 /// What can be watched (the model's `text` for the watch tool).
-pub const KINDS: &[&str] = &["download", "app_closes", "cpu_idle", "battery_low", "charged", "unplugged", "plugged_in", "call_ends", "activity"];
+pub const KINDS: &[&str] = &["download", "app_closes", "cpu_idle", "battery_low", "charged", "unplugged", "plugged_in", "call_ends", "activity", "screen", "screen_gone"];
 const TICK: Duration = Duration::from_secs(5);
 const LIFETIME: u64 = 24 * 3600;
 const MAX: usize = 8;
@@ -23,7 +23,7 @@ const PARTIAL: &[&str] = &["crdownload", "part", "partial", "tmp", "download", "
 pub struct Watch {
     pub id: u64,
     pub what: String,
-    /// a file-name word (download) or an app (app_closes)
+    /// a file-name word (download), an app (app_closes), or "window > words" (screen, screen_gone)
     pub name: String,
     /// a file kind (download): image, pdf, video…
     pub kind: String,
@@ -83,6 +83,14 @@ pub fn describe(w: &Watch) -> String {
         "plugged_in" => "the charger to be plugged in".into(),
         "call_ends" => "your call to end".into(),
         "activity" => "anyone using the PC".into(),
+        "screen" => {
+            let (win, words) = split_screen(&w.name);
+            format!("{} to show “{}”", win, words.trim_matches('"'))
+        }
+        "screen_gone" => {
+            let (win, words) = split_screen(&w.name);
+            format!("“{}” to go away in {}", words.trim_matches('"'), win)
+        }
         _ => w.what.clone(),
     }
 }
@@ -105,6 +113,29 @@ pub fn add(mut w: Watch) -> Result<String, String> {
             w.name = running[0].clone();
         }
         "call_ends" if !win::mic_in_use() => return Err("You're not in a call right now (nothing is using the mic).".into()),
+        "screen" | "screen_gone" => {
+            let (mut name, words) = split_screen(&w.name);
+            if words.trim_matches('"').trim().is_empty() {
+                return Err("What should I watch for? Tell me the words it will show, like “tell me when VS Code says build succeeded”.".into());
+            }
+            // no window named: the one in front when you asked
+            if name.is_empty() {
+                name = super::control::app_windows().into_iter().find(|x| !x.remote && !x.minimized).map(|x| x.app).unwrap_or_default();
+            }
+            let wins = screen_windows(&name);
+            if wins.is_empty() {
+                return Err(format!("Nothing called “{name}” is open on the PC, so there's nothing to watch."));
+            }
+            let now = wins.iter().take(3).any(|x| shows(&window_words(x), &words));
+            let app = wins[0].app.clone();
+            w.name = format!("{name} > {words}");
+            if w.what == "screen_gone" && !now {
+                return Err(format!("{app} doesn't show “{}” right now, so it's already gone.", words.trim_matches('"')));
+            }
+            if w.what == "screen" && now {
+                pre = Some(format!("{app} already shows “{}”. I'll tell you the next time it does (after it goes away).", words.trim_matches('"')));
+            }
+        }
         "battery_low" => {
             let (has, pct, _) = win::battery();
             if !has {
@@ -169,6 +200,45 @@ pub fn stop(id: u64) -> Option<Watch> {
     let w = list.remove(k);
     save(&list);
     Some(w)
+}
+
+/// "vs code > build succeeded" → ("vs code", "build succeeded"); no window → ("", words).
+pub fn split_screen(name: &str) -> (String, String) {
+    match name.split_once('>') {
+        Some((a, b)) => (a.trim().to_string(), b.trim().to_string()),
+        None => (String::new(), name.trim().to_string()),
+    }
+}
+
+/// The windows a screen watch means (never a remote desktop's).
+fn screen_windows(name: &str) -> Vec<super::control::AppWin> {
+    let n = name.trim().to_lowercase();
+    if n.is_empty() {
+        return Vec::new();
+    }
+    super::control::app_windows().into_iter().filter(|w| !w.remote && (w.app.to_lowercase().contains(&n) || w.title.to_lowercase().contains(&n) || w.exe.to_lowercase().contains(&n))).collect()
+}
+
+/// Everything a window shows as words: its title and its controls' text (read, never logged).
+fn window_words(w: &super::control::AppWin) -> String {
+    format!("{}\n{}", w.title, super::doer::window_text(w.hwnd)).to_lowercase()
+}
+
+/// Words that say nothing about what to look for ("a message from Sunny" → "sunny").
+const FILLER: &[&str] = &["a", "an", "the", "message", "messages", "from", "notification", "word", "words", "text", "saying", "says", "that", "with", "new", "any", "some", "to", "of", "is", "it", "in", "on", "me", "my"];
+
+/// The window's words have it: a quoted phrase exactly, else every word that says something.
+fn shows(text_low: &str, words: &str) -> bool {
+    let w = words.trim().to_lowercase();
+    if w.len() > 2 && w.starts_with('"') && w.ends_with('"') {
+        return text_low.contains(w.trim_matches('"').trim());
+    }
+    let key: Vec<&str> = w.split(|c: char| !c.is_alphanumeric() && c != '%').filter(|x| !x.is_empty() && !FILLER.contains(x)).collect();
+    if key.is_empty() {
+        return !w.is_empty() && text_low.contains(&w);
+    }
+    let tw: std::collections::HashSet<&str> = text_low.split(|c: char| !c.is_alphanumeric() && c != '%').collect();
+    key.iter().all(|k| tw.contains(k))
 }
 
 /// Process names (without .exe) of running programs whose name has this word.
@@ -306,6 +376,35 @@ fn check(w: &Watch, s: &mut Seen, cpu: f32) -> Option<Fired> {
             }
             (s.armed && ac).then(|| Fired { say: format!("🔌 The charger is plugged in (battery {pct}%)."), file: None })
         }
+        // the window's words, every other tick (reading a big window takes a moment); a change, not a
+        // state: "screen" fires once the words come after a look without them, "screen_gone" once
+        // they leave after a look with them
+        "screen" | "screen_gone" => {
+            if s.ticks % 2 == 0 {
+                return None;
+            }
+            let (name, words) = split_screen(&w.name);
+            let wins = screen_windows(&name);
+            if wins.is_empty() {
+                s.gone += 1;
+                return (s.gone >= 3).then(|| Fired { say: format!("{name} closed, so I stopped watching for {}.", describe(w)), file: None });
+            }
+            s.gone = 0;
+            let now = wins.iter().take(3).any(|x| shows(&window_words(x), &words));
+            let app = &wins[0].app;
+            let shown = words.trim_matches('"');
+            if w.what == "screen" {
+                if !now {
+                    s.armed = true;
+                }
+                (now && s.armed).then(|| Fired { say: format!("👀 {app} shows “{shown}” now."), file: None })
+            } else {
+                if now {
+                    s.armed = true;
+                }
+                (!now && s.armed).then(|| Fired { say: format!("✅ “{shown}” is gone from {app}."), file: None })
+            }
+        }
         "call_ends" => {
             if win::mic_in_use() {
                 s.gone = 0;
@@ -379,6 +478,51 @@ mod tests {
 
     fn w(what: &str) -> Watch {
         Watch { id: 0, what: what.into(), name: String::new(), kind: String::new(), count: 0, send: false, shot: false, since: 0 }
+    }
+
+    /// How long reading each open window's words takes (prints times and sizes only, no words).
+    #[test]
+    #[ignore]
+    fn screen_read_speed() {
+        for w in super::super::control::app_windows().into_iter().filter(|w| !w.remote) {
+            let t0 = std::time::Instant::now();
+            let n = window_words(&w).chars().count();
+            eprintln!("{:20} minimized={:5} {:6} chars in {:.2} s", w.app, w.minimized, n, t0.elapsed().as_secs_f32());
+        }
+    }
+
+    /// A screen watch for real, on the checks the app runs: WATCH_KIND=screen|screen_gone
+    /// WATCH_NAME="window > words". Prints what it would message (at most 3 min).
+    #[test]
+    #[ignore]
+    fn screen_live() {
+        let x = Watch { name: std::env::var("WATCH_NAME").unwrap(), ..w(&std::env::var("WATCH_KIND").unwrap()) };
+        let mut s = Seen::default();
+        let t0 = std::time::Instant::now();
+        while t0.elapsed() < std::time::Duration::from_secs(180) {
+            if let Some(f) = check(&x, &mut s, 0.0) {
+                eprintln!("FIRED after {:.0} s: {}", t0.elapsed().as_secs_f32(), f.say);
+                return;
+            }
+            std::thread::sleep(TICK);
+        }
+        panic!("never fired");
+    }
+
+    #[test]
+    fn screen_words() {
+        assert_eq!(split_screen("vs code > build succeeded"), ("vs code".into(), "build succeeded".into()));
+        assert_eq!(split_screen("done"), ("".into(), "done".into()));
+        let page = "teams\nchat\nsunny: are you free?\nbuild succeeded in 4.2 s";
+        assert!(shows(page, "a message from Sunny"));
+        assert!(shows(page, "build succeeded"));
+        assert!(!shows(page, "build failed"));
+        assert!(shows(page, "\"succeeded in 4.2\""));
+        assert!(!shows(page, "\"succeeded in 5\""));
+        // whole words, not parts of them
+        assert!(!shows("rebuilding", "build"));
+        assert_eq!(describe(&Watch { name: "chrome > \"Uploading\"".into(), ..w("screen_gone") }), "“Uploading” to go away in chrome");
+        assert_eq!(describe(&Watch { name: "vs code > build succeeded".into(), ..w("screen") }), "vs code to show “build succeeded”");
     }
 
     #[test]

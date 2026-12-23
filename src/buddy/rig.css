@@ -6,7 +6,7 @@
 .rig:active { cursor: grabbing; }
 
 /* ---- ink style ---- */
-.rig .shadow { fill: #000; opacity: .16; }
+.rig .shadow { fill: #000; fill-opacity: .16; } /* (opacity itself is the rig's: it fades as he leaves the ground) */
 .rig .ln { fill: none; stroke: var(--ink); stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
 .rig .ln.thin { stroke-width: 2.6; }
 /* .ink-f / .hair / .leg / .arm are deliberately not scoped under .rig: the outline draws them a

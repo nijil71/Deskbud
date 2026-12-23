@@ -10,6 +10,8 @@ import { basePose, blendPose, copyPose, easeInOut, rand, Spring, clamp, Inertial
 export type Fps = "high" | "mid" | "idle" | "low";
 
 export interface SayOpts {
+  /** an answer to something you just said: it may cover a bubble with buttons, which comes back after */
+  over?: boolean;
   ms?: number;                     // auto-hide after; 0 = stay until dismissed
   thought?: boolean;               // cloud-style thought bubble
   buttons?: { label: string; fn: () => void; primary?: boolean }[];
@@ -111,6 +113,8 @@ export class Buddy {
   hidden = false;
   forceFps: Fps | null = null;
   onFrame?: (dt: number) => void;
+  /** light around him (aura.ts): drawn every frame, at full speed, for as long as it's set */
+  glow?: (dt: number) => void;
   /** speech bubble hook, wired up by the UI layer */
   say?: (text: string, opts?: SayOpts) => void;
   /** while > time, the mouth lip-syncs (a speech bubble is up) */
@@ -207,6 +211,8 @@ export class Buddy {
   }
 
   get cursorLocal() { return this.cursor; }
+  /** The mouse pointer on the screen, physical px. */
+  get pointer() { return this.cursorScreen; }
 
   /** The mouse pointer is on him (his hit box), or left it less than 0.4 s ago. */
   cursorOver(): boolean {
@@ -246,7 +252,7 @@ export class Buddy {
 
   private fpsNow(): Fps {
     if (this.forceFps) return this.forceFps;
-    if (this.dragging || this.world.surface.kind === "air") return "high";
+    if (this.dragging || this.glow || this.world.surface.kind === "air") return "high";
     let f: Fps = this.cur?.a.fps ?? "idle";
     if (this.blendT < 1 && f !== "high") f = "mid";
     if (this.fx.active && (f === "idle" || f === "low")) f = "mid";
@@ -451,6 +457,7 @@ export class Buddy {
 
     this.rig.talking = this.time < this.talkUntil;
     this.rig.render(this.pose, dt);
+    this.glow?.(dt);
     this.fx.update(dt);
 
     this.boilAcc += dt;

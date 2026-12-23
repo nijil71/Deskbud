@@ -9,12 +9,12 @@
 //! a choice) the features in use stay on, taken from the old switches (autofix-off, prewarm-on,
 //! agent.json). Anywhere else everything starts off.
 //!
-//! Hotkeys live here too, in one thread, so a feature switched off gives its keys back at once:
+//! Which helpers' hotkeys to hold is decided here (hotkeys.rs takes them), so a feature switched off
+//! gives its keys back at once. The keys they start with:
 //! Ctrl+Alt+R (text actions), Ctrl+Alt+F (fix in place), Ctrl+Alt+Shift+F (auto-fix on/off).
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{OnceLock, RwLock};
 use tauri::{AppHandle, Emitter, Listener};
 
@@ -37,8 +37,8 @@ pub struct Cfg {
     pub find: bool,
     /// the phone agent (experimental): does what you ask from Telegram
     pub phone: bool,
-    /// writing on the bigger model when there's room (else the small, quicker one)
-    pub better_writing: bool,
+    /// "Hey buddy" (experimental): the microphone, and understanding what you say on this PC
+    pub talk: bool,
     /// start the text model while you type, before you ask (experimental)
     pub prewarm: bool,
     /// which model each kind of work runs on
@@ -112,7 +112,7 @@ pub enum Choice {
 
 impl Default for Cfg {
     fn default() -> Self {
-        Cfg { on: false, writing: false, fix_in_place: false, autofix: false, tidy: false, find: false, phone: false, better_writing: false, prewarm: false, models: Models::default() }
+        Cfg { on: false, writing: false, fix_in_place: false, autofix: false, tidy: false, find: false, phone: false, talk: false, prewarm: false, models: Models::default() }
     }
 }
 
@@ -124,6 +124,7 @@ pub enum Feature {
     Tidy,
     Find,
     Phone,
+    Talk,
     Prewarm,
 }
 
@@ -138,6 +139,7 @@ impl Cfg {
                 Feature::Tidy => self.tidy,
                 Feature::Find => self.find,
                 Feature::Phone => self.phone,
+                Feature::Talk => self.talk,
                 // it warms the text model: only with something that uses it
                 Feature::Prewarm => self.prewarm && (self.writing || self.fix_in_place),
             }
@@ -153,7 +155,7 @@ impl Cfg {
             tidy: true,
             find: true,
             phone: old.agent_on,
-            better_writing: old.prefer != "small",
+            talk: false,
             prewarm: old.prewarm_on,
             models: Models::default(),
         }
@@ -165,7 +167,6 @@ struct Old {
     autofix_off: bool,
     prewarm_on: bool,
     agent_on: bool,
-    prefer: String,
 }
 
 fn file() -> PathBuf {
@@ -179,11 +180,17 @@ fn cell() -> &'static RwLock<Cfg> {
 
 fn load() -> Cfg {
     if let Ok(s) = std::fs::read_to_string(file()) {
-        if let Ok(c) = serde_json::from_str::<Cfg>(&s) {
+        if let Ok(mut c) = serde_json::from_str::<Cfg>(&s) {
+            // (before it had a switch here, voice was on when this file was there)
+            if !s.contains("\"talk\"") && engine::base_dir().join("voice").join("on").exists() {
+                c.talk = true;
+                save(&c);
+            }
             return c;
         }
     }
-    let had_models = engine::server_exe().exists() && !engine::text_models().is_empty();
+    // models from before AI was a choice lived in llm\models
+    let had_models = engine::server_exe().exists() && !engine::ggufs(&engine::llm_dir().join("models")).is_empty();
     let c = if had_models {
         let base = engine::base_dir();
         let agent_on = std::fs::read_to_string(base.join("agent.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v["on"].as_bool()).unwrap_or(true);
@@ -191,7 +198,6 @@ fn load() -> Cfg {
             autofix_off: base.join("autofix-off").exists(),
             prewarm_on: engine::llm_dir().join("prewarm-on").exists(),
             agent_on,
-            prefer: std::fs::read_to_string(engine::llm_dir().join("prefer.txt")).map(|s| s.trim().to_string()).unwrap_or_else(|_| "auto".into()),
         };
         Cfg::migrated(&old)
     } else {
@@ -249,7 +255,7 @@ pub fn update(app: &AppHandle, patch: &Value) {
     save(&now);
     resync_hotkeys();
     // a role's model changed: stop what runs the old one (the next use starts the right one)
-    if before.models.writing != now.models.writing || before.better_writing != now.better_writing {
+    if before.models.writing != now.models.writing {
         super::textfx::stop_server(app);
     }
     if before.models.brain != now.models.brain {
@@ -312,84 +318,50 @@ pub fn setup(app: &AppHandle) {
             update(&a, &v);
         }
     });
-    hotkey_thread(app.clone());
 }
 
 // ------------------------------------------------------------------ hotkeys
 
-const HK_WRITE: i32 = 0x7f01;
-const HK_FIX: i32 = 0x7f02;
-const HK_AUTOFIX: i32 = 0x7f03;
-/// a message to the hotkey thread: take or give back keys for the settings now
-const WM_RESYNC: u32 = 0x8000 + 0x41; // WM_APP + 0x41
-
-static HOTKEY_THREAD: AtomicU32 = AtomicU32::new(0);
-
-fn resync_hotkeys() {
-    use windows::Win32::Foundation::{LPARAM, WPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
-    let t = HOTKEY_THREAD.load(Ordering::SeqCst);
-    if t != 0 {
-        unsafe {
-            let _ = PostThreadMessageW(t, WM_RESYNC, WPARAM(0), LPARAM(0));
-        }
-    }
+/// Take or give back keys for the settings now (hotkeys.rs has the thread, and which keys they are).
+pub(super) fn resync_hotkeys() {
+    crate::hotkeys::resync();
 }
 
-/// Which keys the settings want: (id, modifiers, key, name).
-fn wanted(c: &Cfg) -> Vec<(i32, bool, u32, &'static str)> {
-    let mut v = Vec::new();
-    if c.has(Feature::Writing) {
-        v.push((HK_WRITE, false, 0x52, "Ctrl+Alt+R")); // R
-    }
-    // Ctrl+Alt+F takes the shortcut from every app while it's on (Outlook's "forward as attachment")
-    if c.has(Feature::FixInPlace) {
-        v.push((HK_FIX, false, 0x46, "Ctrl+Alt+F"));
-    }
-    // auto-fix's on/off key: while any writing help is on, so it can be switched back on too
-    if c.on && (c.writing || c.fix_in_place || c.autofix) {
-        v.push((HK_AUTOFIX, true, 0x46, "Ctrl+Alt+Shift+F"));
+/// Whose keys to hold now.
+pub(crate) fn wanted_hotkeys() -> Vec<&'static str> {
+    let mut v = wanted(&get());
+    if super::voice::on() {
+        v.push("talk");
     }
     v
 }
 
-fn hotkey_thread(app: AppHandle) {
-    use windows::Win32::System::Threading::GetCurrentThreadId;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};
-    use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, PeekMessageW, MSG, PM_NOREMOVE, WM_HOTKEY};
-    std::thread::spawn(move || unsafe {
-        // a message queue first, so a resync posted right away isn't lost
-        let mut msg = MSG::default();
-        let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
-        HOTKEY_THREAD.store(GetCurrentThreadId(), Ordering::SeqCst);
-        let mut held: Vec<i32> = Vec::new();
-        let sync = |held: &mut Vec<i32>| {
-            for id in held.drain(..) {
-                let _ = UnregisterHotKey(None, id);
-            }
-            for (id, shift, vk, name) in wanted(&get()) {
-                let m = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT | if shift { MOD_SHIFT } else { Default::default() };
-                match RegisterHotKey(None, id, m, vk) {
-                    Ok(()) => held.push(id),
-                    Err(e) => eprintln!("{name}: {e}"),
-                }
-            }
-        };
-        sync(&mut held);
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if msg.message == WM_RESYNC {
-                sync(&mut held);
-            } else if msg.message == WM_HOTKEY {
-                let app = app.clone();
-                match msg.wParam.0 as i32 {
-                    HK_WRITE => drop(std::thread::spawn(move || super::textfx::trigger(&app))),
-                    HK_FIX => drop(std::thread::spawn(move || super::textfx::fix_in_place(&app))),
-                    HK_AUTOFIX => super::autofix::set(&app, !super::autofix::enabled(), true),
-                    _ => {}
-                }
-            }
-        }
-    });
+fn wanted(c: &Cfg) -> Vec<&'static str> {
+    let mut v = Vec::new();
+    if c.has(Feature::Writing) {
+        v.push("writing");
+    }
+    if c.has(Feature::FixInPlace) {
+        v.push("fix");
+    }
+    // auto-fix's on/off key: while any writing help is on, so it can be switched back on too
+    if c.on && (c.writing || c.fix_in_place || c.autofix) {
+        v.push("autofix");
+    }
+    v
+}
+
+/// One of them was pressed.
+pub(crate) fn hotkey(app: &AppHandle, id: &str) {
+    let app = app.clone();
+    match id {
+        "writing" => drop(std::thread::spawn(move || super::textfx::trigger(&app))),
+        "fix" => drop(std::thread::spawn(move || super::textfx::fix_in_place(&app))),
+        // hold to talk to him (voice.rs)
+        "talk" => drop(std::thread::spawn(super::voice::hold)),
+        "autofix" => super::autofix::set(&app, !super::autofix::enabled(), true),
+        _ => {}
+    }
 }
 
 #[cfg(test)]
@@ -398,8 +370,8 @@ mod tests {
 
     #[test]
     fn off_means_every_feature_off() {
-        let c = Cfg { on: false, writing: true, fix_in_place: true, autofix: true, tidy: true, find: true, phone: true, better_writing: true, prewarm: true, models: Models::default() };
-        for f in [Feature::Writing, Feature::FixInPlace, Feature::Autofix, Feature::Tidy, Feature::Find, Feature::Phone, Feature::Prewarm] {
+        let c = Cfg { on: false, writing: true, fix_in_place: true, autofix: true, tidy: true, find: true, phone: true, talk: true, prewarm: true, models: Models::default() };
+        for f in [Feature::Writing, Feature::FixInPlace, Feature::Autofix, Feature::Tidy, Feature::Find, Feature::Phone, Feature::Talk, Feature::Prewarm] {
             assert!(!c.has(f), "{f:?}");
         }
         assert!(wanted(&c).is_empty());
@@ -409,21 +381,20 @@ mod tests {
     #[test]
     fn each_feature_takes_only_its_keys() {
         let c = Cfg { on: true, writing: true, ..Default::default() };
-        let ids: Vec<i32> = wanted(&c).iter().map(|w| w.0).collect();
-        assert_eq!(ids, vec![HK_WRITE, HK_AUTOFIX]);
+        assert_eq!(wanted(&c), ["writing", "autofix"]);
         let c = Cfg { on: true, autofix: true, ..Default::default() };
-        assert_eq!(wanted(&c).iter().map(|w| w.0).collect::<Vec<_>>(), vec![HK_AUTOFIX]);
+        assert_eq!(wanted(&c), ["autofix"]);
         // pre-warm needs something that uses the text model
         assert!(!Cfg { on: true, prewarm: true, tidy: true, ..Default::default() }.has(Feature::Prewarm));
     }
 
     #[test]
     fn an_existing_setup_keeps_its_features() {
-        let c = Cfg::migrated(&Old { autofix_off: true, prewarm_on: false, agent_on: true, prefer: "auto".into() });
-        assert!(c.on && c.writing && c.fix_in_place && c.tidy && c.find && c.phone && c.better_writing);
+        let c = Cfg::migrated(&Old { autofix_off: true, prewarm_on: false, agent_on: true });
+        assert!(c.on && c.writing && c.fix_in_place && c.tidy && c.find && c.phone);
         assert!(!c.autofix && !c.prewarm);
-        let c = Cfg::migrated(&Old { autofix_off: false, prewarm_on: true, agent_on: false, prefer: "small".into() });
-        assert!(c.autofix && c.prewarm && !c.phone && !c.better_writing);
+        let c = Cfg::migrated(&Old { autofix_off: false, prewarm_on: true, agent_on: false });
+        assert!(c.autofix && c.prewarm && !c.phone);
     }
 
     #[test]

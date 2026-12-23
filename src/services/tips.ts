@@ -3,6 +3,7 @@
 //  • spoken through Voice (hourly budget, natural pauses, never in calls or Quiet mode)
 //  • waving tips away twice mutes them all (Voice's usual rule, key "tips")
 //  • only for things you haven't found yourself (each trigger checks)
+import { keysOf } from "../shared/hotkeys.ts";
 import { PRIO } from "../ui/prio.ts";
 import type { Voice } from "../buddy/voice";
 import type { Remember } from "../buddy/memory";
@@ -55,7 +56,7 @@ export class Tips {
     this.copies = [...this.copies.filter((t) => now - t < 10 * 60_000), now];
     if (this.copies.length >= 8) {
       const plain = this.hooks.settings().plainPaste;
-      this.offer("clipboard", `Copying a lot? I remember your last 30 copies (tray icon → Clipboard history).${plain ? " <b>Ctrl+Alt+V</b> pastes as plain text, without the formatting." : ""}`,
+      this.offer("clipboard", `Copying a lot? I remember your last 30 copies (tray icon → Clipboard history).${plain ? ` <b>${keysOf("paste")}</b> pastes as plain text, without the formatting.` : ""}`,
         { label: "Show me", fn: () => this.hooks.panel("clipboard") });
     }
   }
@@ -84,12 +85,12 @@ export class Tips {
 
   /** a call just ended */
   onCallEnd() {
-    if (this.hooks.settings().micHotkey) this.offer("mic", "<b>Ctrl+Alt+M</b> mutes your mic in every app at once, and I show a red tag while it's muted.");
+    if (this.hooks.settings().micHotkey) this.offer("mic", `<b>${keysOf("mic")}</b> mutes your mic in every app at once, and I show a red tag while it's muted.`);
   }
 
   /** every few minutes, while you're around: general tips for features nobody stumbles on */
   onIdleMoment(days: number) {
     if (days >= 3 && !this.hooks.settings().firstSteps.done.includes("drop")) this.offer("drop", "Drop a file on me: I can convert it, keep it on my shelf until you drag it into another app, or tell you which program is locking it.");
-    if (days >= 5) this.offer("launcher", "<b>Ctrl+Alt+Space</b> opens my launcher from anywhere: apps, folders, sites and Windows settings.");
+    if (days >= 5 && this.hooks.settings().launcherHotkey) this.offer("launcher", `<b>${keysOf("launcher")}</b> opens my launcher from anywhere: apps, folders, sites and Windows settings.`);
   }
 }

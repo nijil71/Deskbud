@@ -23,7 +23,7 @@ use tauri::AppHandle;
 
 use crate::{notify, win};
 
-static APP: OnceLock<AppHandle> = OnceLock::new();
+pub(super) static APP: OnceLock<AppHandle> = OnceLock::new();
 
 pub fn setup(app: &AppHandle) {
     let _ = APP.set(app.clone());
@@ -35,6 +35,9 @@ pub fn setup(app: &AppHandle) {
         if enabled() && notify::linked_chat().is_some() && !win::mic_in_use() && brain::needs_reading() {
             log("reading the agent's new instructions ahead of time");
             brain::prewarm();
+        }
+        if by_lines() && super::voice::on() && super::aicfg::has(super::aicfg::Feature::Phone) && !win::mic_in_use() && brain::needs_reading_voice() {
+            brain::prewarm_voice(true);
         }
     });
 }
@@ -72,11 +75,28 @@ fn set_enabled(on: bool) {
 
 // ------------------------------------------------------------------ log and memory
 
-fn agent_dir() -> PathBuf {
+pub(super) fn agent_dir() -> PathBuf {
     base_dir().join("agent")
 }
 
 /// One line in agent.log (kept under 2 MB: the old half moves to agent.old.log).
+/// What he heard you say and what came of it, word for word, to find out why something went wrong.
+/// Never kept unless you make the file voice-words.on next to agent.log yourself; it stays on this PC.
+pub(super) fn keep_words(line: &str) {
+    use std::io::Write;
+    let dir = agent_dir();
+    if !dir.join("voice-words.on").exists() {
+        return;
+    }
+    let path = dir.join("voice-words.txt");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 500_000) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{} {}", chrono_stamp(), super::index::redact(line).replace('\n', " ⏎ "));
+    }
+}
+
 pub(super) fn log(line: &str) {
     let line = &super::index::redact(line); // keys and passwords never reach the log
     use std::io::Write;
@@ -351,7 +371,9 @@ fn handle(m: &Value, gen: u64) {
     let mut text = m["text"].as_str().unwrap_or_default().trim().to_string();
     // the model loads while whisper listens or the rules look (most voice asks need it, and the
     // next message may): starting it costs ~5 s (4B) to ~15 s (9B), so not waiting on that later
-    brain::prewarm();
+    if !super::mind::on() {
+        brain::prewarm();
+    }
     if let Some(id) = m["voice"]["file_id"].as_str() {
         let t0 = Instant::now();
         let heard = notify::bot_file(id).and_then(|b| {
@@ -377,6 +399,10 @@ fn handle(m: &Value, gen: u64) {
     } else {
         log(&format!("text: {text:?}"));
     }
+    // an answer to what Deskbud Mind asked you
+    if !is_cancel(&text) && mind_answer(m, &text) {
+        return;
+    }
     let plan = match rules(&text, has_options()) {
         Some(p) => {
             log(&format!("rules → {p:?}"));
@@ -390,7 +416,9 @@ fn handle(m: &Value, gen: u64) {
             std::thread::spawn(move || super::claude::follow_up(&m, &text));
             return;
         }
-        None => match plan_with_model(&text) {
+        // Deskbud Mind first, always; the big model for what it isn't sure of
+        None if mind_turn(m, &text, gen) => return,
+        None => match plan_with_model(&text, false) {
             Ok(p) => p,
             Err(e) => {
                 log(&format!("model failed: {e}"));
@@ -651,6 +679,96 @@ impl Plan {
     }
 }
 
+impl Plan {
+    /// The line the model wrote for something said aloud ("find invoice pdf yesterday").
+    fn from_line(line: &str) -> Option<Plan> {
+        let line = line.trim().lines().next()?.trim();
+        let (tool, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let rest = rest.trim();
+        if !VOICE_TOOLS.contains(&tool) {
+            return None;
+        }
+        Some(match tool {
+            "brightness" => Plan { count: rest.parse::<u32>().ok()?.min(100), ..Plan::new(tool) },
+            "clipboard" => Plan::new("clipboard_get"),
+            "reply" | "ask" => Plan { say: rest.into(), ..Plan::new(tool) },
+            "find" => {
+                let mut p = Plan::new(tool);
+                let mut name: Vec<&str> = Vec::new();
+                let mut rest = format!(" {rest} ");
+                for (said, is) in [(" last week ", " last_week "), (" this week ", " this_week "), (" last month ", " last_month "), (" this month ", " this_month ")] {
+                    rest = rest.replace(said, is);
+                }
+                let rest = rest; // (the words below are cut from it)
+                for w in rest.split_whitespace() {
+                    let l = match w.to_lowercase().as_str() {
+                        "zip" | "zips" => "archive".to_string(),
+                        "photo" | "photos" | "picture" | "images" => "image".to_string(),
+                        "videos" => "video".to_string(),
+                        "pdfs" => "pdf".to_string(),
+                        "song" | "songs" => "audio".to_string(),
+                        l => l.to_string(),
+                    };
+                    match l.as_str() {
+                        "any" => {}
+                        x if p.kind == "any" && KIND_NAMES.contains(&x) => p.kind = l,
+                        x if p.folder == "any" && FOLDERS.contains(&x) => p.folder = l,
+                        x if p.when == "any" && WHENS.contains(&x) => p.when = l,
+                        x if p.count == 1 && x.parse::<u32>().is_ok_and(|n| (2..=10).contains(&n)) => p.count = x.parse().unwrap_or(1),
+                        _ => name.push(w),
+                    }
+                }
+                p.name = name.join(" ");
+                p
+            }
+            _ => Plan::with_text(tool, rest),
+        })
+    }
+}
+
+/// "Tell me when VS Code says build succeeded", "let me know when “Uploading” disappears in
+/// Chrome": a window showing some words, or stopping. `raw` keeps quotes; `t` is the cleaned text.
+fn screen_rule(raw: &str, t: &str) -> Option<Plan> {
+    let asks = ["tell me", "let me", "ping me", "message me", "notify me", "alert me", "text me", "inform me", "keep an eye", "watch for", "watch if", "watch when"].iter().any(|w| t.contains(w)) || t.starts_with("when ") || t.starts_with("if ");
+    if !asks {
+        return None;
+    }
+    const GONE: &[&str] = &[" goes away", " disappears", " is gone", " stops showing", " no longer shows", " no longer says", " vanishes"];
+    const SHOW: &[&str] = &[" shows up", " pops up", " comes up", " appears", " shows", " says", " displays", " reads"];
+    // the part after "when" / "if" / "once"
+    let clause = [" when ", " if ", " once "].iter().filter_map(|k| raw.find(k).map(|i| &raw[i + k.len()..])).next()
+        .or_else(|| ["when ", "if "].iter().find_map(|k| raw.strip_prefix(k)))?
+        .trim().trim_end_matches(['.', '!', '?']).trim();
+    let quoted = raw.split(['"', '“', '”']).nth(1).map(str::trim).filter(|q| !q.is_empty()).map(|q| format!("\"{q}\""));
+    let gone = GONE.iter().any(|v| clause.contains(v));
+    let verb = (if gone { GONE } else { SHOW }).iter().filter_map(|v| clause.find(v).map(|i| (i, *v))).min_by_key(|(i, v)| (*i, std::cmp::Reverse(v.len())))?;
+    let (left, right) = (clause[..verb.0].trim(), clause[verb.0 + verb.1.len()..].trim());
+    let tidy = |s: &str| -> String {
+        let mut s = s.trim().trim_matches(['"', '“', '”', '\'', ',']).trim().to_string();
+        for p in ["the ", "my ", "on ", "in ", "from "] {
+            if let Some(r) = s.strip_prefix(p) {
+                s = r.to_string();
+            }
+        }
+        for p in [" window", " app", " screen"] {
+            if let Some(r) = s.strip_suffix(p) {
+                s = r.to_string();
+            }
+        }
+        s.trim().to_string()
+    };
+    // "X shows Y" (window first), or "Y appears in X" (words first)
+    let (win, words) = if right.is_empty() || right.starts_with("in ") || right.starts_with("on ") || right.starts_with("from ") {
+        (tidy(right), quoted.clone().unwrap_or_else(|| tidy(left)))
+    } else {
+        (tidy(left), quoted.clone().unwrap_or_else(|| tidy(right)))
+    };
+    if words.trim_matches('"').trim().is_empty() || win.split_whitespace().count() > 4 {
+        return None;
+    }
+    Some(Plan { name: format!("{win} > {words}"), ..Plan::with_text("watch", if gone { "screen_gone" } else { "screen" }) })
+}
+
 /// "Tell me when the charger is unplugged", "let me know when the download finishes": the common
 /// watches, without the model (it may not even fit in memory while you're at the PC).
 fn watch_rule(t: &str) -> Option<Plan> {
@@ -748,6 +866,9 @@ fn rules(text: &str, has_list: bool) -> Option<Plan> {
     }
     if is(&["screenshot", "/screenshot", "ss", "screen", "take a screenshot", "take screenshot", "send screenshot", "send a screenshot", "show my screen", "show me my screen", "show me the screen", "what s on my screen", "whats on my screen", "what is on my screen"]) {
         return Some(Plan::new("screenshot"));
+    }
+    if let Some(p) = screen_rule(&raw.to_lowercase(), &joined) {
+        return Some(p);
     }
     if let Some(p) = watch_rule(&joined) {
         return Some(p);
@@ -855,7 +976,7 @@ Tools:
 - find: send files from the PC, newest first. folder: downloads, screenshots, pictures, documents or desktop. kind: image, video, pdf, document, audio or archive. name: the word that says which file ("the invoice pdf" → "invoice"); don't guess one. count: how many, if more than 1. when: today, yesterday, this_week, last_week, this_month, last_month or older.
 - search: a picture or document found by what's IN it, when they describe what a photo shows or what a document is about ("the picture of a person on a wall", "the pdf about my rent agreement"). text: what they're looking for. kind and when if they say.
 - list: show their newest files without sending them (same fields as find; count up to 10).
-- watch: message them when something happens ("tell me when…", "let me know if…"). text: download (kind, name narrow it), app_closes (name: the app), cpu_idle (a build, render, export or install finishing), battery_low (count: percent), charged (count: percent), unplugged, plugged_in, call_ends, activity (someone using the PC), list, stop (name: which).
+- watch: message them when something happens ("tell me when…", "let me know if…"). text: download (kind, name narrow it), app_closes (name: the app), cpu_idle (a build, render, export or install finishing), battery_low (count: percent), charged (count: percent), unplugged, plugged_in, call_ends, activity (someone using the PC), screen (a window showing some words: name "window > words", like "vs code > build succeeded"), screen_gone (words going away: name "window > words"), list, stop (name: which).
 - ask: you can't tell what they want: a short question in say and 2 to 5 likely answers in options. If it's clear enough, do it instead.
 - read_text: send the text in an app open on the PC. text: the app ("notepad", "word", "sticky notes"); name: words that say which note.
 - screenshot: a picture of the PC's screen now.
@@ -889,6 +1010,8 @@ Examples:
 "tell me when the zip finishes downloading" → {"tool":"watch","text":"download","kind":"archive"}
 "let me know when the build is done" → {"tool":"watch","text":"cpu_idle"}
 "ping me when chrome closes" → {"tool":"watch","text":"app_closes","name":"chrome"}
+"tell me when the terminal says all tests passed" → {"tool":"watch","text":"screen","name":"terminal > all tests passed"}
+"message me if a mail from john comes in on outlook" → {"tool":"watch","text":"screen","name":"outlook > john"}
 "let me know when it's charged to 80" → {"tool":"watch","text":"charged","count":80}
 "open notepad and send me the text" → {"tool":"read_text","text":"notepad"}
 "send the note about the nightly build" → {"tool":"read_text","text":"notepad","name":"nightly build"}
@@ -947,11 +1070,102 @@ fn model_request(content: &str) -> String {
     body.to_string().replacen("\"@SCHEMA@\"", &schema(), 1)
 }
 
-/// The agent's model on its own server (brain: the 4B, else the 9B, each with the
+// ---- asked aloud: the same choice, as one plain line
+
+/// What an order said aloud can come to. Written as a line ("volume down"), not JSON: the 4B writes
+/// ~7 words a second, and most of those were brackets and field names (2.9 s → 1.1 s an order,
+/// and as right, on 102 spoken-style orders, 2026-12-16).
+const VOICE_TOOLS: &[&str] = &["control", "brightness", "media", "play", "mic", "open", "find", "search", "remind", "watch", "status", "clipboard", "lock", "claude", "pc", "reply", "ask"];
+
+const VOICE: &str = r#"You turn what the user says aloud to their Windows PC into one command. Reply with one line and nothing else: the command word, then only what it needs. Speech may be misheard a little: go by what they most likely mean.
+
+Commands:
+- control <what, in plain words>: change or check Windows itself: volume, mute, dark or light mode, Bluetooth, Wi-Fi, windows (close, minimize, maximize, switch to, snap left or right, other screen), show desktop, what's using memory or CPU, disk space, IP, uptime, a Settings page, a folder, the Recycle Bin, screen off, sleep, restart, shut down, sign out, undo.
+- brightness <percent>: 80 when it's too dark or dim for them, 30 when it's too bright, unless they say.
+- media <play_pause, next or previous>: what's playing now.
+- play <what>: start a song, artist, mood or video they name.
+- mic <mute or unmute>: their microphone, whether others can hear them talk. Music and sound that's playing is media or control.
+- open <app or website>: never a file.
+- find <word that says which file> <image, video, pdf, document, audio or archive> <downloads, screenshots, pictures, documents or desktop> <today, yesterday, this_week, last_week, this_month, last_month or older>: open a file of theirs. Only the parts they said.
+- search <what it shows or is about>: a picture or document by what's in it.
+- remind <what and when, all of it>
+- watch <what>: tell them when something happens or finishes.
+- status: battery, and which apps are open.
+- clipboard: what they copied.
+- lock: lock the PC.
+- claude <task>: give the coding assistant Claude a task.
+- pc: anything else on this PC: what's in the page, message or window they're looking at, pressing things in an app, writing or answering a message or email, questions about their files and apps, making, moving, renaming or deleting files and folders, several steps in a row.
+- reply <answer>: chat, how they feel, questions about you, or general knowledge, not about this PC. One short friendly sentence.
+
+About you: you're Deskbud, the little buddy who lives on their desktop. You run on this PC. You look at their screen only when they ask, and hear them after “Hey buddy”. You can open apps, type, find files, change settings, play things and set reminders. You don't keep recordings. You speak English. You're open source, made by an independent developer. What you aren't sure of about yourself, say so.
+A question is never an order to change something: answer it with reply, status or pc.
+- ask <question>: you can't tell what they want.
+
+Examples:
+make everything dark → control dark mode on
+my laptop feels sluggish → control what's using my memory
+put teams on the left half → control snap teams left
+put excel on top → control switch to excel
+bring that down to twenty → control volume 20
+close notepad for me → control close notepad
+shift chrome to my second screen → control move chrome to other screen
+this display is so dark → brightness 80
+skip this one → media next
+no more music for now → media play_pause
+play me some jazz → play jazz
+i want to check my mail → open mail
+the invoice i got yesterday as a pdf → find invoice pdf yesterday
+show me my newest screenshot → find image screenshots
+the photo with the red car in it → search red car
+open that report about sales → find sales document
+don't let me forget the oven in twenty minutes → remind the oven in twenty minutes
+let me know when the zip has downloaded → watch download
+am i plugged in → status
+what does this email say → pc
+rename that folder to work → pc
+write back to her and say yes → pc
+tell tom here that i'm running behind → pc
+how many folders are on my desktop → pc
+what's the capital of france → reply Paris.
+can you see my windows → reply Yes, whenever you ask me to look.
+is my mail open → pc
+what is this thing → pc
+i had a rough day → reply Sorry to hear that. I'm right here if you need anything.
+do the thing → ask What would you like me to do?"#;
+
+/// Only lines that can be read back: a command, and what it takes.
+fn voice_grammar() -> String {
+    let free = VOICE_TOOLS.iter().filter(|t| !["brightness", "media", "mic", "status", "clipboard", "lock", "pc"].contains(t)).map(|t| format!("\"{t}\"")).collect::<Vec<_>>().join(" | ");
+    format!(
+        r#"root ::= ({free}) " " [^\n]{{1,200}} | "brightness " ("100" | [1-9] [0-9]?) | "media " ("play_pause" | "next" | "previous") | "mic " ("mute" | "unmute") | "status" | "clipboard" | "lock" | "pc""#
+    )
+}
+
+fn voice_request(content: &str) -> String {
+    json!({
+        "messages": [{ "role": "system", "content": VOICE }, { "role": "user", "content": content }],
+        "temperature": 0, "max_tokens": 90, "chat_template_kwargs": { "enable_thinking": false },
+        "grammar": voice_grammar(),
+    })
+    .to_string()
+}
+
+/// The model here takes a grammar; one elsewhere may not, and is quick enough with the JSON.
+fn by_lines() -> bool {
+    super::provider::remote(super::aicfg::Role::Brain).is_none()
+}
+/// Orders he doesn't know go to the model (the phone assistant is on), and it answers in lines: it
+/// can tell "too loud in here" from "what does it say here" in about a second.
+pub(super) fn quick_to_sort() -> bool {
+    by_lines()
+}
+
+/// The agent's model on its own server (brain: Deskbud Mind, or the model you picked, with the
 /// instructions it read kept on disk); text actions' server only if that can't start at all.
-fn ask_model(body: &str) -> Result<Value, String> {
-    match brain::chat(body) {
+fn ask_model(body: &str, slot: usize) -> Result<Value, String> {
+    match brain::chat_slot(body, slot) {
         Ok(v) => Ok(v),
+        Err(e) if super::voice::called_off() => Err(e),
         Err(e) => {
             log(&format!("agent model: {e}; using the text model"));
             let v: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
@@ -961,9 +1175,9 @@ fn ask_model(body: &str) -> Result<Value, String> {
 }
 
 /// The agent's model server: started on first use, stopped after 15 idle minutes, killed with Deskbud.
-/// The 4B (text actions' model file, shared in memory with its server; faster and as right as
-/// the 9B here), else the 9B. Each keeps the instructions it read in its own file, restored on start: reading
-/// them takes the 4B ~145 s, restoring them a second or two.
+/// Deskbud Mind (the same file as Mind's own server, so shared in memory), or the model you picked.
+/// Each keeps the instructions it read in its own file, restored on start: reading them takes a
+/// model on this CPU a minute or two, restoring them a second or two.
 pub(super) mod brain {
     use super::super::aicfg::Role;
     use super::super::engine;
@@ -981,21 +1195,27 @@ pub(super) mod brain {
     /// Its weights are only mapped from the file (Windows drops those pages first when it needs
     /// room), so a model left running costs ~0.5 GB of its own; restarting costs a few seconds.
     const IDLE: Duration = Duration::from_secs(15 * 60);
-    /// RAM available to start the 9B (5.2 GB file): it ran at full speed with 3.8 GB available,
+    /// RAM available to start it: its weights are mapped from the file, so this is mostly its
+    /// working memory (Mind, 1.3 GB file)
+    const MIN_FREE_MB: u64 = 1200;
+    /// …and a model of more than 4 GB: one of 5.2 GB ran at full speed with 3.8 GB available,
     /// Windows paging out idle apps for it (2026-12-11), but crawled under 3
-    const MIN_FREE_9B_MB: u64 = 3000;
-    /// …and the 4B (2.5 GB file)
-    const MIN_FREE_4B_MB: u64 = 1200;
+    const MIN_FREE_HUGE_MB: u64 = 3000;
+
+    /// What's said aloud, sorted in one line (VOICE). It shares slot 2 with looking and writing:
+    /// when one of those used it, its instructions come back from disk first (0.3 s).
+    pub const VOICE_SLOT: usize = 3;
+    const SHARED: usize = 2;
 
     #[derive(Default)]
     struct St {
         child: Option<Child>,
         model: Option<PathBuf>,
         last: Option<Instant>,
-        /// per slot (0 the router, 1 the doer): its instructions read are on disk (saved, or
-        /// restored on start)
-        cached: [bool; 2],
-        /// it can see (started with the 4B's picture reader)
+        /// per slot (0 the router, 1 the doer, 3 asked aloud): its instructions are read, and on
+        /// disk (saved, or restored)
+        cached: [bool; 4],
+        /// it can see (started with its picture reader)
         sees: bool,
     }
 
@@ -1011,6 +1231,8 @@ pub(super) mod brain {
         if slot == 0 {
             super::SYSTEM.hash(&mut h);
             super::schema().hash(&mut h);
+        } else if slot == VOICE_SLOT {
+            super::VOICE.hash(&mut h);
         } else {
             super::super::doer::system().hash(&mut h);
             super::super::doer::schema().hash(&mut h);
@@ -1018,7 +1240,7 @@ pub(super) mod brain {
         format!("{}-s{slot}-{:016x}.bin", model.file_stem().unwrap_or_default().to_string_lossy(), h.finish())
     }
 
-    /// The 4B's picture reader, if it's there (llm\mmproj)
+    /// Its picture reader, if it's there (llm\mmproj)
     fn mmproj(model: &std::path::Path) -> Option<PathBuf> {
         engine::mmproj_for(model)
     }
@@ -1057,29 +1279,24 @@ pub(super) mod brain {
         ms.iter().find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains(&w.to_lowercase()))).cloned()
     }
 
-    /// The models it may use, best first, each with the RAM it needs free to start: the one named
-    /// in agent.json ("model") or AGENT_MODEL only; else the 4B, then the 9B. With the short
-    /// answers (schema) the 4B got 77/78 at 2.9 s against the 9B's 74/78 at 6.0 s (eval_model,
-    /// 2026-12-14), in half the memory.
+    /// The model it uses, with the RAM it needs free to start: the .gguf you picked (Settings → AI);
+    /// else one named in agent.json ("model") or AGENT_MODEL, from llm\agent-models or llm\models
+    /// (for trying other models); else Deskbud Mind.
     pub fn candidates() -> Vec<(PathBuf, u64)> {
-        // the .gguf you picked (Settings → AI) and nothing else
+        let need = |p: &PathBuf| if p.metadata().is_ok_and(|m| m.len() > 4 << 30) { MIN_FREE_HUGE_MB } else { MIN_FREE_MB };
         if let Some(p) = provider::model_file(Role::Brain).filter(|p| p.exists()) {
-            return vec![(p, MIN_FREE_4B_MB)];
+            return vec![(p.clone(), need(&p))];
         }
         let llm = engine::llm_dir();
         let mut all = ggufs(llm.join("agent-models"));
         all.extend(ggufs(llm.join("models")));
-        let need = |p: &PathBuf| if p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("-9b")) { MIN_FREE_9B_MB } else { MIN_FREE_4B_MB };
         let want = std::env::var("AGENT_MODEL").ok().or_else(|| {
             std::fs::read_to_string(super::base_dir().join("agent.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v["model"].as_str().map(str::to_string))
         });
         if let Some(m) = want.and_then(|w| named(&all, &w)) {
             return vec![(m.clone(), need(&m))];
         }
-        // Qwen by name: "4b" alone also matched gemma-4-E4B (agent-models), which wrote padded
-        // JSON at 14-34 s an answer (Telegram test, 2026-12-14)
-        let qwen = |size: &str| all.iter().find(|p| p.file_name().is_some_and(|n| { let n = n.to_string_lossy().to_lowercase(); n.contains("qwen") && n.contains(&format!("-{size}")) })).cloned();
-        [qwen("4b"), qwen("9b")].into_iter().flatten().map(|m| (m.clone(), need(&m))).collect()
+        engine::text_models().into_iter().take(1).map(|m| (m.0.clone(), need(&m.0))).collect()
     }
 
     pub fn http(method: &str, path: &str, body: &str, timeout: Duration) -> Option<(u16, String)> {
@@ -1093,8 +1310,9 @@ pub(super) mod brain {
     fn spawn(model: &std::path::Path, proj: Option<&std::path::Path>) -> Result<Child, String> {
         // llama-server refuses to start when this folder is missing (the 9B never ran, 2026-12-14)
         std::fs::create_dir_all(slots_dir()).map_err(|e| format!("no slots folder ({e})"))?;
-        // slots: 0 the router (SYSTEM), 1 the doer (doer.rs), 2 looking at the screen; each keeps
-        // its own read instructions, 6144 tokens each
+        // slots: 0 the router (SYSTEM), 1 the doer (doer.rs), 2 looking at the screen, writing, and
+        // what's asked aloud (VOICE); each keeps its own read instructions, 6144 tokens each.
+        // (one more slot took 320 MB, and what's saved with 3 can't be restored with 4)
         let mut args: Vec<String> = Vec::new();
         if let Some(p) = proj {
             // the picture reader: 0.7 GB more, read the screen right in 14 s (2026-12-14)
@@ -1128,12 +1346,12 @@ pub(super) mod brain {
                     return Err(format!("{:.1} GB free, it needs {:.1}", free as f64 / 1024.0, least as f64 / 1024.0));
                 };
                 // it sees only with room for its picture reader too
-                let proj = mmproj(&model).filter(|_| free >= MIN_FREE_4B_MB + 800);
+                let proj = mmproj(&model).filter(|_| free >= MIN_FREE_MB + 800);
                 let child = spawn(&model, proj.as_deref())?;
                 super::log(&format!("agent model starting: {}{} ({:.1} GB free)", model.file_name().unwrap_or_default().to_string_lossy(), if proj.is_some() { " + eyes" } else { "" }, free as f64 / 1024.0));
                 g.child = Some(child);
                 g.model = Some(model.clone());
-                g.cached = [false; 2];
+                g.cached = [false; 4];
                 g.sees = proj.is_some();
                 model
             }
@@ -1144,15 +1362,7 @@ pub(super) mod brain {
                 // just started: bring back the instructions it read last time
                 let mut g = st().lock().unwrap();
                 for slot in 0..2 {
-                    if !g.cached[slot] {
-                        let file = slot_file(&model, slot);
-                        if slots_dir().join(&file).exists() {
-                            let t = Instant::now();
-                            let body = serde_json::json!({ "filename": file }).to_string();
-                            g.cached[slot] = http("POST", &format!("/slots/{slot}?action=restore"), &body, Duration::from_secs(30)).is_some_and(|(c, _)| c == 200);
-                            super::log(&format!("instructions {slot} restored: {} ({:.1} s)", g.cached[slot], t.elapsed().as_secs_f32()));
-                        }
-                    }
+                    restore(&mut g, &model, slot);
                 }
                 return Ok(model);
             }
@@ -1162,6 +1372,27 @@ pub(super) mod brain {
             std::thread::sleep(Duration::from_millis(200));
         }
         Err("it didn't start in time".into())
+    }
+
+    /// Bring back the instructions it read for this slot, if it hasn't got them.
+    fn restore(g: &mut St, model: &std::path::Path, slot: usize) {
+        let file = slot_file(model, slot);
+        if g.cached[slot] || !slots_dir().join(&file).exists() {
+            return;
+        }
+        let t = Instant::now();
+        let body = serde_json::json!({ "filename": file }).to_string();
+        g.cached[slot] = http("POST", &format!("/slots/{}?action=restore", at(slot)), &body, Duration::from_secs(30)).is_some_and(|(c, _)| c == 200);
+        super::log(&format!("instructions {slot} restored: {} ({:.1} s)", g.cached[slot], t.elapsed().as_secs_f32()));
+    }
+    /// The server's slot.
+    fn at(slot: usize) -> usize {
+        if slot == VOICE_SLOT { SHARED } else { slot }
+    }
+
+    /// It's in memory on this PC already (or on its way up).
+    pub fn running() -> bool {
+        st().lock().unwrap().child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)))
     }
 
     /// Start it now, if it isn't running, without waiting on anything: when a message comes in,
@@ -1193,6 +1424,38 @@ pub(super) mod brain {
         });
     }
 
+    /// You called him: what you say next may need it, so it's on its way up while you say it. And
+    /// while you keep talking to him it isn't stopped.
+    /// `tasks`: the step-by-step worker's instructions too (after an update, while nobody waits).
+    pub fn prewarm_voice(tasks: bool) {
+        if provider::remote(Role::Brain).is_some() {
+            return;
+        }
+        std::thread::spawn(move || {
+            let t0 = Instant::now();
+            let was = running();
+            match ensure() {
+                Ok(model) => {
+                    let read = {
+                        let mut g = st().lock().unwrap();
+                        restore(&mut g, &model, VOICE_SLOT);
+                        g.cached[VOICE_SLOT]
+                    };
+                    if !read {
+                        let _ = chat_slot(&super::voice_request("hi").replacen("\"max_tokens\":90", "\"max_tokens\":1", 1), VOICE_SLOT);
+                    }
+                    if tasks && !st().lock().unwrap().cached[1] {
+                        let _ = chat_slot(&super::super::doer::warm_request(), 1);
+                    }
+                    if !was {
+                        super::log(&format!("agent model ready for voice in {:.1} s", t0.elapsed().as_secs_f32()));
+                    }
+                }
+                Err(e) => super::log(&format!("agent model not started for voice: {e}")),
+            }
+        });
+    }
+
     pub fn chat(body: &str) -> Result<Value, String> {
         chat_slot(body, 0)
     }
@@ -1202,8 +1465,14 @@ pub(super) mod brain {
         if provider::remote(Role::Brain).is_some() {
             return false;
         }
+        unread(&[0, 1])
+    }
+    pub fn needs_reading_voice() -> bool {
+        provider::remote(Role::Brain).is_none() && unread(&[VOICE_SLOT, 1])
+    }
+    fn unread(slots: &[usize]) -> bool {
         let Some((model, _)) = candidates().into_iter().next() else { return false };
-        (0..2).any(|slot| !slots_dir().join(slot_file(&model, slot)).exists())
+        slots.iter().any(|slot| !slots_dir().join(slot_file(&model, *slot)).exists())
     }
 
     /// Can it look at pictures right now (started with its picture reader)?
@@ -1233,7 +1502,7 @@ pub(super) mod brain {
         sees()
     }
 
-    /// On one slot: 0 the router, 1 the doer, 2 looking (see spawn).
+    /// On one slot: 0 the router, 1 the doer, 2 looking and writing, 3 asked aloud (see spawn).
     pub fn chat_slot(body: &str, slot: usize) -> Result<Value, String> {
         // a model elsewhere: no slots to keep, the same request otherwise
         if let Some(r) = provider::remote(Role::Brain) {
@@ -1241,12 +1510,20 @@ pub(super) mod brain {
             return provider::chat(&r, &v, Duration::from_secs(240));
         }
         let model = ensure()?;
+        {
+            let mut g = st().lock().unwrap();
+            if slot == VOICE_SLOT {
+                restore(&mut g, &model, slot);
+            } else if slot == SHARED {
+                g.cached[VOICE_SLOT] = false; // this pushes them out
+            }
+        }
         let body = match body.strip_prefix('{') {
-            Some(rest) => format!("{{\"id_slot\":{slot},{rest}"),
+            Some(rest) => format!("{{\"id_slot\":{},{rest}", at(slot)),
             None => body.to_string(),
         };
         let r = http("POST", "/v1/chat/completions", &body, Duration::from_secs(240));
-        if slot < 2 {
+        if slot != SHARED {
             let mut g = st().lock().unwrap();
             g.last = Some(Instant::now());
             // the first answer read the instructions: keep them for next time (older saves of
@@ -1255,7 +1532,7 @@ pub(super) mod brain {
                 let file = slot_file(&model, slot);
                 let stem = model.file_stem().unwrap_or_default().to_string_lossy().into_owned();
                 let body = serde_json::json!({ "filename": file }).to_string();
-                g.cached[slot] = http("POST", &format!("/slots/{slot}?action=save"), &body, Duration::from_secs(60)).is_some_and(|(c, _)| c == 200);
+                g.cached[slot] = http("POST", &format!("/slots/{}?action=save", at(slot)), &body, Duration::from_secs(60)).is_some_and(|(c, _)| c == 200);
                 for e in std::fs::read_dir(slots_dir()).into_iter().flatten().flatten() {
                     let n = e.file_name().to_string_lossy().into_owned();
                     if n != file && (n.starts_with(&format!("{stem}-s{slot}-")) || (n.starts_with(&format!("{stem}-")) && !n.contains("-s"))) {
@@ -1276,16 +1553,39 @@ pub(super) mod brain {
     }
 }
 
-fn plan_with_model(text: &str) -> Result<Plan, String> {
-    let chat = recent_chat();
+/// `quiet`: said aloud, so what it was stays out of the log.
+fn plan_with_model(text: &str, quiet: bool) -> Result<Plan, String> {
+    // it reads ~20 words a second, so what was said before costs seconds: by voice, only when you
+    // point back at it
+    let back = !quiet || text.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| ["it", "that", "them", "those", "again", "same", "one", "he", "she", "they", "him", "her"].contains(&w));
+    let chat = if back { recent_chat() } else { String::new() };
     let content = if chat.is_empty() { text.to_string() } else { format!("Earlier in this chat:\n{chat}\n\nTheir new message: {text}") };
-    let body = model_request(&content);
+    let lines = quiet && by_lines();
     let t0 = Instant::now();
-    let j = ask_model(&body)?;
+    let j = if lines { ask_model(&voice_request(&content), brain::VOICE_SLOT)? } else { ask_model(&model_request(&content), 0)? };
     let out = j["choices"][0]["message"]["content"].as_str().unwrap_or_default();
-    log(&format!("model {:.1} s → {out}", t0.elapsed().as_secs_f32()));
+    log(&format!("model {:.1} s → {}", t0.elapsed().as_secs_f32(), if quiet { "(by voice)" } else { out }));
+    if lines {
+        return Plan::from_line(out).map(|p| settle_line(p, text)).ok_or("the model's answer made no sense".into());
+    }
     let p = serde_json::from_str::<Value>(out).ok().as_ref().and_then(Plan::from_model).ok_or("the model's answer made no sense")?;
     Ok(settle(p, text))
+}
+
+/// settle(), for a line: it says which file and which way itself.
+fn settle_line(p: Plan, ask: &str) -> Plan {
+    match p.tool.as_str() {
+        "find" => {
+            let (name, when) = (p.name.clone(), p.when.clone());
+            let a = ask.to_lowercase();
+            let p = settle(p, ask);
+            // (a word of yours taken for a file's name, when the model saw none: "pull up the last…")
+            let today = when == "today" && ["this morning", "tonight", "just now", "this afternoon"].iter().any(|w| a.contains(w));
+            Plan { name, when: if today { when } else { p.when.clone() }, ..p }
+        }
+        "search" => settle(p, ask),
+        _ => p,
+    }
 }
 
 /// The model often leaves out which way (media, mic): your own words decide, else its pick.
@@ -1544,10 +1844,76 @@ fn run(m: &Value, p: &Plan) {
 /// Settings pages are offered when nothing fits exactly.
 /// "which screen is chrome on", "is bluetooth on?": asking, not telling (a request worded as a
 /// question, "can you turn on dark mode", isn't one).
-fn is_question(ask: &str) -> bool {
-    let t = ask.trim().to_lowercase();
+pub(super) fn is_question(ask: &str) -> bool {
+    let t = no_filler(ask);
+    // "can you mute it" is an order; "can you see the screen" isn't (it minimized every window,
+    // 2026-12-16)
+    let w: Vec<&str> = t.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).collect();
+    if let ["can" | "could" | "will" | "would", "you", rest @ ..] = w.as_slice() {
+        let v = rest.iter().find(|w| !["still", "also", "even", "actually", "really", "ever", "always"].contains(w));
+        return v.is_some_and(|v| ["see", "hear", "feel", "know", "understand", "remember", "recognise", "recognize", "notice", "sense", "think", "learn", "be"].contains(v));
+    }
     let first = t.split(|c: char| !c.is_alphanumeric() && c != '\'').find(|w| !w.is_empty()).unwrap_or("");
+    // ("can you" is cut off before the quick commands look: "see if chrome is minimized")
+    let asking = |x: &&str| ["if", "whether", "what", "which", "how", "where", "who", "why"].contains(x);
+    if match w.as_slice() {
+        ["see" | "hear" | "know", rest @ ..] => rest.iter().take(3).any(|x| asking(x) || ["the", "my", "this"].contains(x)),
+        ["tell", "me", x, ..] | ["check" | "tell", x, ..] => asking(x),
+        _ => false,
+    } {
+        return true;
+    }
     ["which", "what", "what's", "whats", "where", "where's", "who", "why", "how", "when", "is", "are", "am", "does", "did", "do", "has", "have"].contains(&first) && !t.starts_with("how about")
+}
+
+/// Said aloud, a request often starts with "uh", "so", "hey buddy".
+fn no_filler(ask: &str) -> String {
+    let t = ask.trim().to_lowercase().replace('’', "'");
+    let mut t = t.as_str();
+    while let Some((w, rest)) = t.split_once(' ') {
+        if !["uh", "um", "uhm", "er", "so", "well", "hey", "hi", "buddy", "ok", "okay", "and", "but", "oh", "yeah", "then", "also", "now", "wait"].contains(&w.trim_matches(|c: char| !c.is_alphanumeric())) {
+            break;
+        }
+        t = rest.trim_start();
+    }
+    t.to_string()
+}
+
+/// "Can you see me?", "what are you?": about him, not the PC.
+pub(super) fn about_him(ask: &str) -> bool {
+    let t = no_filler(ask);
+    let w: Vec<&str> = t.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).collect();
+    (is_question(ask) || ["can", "could"].contains(w.first().unwrap_or(&""))) && w.iter().take(4).any(|w| ["you", "your", "you're"].contains(w))
+}
+
+/// "Can you see the screen?", "are you watching what I'm doing?": what he'd see, said at once.
+pub(super) fn sees_screen(ask: &str) -> Option<String> {
+    let t = no_filler(ask).replace('\'', "");
+    if ["can you hear me", "do you hear me", "are you hearing me", "can you hear me now", "are you listening", "are you there"].contains(&t.trim_end_matches(['?', '.', '!']).trim()) {
+        return Some("Loud and clear!".into());
+    }
+    let w: Vec<&str> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let ["can" | "could" | "do" | "are" | "will", "you", rest @ ..] = w.as_slice() else { return None };
+    const MAY: &[&str] = &["see", "seeing", "look", "looking", "at", "watch", "watching", "view", "able", "to", "the", "my", "this", "screen", "screens", "display", "monitor", "desktop", "window", "windows", "what", "whats", "is", "on", "im", "i", "am", "doing", "right", "now", "here", "everything", "all", "things", "still", "actually", "really", "happening", "buddy", "or", "not"];
+    if !rest.iter().all(|w| MAY.contains(w)) || !rest.iter().any(|w| ["see", "seeing", "look", "looking", "watch", "watching", "view"].contains(w)) || !rest.iter().any(|w| ["screen", "screens", "display", "monitor", "desktop", "window", "windows", "im", "am", "everything"].contains(w)) {
+        return None;
+    }
+    Some(match super::screen::front() {
+        Some(f) if f.remote => "There's a remote desktop in front, and I never look inside those. Everything else I can see when you ask.".into(),
+        Some(f) => {
+            let title: String = f.title.chars().take(60).collect();
+            let what = if title.trim().is_empty() || title == f.app { String::new() } else { format!(", on “{}”", title.trim()) };
+            format!("Yes, when you ask me to look. You're in {}{what}. Want me to read something on it?", f.app)
+        }
+        None => "Yes, when you ask me to look. There's no window open right now.".into(),
+    })
+}
+
+/// Every window going down is only ever what you asked for in so many words.
+fn too_much(o: &super::control::Outcome, ask: &str) -> bool {
+    use super::control::{Cmd, Outcome};
+    let a = ask.to_lowercase();
+    matches!(o, Outcome::Run(Cmd::Win { label, .. }) if label == "every window") && !["desktop", "everything", "every", "all", "clear", "clean", "empty", "wallpaper", "hide", "away", "minimi"].iter().any(|w| a.contains(w))
 }
 
 fn control(m: &Value, p: &Plan) {
@@ -1703,7 +2069,7 @@ pub(super) fn folders(f: &str) -> Vec<(String, PathBuf)> {
 }
 
 /// From when to when "today", "last_week", "last_month"… is, in local time (None: any time).
-fn when_range(when: &str) -> Option<(SystemTime, SystemTime)> {
+pub(super) fn when_range(when: &str) -> Option<(SystemTime, SystemTime)> {
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     let now = SystemTime::now();
     let day = Duration::from_secs(86_400);
@@ -2317,6 +2683,7 @@ pub(super) fn app_label(pid: u32) -> String {
         "code" => "VS Code".to_string(),
         "winword" => "Word".to_string(),
         "powerpnt" => "PowerPoint".to_string(),
+        "msedge" => "Microsoft Edge".to_string(),
         "olk" => "Outlook".to_string(),
         "windowsterminal" => "Terminal".to_string(),
         _ => crate::media::friendly(&win::process_name(pid)),
@@ -2377,7 +2744,7 @@ fn open_apps() -> Vec<(String, usize, bool)> {
     apps
 }
 
-fn battery_line() -> String {
+pub(super) fn battery_line() -> String {
     let (has, pct, charging) = win::battery();
     if !has {
         return "🔌 It's plugged in (no battery).".into();
@@ -2441,7 +2808,7 @@ pub(super) fn status(ask: &str) -> String {
 // ---- open
 
 /// What to open for "chrome", "spotify", "youtube.com": a Start menu shortcut or an address.
-fn resolve_open(what: &str) -> Option<(String, String)> {
+pub(super) fn resolve_open(what: &str) -> Option<(String, String)> {
     let w = what.trim();
     let lw = w.to_lowercase();
     if lw.starts_with("http://") || lw.starts_with("https://") {
@@ -2526,13 +2893,27 @@ fn resolve_open(what: &str) -> Option<(String, String)> {
 
 /// Every app on the Start menu as (name, AppID), Store apps included.
 /// Asking takes ~1.5 s, so the list is kept for ten minutes.
-fn start_apps() -> Vec<(String, String)> {
-    static CACHE: Mutex<Option<(Instant, Vec<(String, String)>)>> = Mutex::new(None);
-    if let Some((t, v)) = CACHE.lock().unwrap().as_ref() {
-        if t.elapsed() < Duration::from_secs(600) {
-            return v.clone();
+///
+/// Asking Windows takes a second or two, and up to ten while a model loads ("open Chrome" took
+/// that long by voice, 2026-12-16): so a list that's getting old is still used, and a new one is
+/// fetched behind it.
+pub(super) fn start_apps() -> Vec<(String, String)> {
+    static FETCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let known = APPS.lock().unwrap().clone();
+    if let Some((t, v)) = known {
+        if t.elapsed() > Duration::from_secs(600) && !FETCHING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            std::thread::spawn(|| {
+                fetch_apps();
+                FETCHING.store(false, std::sync::atomic::Ordering::SeqCst);
+            });
         }
+        return v;
     }
+    fetch_apps()
+}
+static APPS: Mutex<Option<(Instant, Vec<(String, String)>)>> = Mutex::new(None);
+
+fn fetch_apps() -> Vec<(String, String)> {
     use std::os::windows::process::CommandExt;
     let out = std::process::Command::new("powershell.exe")
         .args([
@@ -2556,7 +2937,7 @@ fn start_apps() -> Vec<(String, String)> {
         }
     };
     if !v.is_empty() {
-        *CACHE.lock().unwrap() = Some((Instant::now(), v.clone()));
+        *APPS.lock().unwrap() = Some((Instant::now(), v.clone()));
     }
     v
 }
@@ -2566,7 +2947,7 @@ fn start_apps() -> Vec<(String, String)> {
 /// What "play"/"pause" should mean right now, like a phone assistant would:
 /// play with nothing playing opens your music app and starts it; play while
 /// something plays says so instead of pausing it.
-fn play_or_pause(ask: &str) -> String {
+pub(super) fn play_or_pause(ask: &str) -> String {
     let l = ask.to_lowercase();
     let wants_stop = ["pause", "stop", "shut", "quiet"].iter().any(|w| l.contains(w));
     let wants_play = !wants_stop && ["play", "resume", "start", "music", "song", "put on"].iter().any(|w| l.contains(w));
@@ -2612,7 +2993,7 @@ fn play_or_pause(ask: &str) -> String {
     }
 }
 
-fn media_key(a: &str) {
+pub(super) fn media_key(a: &str) {
     use windows::Win32::UI::Input::KeyboardAndMouse::*;
     let (vk, times) = match a {
         "next" => (VK_MEDIA_NEXT_TRACK, 1),
@@ -2660,6 +3041,8 @@ enum Act {
     ClaudePerm { id: String, q: String },
     /// a step the doer asked about (doer.rs)
     DoerPerm { id: u64, q: String },
+    /// an answer to Deskbud Mind's question (what it does: THENS)
+    Then { id: u64, label: String },
 }
 
 impl Act {
@@ -2675,12 +3058,13 @@ impl Act {
             Act::Control(c) => c.question(),
             Act::ClaudeProject { label, .. } => label.clone(),
             Act::ClaudePerm { q, .. } | Act::DoerPerm { q, .. } => q.clone(),
+            Act::Then { label, .. } => label.clone(),
         }
     }
     /// Its button.
     fn label(&self) -> String {
         match self {
-            Act::SendFile { label, .. } | Act::Read { label, .. } | Act::Say(label) | Act::Unwatch { label, .. } => label.clone(),
+            Act::SendFile { label, .. } | Act::Read { label, .. } | Act::Say(label) | Act::Unwatch { label, .. } | Act::Then { label, .. } => label.clone(),
             Act::Control(c) => c.label(),
             Act::ClaudeProject { label, .. } => label.clone(),
             Act::ClaudePerm { .. } | Act::DoerPerm { .. } => "Allow".into(),
@@ -2713,6 +3097,10 @@ impl Act {
                 }
             }
             Act::Open { label, target } => {
+                // open already: that one comes up, not another
+                if let Some(up) = super::voice::up_already(label, target) {
+                    return up.unwrap_or_else(|e| e);
+                }
                 if win::shell_open(target) { format!("{label} is opening.") } else { format!("{label} didn't open.") }
             }
             Act::Clipboard(t) => {
@@ -2729,12 +3117,467 @@ impl Act {
             Act::ClaudeProject { cwd, task, .. } => super::claude::picked(cwd, task),
             Act::ClaudePerm { id, .. } => super::claude::answer(id, "yes"),
             Act::DoerPerm { id, .. } => super::doer::answer(*id, true),
+            Act::Then { id, .. } => match thens().lock().unwrap().remove(id) {
+                Some(f) => {
+                    let t = phone_did(&Value::Null, f()).unwrap_or_else(|| "I couldn't work that one out.".into());
+                    super::mind::came_to(&t);
+                    t
+                }
+                None => "That one ran out. Ask me again.".into(),
+            },
             Act::Unwatch { id, .. } => match super::watch::stop(*id) {
                 Some(w) => format!("OK, I've stopped watching for {}.", super::watch::describe(&w)),
                 None => "That one had already finished.".into(),
             },
         }
     }
+}
+
+// ------------------------------------------------------------------ Deskbud Mind, from your phone
+
+/// What each answer to Mind's question does, by its button's id.
+fn thens() -> &'static Mutex<HashMap<u64, super::tasks::Act>> {
+    static T: OnceLock<Mutex<HashMap<u64, super::tasks::Act>>> = OnceLock::new();
+    T.get_or_init(|| Mutex::new(HashMap::new()))
+}
+/// Mind's own question, waiting for what you type back: (what you'd asked, its question, when).
+static MIND_ASKED: Mutex<Option<(String, String, Instant)>> = Mutex::new(None);
+/// A step's question answered in your own words ("what should I say to her?").
+static FILL: Mutex<Option<(Box<dyn FnOnce(String) -> super::tasks::Did + Send>, Instant)>> = Mutex::new(None);
+
+/// A question with a button for each answer.
+fn ask_then(m: &Value, q: &str, answers: Vec<(String, super::tasks::Act)>) {
+    static NEXT: AtomicU64 = AtomicU64::new(1 << 41);
+    let mut t = thens().lock().unwrap();
+    t.clear(); // (an older question's answers: gone)
+    let acts = answers
+        .into_iter()
+        .map(|(label, f)| {
+            let id = NEXT.fetch_add(1, Ordering::SeqCst);
+            t.insert(id, f);
+            Act::Then { id, label }
+        })
+        .collect();
+    drop(t);
+    choose(m, q, acts);
+}
+
+/// A step's result, in words for the chat. None: the big model should take it (or "" when a
+/// question went out instead).
+fn phone_did(m: &Value, d: super::tasks::Did) -> Option<String> {
+    use super::tasks::Did;
+    Some(match d {
+        Did::Done(t) | Did::Opened(t) | Did::Cant(t) => t,
+        Did::Model | Did::Reword(_) => return None,
+        Did::Choose(q, v) => {
+            ask_then(m, &q, v);
+            String::new()
+        }
+        Did::Fill(q, f) => {
+            *FILL.lock().unwrap() = Some((f, Instant::now()));
+            q
+        }
+        d => super::voice::settle_words(d),
+    })
+}
+
+/// What you typed answers a question Mind or a step asked you. true: it's dealt with.
+fn mind_answer(m: &Value, text: &str) -> bool {
+    let d = if let Some((f, _)) = FILL.lock().unwrap().take().filter(|x| x.1.elapsed() < ASK_FOR) {
+        f(text.to_string())
+    } else if let Some((heard, q, _)) = MIND_ASKED.lock().unwrap().take().filter(|x| x.2.elapsed() < ASK_FOR) {
+        super::mind::answer_to(&heard, text, &q)
+    } else {
+        return false;
+    };
+    match phone_did(m, d) {
+        Some(t) => {
+            if !t.is_empty() {
+                remember(true, text);
+                remember(false, &t);
+                reply_to(m, &t);
+            }
+            super::mind::came_to(&t);
+            true
+        }
+        // not an answer it could use: the message on its own
+        None => false,
+    }
+}
+
+/// Deskbud Mind reads the message with the PC's screen and does it, as it does for voice. false:
+/// it isn't sure, or it's a question for the big model.
+fn mind_turn(m: &Value, text: &str, gen: u64) -> bool {
+    use super::mind;
+    // (loaded if it isn't; with nobody talking to him by voice, it goes after 10 idle minutes)
+    if !mind::on() || !mind::up_for_writing() {
+        return false;
+    }
+    let Some(r) = mind::read(text) else { return false };
+    log(&format!("mind ({:.0}%, {} ms): {}", r.sure * 100.0, r.took.as_millis(), r.lines.join(" / ")));
+    keep_words(&format!("  mind ({:.0}%): {}", r.sure * 100.0, r.lines.join(" / ")));
+    if r.sure < 0.6 || gen != GEN.load(Ordering::SeqCst) {
+        return false;
+    }
+    let (act, slots) = mind::parse(&r.lines[0]);
+    let slot = |k: &str| slots.iter().find(|s| s.0 == k).map(|s| s.1.trim().to_string()).unwrap_or_default();
+    mind::said(text);
+    remember(true, text);
+    let words = match act.as_str() {
+        "ask" if !slot("q").is_empty() => {
+            mind::asked(&slot("q"));
+            *MIND_ASKED.lock().unwrap() = Some((text.to_string(), slot("q"), Instant::now()));
+            slot("q")
+        }
+        "say" if !slot("text").is_empty() => slot("text"),
+        "remember" if !slot("name").is_empty() => {
+            let mut t = slot("text");
+            if t == "selection" || t.is_empty() {
+                t = APP.get().map(super::textfx::selected).unwrap_or_default();
+            }
+            if t.trim().is_empty() {
+                "Select what I should keep on the PC first, then ask me again.".into()
+            } else {
+                mind::remember(&slot("name"), t.trim());
+                format!("Got it. I'll remember your {}.", slot("name"))
+            }
+        }
+        "recall" => match mind::recall(&slot("name")) {
+            Some(t) => {
+                win::set_clipboard_text(&t);
+                format!("Your {}:\n{t}\n\n(It's on the PC's clipboard too.)", slot("name"))
+            }
+            None => format!("I don't have your {} saved. Say “remember my {} is…” and I'll keep it.", slot("name"), slot("name")),
+        },
+        "forget" => {
+            if mind::forget(&slot("name")) { format!("Forgotten: your {}.", slot("name")) } else { format!("I didn't have your {} saved.", slot("name")) }
+        }
+        a if mind::talk(a) => return false,
+        _ => {
+            let mut steps = mind::steps(&r, text);
+            if steps.len() > 1 && super::long::on() {
+                super::long::as_clicks(&mut steps);
+            }
+            super::long::begin(text);
+            if steps.is_empty() || steps.iter().any(|s| mind::talk(&s.intent)) {
+                return false;
+            }
+            // sure enough to just do (what only looks can't do harm); else asked first
+            if steps.iter().any(super::long::risky_click) || !steps.iter().all(|s| r.sure >= if super::tasks::harmless(s) { 0.6 } else { 0.8 }) {
+                ask_steps(m, steps, text);
+                return true;
+            }
+            log(&format!("Deskbud Mind does it, {} step(s)", steps.len()));
+            match phone_did(m, mind_steps(m, steps, text)) {
+                Some(t) => t,
+                None => return false,
+            }
+        }
+    };
+    if !words.is_empty() {
+        remember(false, &words);
+        reply_to(m, &words);
+    }
+    mind::came_to(&words);
+    true
+}
+
+/// "Open Notepad, then type hello. All of that?"
+fn ask_steps(m: &Value, steps: Vec<super::orders::Step>, text: &str) {
+    let what = steps.iter().filter(|s| s.intent != "next").map(|s| super::tasks::question(s).unwrap_or_else(|| s.intent.replace('_', " ")).trim_end_matches('?').to_string()).collect::<Vec<_>>().join(", then ");
+    let (m2, text2) = (m.clone(), text.to_string());
+    ask_then(m, &format!("{what}?"), vec![
+        ("✅ Yes".into(), Box::new(move || mind_steps(&m2, steps, &text2))),
+        ("❌ No".into(), Box::new(|| super::tasks::Did::Cant("OK, I left it.".into()))),
+    ]);
+}
+
+/// Each step in turn; what they said, together. A step that's the big model's: it takes the
+/// rest, and what was done so far is said first.
+fn mind_steps(m: &Value, steps: Vec<super::orders::Step>, text: &str) -> super::tasks::Did {
+    use super::long::{self, Next};
+    use super::tasks::{self, Did};
+    let words = |v: Vec<String>| v.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n");
+    let gen = GEN.load(Ordering::SeqCst);
+    let mut said: Vec<String> = Vec::new();
+    let mut steps = std::collections::VecDeque::from(steps);
+    while let Some(s) = steps.pop_front() {
+        if gen != GEN.load(Ordering::SeqCst) {
+            said.push("Stopped.".into());
+            return Did::Cant(words(said));
+        }
+        let failed = if s.intent == "next" {
+            None
+        } else {
+            let end = match tasks::run(&s) {
+                Did::Model | Did::Reword(_) => {
+                    if !said.is_empty() {
+                        reply_to(m, &said.join("\n"));
+                    }
+                    let left = if steps.is_empty() && said.is_empty() { text.to_string() } else { std::iter::once(&s).chain(&steps).map(|s| s.said.as_str()).collect::<Vec<_>>().join(" ") };
+                    match plan_with_model(&left, false) {
+                        Ok(p) => run(m, &Plan { ask: left, ..p }),
+                        Err(e) => reply_to(m, &format!("Sorry, I couldn't work that out ({e}).")),
+                    }
+                    return Did::Done(String::new());
+                }
+                Did::Done(t) | Did::Opened(t) => Ok(t),
+                Did::Cant(t) => Err(t),
+                // a question: the rest goes on when it's answered
+                Did::Choose(q, v) => {
+                    long::waits(&s);
+                    let rest: Vec<_> = steps.into();
+                    let v = v.into_iter().map(|(l, f)| {
+                        let (m, rest, text) = (m.clone(), rest.clone(), text.to_string());
+                        (l, Box::new(move || answered(&m, f(), rest, &text)) as tasks::Act)
+                    }).collect();
+                    phone_did(m, Did::Choose(q, v));
+                    return Did::Done(words(said));
+                }
+                Did::Fill(q, f) => {
+                    long::waits(&s);
+                    let (m2, rest, text) = (m.clone(), Vec::from(steps), text.to_string());
+                    said.push(phone_did(m, Did::Fill(q, Box::new(move |t| answered(&m2, f(t), rest, &text)))).unwrap_or_default());
+                    return Did::Done(words(said));
+                }
+                d => super::voice::settle_step(d),
+            };
+            let end = match end {
+                Ok(t) => long::closed(&s, &t).unwrap_or(Ok(t)),
+                e => e,
+            };
+            long::note(&s, end.as_ref().map(String::as_str).map_err(String::as_str));
+            match end {
+                Ok(t) => {
+                    said.push(t);
+                    if !steps.is_empty() {
+                        std::thread::sleep(Duration::from_millis(600)); // what it opened, up before the next step
+                    }
+                    continue;
+                }
+                Err(t) => Some(t),
+            }
+        };
+        // it depends on what came of that, or that didn't work: the model looks again (long.rs)
+        match long::next(text) {
+            Next::Do(v, false) => steps = v.into(),
+            Next::Do(v, true) => {
+                ask_steps(m, v, text);
+                return Did::Done(words(said));
+            }
+            Next::Say(t) => {
+                said.push(t);
+                return Did::Done(words(said));
+            }
+            Next::Done if failed.is_none() => return Did::Done(words(said)),
+            _ => {
+                said.push(failed.unwrap_or_else(|| "I got part of the way, but I'm not sure what comes next.".into()));
+                return Did::Done(words(said));
+            }
+        }
+    }
+    Did::Done(words(said))
+}
+/// You answered the question a step asked: that's done, and the rest follows.
+fn answered(m: &Value, d: super::tasks::Did, rest: Vec<super::orders::Step>, text: &str) -> super::tasks::Did {
+    use super::tasks::Did;
+    match d {
+        Did::Done(t) | Did::Opened(t) if !rest.is_empty() => {
+            super::long::answered(&t);
+            match mind_steps(m, rest, text) {
+                Did::Done(u) => Did::Done([t, u].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n")),
+                d => d,
+            }
+        }
+        d => d,
+    }
+}
+
+// ---- asked by voice (voice.rs): the same tools, answered by him on the PC
+
+type Do = Box<dyn FnOnce() -> String + Send>;
+
+pub(super) enum Voiced {
+    Say(String),
+    Cant(String),
+    /// "which one?", and what each does
+    Pick(String, Vec<(String, Do)>),
+    /// the doer is on it
+    Working,
+    /// what you meant, in words the quick commands know
+    Again(String),
+}
+
+/// Your own words first; the model's when yours name no window that's open ("make notepad take up
+/// the full screen": no “notepad take”, but Notepad).
+fn wanted(ask: &str, plain: &str) -> super::control::Outcome {
+    use super::control::{plan, plan_loose, Outcome};
+    let loose = || plan_loose(if plain.is_empty() { ask } else { plain });
+    match plan(ask) {
+        Some(Outcome::Say(t)) if t.starts_with("Nothing called") || t.starts_with("I can't") => loose(),
+        Some(o) => o,
+        None => loose(),
+    }
+}
+
+/// "the oven in twenty minutes", "to call mum at five" → what buddycmd.rs takes.
+fn remind_words(t: &str) -> String {
+    let l = t.to_lowercase();
+    let first = l.split(' ').next().unwrap_or_default();
+    if l.starts_with("remind me") {
+        t.to_string()
+    } else if ["to", "about", "in", "at", "that"].contains(&first) {
+        format!("remind me {t}")
+    } else if ["the", "my", "a", "an", "your", "our"].contains(&first) {
+        format!("remind me about {t}")
+    } else {
+        format!("remind me to {t}")
+    }
+}
+
+/// "What did I copy?"
+pub(super) fn copied() -> String {
+    match win::clipboard_text() {
+        Some((_, f)) if f.private() => "What you copied is marked private, so I won't show it.".into(),
+        Some((t, _)) if !t.trim().is_empty() => format!("You copied: {}", t.chars().take(200).collect::<String>()),
+        _ => "There's no text on your clipboard.".into(),
+    }
+}
+/// Files by what they show or are about, when he keeps that index (index.rs): the one it must be,
+/// else up to four.
+pub(super) fn about(q: &str, kind: &str) -> Vec<PathBuf> {
+    if !super::index::ready() || q.is_empty() {
+        return Vec::new();
+    }
+    let k = kind.to_lowercase();
+    let kind = KINDS.iter().map(|k| k.0).find(|x| k.contains(x)).unwrap_or(if ["photo", "picture", "pic", "screenshot"].iter().any(|w| k.contains(w)) { "image" } else { "" });
+    let hits = super::index::search(q, kind, None).unwrap_or_default();
+    let n = if !hits.is_empty() && super::index::clear_winner(&hits) { 1 } else { 4 };
+    hits.into_iter().take(n).map(|h| h.path).collect()
+}
+
+/// What no quick command knew. Sending things to your phone makes no sense here: files open instead.
+pub(super) fn by_voice(ask: &str) -> Voiced {
+    super::index::yield_now();
+    let p = match rules(ask, false) {
+        Some(p) => p,
+        None => match plan_with_model(ask, true) {
+            // "stop", while it was thinking: nothing's done any more
+            Ok(_) if super::voice::called_off() => return Voiced::Say(String::new()),
+            Ok(p) => p,
+            Err(e) => {
+                log(&format!("voice: model failed: {e}"));
+                return Voiced::Cant(if e.contains("low on memory") || e.contains("GB free") { "The PC is almost out of memory, so I can't think that one through. Close a few apps and ask me again? The quick things still work.".into() } else { "I couldn't work that one out. Try saying it another way?".into() });
+            }
+        },
+    };
+    log(&format!("voice: the model says {}", p.tool));
+    remember(true, ask);
+    let p = Plan { ask: ask.to_string(), ..p };
+    let doer = || {
+        super::doer::run_here(ask);
+        Voiced::Working
+    };
+    let files = |found: Vec<PathBuf>, what: &str| {
+        fn name(f: &Path) -> String {
+            f.file_name().unwrap_or_default().to_string_lossy().to_string()
+        }
+        let open = |f: &Path| if win::shell_open(&f.to_string_lossy()) { format!("Opening {}.", name(f)) } else { format!("{} didn't open.", name(f)) };
+        match found.as_slice() {
+            [] => Voiced::Cant(format!("I couldn't find {what}.")),
+            [one] => Voiced::Say(open(one)),
+            many => Voiced::Pick("Which one should I open?".into(), many.iter().take(4).map(|f| (name(f), { let f = f.clone(); Box::new(move || open(&f)) as Do })).collect()),
+        }
+    };
+    // a question changes nothing: "is anything playing" isn't play or pause
+    if is_question(ask) && ["media", "mic", "brightness", "lock", "play", "claude"].contains(&p.tool.as_str()) {
+        log("voice: a question, not an order: to the doer");
+        return doer();
+    }
+    let out = match p.tool.as_str() {
+        // "why did you do that", "put it back"
+        "control" if p.text == "undo" => Voiced::Say(match super::control::plan("undo") {
+            Some(super::control::Outcome::Run(c)) => format!("Sorry about that. {}", c.run()),
+            _ => "Sorry about that. There's nothing for me to put back.".into(),
+        }),
+        "reply" if !about_him(ask) && (cant(&p.say) || guesses_about_pc(ask, &p.say)) => return doer(),
+        "reply" => Voiced::Say(p.say.clone()),
+        "ask" => Voiced::Say(if p.say.is_empty() { "Can you tell me a bit more?".into() } else { p.say.clone() }),
+        "open" => match resolve_open(&p.text) {
+            Some((label, target)) => Voiced::Say(Act::Open { label, target }.run()),
+            // "open that presentation about marketing": a file, not an app
+            None => {
+                let f = Plan::from_line(&format!("find {}", p.text)).filter(|f| !f.name.is_empty()).unwrap_or_default();
+                let found: Vec<PathBuf> = if f.name.is_empty() { Vec::new() } else { search(&f.folder, &f.kind, &f.name, &f.when, 3).into_iter().map(|f| f.0).collect() };
+                if found.is_empty() { Voiced::Cant(format!("I can't find “{}” on this PC.", p.text)) } else { files(found, "") }
+            }
+        },
+        "media" if p.text == "play_pause" => Voiced::Say(play_or_pause(ask)),
+        "media" => {
+            media_key(&p.text);
+            Voiced::Say("Done.".into())
+        }
+        "mic" => {
+            let mute = p.text != "unmute";
+            Voiced::Say(match win::mic_mute(Some(mute)) {
+                Ok(_) => if mute { "Your mic is muted.".into() } else { "Your mic is on.".into() },
+                Err(e) => format!("Couldn't change the mic: {e}"),
+            })
+        }
+        "brightness" => {
+            let pct = p.count.min(100);
+            let done = crate::bright::list().into_iter().filter(|s| s.level.is_some()).filter(|s| crate::bright::set(&s.id, pct).is_ok()).count();
+            Voiced::Say(if done > 0 { format!("Brightness {pct}%.") } else { "I can't change the brightness of these screens.".into() })
+        }
+        "status" => Voiced::Say(status(ask)),
+        "lock" => Voiced::Say(Act::Lock.run()),
+        "clipboard_get" => Voiced::Say(copied()),
+        "note" if !p.text.is_empty() => Voiced::Say(p.text.clone()),
+        "find" | "list" => {
+            let n = if p.tool == "list" || p.count > 1 { 4 } else if p.name.is_empty() { 1 } else { 3 };
+            let what = if p.name.is_empty() { "anything like that".to_string() } else { format!("“{}”", p.name) };
+            files(search(&p.folder, &p.kind, &p.name, &p.when, n).into_iter().map(|f| f.0).collect(), &what)
+        }
+        "search" if super::index::ready() => {
+            let q = if p.text.trim().is_empty() { p.name.trim() } else { p.text.trim() };
+            let hits = super::index::search(q, &p.kind, when_range(&p.when)).unwrap_or_default();
+            let n = if !hits.is_empty() && super::index::clear_winner(&hits) { 1 } else { 4 };
+            files(hits.into_iter().take(n).map(|h| h.path).collect(), &format!("anything about “{q}”"))
+        }
+        // the window in front of you: the quick commands look at which one that is
+        "control" if p.text.to_lowercase().split(' ').any(|w| w == "this") && !is_question(ask) => return Voiced::Again(p.text.clone()),
+        "control" => {
+            use super::control::{Cmd, Outcome};
+            let asks = is_question(ask);
+            // a page of Settings you said nothing about is a wrong guess ("clear the…" → Clipboard)
+            let meant = |c: &Cmd| match c {
+                Cmd::Settings { label, .. } => {
+                    let a = ask.to_lowercase();
+                    a.contains("setting") || label.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w.len() > 3 && a.contains(&w[..w.len().min(5)]))
+                }
+                _ => true,
+            };
+            let lost = || Voiced::Cant("I didn't get that one. Try saying it another way?".into());
+            match wanted(ask, &p.text) {
+                o if too_much(&o, ask) => if asks { return doer() } else { lost() },
+                Outcome::Run(c) if !meant(&c) => lost(),
+                Outcome::Choose(_, cs) if !cs.iter().any(meant) => lost(),
+                Outcome::Run(c) if !asks || matches!(c, Cmd::Info(_) | Cmd::Settings { .. } | Cmd::Folder { .. }) => Voiced::Say(c.run()),
+                Outcome::Say(t) if !t.starts_with("I can't") => Voiced::Say(t),
+                Outcome::Confirm(c) if !asks => Voiced::Pick(format!("{}?", c.label()), vec![("Yes".into(), Box::new(move || c.run())), ("No".into(), Box::new(|| "OK, I left it.".into()))]),
+                Outcome::Choose(q, cs) if !asks => Voiced::Pick(q, cs.into_iter().take(4).map(|c| (c.label(), Box::new(move || c.run()) as Do)).collect()),
+                _ => return doer(),
+            }
+        }
+        "pc" | "search" | "read_text" | "screenshot" => return doer(),
+        "play" if !p.text.is_empty() => return Voiced::Again(format!("play {}", p.text)),
+        "remind" if !p.text.is_empty() => return Voiced::Again(remind_words(&p.text)),
+        _ => Voiced::Cant("I can only do that one from your phone for now.".into()),
+    };
+    if let Voiced::Say(t) | Voiced::Cant(t) = &out {
+        remember(false, t);
+    }
+    out
 }
 
 // ---- for "tell me when…" (watch.rs)
@@ -2975,6 +3818,22 @@ mod tests {
     }
 
     #[test]
+    fn screen_watch_rules() {
+        let t = |s: &str| rules(s, false).map(|p| (p.text, p.name));
+        let w = |k: &str, n: &str| Some((k.to_string(), n.to_string()));
+        assert_eq!(t("tell me when vs code says build succeeded"), w("screen", "vs code > build succeeded"));
+        assert_eq!(t("Let me know when Teams shows a message from Sunny"), w("screen", "teams > a message from sunny"));
+        assert_eq!(t("ping me when “Export complete” appears in premiere"), w("screen", "premiere > \"export complete\""));
+        assert_eq!(t("tell me when \"Uploading\" disappears in chrome"), w("screen_gone", "chrome > \"uploading\""));
+        assert_eq!(t("notify me when the installer window says finished"), w("screen", "installer > finished"));
+        assert_eq!(t("tell me when \"done\" shows up"), w("screen", " > \"done\""));
+        // the other watches are untouched
+        assert_eq!(t("tell me when the charger gets unplugged").map(|x| x.0), Some("unplugged".into()));
+        assert_eq!(t("tell me when the zip finishes downloading").map(|x| x.0), Some("download".into()));
+        assert_eq!(t("let me know when my meeting ends").map(|x| x.0), Some("call_ends".into()));
+    }
+
+    #[test]
     fn watch_rules_need_no_model() {
         let t = |s: &str| rules(s, false).map(|p| (p.tool, p.text, p.count, p.kind));
         assert_eq!(t("Let me when the charger gets unplugged."), Some(("watch".into(), "unplugged".into(), 0, "any".into())));
@@ -3062,6 +3921,8 @@ mod tests {
         // (ask, tool, folder, kind, name words that must be there)
         let cases: &[(&str, &str, &str, &str, &str)] = &[
             ("send me the invoice pdf", "find", "any", "pdf", "invoice"),
+            ("let me know once the terminal prints all tests passed", "watch", "", "", "tests"),
+            ("keep an eye on outlook and message me if an email from priya comes in", "watch", "", "", "priya"),
             ("pls send me my resume", "find", "any", "", "resume"),
             ("can you send the photo of my aadhaar card", "find", "any", "image", "aadhaar"),
             ("what did i download today", "list", "downloads", "any", ""),
@@ -3239,6 +4100,97 @@ mod tests {
         }
     }
 
+    /// What an order said aloud comes to, from the line and from the JSON it replaced, with all the
+    /// checks after it. ORDERS=file, one a line; ARMS=lines,json. Nothing is done.
+    /// AGENT_BRAIN_PORT=18483 ORDERS=… cargo test --release --lib eval_voice -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn eval_voice() {
+        let orders = std::fs::read_to_string(std::env::var("ORDERS").expect("ORDERS")).unwrap();
+        for arm in std::env::var("ARMS").unwrap_or("lines".into()).split(',') {
+            let lines = arm == "lines";
+            let go = |t: &str| {
+                let j = if lines { brain::chat_slot(&voice_request(t), brain::VOICE_SLOT) } else { brain::chat_slot(&model_request(t), 0) }.expect("model");
+                j["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string()
+            };
+            go("hi"); // starts it and reads the instructions
+            for t in orders.lines().filter(|l| !l.trim().is_empty()) {
+                let t0 = Instant::now();
+                let out = go(t);
+                let s = t0.elapsed().as_secs_f32();
+                let p = if lines { Plan::from_line(&out).map(|p| settle_line(p, t)) } else { serde_json::from_str::<Value>(&out).ok().as_ref().and_then(Plan::from_model).map(|p| settle(p, t)) };
+                let Some(p) = p else { println!("EVAL\t{arm}\t{s:.2}\t{t}\tbad:{out}"); continue };
+                let landed = match p.tool.as_str() {
+                    "control" => format!("{:?}", wanted(t, &p.text)).chars().take(160).collect(),
+                    "remind" => format!("{:?}", super::super::buddycmd::parse(&remind_words(&p.text))),
+                    "play" => format!("{:?}", super::super::voicecmd::parse(&format!("play {}", p.text), &super::super::voicecmd::ctx(None))),
+                    _ => String::new(),
+                };
+                let any = |s: &str| if s == "any" { String::new() } else { format!(" {s}") };
+                let landed = if is_question(t) { format!("Q {landed}") } else { landed };
+                println!("EVAL\t{arm}\t{s:.2}\t{t}\t{}:{}{}{}{}{}{}\t{landed}", p.tool, p.text.to_lowercase(), p.name.to_lowercase(), any(&p.kind), any(&p.folder), any(&p.when), if p.tool == "brightness" { format!("{}", p.count) } else { format!(" {}", p.say.to_lowercase()) });
+            }
+        }
+        brain::stop();
+    }
+
+    /// You call him, talk for three seconds, and ask: how long until the model has sorted it. Then
+    /// again after something else used its slot. AGENT_BRAIN_PORT=18483 … wakes_in_time
+    #[test]
+    #[ignore]
+    fn wakes_in_time() {
+        let ask = |what: &str| {
+            let t = Instant::now();
+            let j = brain::chat_slot(&voice_request("it's way too loud in here"), brain::VOICE_SLOT).expect("model");
+            println!("WAKE {what}: {:.2} s → {} (read {} words)", t.elapsed().as_secs_f32(), j["choices"][0]["message"]["content"], j["timings"]["prompt_n"]);
+        };
+        ask("cold, not woken first");
+        brain::stop();
+        brain::prewarm_voice(false);
+        std::thread::sleep(Duration::from_secs(3));
+        ask("3 s after being called");
+        ask("and the next");
+        let other = json!({ "messages": [{ "role": "user", "content": "Say hello in French." }], "max_tokens": 10, "chat_template_kwargs": { "enable_thinking": false } });
+        brain::chat_slot(&other.to_string(), 2).expect("model");
+        ask("after something else used the slot");
+        brain::stop();
+    }
+
+    #[test]
+    fn reads_the_line() {
+        let l = |s: &str| Plan::from_line(s);
+        assert_eq!(l("control volume down"), Some(Plan::with_text("control", "volume down")));
+        assert_eq!(l("pc").unwrap().tool, "pc");
+        assert_eq!(l("brightness 80").unwrap().count, 80);
+        assert_eq!(l("clipboard").unwrap().tool, "clipboard_get");
+        let p = l("find acme invoice pdf downloads yesterday").unwrap();
+        assert_eq!((p.name.as_str(), p.kind.as_str(), p.folder.as_str(), p.when.as_str(), p.count), ("acme invoice", "pdf", "downloads", "yesterday", 1));
+        let p = l("find zip last week downloads").unwrap();
+        assert_eq!((p.name.as_str(), p.kind.as_str(), p.folder.as_str(), p.when.as_str()), ("", "archive", "downloads", "last_week"));
+        assert_eq!(l("reply Paris.").unwrap().say, "Paris.");
+        assert!(l("format the disk").is_none() && l("").is_none());
+        // no file was named: none is made up from the words around it
+        let last = "pull up the last thing i downloaded";
+        assert_eq!(settle_line(l("find downloads").unwrap(), last).name, "");
+        // every command in the instructions can be written, and read back
+        for t in VOICE_TOOLS {
+            assert!(VOICE.contains(&format!("\n- {t}")), "{t}");
+            assert!(voice_grammar().contains(&format!("\"{t}")), "{t}");
+        }
+        for e in VOICE.lines().filter_map(|l| l.split_once(" → ")) {
+            assert!(l(e.1).is_some(), "{}", e.1);
+        }
+    }
+
+    #[test]
+    fn reminders_in_their_own_words() {
+        use super::super::buddycmd::{parse, Act};
+        for (t, secs) in [("the oven in twenty minutes", 1200), ("call the bank in 10 minutes", 600), ("to leave in fifteen minutes", 900), ("milk in ten minutes", 600)] {
+            let a = parse(&remind_words(t));
+            assert!(matches!(&a, Some(Act::Timer { secs: s, .. }) if *s == secs), "{t}: {a:?}");
+        }
+    }
+
     #[test]
     fn your_words_settle_which_way() {
         let m = |t: &str, ask: &str| settle(Plan::with_text("media", t), ask).text;
@@ -3347,6 +4299,22 @@ mod tests {
         assert!(!is_question("can you turn on dark mode"));
         assert!(!is_question("minimize chrome"));
         assert!(!is_question("could you switch the whole thing to the dark look"));
+        // 2026-12-16: "Uh can you see the screen" minimized every window
+        for t in ["Can you see the screen", "Uh can you see the screen", "are you watching my screen", "hey buddy can you see what I'm doing", "can you still see my screen"] {
+            assert!(is_question(t) && about_him(t) && sees_screen(t).is_some(), "{t}");
+        }
+        for t in ["see if chrome is minimized", "can you see if chrome is minimized", "check if bluetooth is on", "tell me if dark mode is on"] {
+            assert!(is_question(t), "{t}");
+        }
+        for t in ["tell sam in this chat that I'm on my way", "tell me a joke", "check my mail", "can you mute it", "can you close chrome", "will you turn it down"] {
+            assert!(!is_question(t), "{t}");
+        }
+        for t in ["can you see the error on my screen", "can you close the screen", "what's on my screen", "can you see if chrome is open", "show my desktop"] {
+            assert!(sees_screen(t).is_none(), "{t}");
+        }
+        let all = super::super::control::Outcome::Run(super::super::control::Cmd::Win { op: super::super::control::WinOp::Minimize, hwnds: vec![], label: "every window".into() });
+        assert!(too_much(&all, "can you see the screen") && too_much(&all, "what is this"));
+        assert!(!too_much(&all, "i want to see my desktop") && !too_much(&all, "put everything away"));
         let r = |t: &str| rules(t, false).map(|p| (p.tool, p.text));
         assert_eq!(r("I didn’t asked you to maximize"), Some(("control".into(), "undo".into())));
         assert_eq!(r("put it back"), Some(("control".into(), "undo".into())));
