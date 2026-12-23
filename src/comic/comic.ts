@@ -10,7 +10,8 @@ import { CX, GROUND } from "../buddy/rig";
 import { SKINS, type Settings } from "../shared/settings";
 import { fmtDur, fmtMin, topApps, topThings, type DayLog } from "../services/activity";
 import { sinceStart, shiftLen, mealWord, type Shift } from "../shared/shift";
-import rigCss from "../style.css?raw";
+import { comicRigCss } from "./rigcss";
+import rigCss from "../buddy/rig.css?raw";
 
 export interface Scene {
   caption: string;
@@ -18,6 +19,7 @@ export interface Scene {
   bg: "window" | "clock" | "night" | "desk" | "plain" | "sign";
   clock?: number;                           // minutes after midnight for the wall clock
   mood?: number;                            // valence for the face
+  scale?: number;                           // his size in the panel (default 0.62)
 }
 
 const pick = <T,>(seed: number, xs: T[]) => xs[Math.abs(seed) % xs.length];
@@ -69,7 +71,7 @@ export function scenes(d: DayLog, now = new Date(), isToday = true, shift: Shift
   const lastSince = (last - shift.start) / 60;
   if (isToday && sinceStart(shift, now) < L - 1) out.push({ caption: "To be continued…", action: "wave", args: { text: "" }, at: 1.0, bg: "plain", mood: 0.5 });
   else if (lastSince >= L + 0.75) out.push({ caption: `Still here at ${fmtMin(last)}… go home!`, action: "yawn", at: 1.2, bg: "night", clock: last, mood: 0.1 });
-  else if (d.active >= 6 * 3600) out.push({ caption: `${fmtDur(d.active)} at the desk. Done!`, action: "celebrate", args: { hat: true, text: "" }, at: 0.9, bg: "plain", mood: 0.9 });
+  else if (d.active >= 6 * 3600) out.push({ caption: `${fmtDur(d.active)} at the desk. Done!`, action: "celebrate", args: { hat: true, text: "" }, at: 0.9, bg: "plain", mood: 0.9, scale: 0.5 }); // smaller: mid-jump, his hat has to clear the caption
   else out.push({ caption: `Logged off at ${fmtMin(last)}. Nice day.`, action: "wave", args: { text: "" }, at: 1.0, bg: "clock", clock: last, mood: 0.6 });
   return out;
 }
@@ -104,7 +106,7 @@ function pose(sc: Scene, k: number): string {
   return b.rig.svg.innerHTML.replace(/(rg\d+)_/g, `$1p${k}_`); // unique clip ids per panel
 }
 
-const RIG_CSS = rigCss.split("\n").filter((l) => l.startsWith(".rig ")).join("\n").replace(/\.rig /g, ".rg ");
+const RIG_CSS = comicRigCss(rigCss);
 const FONT = `"Segoe Print", "Comic Sans MS", "Segoe UI", cursive`;
 
 function wrap(text: string, n: number) {
@@ -148,7 +150,7 @@ export function comicSvg(d: DayLog, o: ComicOpts = {}): string {
   const title = `${o.name ? esc(o.name) + "'s" : "My"} day`;
   const panels = sc.map((s, i) => {
     const x = G + (i % 2) * (PW + G), y = TOP + Math.floor(i / 2) * (PH + G);
-    const k = 0.62; // character scale inside a panel
+    const k = s.scale ?? 0.62; // character scale inside a panel
     const tx = PW / 2 - CX * k + (s.bg === "window" || s.bg === "night" ? -30 : s.bg === "clock" || s.bg === "sign" ? 24 : 0);
     const ty = PH - 18 - GROUND * k;
     const lines = wrap(s.caption, 26);
@@ -170,7 +172,7 @@ export function comicSvg(d: DayLog, o: ComicOpts = {}): string {
   }).join("");
   const stats = [`${fmtDur(d.active)} at the desk`, d.calls ? `${d.calls} call${d.calls > 1 ? "s" : ""}` : "", d.focus ? `${d.focus} focus` : "", d.breaks ? `${d.breaks} breaks` : ""].filter(Boolean).join("  ·  ");
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="${skin}">
-    <style>${RIG_CSS} .rg .shadow{fill:#000;opacity:.12}</style>
+    <style>${RIG_CSS}</style>
     <rect width="${W}" height="${H}" fill="#f4efe6"/>
     <text x="${G + 2}" y="36" font-family='${FONT}' font-size="24" font-weight="700" fill="#161313">${title}</text>
     <text x="${W - G - 2}" y="35" text-anchor="end" font-family='${FONT}' font-size="13" fill="#161313" opacity=".65">${esc(date)}</text>
