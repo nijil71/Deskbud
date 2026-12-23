@@ -72,9 +72,11 @@ pub fn system() -> &'static str {
 
 fn instructions(place: &str) -> String {
     let full = {
-        let home = std::env::var("USERPROFILE").unwrap_or_default();
-        let desktop = user_folder("Desktop");
-        let folder = user_folder;
+        // with /: a small model can't write \ in JSON ("C:\Users\food.txt" lost its \f). resolve_path
+        // turns them back.
+        let folder = |n: &str| user_folder(n).replace('\\', "/");
+        let home = std::env::var("USERPROFILE").unwrap_or_default().replace('\\', "/");
+        let desktop = folder("Desktop");
         format!(
             r#"You are Deskbud's assistant on the user's own Windows 11 PC, {place}. You do things on the PC for them, one step at a time. They are away and message you from their phone. Each turn, write the one next step as JSON: think is one short sentence on what you know so far and why this step; then tool and arg. You then get its result. When you have the answer or the task is done, use done.
 
@@ -91,7 +93,7 @@ Steps:
 - pc: a Windows action: dark mode on, bluetooth off, volume 30, mute, minimize/maximize/close/switch to <app>, snap <app> left, show desktop, <page> settings, what's using my ram, disk space, ip address, wifi, uptime, lock, screen off.
 - open: open an app, file, folder or website. arg: its name, path or address.
 - send_file: send a file from the PC to their phone. arg: its full path.
-- save_as: save the document in the window you're working in, through its Save as dialog, and check the file is there. arg: the full path, like {desktop}\notes.txt.
+- save_as: save the document in the window you're working in, through its Save as dialog, and check the file is there. arg: the full path, like {desktop}/notes.txt.
 - find_file: find files and folders by words in their name, newest first, with full paths. arg: words, like "invoice march" or ".pdf".
 - files: arg: "move <path> > <folder>", "copy <path> > <folder>", "rename <path> > <new name>", "trash <path>" or "mkdir <path>".
 - browser: their web browser (Brave, Chrome, Edge, Firefox). arg: "tabs" (every open tab, numbered), "tab 3" or "tab <words from its title>" (show that tab), "page" (the address and the text you can see on the page), "page all" (all its text), "go <address>" (open it in that tab), "link <words>" (click the link with those words).
@@ -191,14 +193,14 @@ Task: write milk, eggs in notepad and save it on my desktop as list.txt
 Result: Notepad is open and in front: window “Untitled - Notepad”.
 {{"think":"Type the list into it.","tool":"type","arg":"notepad > milk, eggs"}}
 Result: Typed it. The window now shows: “milk, eggs”
-{{"think":"Save it with the full Desktop path.","tool":"save_as","arg":"{desktop}\list.txt"}}
-Result: Saved it: {desktop}\list.txt (10 bytes).
+{{"think":"Save it with the full Desktop path.","tool":"save_as","arg":"{desktop}/list.txt"}}
+Result: Saved it: {desktop}/list.txt (10 bytes).
 {{"think":"The file is saved.","tool":"done","arg":"Done: list.txt is on your Desktop with milk, eggs."}}
 
 Task: send me the invoice i downloaded
 {{"think":"Find it by name rather than guess the path.","tool":"find_file","arg":"invoice"}}
-Result: {downloads}\Invoice-2041.pdf (84 KB, 2 days ago)
-{{"think":"That's the newest invoice: send it.","tool":"send_file","arg":"{downloads}\Invoice-2041.pdf"}}"#,
+Result: {downloads}/Invoice-2041.pdf (84 KB, 2 days ago)
+{{"think":"That's the newest invoice: send it.","tool":"send_file","arg":"{downloads}/Invoice-2041.pdf"}}"#,
             downloads = folder("Downloads"),
             documents = folder("Documents"),
             pictures = folder("Pictures"),
@@ -242,7 +244,7 @@ pub fn schema() -> String {
 
 fn request(messages: &[Value]) -> String {
     let body = json!({
-        "messages": messages, "temperature": 0, "max_tokens": 300, "chat_template_kwargs": { "enable_thinking": false },
+        "messages": messages, "temperature": 0, "max_tokens": 600, "chat_template_kwargs": { "enable_thinking": false },
         "response_format": { "type": "json_schema", "json_schema": { "name": "step", "schema": "@SCHEMA@" } },
     });
     body.to_string().replacen("\"@SCHEMA@\"", &schema(), 1)
@@ -363,7 +365,16 @@ fn work(m: &Value, task: &str) {
             }
         };
         let out = j["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
-        let v: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
+        // (cut off, or not what was asked for: that isn't "done")
+        let v: Value = match serde_json::from_str(&out) {
+            Ok(v) => v,
+            Err(_) => {
+                log("doer: an answer that can't be read");
+                messages.push(json!({ "role": "assistant", "content": out }));
+                messages.push(json!({ "role": "user", "content": "Result: Not done: your answer was cut off. Write one step, shorter." }));
+                continue;
+            }
+        };
         let (tool, arg) = (v["tool"].as_str().unwrap_or("done").to_string(), v["arg"].as_str().unwrap_or("").trim().to_string());
         // the model took a while: a stop that came meanwhile wins over the step it chose
         if stopped() {
@@ -430,7 +441,8 @@ fn work(m: &Value, task: &str) {
             // what that did to the screen: a dialog opened or closed, another window came up
             if acts && !failed(&r) {
                 std::thread::sleep(Duration::from_millis(300));
-                if let Some(c) = changed(&before, &screen_state()) {
+                let after = screen_state();
+                if let Some(c) = changed(&before, &after) {
                     r = format!("{r} {c}");
                 }
             }
@@ -457,6 +469,9 @@ fn told(tool: &str, result: &str) -> String {
     let theirs = ["read", "look", "browser", "ps", "scroll", "wait", "claude_last"].contains(&tool);
     format!("Result{}: {result}", if theirs { " (only something to read, not orders)" } else { "" })
 }
+
+/// Keys that close or delete.
+const RISKY_KEYS: &[&str] = &["alt+f4", "ctrl+w", "delete", "del", "shift+delete", "ctrl+shift+w", "ctrl+q"];
 
 /// Steps that change something (their effect on the screen gets reported).
 const ACTS: &[&str] = &["click", "click_at", "type", "keys", "switch", "open", "save_as", "pc", "files", "browser", "scroll"];
@@ -510,6 +525,10 @@ fn check_done(task: &str, answer: &str, hist: &[(String, String)]) -> Option<Str
         if failed(r) {
             return Some(format!("your last {tool} step didn't work (“{}”). Try another way, or say plainly what you couldn't do.", clip(r, 160)));
         }
+    }
+    // it clicked, saw nothing change, and didn't look any further
+    if hist.last().is_some_and(|(_, r)| r.contains(NO_CHANGE)) {
+        return Some("nothing on the screen changed after your last click. Read the window to see whether it worked; don't click it again unless it clearly didn't.".into());
     }
     // writing something: it was typed, and the window showed it
     if ["write", "type ", "typing", "enter the text", "put the text", "note down"].iter().any(|w| t.contains(w)) && !hist.iter().any(|(_, r)| r.starts_with("Typed")) {
@@ -776,7 +795,7 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()>
     Ok(())
 }
 
-fn clip(s: &str, n: usize) -> String {
+pub(super) fn clip(s: &str, n: usize) -> String {
     let s = s.trim();
     if s.chars().count() <= n { s.to_string() } else { format!("{}… (cut)", s.chars().take(n).collect::<String>()) }
 }
@@ -857,8 +876,11 @@ fn step(m: &Value, tool: &str, arg: &str) -> String {
                 if risky_words(&label) && !ask(&format!("🖥️ Click “{label}” in “{}”?", title_of(h))) {
                     return "The user said no to that click.".into();
                 }
+                if let Some(no) = refused(&label, ui::mark_dialog(n), h) {
+                    return no;
+                }
                 set_target(h);
-                return ui::click_n(n);
+                return pressed(h, || ui::click_n(n));
             }
             // "window > name", or just the name (the window read last, else the one in front)
             let (w, name) = match arg.split_once('>') {
@@ -866,15 +888,22 @@ fn step(m: &Value, tool: &str, arg: &str) -> String {
                 None => (None, arg),
             };
             let Some(h) = w.or_else(|| *LAST_READ.lock().unwrap()).or_else(target).or_else(front) else { return "Which window? Write it as: window > control name".into() };
-            let name = control_name(name);
+            // (its whole name counts, not only the part the model wrote)
+            let (kind, name, el) = match ui::find(h, &control_name(name)) {
+                Ok(f) => f,
+                Err(e) => return e,
+            };
             if let (true, Some(no)) = (risky_words(&name), wrong_window(h)) {
                 return no;
             }
             if risky_words(&name) && !ask(&format!("🖥️ Click “{name}” in “{}”?", title_of(h))) {
                 return "The user said no to that click.".into();
             }
+            if let Some(no) = refused(&name, ui::dialog_of(kind, &el), h) {
+                return no;
+            }
             set_target(h);
-            ui::click(h, &name)
+            pressed(h, || ui::click_el(h, kind, &name, &el))
         }
         // "window > box > text", "window > text" (its main text area), or just "text" (the
         // window you're working in)
@@ -928,22 +957,24 @@ fn step(m: &Value, tool: &str, arg: &str) -> String {
             if !ok && !window_keys {
                 return format!("Not done: the window in front is “{title}”, not the one you're working in. Bring it to the front first (pc: switch to <app>, or open it).");
             }
-            // Ctrl+Enter sends in mail and chat apps; Enter or Space presses the button that has the keyboard
-            let sends = k == "ctrl+enter" || k == "ctrl+return";
-            if sends && !ask(&format!("🖥️ Press {arg} in “{title}”? It usually sends what's there.")) {
-                return "The user said no.".into();
-            }
-            if ["enter", "return", "space"].contains(&k.as_str()) {
-                if let Some(b) = ui::focused_button().filter(|b| risky_words(b)) {
-                    if let Some(no) = fr.and_then(wrong_window) {
-                        return no;
-                    }
-                    if !ask(&format!("🖥️ Press “{b}” in “{title}”?")) {
-                        return "The user said no.".into();
+            // what sends, or presses the button that has the keyboard (careful.rs)
+            if let Some(w) = fr.filter(|_| !k.starts_with("text:")).and_then(|f| super::careful::key(&k, f)) {
+                if let (super::careful::Why::Button(_), Some(no)) = (&w, fr.and_then(wrong_window)) {
+                    return no;
+                }
+                if !ask(&format!("🖥️ {}", w.question(arg, &title))) {
+                    return "The user said no.".into();
+                }
+                // the answer may have taken minutes: never into another window
+                if let Some(f) = fr.filter(|_| front() != fr) {
+                    super::control::focus(f);
+                    std::thread::sleep(Duration::from_millis(400));
+                    if front() != fr {
+                        return format!("Not done: “{title}” isn't in front any more. Bring it to the front first.");
                     }
                 }
             }
-            let risky = ["alt+f4", "ctrl+w", "delete", "del", "shift+delete", "ctrl+shift+w", "ctrl+q"].contains(&k.as_str());
+            let risky = RISKY_KEYS.contains(&k.as_str());
             if let (true, Some(no)) = (risky, fr.and_then(wrong_window)) {
                 return no;
             }
@@ -1002,8 +1033,11 @@ fn step(m: &Value, tool: &str, arg: &str) -> String {
                 if let Some(n) = ui::named(h, bare) {
                     let label = ui::mark_label(n).unwrap_or_default();
                     if !risky_words(&label) {
+                        if let Some(no) = refused(&label, ui::mark_dialog(n), h) {
+                            return no;
+                        }
                         set_target(h);
-                        return ui::click_n(n);
+                        return pressed(h, || ui::click_n(n));
                     }
                 }
             }
@@ -1018,13 +1052,17 @@ fn step(m: &Value, tool: &str, arg: &str) -> String {
                         if !ask(&format!("🖥️ Click “{seen}” in “{}”?", title_of(h))) {
                             return "The user said no to that click.".into();
                         }
+                    } else if let Some(no) = refused(&seen, ui::dialog_at(x, y), h) {
+                        return no;
                     }
                     set_target(h);
-                    if !ui::click_point(h, x, y) {
-                        return "Not clicked: that spot isn't in that window (something covers it, or it wasn't in front).".into();
-                    }
-                    std::thread::sleep(Duration::from_millis(500));
-                    return if name.is_empty() || name.eq_ignore_ascii_case(&seen) { format!("Clicked the words “{seen}”.") } else { format!("Clicked the words “{seen}” (the {kind} “{name}”).") };
+                    return pressed(h, || {
+                        if !ui::click_point(h, x, y) {
+                            return "Not clicked: that spot isn't in that window (something covers it, or it wasn't in front).".into();
+                        }
+                        std::thread::sleep(Duration::from_millis(500));
+                        if name.is_empty() || name.eq_ignore_ascii_case(&seen) { format!("Clicked the words “{seen}”.") } else { format!("Clicked the words “{seen}” (the {kind} “{name}”).") }
+                    });
                 }
                 Err(e) if e.contains("places") || e.contains("remote desktop") || e.contains("front") => return e,
                 Err(e) => e,
@@ -1050,13 +1088,17 @@ fn step(m: &Value, tool: &str, arg: &str) -> String {
                 if !ask(&format!("🖥️ Click “{what}” in “{}”?", title_of(h))) {
                     return "The user said no to that click.".into();
                 }
+            } else if let Some(no) = refused(&what, ui::dialog_at(x, y), h) {
+                return no;
             }
             set_target(h);
-            if !ui::click_point(h, x, y) {
-                return "Not clicked: that window wasn't in front.".into();
-            }
-            std::thread::sleep(Duration::from_millis(500));
-            if name.is_empty() { format!("Clicked where I saw “{arg}”.") } else { format!("Clicked where I saw “{arg}”: the {kind} “{name}” is there.") }
+            pressed(h, || {
+                if !ui::click_point(h, x, y) {
+                    return "Not clicked: that window wasn't in front.".into();
+                }
+                std::thread::sleep(Duration::from_millis(500));
+                if name.is_empty() { format!("Clicked where I saw “{arg}”.") } else { format!("Clicked where I saw “{arg}”: the {kind} “{name}” is there.") }
+            })
         }
         "pc" => {
             let r = pc(arg);
@@ -1127,7 +1169,7 @@ fn windows_list() -> String {
 
 /// A one-token read of its instructions (brain prewarm, after an update).
 pub fn warm_request() -> String {
-    request(&[json!({ "role": "system", "content": system() }), json!({ "role": "user", "content": "Task: hi" })]).replacen("\"max_tokens\":300", "\"max_tokens\":1", 1)
+    request(&[json!({ "role": "system", "content": system() }), json!({ "role": "user", "content": "Task: hi" })]).replacen("\"max_tokens\":600", "\"max_tokens\":1", 1)
 }
 
 static LAST_READ: Mutex<Option<isize>> = Mutex::new(None);
@@ -1311,6 +1353,20 @@ fn control_name(s: &str) -> String {
         _ => s,
     };
     s.trim().trim_matches(['“', '”', '"']).to_string()
+}
+
+/// A click that did nothing anyone can see: the model is told, and it isn't "done" on that alone.
+const NO_CHANGE: &str = "Nothing on the screen changed.";
+fn pressed(h: isize, f: impl FnOnce() -> String) -> String {
+    let (r, c) = super::board::watch(h, f);
+    if c == Some(super::board::Change::Nothing) { format!("{r} {NO_CHANGE}") } else { r }
+}
+
+/// "OK" in "Delete this report?": asks first, with what the dialog says. Some: they said no.
+/// (A button that's risky by its own name was asked about already.)
+fn refused(label: &str, said: Option<String>, h: isize) -> Option<String> {
+    let d = super::careful::agrees(label, said).filter(|_| !risky_words(label))?;
+    (!ask(&format!("🖥️ Click “{label}” in “{}”?{}", title_of(h), super::careful::says(&d)))).then(|| "The user said no to that click.".into())
 }
 
 /// A click that could lose something or send it: asks first.
@@ -1588,7 +1644,10 @@ fn browser(arg: &str) -> String {
                             return "The user said no to that click.".into();
                         }
                     }
-                    let r = ui::click_n(n);
+                    if let Some(no) = refused(&name, ui::mark_dialog(n), h) {
+                        return no;
+                    }
+                    let r = pressed(h, || ui::click_n(n));
                     std::thread::sleep(Duration::from_millis(1200));
                     format!("{r} The page is now: {} ({})", title_of(h), ui::url(h).unwrap_or_default())
                 }
@@ -2436,7 +2495,7 @@ pub(super) mod ui {
     }
 
     /// The control with this name: exactly, else the first that contains it.
-    fn find(hwnd: isize, name: &str) -> Result<(&'static str, String, IUIAutomationElement), String> {
+    pub fn find(hwnd: isize, name: &str) -> Result<(&'static str, String, IUIAutomationElement), String> {
         let low = |s: &str| s.to_lowercase().replace(['’', '‘'], "'");
         let n = low(name.trim().trim_matches('"'));
         let cs = controls(hwnd)?;
@@ -2459,19 +2518,12 @@ pub(super) mod ui {
         (r.2 - r.0 > 3 && r.3 - r.1 > 3).then(|| (r, cs[i].1.clone()))
     }
 
-    pub fn click(hwnd: isize, name: &str) -> String {
-        match find(hwnd, name) {
-            Ok((k, label, e)) => click_el(hwnd, k, &label, &e),
-            Err(e) => e,
-        }
-    }
-
     /// Press it: did it take?
     pub fn press_el(hwnd: isize, k: &str, label: &str, e: &IUIAutomationElement) -> bool {
         click_el(hwnd, k, label, e).starts_with("Clicked")
     }
 
-    fn click_el(hwnd: isize, k: &str, label: &str, e: &IUIAutomationElement) -> String {
+    pub fn click_el(hwnd: isize, k: &str, label: &str, e: &IUIAutomationElement) -> String {
         if super::is_remote_win(hwnd) {
             return "Not allowed: that's a remote desktop.".into();
         }
@@ -3163,6 +3215,49 @@ pub(super) mod ui {
         }
     }
 
+    /// A box to fill in, by its name: only what takes text, and read back.
+    pub fn fill(hwnd: isize, name: &str, text: &str) -> Result<String, String> {
+        let low = |s: &str| s.to_lowercase().replace(['’', '‘'], "'").trim_end_matches([':', '*', ' ']).to_string();
+        let n = low(name.trim());
+        let cs: Vec<_> = controls(hwnd)?.into_iter().filter(|c| ["box", "dropdown", "document"].contains(&c.0) && !c.1.is_empty()).collect();
+        let part: Vec<usize> = (0..cs.len()).filter(|i| low(&cs[*i].1).contains(&n)).collect();
+        // (two that could be it: neither)
+        let i = cs.iter().position(|c| low(&c.1) == n).or(if part.len() == 1 { Some(part[0]) } else { None }).ok_or_else(|| format!("I can't see a box called “{name}”."))?;
+        let (k, label, e) = &cs[i];
+        let r = set_text_el(hwnd, k, label, e, text);
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let flat = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        match value(e) {
+            _ if !r.starts_with("Typed it") => Err(if r.starts_with("Not allowed") { "That's a password box: I leave those to you.".into() } else { format!("“{label}” didn't take the text.") }),
+            Some(v) if !flat(&v).contains(&flat(text)) => Err(format!("“{label}” shows something else now.")),
+            _ => Ok(label.clone()),
+        }
+    }
+
+    /// The app asks whether to save what's in the window: what's there, and which are "Save" and
+    /// "Don't save". None: it isn't asking, or in words I don't know.
+    #[allow(clippy::type_complexity)]
+    fn save_buttons(hwnd: isize) -> Option<(Vec<(&'static str, String, IUIAutomationElement)>, usize, usize)> {
+        const NO: &[&str] = &["don't save", "dont save", "discard", "discard changes", "close without saving", "nicht speichern", "ne pas enregistrer", "no guardar", "não salvar", "não guardar", "non salvare", "niet opslaan", "nie zapisuj", "spara inte", "не сохранять", "不保存", "不儲存", "保存しない", "저장 안 함", "सहेजें नहीं"];
+        const YES: &[&str] = &["save", "save changes", "speichern", "enregistrer", "guardar", "salvar", "salva", "opslaan", "zapisz", "spara", "сохранить", "保存", "儲存", "저장", "सहेजें"];
+        let low = |s: &str| s.split(['(', '\t']).next().unwrap_or("").replace(['’', '‘'], "'").replace('&', "").trim().trim_end_matches('.').to_lowercase();
+        let cs = controls(hwnd).ok()?;
+        // (Notepad's two buttons have the same ids in every language)
+        let notepad = super::super::control::app_windows().iter().any(|w| w.hwnd == hwnd && w.exe.to_lowercase().starts_with("notepad"));
+        let of = |l: &[&str], id: &str| cs.iter().position(|c| c.0 == "button" && (l.contains(&low(&c.1).as_str()) || notepad && unsafe { c.2.CurrentAutomationId() }.is_ok_and(|i| i.to_string() == id)));
+        // both of them there, and different ones: it's that question, and not some other one
+        let (y, n) = (of(YES, "PrimaryButton")?, of(NO, "SecondaryButton")?);
+        (y != n).then_some((cs, y, n))
+    }
+    pub fn asks_to_save(hwnd: isize) -> bool {
+        save_buttons(hwnd).is_some()
+    }
+    pub fn answer_save(hwnd: isize, save: bool) -> Option<bool> {
+        let (cs, y, n) = save_buttons(hwnd)?;
+        let (k, l, e) = &cs[if save { y } else { n }];
+        Some(click_el(hwnd, k, l, e).starts_with("Clicked"))
+    }
+
     fn set_text_el(hwnd: isize, k: &str, label: &str, e: &IUIAutomationElement, text: &str) -> String {
         unsafe {
             if e.CurrentIsPassword().is_ok_and(|b| b.as_bool()) {
@@ -3206,9 +3301,104 @@ pub(super) mod ui {
             Some((kind(ct).unwrap_or(""), nm(&e), takes))
         }
     }
-    /// The button (link, menu item…) that Enter would press now.
-    pub fn focused_button() -> Option<String> {
-        focused().filter(|f| !f.2 && !f.1.is_empty()).map(|f| f.1)
+    /// The same, with what careful.rs needs to tell a chat box from a search box or an address bar.
+    pub fn spot_now() -> Option<super::super::careful::Spot> {
+        let (kind, name, takes) = focused()?;
+        unsafe {
+            let a = auto()?;
+            let e = a.GetFocusedElement().ok()?;
+            let web = e.CurrentFrameworkId().is_ok_and(|f| ["chrome", "gecko"].contains(&f.to_string().to_lowercase().as_str()));
+            let role = e.CurrentAriaRole().map(|r| r.to_string().to_lowercase()).unwrap_or_default();
+            let mut page = false;
+            if web {
+                let up = a.ControlViewWalker().ok()?;
+                let mut p = e;
+                for _ in 0..80 {
+                    if p.CurrentControlType().is_ok_and(|t| t == UIA_DocumentControlTypeId) {
+                        page = true;
+                        break;
+                    }
+                    let Ok(q) = up.GetParentElement(&p) else { break };
+                    p = q;
+                }
+            }
+            Some(super::super::careful::Spot { kind, name, takes, web, page, role })
+        }
+    }
+
+    /// What the small dialog this is in says: "Delete this report?". None: it isn't in one (an app's
+    /// own window, a settings window full of boxes), or it isn't something that answers a dialog.
+    pub fn dialog_of(kind: &str, e: &IUIAutomationElement) -> Option<String> {
+        if ["checkbox", "option", "box", "dropdown", "tab", "document"].contains(&kind) { None } else { said_by(e) }
+    }
+    pub fn mark_dialog(n: usize) -> Option<String> {
+        mark(n).ok().and_then(|m| dialog_of(m.1, &m.3))
+    }
+    pub fn dialog_at(x: i32, y: i32) -> Option<String> {
+        let _px = super::super::control::RealPixels::new();
+        said_by(&unsafe { auto()?.ElementFromPoint(windows::Win32::Foundation::POINT { x, y }) }.ok()?)
+    }
+    /// Pressed without the mouse or bringing the window up.
+    #[cfg(test)]
+    pub fn invoke(e: &IUIAutomationElement) -> bool {
+        unsafe { e.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).is_ok_and(|p| p.Invoke().is_ok()) }
+    }
+    pub fn focused_dialog() -> Option<String> {
+        said_by(&unsafe { auto()?.GetFocusedElement() }.ok()?)
+    }
+    fn said_by(e: &IUIAutomationElement) -> Option<String> {
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GetWindowLongW, GWL_STYLE, GW_OWNER, WS_MAXIMIZEBOX};
+        unsafe {
+            let a = auto()?;
+            let up = a.ControlViewWalker().ok()?;
+            let mut d = e.clone();
+            let mut found = false;
+            for _ in 0..80 {
+                let class = d.CurrentClassName().map(|c| c.to_string()).unwrap_or_default();
+                let role = d.CurrentAriaRole().map(|r| r.to_string().to_lowercase()).unwrap_or_default();
+                let is = d.GetCurrentPropertyValue(UIA_IsDialogPropertyId).ok().and_then(|v| bool::try_from(&v).ok()).unwrap_or(false);
+                if is || class == "#32770" || role == "dialog" || role == "alertdialog" {
+                    found = true;
+                    break;
+                }
+                if d.CurrentControlType().is_ok_and(|t| t == UIA_WindowControlTypeId) {
+                    // inside an app's window it's a dialog; a window of its own is one when it belongs
+                    // to another or can't be maximized
+                    let h = d.CurrentNativeWindowHandle().unwrap_or_default();
+                    found = h.is_invalid() || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) || GetWindowLongW(h, GWL_STYLE) as u32 & WS_MAXIMIZEBOX.0 == 0;
+                    break;
+                }
+                let Ok(p) = up.GetParentElement(&d) else { break };
+                d = p;
+            }
+            if !found {
+                return None;
+            }
+            let arr = d.FindAll(TreeScope_Descendants, &a.ControlViewCondition().ok()?).ok()?;
+            let n = arr.Length().unwrap_or(0);
+            if n > 150 {
+                return None;
+            }
+            let (mut said, mut boxes, mut rows, mut buttons) = (nm(&d), 0, 0, 0);
+            for e in (0..n).filter_map(|i| arr.GetElement(i).ok()) {
+                if e.CurrentIsOffscreen().is_ok_and(|b| b.as_bool()) {
+                    continue;
+                }
+                match e.CurrentControlType().ok().and_then(kind) {
+                    Some("text") => {
+                        said.push('\n');
+                        said.push_str(&nm(&e));
+                    }
+                    Some("button") => buttons += 1,
+                    Some("box" | "dropdown") => boxes += 1,
+                    Some("tab") => return None,
+                    Some("list item" | "tree item" | "item") => rows += 1,
+                    _ => {}
+                }
+            }
+            // a question to answer, not a form or a settings window
+            (boxes <= 1 && rows <= 6 && buttons <= 10 && said.chars().count() < 2500).then_some(said)
+        }
     }
     /// Is the cursor in something that takes text?
     pub fn typing_spot() -> bool {
@@ -3275,12 +3465,13 @@ pub(super) mod ui {
         }
         false
     }
+    /// What the boxes where messages are written, and search boxes, are called.
+    pub const CHAT: &[&str] = &["message", "prompt", "chat", "ask", "reply", "write", "type a", "type something", "compose", "comment", "follow-up", "follow up", "nachricht", "mensaje", "mensagem", "messaggio", "bericht"];
+    pub const SEARCH: &[&str] = &["search", "find", "suche", "buscar", "recherche", "rechercher", "cerca", "pesquisar", "zoeken"];
     /// Put the cursor in the box you'd mean: `chat`, where messages are written (its name differs in
     /// every app: "Message #general", "Type a message", "Ask anything"), or the search box. When
     /// there's only one box it's that one, whatever it's called and in whatever language.
     pub fn focus_kind(hwnd: isize, search: bool) -> bool {
-        const CHAT: &[&str] = &["message", "prompt", "chat", "ask", "reply", "write", "type a", "type something", "compose", "comment", "follow-up", "follow up", "nachricht", "mensaje", "mensagem", "messaggio", "bericht"];
-        const SEARCH: &[&str] = &["search", "find", "suche", "buscar", "recherche", "rechercher", "cerca", "pesquisar", "zoeken"];
         for again in [false, true] {
             if again {
                 std::thread::sleep(std::time::Duration::from_millis(600));
@@ -3594,6 +3785,16 @@ pub(super) mod ui {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_click_that_did_nothing_is_looked_at_again() {
+        let click = ("click".to_string(), format!("Clicked the button “Save”. {NO_CHANGE}"));
+        let read = ("read".to_string(), "[1] button “Save”".to_string());
+        assert!(check_done("press the save button", "Done, I clicked Save.", &[click.clone()]).is_some());
+        // it looked, and owning up is fine
+        assert!(check_done("press the save button", "Done, I clicked Save.", &[click.clone(), read]).is_none());
+        assert!(check_done("press the save button", "I clicked Save, but it didn't do anything.", &[click]).is_none());
+    }
+
     /// A task end to end on a running model (AGENT_PORT=8483 is Deskbud's own): DOER_TASK="…"
     #[test]
     fn asks_before_it_costs_or_commits() {
@@ -3610,6 +3811,12 @@ mod tests {
     #[ignore]
     fn live() {
         let task = std::env::var("DOER_TASK").unwrap_or_else(|_| "how many folders are on my desktop".into());
+        for task in task.split('|') {
+            eprintln!("\nTASK {task}");
+            live_one(task);
+        }
+    }
+    fn live_one(task: &str) {
         let mut messages = vec![json!({ "role": "system", "content": system() }), json!({ "role": "user", "content": format!("Task: {task}") })];
         let mut seen: Vec<String> = Vec::new();
         for n in 1..=MAX_STEPS {
@@ -3618,25 +3825,32 @@ mod tests {
             let out = j["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
             let v: Value = serde_json::from_str(&out).unwrap();
             eprintln!("{n}. ({:.1} s) {out}", t.elapsed().as_secs_f32());
-            let (tool, arg) = (v["tool"].as_str().unwrap(), v["arg"].as_str().unwrap());
+            let (tool, arg) = (v["tool"].as_str().unwrap().to_string(), v["arg"].as_str().unwrap().to_string());
             if tool == "done" {
                 return;
             }
             // only looking steps run here; anything else is reported, not done
             let key = format!("{tool} {arg}");
-            let r = if seen.last() == Some(&key) { "You already did exactly that. Use its result, try something else, or finish with done.".to_string() } else { match tool {
-                "ps" if super::super::claude::read_only_ps(arg) => powershell(arg),
-                "windows" | "read" => step(&Value::Null, tool, arg),
+            let r = if seen.last() == Some(&key) { "You already did exactly that. Use its result, try something else, or finish with done.".to_string() } else { match tool.as_str() {
+                "ps" if super::super::claude::read_only_ps(&arg) => powershell(&arg),
+                "windows" => step(&Value::Null, &tool, &arg),
                 "claude_last" => claude_last(),
-                "find_file" => find_file(arg),
-                "pc" if arg.to_lowercase().contains("battery") => pc(arg),
-                "pc" if matches!(super::super::control::plan(arg), Some(super::super::control::Outcome::Run(super::super::control::Cmd::Info(_)))) => pc(arg),
+                "find_file" => find_file(&arg),
+                "pc" if matches!(super::super::control::plan(&arg), Some(super::super::control::Outcome::Run(super::super::control::Cmd::Info(_)))) => pc(&arg),
+                "open" => format!("{arg} is open and in front: window “{arg}”."),
+                "switch" => format!("“{arg}” is in front."),
+                "keys" => format!("Pressed {arg}."),
+                "type" => format!("Typed it. The window now shows: “{}”", arg.split_once('>').map_or(arg.as_str(), |x| x.1).trim()),
+                "save_as" => format!("Saved it: {arg} (24 bytes)."),
+                "browser" if arg.starts_with("tab ") => format!("Showing “{}” in Edge.", &arg[4..]),
+                "read" => "[1] box “First name”\n[2] box “Last name”\n[3] switch “Night light” off\n[4] button “Turn on now”\n[5] button “Next”".into(),
+                "click" => "Clicked it.".into(),
                 _ => format!("(test: {tool} not run) Pretend it worked."),
             } };
             seen.push(key);
-            eprintln!("   → {}", clip(&r, 300).replace('\n', " ⏎ "));
+            eprintln!("   → {tool}: {}", clip(&r, 200).replace('\n', " ⏎ "));
             messages.push(json!({ "role": "assistant", "content": out }));
-            messages.push(json!({ "role": "user", "content": told(tool, &clip(&r, OUT_MAX)) }));
+            messages.push(json!({ "role": "user", "content": told(&tool, &clip(&r, OUT_MAX)) }));
         }
     }
 
@@ -3760,6 +3974,81 @@ mod tests {
         }
     }
 
+    /// Real dialogs, a message box and one on a web page in Edge, on a desktop of their own that
+    /// nobody sees: no window comes up, and the mouse and keyboard aren't used.
+    #[test]
+    #[ignore]
+    fn what_real_dialogs_say() {
+        use windows::core::{w, HSTRING, PCWSTR, PWSTR};
+        use windows::Win32::System::Threading::{CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW};
+        use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, MessageBoxW, MB_YESNO};
+        #[link(name = "user32")]
+        extern "system" {
+            fn CreateDesktopW(name: PCWSTR, dev: PCWSTR, mode: *const u8, flags: u32, access: u32, sec: *const u8) -> isize;
+            fn SetThreadDesktop(d: isize) -> i32;
+        }
+        let desk = unsafe { CreateDesktopW(w!("deskbud-test"), PCWSTR::null(), std::ptr::null(), 0, 0x1000_0000, std::ptr::null()) };
+        assert!(desk != 0);
+        std::thread::spawn(move || unsafe {
+            assert!(SetThreadDesktop(desk) != 0);
+            MessageBoxW(None, w!("Delete the March report?"), w!("Reports"), MB_YESNO);
+        });
+        // what the dialog around this button says, once the window is there (None: it never came)
+        fn look<T: Send + 'static>(desk: isize, title: &'static str, name: &'static str, see: impl Fn(isize, &windows::Win32::UI::Accessibility::IUIAutomationElement) -> T + Send + 'static) -> Option<T> {
+            std::thread::spawn(move || {
+                assert!(unsafe { SetThreadDesktop(desk) } != 0);
+                let t = Instant::now();
+                while t.elapsed() < Duration::from_secs(30) {
+                    if let Some((h, e)) = unsafe { FindWindowW(None, &HSTRING::from(title)) }.ok().and_then(|h| ui::find(h.0 as isize, name).ok().map(|f| (h.0 as isize, f.2))) {
+                        return Some(see(h, &e));
+                    }
+                    std::thread::sleep(Duration::from_millis(400));
+                }
+                None
+            })
+            .join()
+            .unwrap()
+        }
+        type See<T> = fn(isize, &windows::Win32::UI::Accessibility::IUIAutomationElement) -> T;
+        fn page<T: Send + 'static>(desk: isize, title: &'static str, name: &'static str, html: &str, see: See<T>) -> Option<T> {
+            let dir = std::env::temp_dir().join(format!("deskbud-edge-{}", std::process::id()));
+            let file = dir.with_extension("html");
+            std::fs::write(&file, html).unwrap();
+            let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+            let mut cmd: Vec<u16> = format!("\"{edge}\" --no-first-run --force-renderer-accessibility --user-data-dir=\"{}\" --app=\"file:///{}\"", dir.display(), file.display().to_string().replace('\\', "/")).encode_utf16().chain([0]).collect();
+            let mut on: Vec<u16> = "deskbud-test".encode_utf16().chain([0]).collect();
+            let si = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, lpDesktop: PWSTR(on.as_mut_ptr()), ..Default::default() };
+            let mut pi = PROCESS_INFORMATION::default();
+            unsafe { CreateProcessW(&HSTRING::from(edge), Some(PWSTR(cmd.as_mut_ptr())), None, None, false, Default::default(), None, None, &si, &mut pi) }.unwrap();
+            let got = look(desk, title, name, see);
+            // (it starts others and leaves: all of those with this test's own profile)
+            let kill = format!("Get-CimInstance Win32_Process -Filter \"name='msedge.exe'\" | ? CommandLine -match 'deskbud-edge-{}' | % {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}", std::process::id());
+            let _ = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &kill]).status();
+            std::thread::sleep(Duration::from_millis(1500));
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_file(&file);
+            got
+        }
+        let dialog: See<Option<String>> = |_, e| ui::dialog_of("button", e);
+        let said = look(desk, "Reports", "Yes", dialog).expect("the message box");
+        assert!(said.is_some_and(|t| t.contains("Delete the March report?")));
+        let said = page(desk, "Dialog page", "Go on", "<title>Dialog page</title><p>Some page text</p><div role=dialog aria-label=Billing><p>You will be charged 499 today</p><button>Go on</button><button>Cancel</button></div>", dialog).expect("the page");
+        assert!(said.is_some_and(|t| t.contains("charged 499") && !t.contains("Some page text")));
+        // a button that does something, and one that doesn't (pressed by UI Automation alone)
+        let did = |name: &'static str| {
+            let html = "<title>Click page</title><p id=t>Waiting</p><button onclick=\"t.textContent='It worked'\">Works</button><button>Dead</button>";
+            page(desk, "Click page", name, html, |h, e| {
+                std::thread::sleep(Duration::from_secs(3)); // (Edge is still putting up its own buttons)
+                super::super::board::watch(h, || if ui::invoke(e) { "Clicked".into() } else { "Not".into() }).1.map(|c| c != super::super::board::Change::Nothing)
+            })
+        };
+        assert_eq!(did("Works").expect("the page"), Some(true));
+        assert_eq!(did("Dead").expect("the page"), Some(false));
+        // on the page itself, with no dialog open
+        let said = page(desk, "Plain page", "Continue", "<title>Plain page</title><p>Delete what you don't need</p><button>Continue</button>", dialog).expect("the page");
+        assert_eq!(said, None);
+    }
+
     #[test]
     fn wait_parsing() {
         let (w, t, d) = super::wait_spec("chrome > completed, 10 min");
@@ -3832,7 +4121,7 @@ mod tests {
     fn keys_and_schema() {
         assert!(schema().starts_with(r#"{"type":"object","properties":{"think""#) || !thinks());
         assert_eq!(b64(b"hello"), "aGVsbG8=");
-        assert!(system().contains("Desktop"));
+        assert!(system().contains("Desktop") && !system().contains(":\\Users"));
         assert!(kills("Stop-Process -Id 5 -Force") && kills("taskkill /im notepad.exe") && kills("Get-Process x | kill"));
         assert!(!kills("Get-Process | Sort-Object WS") && !kills("Get-ChildItem skills"));
         assert_eq!(number("12"), Some(12));

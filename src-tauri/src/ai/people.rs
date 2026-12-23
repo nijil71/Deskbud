@@ -290,6 +290,10 @@ fn chat_named(app: &str) -> Option<&'static Chat> {
 fn exe(w: &control::AppWin) -> String {
     w.exe.to_lowercase().trim_end_matches(".exe").to_string()
 }
+/// This window is a chat app's.
+pub fn chat_app(h: isize) -> bool {
+    control::app_windows().iter().find(|w| w.hwnd == h).is_some_and(|w| CHATS.iter().any(|c| c.exe.contains(&exe(w).as_str())))
+}
 fn is_mail(f: &Front) -> bool {
     MAILS.contains(&f.exe.as_str()) || f.browser() && ["gmail", "outlook", "proton mail", "yahoo mail"].iter().any(|m| f.title.to_lowercase().contains(m))
 }

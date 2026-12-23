@@ -5,7 +5,7 @@
 //! PC off, throwing files away, force-closing and sending always are.
 use super::control::{self, Cmd, Info, Outcome, WinOp};
 use super::orders::Step;
-use super::{agent, buddycmd, doer, edit, filejobs, goals, people, point, screen, voicecmd};
+use super::{agent, buddycmd, doer, edit, filejobs, goals, long, people, point, screen, voicecmd};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -243,6 +243,8 @@ pub fn question(s: &Step) -> Option<String> {
         "web" => format!("search the web for {}", d("q")),
         "where" => format!("show you where {} is", d("q")),
         "click" => format!("click {}", d("q")),
+        "fill" => format!("put “{}” in {}", long::written(&d("text")), d("box")),
+        "read" => format!("look for {}", d("q")),
         "weather" => "tell you the weather".into(),
         "clock" => "tell you the time".into(),
         "timers" => "show your timers".into(),
@@ -321,11 +323,11 @@ pub fn mine(s: &Step) -> bool {
 
 /// It only looks, or moves the page: nothing to lose when it's the wrong thing.
 pub fn harmless(s: &Step) -> bool {
-    ["volume_ask", "top", "disk", "ip", "uptime", "wifi_info", "status", "timers", "clock", "weather", "file_ask", "is_on", "calc", "where", "scroll_down", "scroll_up", "scroll_top", "scroll_bottom", "zoom_in", "zoom_out"].contains(&s.intent.as_str())
+    ["volume_ask", "top", "disk", "ip", "uptime", "wifi_info", "status", "timers", "clock", "weather", "file_ask", "is_on", "calc", "where", "read", "next", "scroll_down", "scroll_up", "scroll_top", "scroll_bottom", "zoom_in", "zoom_out"].contains(&s.intent.as_str())
 }
 /// What it says is what you asked for.
 pub fn tells(s: &Step) -> bool {
-    ["volume_ask", "top", "disk", "ip", "uptime", "wifi_info", "status", "clipboard", "timers", "clock", "file_ask", "is_on", "calc"].contains(&s.intent.as_str())
+    ["volume_ask", "top", "disk", "ip", "uptime", "wifi_info", "status", "clipboard", "timers", "clock", "file_ask", "is_on", "calc", "read"].contains(&s.intent.as_str())
 }
 
 pub fn run(s: &Step) -> Did {
@@ -403,6 +405,7 @@ pub fn run(s: &Step) -> Did {
         "file_copy" => filejobs::carry(s, true),
         "file_trash" => filejobs::trash(s),
         "tab_new" => key(Key::NewTab),
+        "tab_close" if !s.slot("q").is_empty() => Did::Say(format!("close the {} tab", s.slot("q").trim_end_matches(" tab"))),
         "tab_close" => Did::Say("close this tab".into()),
         "tab_reopen" => key(Key::ReopenTab),
         "tab_next" => key(Key::NextTab),
@@ -441,11 +444,8 @@ pub fn run(s: &Step) -> Did {
         "send" => yes_or_no("Send it?", || Did::Say("send it".into())),
         "key" => match keys(s.slot("q")) {
             Some(k) if k == "win+l" => Did::Voice(V::Lock),
-            // Enter on a button that sends, buys or deletes is that button
-            Some(k) => match doer::ui::focused_button().filter(|b| (k == "enter" || k == "space") && doer::risky_words(b)) {
-                Some(b) => yes_or_no(&format!("Press “{b}”?"), move || Did::Screen(screen::Act::Keys { keys: k, say: "Done." })),
-                None => press(&k, "Done."),
-            },
+            // (screen.rs asks first when it would send, buy or delete)
+            Some(k) => press(&k, "Done."),
             None => Did::Model,
         },
         "copy" => press("ctrl+c", "Copied."),
@@ -467,6 +467,8 @@ pub fn run(s: &Step) -> Did {
         "new_doc" => if front.is_some_and(|f| f.browser()) { Did::Model } else { press("ctrl+n", "Here's a new one.") },
         "save_as" => save_as(s),
         "find_text" => find_text(s.slot("q")),
+        "fill" => long::fill(s),
+        "read" => long::read(s),
         "wait" => wait(s.slot("n")),
         "reword" | "fix_text" | "summarize" | "explain" => {
             let how = s.slot("how");

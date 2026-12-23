@@ -304,30 +304,67 @@ fn title(h: isize) -> String {
     String::from_utf16_lossy(&b[..n])
 }
 
-/// Press it, then look again until something has changed (up to 2.5 s). It's pressed once and never
-/// again: nothing to be seen doesn't mean nothing happened, and a message must not go twice.
+/// How a window looked before a press.
+struct Before {
+    hwnd: isize,
+    front: isize,
+    title: String,
+    marks: Vec<String>,
+}
+/// What's in view now, asked once.
+fn glance(hwnd: isize) -> Result<Vec<Item>, String> {
+    let main = read(hwnd, false)?;
+    let mut v: Vec<Item> = over(hwnd).into_iter().filter_map(|h| read(h, false).ok()).flatten().collect();
+    v.extend(main);
+    v.retain(|i| !i.hidden);
+    Ok(v)
+}
+impl Before {
+    fn new(hwnd: isize, v: &[Item]) -> Before {
+        Before { hwnd, front: crate::win::foreground_hwnd(), title: title(hwnd), marks: v.iter().map(mark).collect() }
+    }
+    /// Look again until something has changed (up to 2.5 s): what did, and what's in view then.
+    fn since(&self) -> (Change, Vec<Item>) {
+        let t = std::time::Instant::now();
+        loop {
+            let front = crate::win::foreground_hwnd();
+            // (it comes to the front to be pressed: that's not what the press did)
+            let elsewhere = front != self.hwnd && front != self.front && front != 0 && !over(self.hwnd).contains(&front);
+            if elsewhere || title(self.hwnd) != self.title {
+                return (Change::Moved, Vec::new());
+            }
+            let Ok(now) = glance(self.hwnd) else { return (Change::Moved, Vec::new()) }; // it closed
+            let c = compare(&self.marks, &now.iter().map(mark).collect::<Vec<_>>());
+            if c != Change::Nothing || t.elapsed() > std::time::Duration::from_millis(2500) {
+                return (c, now);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
+}
+
+/// Press something in this window (`f` says how it went: "Clicked…"), and see what it did. None: it
+/// wasn't pressed, or the window doesn't say what's in it, so nothing can be told. It's pressed once
+/// and never again: nothing to be seen doesn't mean nothing happened, and a message must not go twice.
+pub fn watch(hwnd: isize, f: impl FnOnce() -> String) -> (String, Option<Change>) {
+    let before = glance(hwnd).ok().filter(|v| !v.is_empty()).map(|v| Before::new(hwnd, &v));
+    let r = f();
+    let c = before.filter(|_| r.starts_with("Clicked")).map(|b| b.since().0);
+    (r, c)
+}
+
+/// Press it, and see what it did.
 pub fn press(hwnd: isize, exe: &str, before: &[Item], i: &Item) -> Result<Change, String> {
     if i.greyed {
         return Err(format!("“{}” is greyed out just now.", i.name));
     }
-    let (was, name) = (before.iter().map(mark).collect::<Vec<_>>(), title(hwnd));
+    let was = Before::new(hwnd, before);
     if !i.el.as_ref().is_some_and(|e| doer::ui::press_el(hwnd, i.kind, &i.name, e)) {
         return Err(format!("I found “{}”, but it can't be pressed.", i.name));
     }
-    let t = std::time::Instant::now();
-    let mut seen = Change::Nothing;
-    while t.elapsed() < std::time::Duration::from_millis(2500) {
-        let front = crate::win::foreground_hwnd();
-        if front != hwnd && front != 0 && !over(hwnd).contains(&front) || title(hwnd) != name {
-            return Ok(Change::Moved);
-        }
-        let Ok(now) = view(hwnd) else { return Ok(Change::Moved) }; // it closed
-        seen = compare(&was, &now.iter().map(mark).collect::<Vec<_>>());
-        if seen != Change::Nothing {
-            maps::learn(exe, before, i, &now);
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+    let (seen, now) = was.since();
+    if matches!(seen, Change::Shows(..)) {
+        maps::learn(exe, before, i, &now);
     }
     Ok(seen)
 }

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::board;
 use super::callname::plain;
+use super::careful;
 use super::control;
 use super::doer::{self, text, ui};
 use super::edit::{self, Edit, Lead, Unit};
@@ -215,10 +216,22 @@ fn sends(f: &Front) -> &'static str {
     if ["olk", "outlook"].contains(&f.exe.as_str()) || (f.browser() && (t.contains("gmail") || t.contains("outlook") || t.contains("- mail"))) { "ctrl+enter" } else { "enter" }
 }
 
+const SENT: &str = "Sent.";
+
+/// You said the key yourself, so Enter in a chat isn't asked about: that was the yes. What a button
+/// or a dialog is about, you may not have seen. ("Send it" on a Send button is no surprise either.)
+fn needs_yes(w: &careful::Why, say: &str) -> bool {
+    match w {
+        careful::Why::Dialog(..) => true,
+        careful::Why::Button(b) => say != SENT || final_word(b),
+        careful::Why::Sends | careful::Why::MaySend(_) | careful::Why::Unknown => false,
+    }
+}
+
 fn keys(p: &str, f: &Front) -> Option<Act> {
     let k = |keys: &str, say| Some(Act::Keys { keys: keys.into(), say });
     match p {
-        "send" | "send it" | "send this" | "send that" | "send the message" | "send message" | "send this message" | "send the email" | "send the mail" | "send this email" | "submit" | "submit it" | "submit this" => return k(sends(f), "Done."),
+        "send" | "send it" | "send this" | "send that" | "send the message" | "send message" | "send this message" | "send the email" | "send the mail" | "send this email" | "submit" | "submit it" | "submit this" => return k(sends(f), SENT),
         "press enter" | "hit enter" | "click enter" | "enter" | "press return" => return k("enter", "Done."),
         "new line" | "next line" | "go to the next line" | "go to next line" | "add a new line" | "start a new line" => return k("shift+enter", "New line."),
         "select all" | "select everything" | "select all of it" | "select all the text" => return k("ctrl+a", "All selected."),
@@ -786,6 +799,9 @@ fn unsaved(h: isize) -> bool {
 pub fn is_browser(h: isize) -> bool {
     BROWSERS.contains(&exe_of(h).as_str())
 }
+pub fn code_editor(h: isize) -> bool {
+    EDITORS.contains(&exe_of(h).as_str())
+}
 fn exe_of(h: isize) -> String {
     control::app_windows().into_iter().find(|w| w.hwnd == h).map(|w| w.exe.to_lowercase().trim_end_matches(".exe").to_string()).unwrap_or_default()
 }
@@ -926,7 +942,13 @@ pub fn run(a: &Act, f: &Front, sure: bool) -> Did {
             // Shift+Enter runs the line in some editors, and a message box sends on a plain Enter
             let editor = || EDITORS.contains(&f.exe.as_str()) && !ui::focus_is("Message input");
             let keys = if was.as_ref().is_some_and(|u| u.contains("/shorts/")) { "down" } else if *say == "New line." && editor() { "enter" } else { keys.as_str() };
-            for k in keys.split(' ') {
+            for (i, k) in keys.split(' ').enumerate() {
+                // Enter on the OK of "Delete this?"
+                let why = if sure { None } else { careful::key(k, f.hwnd) };
+                if let Some(w) = why.filter(|w| needs_yes(w, say)) {
+                    let name = if k == "enter" { "Enter" } else { k };
+                    return Did::Sure(w.question(name, &f.title), Act::Keys { keys: keys.split(' ').skip(i).collect::<Vec<_>>().join(" "), say });
+                }
                 let r = ui::keys(k);
                 if !r.starts_with("Pressed") {
                     return Did::Cant(r);
@@ -1027,6 +1049,11 @@ fn leads_away(u: &str, mine: &str) -> bool {
     h != mine && !google && !["bing.com", "duckduckgo.com", "search.brave.com", "ecosia.org", "startpage.com", "search.yahoo.com"].iter().any(|s| h == *s || h.ends_with(&format!(".{s}")))
 }
 
+/// He pressed it: did it do anything?
+fn clicked(name: &str, c: Option<board::Change>) -> Did {
+    Did::Done(if c == Some(board::Change::Nothing) { format!("I pressed “{name}”, but I can't see that anything changed.") } else { format!("Clicked {name}.") })
+}
+
 fn click(f: &Front, name: &str, sure: bool) -> Did {
     if crate::win::foreground_hwnd() != f.hwnd {
         control::focus(f.hwnd);
@@ -1039,8 +1066,13 @@ fn click(f: &Front, name: &str, sure: bool) -> Did {
             std::thread::sleep(Duration::from_millis(600));
         }
         if let Some(n) = ui::named(f.hwnd, name).or_else(|| ui::link(f.hwnd, name).ok().map(|l| l.1)) {
-            if ui::click_n(n).starts_with("Clicked") {
-                return Did::Done(format!("Clicked {name}."));
+            let label = ui::mark_label(n).unwrap_or_default();
+            if let Some(d) = (!sure).then(|| careful::agrees(&label, ui::mark_dialog(n))).flatten() {
+                return Did::Sure(format!("Click “{label}”?{}", careful::says(&d)), Act::Click(name.into()));
+            }
+            let (r, c) = board::watch(f.hwnd, || ui::click_n(n));
+            if r.starts_with("Clicked") {
+                return clicked(name, c);
             }
         }
     }
@@ -1050,15 +1082,21 @@ fn click(f: &Front, name: &str, sure: bool) -> Did {
         if !sure && (!surely || final_word(&it.name) || doer::commits(&it.name)) {
             return Did::Sure(format!("Click “{}”?", it.name), Act::Click(it.name.clone()));
         }
+        if let Some(d) = it.el.as_ref().filter(|_| !sure).and_then(|e| careful::agrees(&it.name, ui::dialog_of(it.kind, e))) {
+            return Did::Sure(format!("Click “{}”?{}", it.name, careful::says(&d)), Act::Click(it.name.clone()));
+        }
         return match board::press(f.hwnd, &f.exe, &v, it) {
-            Ok(board::Change::Nothing) => Did::Done(format!("I pressed “{}”, but I can't see that anything changed.", it.name)),
-            Ok(_) => Did::Done(format!("Clicked {}.", it.name)),
+            Ok(c) => clicked(&it.name, Some(c)),
             Err(e) => Did::Cant(e),
         };
     }
     match text::words(f.hwnd).and_then(|w| text::find(&w, name)) {
         Ok((x, y, seen)) => {
-            if ui::click_point(f.hwnd, x, y) { Did::Done(format!("Clicked {seen}.")) } else { Did::Cant(format!("I can see “{seen}”, but something covers it.")) }
+            if let Some(d) = (!sure).then(|| careful::agrees(&seen, ui::dialog_at(x, y))).flatten() {
+                return Did::Sure(format!("Click “{seen}”?{}", careful::says(&d)), Act::Click(name.into()));
+            }
+            let (r, c) = board::watch(f.hwnd, || if ui::click_point(f.hwnd, x, y) { "Clicked".into() } else { String::new() });
+            if r.is_empty() { Did::Cant(format!("I can see “{seen}”, but something covers it.")) } else { clicked(&seen, c) }
         }
         Err(e) if e.contains("places") => Did::Cant(format!("“{name}” is there more than once. Which one? Say a few more of the words on it.")),
         Err(_) => Did::Cant(format!("I can't see “{name}” in {}.", f.app)),
@@ -1068,7 +1106,9 @@ fn click(f: &Front, name: &str, sure: bool) -> Did {
 /// Click a link found on the page; failing that, go to its address.
 fn open_link(h: isize, x: &(String, String, usize)) -> Did {
     let short: String = x.0.chars().take(60).collect();
-    if ui::click_n(x.2).starts_with("Clicked") { Did::Done(format!("Opening “{short}”.")) } else if x.1.starts_with("http") && !ui::go(h, &x.1).starts_with("Not") { Did::Done(format!("Opening “{short}”.")) } else { Did::Cant("That one wouldn't open.".into()) }
+    let (r, c) = board::watch(h, || ui::click_n(x.2));
+    if c == Some(board::Change::Nothing) { return clicked(&short, c); }
+    if r.starts_with("Clicked") { Did::Done(format!("Opening “{short}”.")) } else if x.1.starts_with("http") && !ui::go(h, &x.1).starts_with("Not") { Did::Done(format!("Opening “{short}”.")) } else { Did::Cant("That one wouldn't open.".into()) }
 }
 
 fn video(f: &Front, p: &Pick) -> Did {
@@ -1240,7 +1280,14 @@ mod tests {
             x => format!("{x:?}"),
         };
         assert_eq!(key("send it"), "ctrl+enter");
-        assert_eq!(parse("send it", &on("slack", "general")), Some(Act::Keys { keys: "enter".into(), say: "Done." }));
+        assert_eq!(parse("send it", &on("slack", "general")), Some(Act::Keys { keys: "enter".into(), say: SENT }));
+        // your own "press enter" or "send it" in a chat is never asked about; a dialog is
+        use careful::Why;
+        for say in ["Done.", SENT] {
+            assert!(!needs_yes(&Why::MaySend("Message".into()), say) && !needs_yes(&Why::Sends, say) && !needs_yes(&Why::Unknown, say));
+            assert!(needs_yes(&Why::Dialog("Delete it?".into(), "OK".into()), say) && needs_yes(&Why::Button("Delete".into()), say));
+        }
+        assert!(needs_yes(&Why::Button("Send".into()), "Done.") && !needs_yes(&Why::Button("Send".into()), SENT));
         assert_eq!(key("press control s"), "control+s");
         assert_eq!(key("save this"), "ctrl+s");
         assert_eq!(key("paste it here"), "ctrl+v");

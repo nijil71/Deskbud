@@ -23,7 +23,7 @@ use super::callname::plain;
 use super::control::{self, Cmd, Outcome};
 use super::orders::Step;
 use super::tasks::{self, Did};
-use super::{buddycmd, filejobs, point, screen, voicecmd};
+use super::{buddycmd, filejobs, long, point, screen, voicecmd};
 
 /// Its models are here (models.rs downloads them when you switch it on in Settings, AI).
 fn installed() -> bool {
@@ -196,6 +196,7 @@ pub fn hold() {
         while unsafe { GetAsyncKeyState(key) } as u16 & 0x8000 != 0 && t.elapsed() < Duration::from_secs(60) {
             std::thread::sleep(Duration::from_millis(12));
         }
+        tell("up");
         std::thread::sleep(Duration::from_millis(250)); // the key often comes up before the last word is out
         tell("release");
     } else {
@@ -924,12 +925,16 @@ fn mind_turn(h: &Heard) -> Option<End> {
             _ => {}
         }
     }
-    let steps = super::mind::steps(&r, &h.text);
+    let mut steps = super::mind::steps(&r, &h.text);
+    if steps.len() > 1 && long::on() {
+        long::as_clicks(&mut steps);
+    }
     if steps.iter().any(|s| super::mind::talk(&s.intent)) {
         return None;
     }
     show(json!({ "ev": "heard", "text": h.text }));
-    if steps.iter().all(|s| r.sure >= if tasks::harmless(s) { NEARLY } else { MIND_SURE }) {
+    long::begin(&h.text);
+    if !steps.iter().any(long::risky_click) && steps.iter().all(|s| r.sure >= if tasks::harmless(s) { NEARLY } else { MIND_SURE }) {
         log(&format!("voice: Deskbud Mind does it, {} step(s)", steps.len()));
         return Some(run_steps(steps, Vec::new(), 0));
     }
@@ -991,7 +996,7 @@ fn answers(w: &Wait, h: &Heard) -> bool {
 }
 /// The question in front of it, or None: he wouldn't know how to put it.
 fn asking(steps: &[Step]) -> Option<String> {
-    let q: Vec<String> = steps.iter().map(tasks::question).collect::<Option<_>>()?;
+    let q: Vec<String> = steps.iter().filter(|s| s.intent != "next").map(tasks::question).collect::<Option<_>>()?;
     Some(match q.as_slice() {
         [one] => one.clone(),
         many => format!("{}. All of that?", many.iter().enumerate().map(|(i, q)| { let q = q.trim_end_matches('?'); if i == 0 { q.to_string() } else { format!("{}{}", q[..1].to_lowercase(), &q[1..]) } }).collect::<Vec<_>>().join(", then ").replacen(", then ", ", ", many.len().saturating_sub(2))),
@@ -1027,6 +1032,7 @@ fn go_on(e: End) -> End {
     let rest = REST.lock().unwrap().take();
     match rest {
         Some((steps, mut said, done)) => {
+            long::answered(&t);
             said.push(t);
             run_steps(steps, said, done + 1)
         }
@@ -1038,10 +1044,14 @@ fn go_on(e: End) -> End {
 /// work is the last: what comes after was meant for what it would have done.
 fn run_steps(steps: Vec<Step>, mut said: Vec<String>, mut done: usize) -> End {
     let gen = MINE.get().unwrap_or_else(|| GEN.load(Ordering::SeqCst));
-    let all = done + steps.len();
+    let all = done + steps.iter().filter(|s| s.intent != "next").count();
     for (i, s) in steps.iter().enumerate() {
         if called_off() {
             return End::Off;
+        }
+        // what's left depends on what came of that: the model looks again
+        if s.intent == "next" {
+            return carry_on(&s.said, said, done, None);
         }
         let rest = &steps[i + 1..];
         MORE.store(!rest.is_empty(), Ordering::SeqCst);
@@ -1058,6 +1068,14 @@ fn run_steps(steps: Vec<Step>, mut said: Vec<String>, mut done: usize) -> End {
             d => settle(d),
         };
         let end = match end {
+            End::Done(t) => match long::closed(s, &t) {
+                Some(Ok(t)) => End::Done(t),
+                Some(Err(t)) => End::Huh(t),
+                None => End::Done(t),
+            },
+            e => e,
+        };
+        let end = match end {
             End::Done(t) if !rest.is_empty() => match arrives(s, &before) {
                 Ok(()) => End::Done(t),
                 Err(e) => End::Huh(e),
@@ -1070,6 +1088,12 @@ fn run_steps(steps: Vec<Step>, mut said: Vec<String>, mut done: usize) -> End {
                 End::Asked => "asked",
                 _ => "…",
             }));
+        }
+        match &end {
+            End::Done(t) => long::note(s, Ok(t)),
+            End::Huh(t) => long::note(s, Err(t)),
+            End::Asked => long::waits(s),
+            _ => {}
         }
         match end {
             End::Done(t) => {
@@ -1086,7 +1110,10 @@ fn run_steps(steps: Vec<Step>, mut said: Vec<String>, mut done: usize) -> End {
                 return End::Asked;
             }
             End::Huh(t) if all > 1 && !t.is_empty() => {
-                return End::Huh(format!("{}{t}{}", if done > 0 { format!("I got as far as “{}”. ", bare(&s.said)) } else { String::new() }, if rest.is_empty() { "" } else { " I left the rest." }));
+                // (every step of Deskbud Mind's has all your words: naming them says nothing)
+                let far = if done == 0 || rest.iter().chain(&steps[..i]).any(|x| x.said == s.said) { String::new() } else { format!("I got as far as “{}”. ", bare(&s.said)) };
+                let huh = format!("{far}{t}{}", if rest.is_empty() { "" } else { " I left the rest." });
+                return carry_on(&s.said, said, done, Some(huh));
             }
             e => return e,
         }
@@ -1096,8 +1123,48 @@ fn run_steps(steps: Vec<Step>, mut said: Vec<String>, mut done: usize) -> End {
     End::Done(if all > 3 { format!("All {all} done. {t}").trim().to_string() } else { t })
 }
 
+/// Deskbud Mind looks at what came of the last steps, and what's on the screen now, and goes on
+/// (long.rs). `failed`: what he says when it can't, after a step that didn't work.
+fn carry_on(heard: &str, mut said: Vec<String>, done: usize, failed: Option<String>) -> End {
+    if called_off() {
+        return End::Off;
+    }
+    show(json!({ "ev": "think" }));
+    match long::next(heard) {
+        _ if called_off() => End::Off,
+        long::Next::Do(steps, false) => run_steps(steps, said, done),
+        long::Next::Do(steps, true) => match asking(&steps) {
+            Some(q) => ask(&q, vec![
+                ("Yes".into(), Box::new(move || then(run_steps(steps, said, done)))),
+                ("No".into(), Box::new(|| then(End::Done("OK, I left it.".into())))),
+            ]),
+            None => End::Huh(failed.unwrap_or_else(|| "I got part of the way, but I'm not sure what comes next.".into())),
+        },
+        long::Next::Say(t) => {
+            said.push(t);
+            let t = join(&said);
+            if failed.is_some() { End::Huh(t) } else { End::Done(t) }
+        }
+        long::Next::Done if failed.is_none() => End::Done(join(&said)),
+        _ => {
+            let why = failed.unwrap_or_else(|| "I got part of the way, but I'm not sure what comes next.".into());
+            End::Huh(why)
+        }
+    }
+}
+
 /// What a step came to, as the end of a request.
 /// A step's result for Telegram (agent.rs), in words. A question in it is asked on the PC.
+/// …and whether it worked, so that the phone's next step can follow (Err: it didn't, or it asks here).
+pub(super) fn settle_step(d: Did) -> Result<String, String> {
+    match settle(d) {
+        End::Done(t) => Ok(t),
+        End::Huh(t) => Err(t),
+        End::Asked => Err("I asked about that on the PC's screen.".into()),
+        End::Off => Err("Stopped.".into()),
+        _ => Err(String::new()),
+    }
+}
 pub(super) fn settle_words(d: Did) -> String {
     match settle(d) {
         End::Done(t) | End::Huh(t) => t,

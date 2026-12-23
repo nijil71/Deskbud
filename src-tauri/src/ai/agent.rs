@@ -3254,19 +3254,17 @@ fn mind_turn(m: &Value, text: &str, gen: u64) -> bool {
         }
         a if mind::talk(a) => return false,
         _ => {
-            let steps = mind::steps(&r, text);
+            let mut steps = mind::steps(&r, text);
+            if steps.len() > 1 && super::long::on() {
+                super::long::as_clicks(&mut steps);
+            }
+            super::long::begin(text);
             if steps.is_empty() || steps.iter().any(|s| mind::talk(&s.intent)) {
                 return false;
             }
             // sure enough to just do (what only looks can't do harm); else asked first
-            if !steps.iter().all(|s| r.sure >= if super::tasks::harmless(s) { 0.6 } else { 0.8 }) {
-                let what = steps.iter().map(|s| s.said.trim().to_string()).collect::<Vec<_>>().join(", then ");
-                let st = steps.clone();
-                let (m2, text2) = (m.clone(), text.to_string());
-                ask_then(m, &format!("Should I {what}?"), vec![
-                    ("✅ Yes".into(), Box::new(move || mind_steps(&m2, st, &text2))),
-                    ("❌ No".into(), Box::new(|| super::tasks::Did::Cant("OK, I left it.".into()))),
-                ]);
+            if steps.iter().any(super::long::risky_click) || !steps.iter().all(|s| r.sure >= if super::tasks::harmless(s) { 0.6 } else { 0.8 }) {
+                ask_steps(m, steps, text);
                 return true;
             }
             log(&format!("Deskbud Mind does it, {} step(s)", steps.len()));
@@ -3284,37 +3282,115 @@ fn mind_turn(m: &Value, text: &str, gen: u64) -> bool {
     true
 }
 
+/// "Open Notepad, then type hello. All of that?"
+fn ask_steps(m: &Value, steps: Vec<super::orders::Step>, text: &str) {
+    let what = steps.iter().filter(|s| s.intent != "next").map(|s| super::tasks::question(s).unwrap_or_else(|| s.intent.replace('_', " ")).trim_end_matches('?').to_string()).collect::<Vec<_>>().join(", then ");
+    let (m2, text2) = (m.clone(), text.to_string());
+    ask_then(m, &format!("{what}?"), vec![
+        ("✅ Yes".into(), Box::new(move || mind_steps(&m2, steps, &text2))),
+        ("❌ No".into(), Box::new(|| super::tasks::Did::Cant("OK, I left it.".into()))),
+    ]);
+}
+
 /// Each step in turn; what they said, together. A step that's the big model's: it takes the
 /// rest, and what was done so far is said first.
 fn mind_steps(m: &Value, steps: Vec<super::orders::Step>, text: &str) -> super::tasks::Did {
-    use super::tasks::Did;
+    use super::long::{self, Next};
+    use super::tasks::{self, Did};
+    let words = |v: Vec<String>| v.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n");
+    let gen = GEN.load(Ordering::SeqCst);
     let mut said: Vec<String> = Vec::new();
-    for (i, s) in steps.iter().enumerate() {
-        match super::tasks::run(s) {
-            Did::Done(t) | Did::Opened(t) => said.push(t),
-            Did::Model | Did::Reword(_) => {
-                if !said.is_empty() {
-                    reply_to(m, &said.join("\n"));
-                }
-                let left = if i == 0 { text.to_string() } else { steps[i..].iter().map(|s| s.said.as_str()).collect::<Vec<_>>().join(" ") };
-                match plan_with_model(&left, false) {
-                    Ok(p) => run(m, &Plan { ask: left, ..p }),
-                    Err(e) => reply_to(m, &format!("Sorry, I couldn't work that out ({e}).")),
-                }
-                return Did::Done(String::new());
-            }
-            d => {
-                // a question, or it couldn't: that's where it stops
-                let t = phone_did(m, d).unwrap_or_default();
-                said.push(t);
-                return Did::Done(said.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n"));
-            }
+    let mut steps = std::collections::VecDeque::from(steps);
+    while let Some(s) = steps.pop_front() {
+        if gen != GEN.load(Ordering::SeqCst) {
+            said.push("Stopped.".into());
+            return Did::Cant(words(said));
         }
-        if i + 1 < steps.len() {
-            std::thread::sleep(Duration::from_millis(600)); // what it opened, up before the next step
+        let failed = if s.intent == "next" {
+            None
+        } else {
+            let end = match tasks::run(&s) {
+                Did::Model | Did::Reword(_) => {
+                    if !said.is_empty() {
+                        reply_to(m, &said.join("\n"));
+                    }
+                    let left = if steps.is_empty() && said.is_empty() { text.to_string() } else { std::iter::once(&s).chain(&steps).map(|s| s.said.as_str()).collect::<Vec<_>>().join(" ") };
+                    match plan_with_model(&left, false) {
+                        Ok(p) => run(m, &Plan { ask: left, ..p }),
+                        Err(e) => reply_to(m, &format!("Sorry, I couldn't work that out ({e}).")),
+                    }
+                    return Did::Done(String::new());
+                }
+                Did::Done(t) | Did::Opened(t) => Ok(t),
+                Did::Cant(t) => Err(t),
+                // a question: the rest goes on when it's answered
+                Did::Choose(q, v) => {
+                    long::waits(&s);
+                    let rest: Vec<_> = steps.into();
+                    let v = v.into_iter().map(|(l, f)| {
+                        let (m, rest, text) = (m.clone(), rest.clone(), text.to_string());
+                        (l, Box::new(move || answered(&m, f(), rest, &text)) as tasks::Act)
+                    }).collect();
+                    phone_did(m, Did::Choose(q, v));
+                    return Did::Done(words(said));
+                }
+                Did::Fill(q, f) => {
+                    long::waits(&s);
+                    let (m2, rest, text) = (m.clone(), Vec::from(steps), text.to_string());
+                    said.push(phone_did(m, Did::Fill(q, Box::new(move |t| answered(&m2, f(t), rest, &text)))).unwrap_or_default());
+                    return Did::Done(words(said));
+                }
+                d => super::voice::settle_step(d),
+            };
+            let end = match end {
+                Ok(t) => long::closed(&s, &t).unwrap_or(Ok(t)),
+                e => e,
+            };
+            long::note(&s, end.as_ref().map(String::as_str).map_err(String::as_str));
+            match end {
+                Ok(t) => {
+                    said.push(t);
+                    if !steps.is_empty() {
+                        std::thread::sleep(Duration::from_millis(600)); // what it opened, up before the next step
+                    }
+                    continue;
+                }
+                Err(t) => Some(t),
+            }
+        };
+        // it depends on what came of that, or that didn't work: the model looks again (long.rs)
+        match long::next(text) {
+            Next::Do(v, false) => steps = v.into(),
+            Next::Do(v, true) => {
+                ask_steps(m, v, text);
+                return Did::Done(words(said));
+            }
+            Next::Say(t) => {
+                said.push(t);
+                return Did::Done(words(said));
+            }
+            Next::Done if failed.is_none() => return Did::Done(words(said)),
+            _ => {
+                said.push(failed.unwrap_or_else(|| "I got part of the way, but I'm not sure what comes next.".into()));
+                return Did::Done(words(said));
+            }
         }
     }
-    Did::Done(said.join("\n"))
+    Did::Done(words(said))
+}
+/// You answered the question a step asked: that's done, and the rest follows.
+fn answered(m: &Value, d: super::tasks::Did, rest: Vec<super::orders::Step>, text: &str) -> super::tasks::Did {
+    use super::tasks::Did;
+    match d {
+        Did::Done(t) | Did::Opened(t) if !rest.is_empty() => {
+            super::long::answered(&t);
+            match mind_steps(m, rest, text) {
+                Did::Done(u) => Did::Done([t, u].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n")),
+                d => d,
+            }
+        }
+        d => d,
+    }
 }
 
 // ---- asked by voice (voice.rs): the same tools, answered by him on the PC

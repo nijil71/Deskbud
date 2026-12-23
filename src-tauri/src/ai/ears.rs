@@ -37,6 +37,13 @@ const QUIET_ELSE: f32 = 1.05;
 const QUIET_MORE: f32 = 1.7;
 /// …and an order of ten steps can take this long to say.
 const LONGEST: f32 = 45.0;
+/// The key is held: this much quiet, and what was said so far is read already (after a shorter
+/// one you mostly go on, and then you'd wait for a reading that's thrown away)…
+const EARLY: f32 = 0.6;
+/// …unless it's longer than this.
+const EARLY_MOST: f32 = 12.0;
+/// Louder than the room by this much, dB, is somebody talking.
+const SOFT: f32 = 10.0;
 /// Called, and nothing said: he goes after this long.
 const WAIT: f32 = 7.0;
 /// After he's done something, how long he stays for the next.
@@ -214,6 +221,8 @@ struct Ears<'a> {
     leave: usize,
     /// the key was held during a call: he goes once it's done
     once: bool,
+    /// the key is still down, and it's gone quiet: how far it was read already, and what was said
+    early: Option<(usize, String)>,
 }
 
 fn median(mut v: Vec<f32>, at: f32) -> f32 {
@@ -257,6 +266,7 @@ impl<'a> Ears<'a> {
             busy: false,
             leave: 0,
             once: false,
+            early: None,
         };
         // the first use of a model is slow: get it over with
         let _ = (e.fast.text(&vec![0.0; RATE]), e.good.text(&vec![0.0; RATE]));
@@ -352,6 +362,8 @@ impl<'a> Ears<'a> {
                 (self.say)(json!({ "ev": "level", "v": level }));
                 if self.req.is_some_and(|r| self.fed - r.0 > n(60.0)) {
                     self.release(true);
+                } else {
+                    self.read_early();
                 }
             }
         }
@@ -525,7 +537,42 @@ impl<'a> Ears<'a> {
 
     fn hold(&mut self) {
         self.mode = Mode::Held(false);
+        self.early = None;
         self.req = Some((self.fed.saturating_sub(n(0.25)).max(self.base), false));
+    }
+    /// The key is down and you've stopped talking: that's read now, not when you let go. If you go
+    /// on, it's thrown away.
+    fn read_early(&mut self) {
+        if self.quiet() >= n(EARLY) {
+            self.read_so_far();
+        }
+    }
+    /// The key came up. The last word may not be out yet, so the app gives it a moment more before
+    /// `release`; when it's quiet already, that moment is used to read.
+    fn up(&mut self) {
+        if matches!(self.mode, Mode::Held(_)) && self.loud.len() > 3 && self.loud[self.loud.len() - 3..].iter().all(|db| *db < self.floor + SOFT) {
+            self.read_so_far();
+        }
+    }
+    fn read_so_far(&mut self) {
+        #[cfg(test)]
+        if tests::NO_EARLY.get() {
+            return;
+        }
+        let Some((from, _)) = self.req else { return };
+        // (a long talk with many pauses would be read from the start each time)
+        if self.last_voice <= from || self.fed - from < n(0.5) || self.fed - from > n(EARLY_MOST) || self.early.as_ref().is_some_and(|e| self.all_by(e.0)) {
+            return;
+        }
+        let to = self.fed;
+        let text = self.good.text(&padded(slower(&self.clip(from, to), SLOWER)));
+        self.early = Some((to, text));
+    }
+    /// Nothing was said after this: not even softly, where the voice detector hears nothing. (It goes
+    /// on hearing a voice for a moment after the last word; the key coming up is a click, a frame or three.)
+    fn all_by(&self, to: usize) -> bool {
+        let louder = self.loud.iter().skip(to.saturating_sub(self.base) / FRAME).filter(|db| **db > self.floor + SOFT).count();
+        self.last_voice < to + n(0.3) && louder < 5
     }
     /// `stay`: he may listen on (not in a call).
     fn release(&mut self, stay: bool) {
@@ -534,7 +581,7 @@ impl<'a> Ears<'a> {
         // a tap isn't a request, and a model given nothing makes something up
         if self.fed - from > n(0.5) {
             (self.say)(json!({ "ev": "think" }));
-            let text = self.good.text(&padded(slower(&self.clip(from, self.fed), SLOWER)));
+            let text = self.early.take().filter(|e| self.all_by(e.0)).map(|e| e.1).unwrap_or_else(|| self.good.text(&padded(slower(&self.clip(from, self.fed), SLOWER))));
             self.other.clear();
             self.mark = text.trim_end().chars().last().filter(|c| ".?!".contains(*c)).map(String::from).unwrap_or_default();
             self.so_far = callname::request(&text, false);
@@ -705,6 +752,7 @@ fn listen() -> Result<(), String> {
                         mic.get_or_insert_with(|| Mic::open(tx.clone()));
                         ears.hold();
                     }
+                    ("up", _) => ears.up(),
                     ("release", _) => ears.release(wake),
                     ("again", v) => ears.again(v.parse().unwrap_or(0.0)),
                     ("bye", _) if ears.mode != Mode::Waiting => ears.leave_now(),
@@ -802,6 +850,65 @@ mod tests {
                 println!("{}\n  want {}\n  got  {}", f["file"], f["events"], ev.iter().filter(|e| !["think", "listen"].contains(&e["e"]["ev"].as_str().unwrap())).map(|e| format!("{:.1}:{}{}", e["t"].as_f64().unwrap(), e["e"]["ev"].as_str().unwrap(), e["e"]["text"].as_str().map(|t| format!(" “{t}”")).unwrap_or_default())).collect::<Vec<_>>().join("  "));
             }
             writeln!(out, "{}", json!({ "file": f["file"], "secs": a.len() as f32 / RATE as f32, "spent": spent, "got": ev })).unwrap();
+        }
+    }
+    thread_local! {
+        /// the way it was: nothing is read until the key is up
+        pub static NO_EARLY: Cell<bool> = const { Cell::new(false) };
+    }
+    /// Hold to talk, for each .wav in EARS_HELD: what's heard, and how long after the key came up, read
+    /// early and not.
+    #[test]
+    #[ignore]
+    fn held() {
+        let lib = Lib::open(&dir().join("bin")).unwrap();
+        let mut files: Vec<PathBuf> = std::fs::read_dir(std::env::var("EARS_HELD").unwrap()).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+        files.sort();
+        let got = RefCell::new(String::new());
+        let mut ears = Ears::new(&lib, |v| {
+            if v["ev"] == "heard" {
+                *got.borrow_mut() = v["text"].as_str().unwrap_or_default().to_string();
+            }
+        })
+        .unwrap();
+        for f in &files {
+            let mut texts = Vec::new();
+            for early in [false, true] {
+                // the last word, 0.15 s to let go of the key, 0.25 s till that counts (voice.rs)
+                let mut a = vec![0.0; n(0.3)];
+                a.extend(wav(f));
+                // (a voice made by the PC ends in silence)
+                a.truncate(a.iter().rposition(|x| x.abs() > 0.01).map_or(0, |i| i + 1));
+                a.resize(a.len() + n(0.4), 0.0);
+                ears.mode = Mode::Waiting;
+                ears.gap();
+                ears.hold();
+                NO_EARLY.set(!early);
+                // a clock that goes on while it reads: what's said meanwhile is heard in one go, as in listen()
+                let (mut at, mut reads, mut heard) = (0.0f32, 0, 0);
+                let up = a.len() - n(0.25);
+                while heard < a.len() {
+                    at = at.max((heard + RATE / 50) as f32 / RATE as f32);
+                    let to = n(at).min(if heard < up { up } else { a.len() });
+                    let (t, was) = (Instant::now(), ears.early.as_ref().map(|e| e.0));
+                    ears.hear(&a[heard..to]);
+                    if to == up {
+                        ears.up();
+                    }
+                    heard = to;
+                    if ears.early.as_ref().map(|e| e.0) != was {
+                        reads += 1;
+                        at += t.elapsed().as_secs_f32();
+                    }
+                }
+                let t = Instant::now();
+                ears.release(false);
+                let done = at + t.elapsed().as_secs_f32();
+                println!("{} {}: “{}” {:.2} s after the key counted as up, {reads} early", f.file_stem().unwrap().to_string_lossy(), if early { "early" } else { "before" }, got.borrow(), done - a.len() as f32 / RATE as f32);
+                texts.push(got.borrow().clone());
+            }
+            // ("nine" may be written "9")
+            assert_eq!(texts[0].split(' ').count(), texts[1].split(' ').count());
         }
     }
     /// What the recogniser writes for each sound file in a folder (EARS_WAVS), in heard.tsv there:

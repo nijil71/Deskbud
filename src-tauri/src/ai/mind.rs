@@ -276,7 +276,7 @@ pub fn look_ahead(after: Duration) {
 }
 
 /// The seven lines it reads (ml/mind/SPEC.md). None when the window in front is a remote desktop.
-fn situation(heard: &str) -> Option<String> {
+fn situation(heard: &str, done: &str) -> Option<String> {
     let fg = crate::win::foreground_hwnd();
     let ahead = AHEAD.lock().unwrap().take().filter(|(t, h, _)| t.elapsed() < Duration::from_secs(8) && *h == fg).map(|x| x.2);
     let screen = match ahead {
@@ -288,7 +288,8 @@ fn situation(heard: &str) -> Option<String> {
     let asked = ASKED.lock().unwrap().take().unwrap_or_default();
     let saved = if can("saved") { nearest(heard).iter().map(|(n, t)| format!("{n} = {t}")).collect::<Vec<_>>().join("; ") } else { String::new() };
     let saved = if saved.is_empty() { String::new() } else { format!("\nsaved: {saved}") };
-    Some(format!("{screen}\nbefore: {}\nlearned: -{saved}\nasked: {}\nheard: {}", dash(before), dash(asked), heard.to_lowercase().trim()))
+    let done = if done.is_empty() { String::new() } else { format!("\ndone: {done}") };
+    Some(format!("{screen}\nbefore: {}\nlearned: -{saved}{done}\nasked: {}\nheard: {}", dash(before), dash(asked), heard.to_lowercase().trim()))
 }
 
 /// front, open and view.
@@ -343,6 +344,33 @@ pub struct Read {
     pub took: Duration,
 }
 pub fn read(heard: &str) -> Option<Read> {
+    ask(|| situation(heard, ""))
+}
+/// In the middle of a long task (long.rs): the screen as it is now, and what was done so far.
+pub fn read_on(heard: &str, done: &str) -> Option<Read> {
+    *AHEAD.lock().unwrap() = None;
+    ask(|| situation(heard, done))
+}
+/// Which lines of a page answer a question (ml/mind/PAGES.md), from 1. None of them: empty.
+pub fn which_lines(page: &str, lines: &[String], q: &str) -> Option<Vec<usize>> {
+    let l = lines.iter().enumerate().map(|(i, l)| format!("{} {l}", i + 1)).collect::<Vec<_>>().join("\n");
+    let r = ask(|| Some(format!("page: {page}\n{l}\nquestion: {}", q.to_lowercase())))?;
+    super::agent::log(&format!("mind: read a page of {} lines in {} ms, {:.0}% sure", lines.len(), r.took.as_millis(), r.sure * 100.0));
+    if r.lines[0] == "all" {
+        return Some((1..=lines.len().min(6)).collect());
+    }
+    Some(runs(&r.lines[0]).into_iter().filter(|n| (1..=lines.len()).contains(n)).take(20).collect())
+}
+/// "4, 7-9" → 4 7 8 9
+fn runs(t: &str) -> Vec<usize> {
+    t.split(',').filter_map(|p| {
+        let mut n = p.trim().split('-').map(|x| x.trim().parse::<usize>());
+        let a = n.next()?.ok()?;
+        let b = n.next().and_then(|x| x.ok()).unwrap_or(a);
+        Some(a..=b.min(a + 40))
+    }).flatten().collect()
+}
+fn ask(s: impl FnOnce() -> Option<String>) -> Option<Read> {
     if !on() {
         return None;
     }
@@ -350,9 +378,9 @@ pub fn read(heard: &str) -> Option<Read> {
     if !up() {
         return None;
     }
-    let s = situation(heard)?;
+    let s = s()?;
     let prompt = format!("<|im_start|>system\n{ASK}<|im_end|>\n<|im_start|>user\n{s}<|im_end|>\n<|im_start|>assistant\n");
-    let body = json!({ "prompt": prompt, "n_predict": 120, "temperature": 0, "stop": ["<|im_end|>"], "n_probs": 1, "cache_prompt": true }).to_string();
+    let body = json!({ "prompt": prompt, "n_predict": if can("long") { 240 } else { 120 }, "temperature": 0, "stop": ["<|im_end|>"], "n_probs": 1, "cache_prompt": true }).to_string();
     let v = match engine::post_json(PORT, "/completion", &body, Duration::from_secs(20)) {
         Ok(v) => v,
         Err(e) => {
@@ -450,6 +478,7 @@ mod tests {
         assert_eq!(parse("fix | tab_close | q=Outlook"), ("tab_close".into(), vec![("q".into(), "Outlook".into())]));
         assert_eq!(parse("remind | what=call mum | when=at 6"), ("remind".into(), vec![("what".into(), "call mum".into()), ("when".into(), "at 6".into())]));
         assert_eq!(parse("mute").0, "mute");
+        assert_eq!((runs("4, 7-9"), runs("none"), runs("6")), (vec![4, 7, 8, 9], vec![], vec![6]));
         assert_eq!(choices("Close which? 1. Gmail, 2. Outlook"), vec!["Gmail", "Outlook"]);
     }
 }

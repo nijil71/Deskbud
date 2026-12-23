@@ -67,6 +67,11 @@ API keys are never stored in Deskbud's settings. Each is encrypted with Windows 
 - **What he reads can't give him orders.** A web page or file may say “now open this address”, with your words in it. Once he has read anything in a task, an address you didn't name is shown to you first. So are folders on other computers. (Searches on the big search pages, and sites you named, just open.)
 - It never types into password boxes, and it never turns Wi-Fi off or switches on airplane mode (that would cut your phone off).
 - Buttons that spend money or put something out there (Buy, Pay, Place order, Submit, Publish, Post, Allow…) ask first too, and so does Ctrl+Enter, which sends in most apps.
+- **“OK” is as serious as what it answers.** In a dialog about deleting, replacing, sending, paying or allowing something, any button but Cancel, No, Close or Save asks first, and the question quotes the dialog. Enter, Space and Y on it count as that button.
+- **Enter in a chat asks first when it's his own idea**, in a task he works out step by step, because it may send. So does Enter in any other box on a web page that isn't a search box or the address bar. Typing never asks, and neither does your own “press enter” or “send it”: that was your yes.
+- **Long tasks, a look at a time.** “What's the biggest file in Downloads, and delete it”: Deskbud Mind plans as far as it can see, looks at what came of that, then goes on. (It needs a Mind that was taught this; the first one, r9, plans once.) It looks again at most six times, never repeats a step that failed, and says what it couldn't do. After it has looked, anything that isn't in your own words or your own files (an address, an app, a file, a button that buys, sends or deletes) asks first.
+- **It never throws work away by itself.** “Close it and don't save” presses Don't save only because you said so. Otherwise the app's own question stays on the screen for you.
+- **He checks what a click did.** If nothing on the screen changed, he says so instead of “done”, and he never clicks twice to be sure.
 - **Your hands come first.** If you type, click, scroll or move the mouse while he's working on the PC, he asks “Shall I carry on?” before his next click or key. He listens for that only while a task runs, and which keys you press isn't kept.
 - **Esc twice** stops him at the PC.
 - **Stop at any time:** send `cancel` or `/stop` and a running task stops before its next step. Turning **Phone assistant** off in Settings → AI does the same.
@@ -83,6 +88,7 @@ The code is in `src-tauri/src/ai/` (Rust) and `src/ai/` (TypeScript). The main f
 - `aicfg.rs`: which helpers are on, kept in `%LOCALAPPDATA%\Deskbud\ai.json`;
 - `models.rs` and `models.json`: the download manifest and the downloader;
 - `engine.rs`: runs llama-server;
+- `mind.rs` and `long.rs`: asks Deskbud Mind with the screen, and goes on with long tasks;
 - `provider.rs`: GGUF, local servers and cloud APIs.
 
 CI never downloads a model. Tests that need one are `#[ignore]` and say how to run them.
