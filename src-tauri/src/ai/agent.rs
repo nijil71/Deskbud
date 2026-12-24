@@ -511,6 +511,11 @@ fn handle(m: &Value, gen: u64) {
         // Deskbud Mind first, always; the big model for what it isn't sure of
         None if mind_turn(m, &text, gen) => return,
         None => match plan_with_model(&text, false) {
+            // Deskbud Mind couldn't place it, so this is a guess: what changes something is asked first
+            Ok(p) if super::mind::on() && gen == GEN.load(Ordering::SeqCst) && changes(&p, &text).is_some() => {
+                remember(true, &text);
+                return ask_guess(m, p, &text);
+            }
             Ok(p) => p,
             Err(e) => {
                 log(&format!("model failed: {e}"));
@@ -2705,17 +2710,26 @@ fn content_search(m: &Value, p: &Plan) {
 }
 
 fn send_file(m: &Value, path: &Path) {
+    if let Err(e) = send_to_you(path) {
+        reply_to(m, &e);
+    }
+}
+/// A file into your linked chat. Err: what to say.
+pub(super) fn send_to_you(path: &Path) -> Result<(), String> {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
     let md = match std::fs::metadata(path) {
         Ok(md) => md,
-        Err(_) => return reply_to(m, &format!("{name} isn't there any more.")),
+        Err(_) => return Err(format!("{name} isn't there any more.")),
     };
+    if md.is_dir() {
+        return Err(format!("{name} is a folder: I can only send files. Tell me which one in it."));
+    }
     if md.len() > 50 * 1024 * 1024 {
-        return reply_to(m, &format!("{name} is {}: Telegram lets a bot send files up to 50 MB.", size(md.len())));
+        return Err(format!("{name} is {}: Telegram lets a bot send files up to 50 MB.", size(md.len())));
     }
     let data = match std::fs::read(path) {
         Ok(d) => d,
-        Err(e) => return reply_to(m, &format!("Couldn't read {name}: {e}")),
+        Err(e) => return Err(format!("Couldn't read {name}: {e}")),
     };
     let modified = md.modified().map(ago).unwrap_or_default();
     let place = path.parent().map(|p| p.file_name().unwrap_or_default().to_string_lossy().to_string()).unwrap_or_default();
@@ -2724,8 +2738,9 @@ fn send_file(m: &Value, path: &Path) {
         Ok(_) => {
             log(&format!("→ sent file {}", path.display()));
             remember(false, &format!("(sent the file {name})"));
+            Ok(())
         }
-        Err(e) => reply_to(m, &format!("Couldn't send {name}: {e}")),
+        Err(e) => Err(format!("Couldn't send {name}: {e}")),
     }
 }
 
@@ -3738,10 +3753,10 @@ fn mind_turn(m: &Value, text: &str, gen: u64) -> bool {
     if !mind::on() || !mind::up_for_writing() {
         return false;
     }
-    let Some(r) = mind::read(text) else { return false };
+    let Some(r) = mind::read_from(text, super::voice::GUESS).filter(mind::worth_asking) else { return false };
     log(&format!("mind ({:.0}%, {} ms): {}", r.sure * 100.0, r.took.as_millis(), r.lines.join(" / ")));
     keep_words(&format!("  mind ({:.0}%): {}", r.sure * 100.0, r.lines.join(" / ")));
-    if r.sure < 0.6 || gen != GEN.load(Ordering::SeqCst) {
+    if gen != GEN.load(Ordering::SeqCst) {
         return false;
     }
     // it's made for voice, with the screen in front of you; from afar a guess at a button is worse
@@ -3755,6 +3770,17 @@ fn mind_turn(m: &Value, text: &str, gen: u64) -> bool {
         return false;
     }
     let (act, slots) = mind::parse(&r.lines[0]);
+    // only half sure: asked, never just done ("Search the web for pasta recipes?"). No: worked out anew
+    if r.sure < 0.6 {
+        let steps = mind::steps(&r, text);
+        if !steps.iter().all(|s| s.intent != "next" && !mind::talk(&s.intent) && super::tasks::question(s).is_some()) {
+            return false;
+        }
+        mind::said(text);
+        remember(true, text);
+        ask_steps(m, steps, text, true);
+        return true;
+    }
     let slot = |k: &str| slots.iter().find(|s| s.0 == k).map(|s| s.1.trim().to_string()).unwrap_or_default();
     mind::said(text);
     remember(true, text);
@@ -3808,7 +3834,7 @@ fn mind_turn(m: &Value, text: &str, gen: u64) -> bool {
             }
             // sure enough to just do (what only looks can't do harm); else asked first
             if steps.iter().any(super::long::risky_click) || !steps.iter().all(|s| r.sure >= if super::tasks::harmless(s) { 0.6 } else { 0.8 }) {
-                ask_steps(m, steps, text);
+                ask_steps(m, steps, text, false);
                 return true;
             }
             log(&format!("Deskbud Mind does it, {} step(s)", steps.len()));
@@ -3826,13 +3852,41 @@ fn mind_turn(m: &Value, text: &str, gen: u64) -> bool {
     true
 }
 
-/// "Open Notepad, then type hello. All of that?"
-fn ask_steps(m: &Value, steps: Vec<super::orders::Step>, text: &str) {
+/// A guess at what you want: "Lock the PC?" No: he asks what you meant, and reads your answer with it.
+fn ask_guess(m: &Value, p: Plan, text: &str) {
+    let q = changes(&p, text).unwrap_or_else(|| "Shall I do that?".into());
+    let (m2, m3, text2, text3) = (m.clone(), m.clone(), text.to_string(), text.to_string());
+    ask_then(m, &format!("I'm not sure what you mean. {q}"), vec![
+        ("✅ Yes".into(), Box::new(move || {
+            run(&m2, &Plan { ask: text2, ..p });
+            super::tasks::Did::Done(String::new())
+        })),
+        ("❌ No".into(), Box::new(move || {
+            tell_me_more(&m3, &text3);
+            super::tasks::Did::Done(String::new())
+        })),
+    ]);
+}
+fn tell_me_more(m: &Value, text: &str) {
+    *MIND_ASKED.lock().unwrap() = Some((text.to_string(), super::mind::MORE.into(), Instant::now()));
+    reply_to(m, "Then tell me a bit more: what would you like me to do?");
+}
+
+/// "Open Notepad, then type hello. All of that?" `guess`: a No means it was something else.
+fn ask_steps(m: &Value, steps: Vec<super::orders::Step>, text: &str, guess: bool) {
     let what = steps.iter().filter(|s| s.intent != "next").map(|s| super::tasks::question(s).unwrap_or_else(|| s.intent.replace('_', " ")).trim_end_matches('?').to_string()).collect::<Vec<_>>().join(", then ");
     let (m2, text2) = (m.clone(), text.to_string());
+    let (m3, text3) = (m.clone(), text.to_string());
+    let no = move || {
+        if guess {
+            tell_me_more(&m3, &text3);
+            return super::tasks::Did::Done(String::new());
+        }
+        super::tasks::Did::Cant("OK, I left it.".into())
+    };
     ask_then(m, &format!("{what}?"), vec![
         ("✅ Yes".into(), Box::new(move || mind_steps(&m2, steps, &text2))),
-        ("❌ No".into(), Box::new(|| super::tasks::Did::Cant("OK, I left it.".into()))),
+        ("❌ No".into(), Box::new(no)),
     ]);
 }
 
@@ -3861,7 +3915,8 @@ fn mind_steps(m: &Value, steps: Vec<super::orders::Step>, text: &str) -> super::
                 screenshot(m, 0, "");
                 continue;
             }
-            let did = match tasks::run(&s) {
+            // (your own file, sent to where you asked from)
+            let did = match if super::people::to_me(&s) { super::people::send_me(&s, true) } else { tasks::run(&s) } {
                 d @ (Did::Model | Did::Reword(_) | Did::Done(_) | Did::Opened(_) | Did::Cant(_) | Did::Choose(..) | Did::Fill(..)) => d,
                 d => super::voice::from_phone(d),
             };
@@ -3918,7 +3973,7 @@ fn mind_steps(m: &Value, steps: Vec<super::orders::Step>, text: &str) -> super::
         match long::next(text) {
             Next::Do(v, false) => steps = v.into(),
             Next::Do(v, true) => {
-                ask_steps(m, v, text);
+                ask_steps(m, v, text, false);
                 return Did::Done(words(said));
             }
             Next::Say(t) => {

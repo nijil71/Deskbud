@@ -104,7 +104,7 @@ enum First {
 fn first(t: &str) -> Option<First> {
     let p = plain(t);
     let has = |l: &[&str]| p.split(' ').any(|w| l.contains(&w));
-    if has(&["newest", "latest", "recent", "last"]) && !has(&["week", "month", "year", "night", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]) {
+    if has(&["newest", "latest", "recent", "recently", "last"]) && !has(&["week", "weekend", "evening", "hour", "hours", "day", "days", "month", "year", "night", "minutes", "weeks", "months", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]) {
         Some(First::Newest)
     } else if has(&["oldest", "earliest", "first"]) {
         Some(First::Oldest)
@@ -133,8 +133,8 @@ fn span(when: &str) -> Option<(SystemTime, SystemTime)> {
         p = p.strip_prefix(lead).unwrap_or(p);
     }
     let p = match p {
-        "todays" | "this morning" | "just now" | "tonight" => "today",
-        "yesterdays" | "last night" => "yesterday",
+        "todays" | "this morning" | "this afternoon" | "this evening" | "today evening" | "earlier" | "earlier today" | "just now" | "tonight" => "today",
+        "yesterdays" | "last night" | "last evening" | "yesterday morning" | "yesterday afternoon" | "yesterday evening" | "yesterday night" => "yesterday",
         "this weeks" | "week" => "this week",
         "last weeks" | "past week" => "last week",
         "this months" => "this month",
@@ -149,11 +149,56 @@ fn span(when: &str) -> Option<(SystemTime, SystemTime)> {
     let today = day_number(y, m, t.wDay as i64);
     let midnight = SystemTime::now() - Duration::from_secs(t.wHour as u64 * 3600 + t.wMinute as u64 * 60 + t.wSecond as u64);
     let at = |day: i64| if day <= today { midnight - Duration::from_secs((today - day) as u64 * 86_400) } else { midnight + Duration::from_secs((day - today) as u64 * 86_400) };
+    // "2 days ago" (that day), "an hour ago" (since then, and a little before)
+    if let Some(ago) = p.strip_suffix(" ago") {
+        let n = super::tasks::number(ago).unwrap_or(if ago.contains("few") { 3 } else if ago.contains("couple") { 2 } else { 1 }) as i64;
+        let since = |s: i64| Some((SystemTime::now() - Duration::from_secs((s.clamp(60, 86_400 * 3650) * 3 / 2) as u64), SystemTime::now() + Duration::from_secs(60)));
+        return if ago.contains("min") {
+            since(n * 60)
+        } else if ago.contains("hour") {
+            since(n * 3600)
+        } else if ago.contains("day") && n < 3650 {
+            Some((at(today - n), at(today - n + 1)))
+        } else if ago.contains("week") && n < 500 {
+            Some((at(today - n * 7 - 3), at(today - n * 7 + 4)))
+        } else if ago.contains("month") && n < 1200 {
+            let k = y * 12 + m - 1 - n;
+            let start = |k: i64| day_number(k.div_euclid(12), k.rem_euclid(12) + 1, 1);
+            Some((at(start(k)), at(start(k + 1))))
+        } else if ago.contains("year") && n < 100 {
+            Some((at(day_number(y - n, 1, 1)), at(day_number(y - n + 1, 1, 1))))
+        } else {
+            None
+        };
+    }
+    // "the last 2 days", "past few hours": from then until now
+    if let Some(d) = ["last ", "past ", "previous "].iter().find_map(|l| p.strip_prefix(l)) {
+        let n = super::tasks::number(d).or(if d.contains("few") { Some(3) } else if d.contains("couple") { Some(2) } else { None });
+        let one = ["minutes", "hour", "hours", "day", "days", "weeks", "months"].contains(&d);
+        if let Some(n) = n.or(one.then_some(if d.ends_with('s') { 3 } else { 1 })).map(|n| n as i64) {
+            let now = SystemTime::now() + Duration::from_secs(60);
+            let back = |s: i64| Some((SystemTime::now() - Duration::from_secs(s.clamp(60, 86_400 * 3650) as u64), now));
+            match d.rsplit(' ').next().unwrap_or("").trim_end_matches('s') {
+                "minute" | "min" => return back(n * 60),
+                "hour" => return back(n * 3600),
+                "day" if n < 3650 => return Some((at(today - n), now)),
+                "week" if n < 500 => return Some((at(today - n * 7), now)),
+                "month" if n < 120 => return Some((at(today - n * 30), now)),
+                _ => {}
+            }
+        }
+    }
+    // the Saturday and Sunday before this week's, or these when they've begun
+    if ["last weekend", "the weekend", "weekend", "this weekend"].contains(&p) {
+        let sat = today - (t.wDayOfWeek as i64 + 1) % 7;
+        let sat = if p == "last weekend" && today - sat < 2 { sat - 7 } else { sat };
+        return Some((at(sat), at(sat + 2)));
+    }
     const MONTHS: &[&str] = &["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
     const DAYS: &[&str] = &["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
     let last = p.starts_with("last ");
     let w = p.trim_start_matches("last ").trim_end_matches('s');
-    if let Some(i) = MONTHS.iter().position(|x| *x == w) {
+    if let Some(i) = MONTHS.iter().position(|x| *x == w || w.len() >= 3 && x.starts_with(w) && w.len() <= 4) {
         let i = i as i64 + 1;
         let y = if i > m { y - 1 } else { y };
         return Some((at(day_number(y, i, 1)), at(if i == 12 { day_number(y + 1, 1, 1) } else { day_number(y, i + 1, 1) })));
@@ -375,6 +420,23 @@ pub fn one(s: &Step, q: &str, f: std::sync::Arc<dyn Fn(PathBuf) -> Did + Send + 
         [p] => go(p.clone()),
         _ => Did::Choose(q.into(), found.into_iter().take(4).map(|p| { let f = f.clone(); (called(&p), Box::new(move || { note(&p); f(p) }) as Act) }).collect()),
     }
+}
+
+/// More than one of them: "the photos from the trip", "all my invoices", "everything in taxes".
+pub fn plural(s: &Step) -> bool {
+    let k = plain(s.slot("kind"));
+    let said = format!(" {} ", plain(&s.said));
+    k.ends_with('s') && !k.ends_with("ss") || [" all ", " every ", " everything ", " files "].iter().any(|w| said.contains(w)) && first(s.slot("when")).is_none()
+}
+/// "My last three screenshots": that many of them, newest first unless you said otherwise.
+pub fn several(s: &Step, n: usize) -> Result<Vec<PathBuf>, String> {
+    let mut v = look(s)?;
+    v.retain(|h| h.bytes.is_some());
+    if let Some(f) = first(s.slot("when")) {
+        sort(&mut v, f);
+    }
+    v.truncate(n);
+    if v.is_empty() { Err(format!("I couldn't find {}.", words_for(s))) } else { Ok(v.into_iter().map(|h| h.path).collect()) }
 }
 
 fn bytes_of(p: &Path) -> u64 {
@@ -656,6 +718,34 @@ mod tests {
         assert_eq!(span("christmas"), None);
         assert_eq!(file_name("report dot pdf").as_deref(), Ok("report.pdf"));
         assert!(file_name("a/b").is_err() && file_name("..").is_err());
+    }
+
+    #[test]
+    fn times_people_say() {
+        let hour = Duration::from_secs(3600);
+        let now = SystemTime::now();
+        for w in ["2 days ago", "an hour ago", "a few minutes ago", "last weekend", "the last 2 days", "past few hours", "last 24 hours", "2 months ago", "a year ago", "last evening", "yesterday morning", "sept", "a week ago", "last three weeks"] {
+            let (a, b) = span(w).unwrap_or_else(|| panic!("{w}"));
+            assert!(a < b && a < now, "{w}");
+            assert_eq!(first(w), None, "{w}");
+        }
+        let long = |w: &str| { let (a, b) = span(w).unwrap(); b.duration_since(a).unwrap() };
+        assert!(long("2 days ago") <= hour * 25 && long("last weekend") <= hour * 49 && long("2 months ago") >= hour * 24 * 28);
+        assert!(span("2 days ago").unwrap().1 < now && span("the last 2 days").unwrap().1 > now && span("last weekend").unwrap().1 <= now);
+        for w in ["recent", "recently", "latest", "last", "the last 2"] {
+            assert_eq!(first(w), Some(First::Newest), "{w}");
+            assert_eq!(span(w), None, "{w}");
+        }
+    }
+
+    #[test]
+    fn one_file_or_all_of_them() {
+        for k in ["photos", "pdfs", "screenshots"] {
+            assert!(plural(&step("share", &[("kind", k)])), "{k}");
+        }
+        for s in [&[("kind", "pdf")][..], &[("name", "invoice")], &[("name", "business"), ("kind", "doc")]] {
+            assert!(!plural(&step("share", s)), "{s:?}");
+        }
     }
 
     /// In a folder of its own on the desktop, gone again after: real moves, names and undo.

@@ -1144,6 +1144,7 @@ function launcher() {
   let ports: Listener[] = [];
   let armed = "";
   let answer = { q: "", text: "" }; // a sum typed here, worked out
+  let told = { on: false, open: "", loading: false }; // sentences are understood (Deskbud Mind); a question of his that's open
   void invoke<[string, string][]>("installed_apps").then((l) => {
     if (!l?.length) return;
     apps = l.map(([name, target]) => ({ name, target }));
@@ -1152,7 +1153,8 @@ function launcher() {
   }).catch(() => {});
   const loadPorts = () => invoke<Listener[]>("ports_list").then((p) => { ports = p; draw(); }).catch(() => {});
   view.innerHTML = `
-    <input id="lq" class="search" placeholder="Any app, folder, site, sum or port" autocomplete="off">
+    <h3 id="lask" hidden style="margin:0 0 10px"></h3>
+    <input id="lq" class="search" placeholder="Tell me what to do, or find an app, folder or site" autocomplete="off">
     <ul class="list launch" id="ll"></ul>
     <section class="card">
       <h3>Pin something</h3>
@@ -1165,6 +1167,7 @@ function launcher() {
     const pins = S.launcher.map((it, i) => ({ ...it, i, score: Math.max(fuzzy(v, it.name), fuzzy(v, it.target) * 0.5) }))
       .filter((x) => x.score > 0).sort((a, b) => b.score - a.score);
     const extra: LaunchRow[] = [];
+    // he asked you something: what you type is the answer
     const pq = portQuery(v);
     if (pq) {
       const on = ports.filter((l) => l.port === pq);
@@ -1194,17 +1197,26 @@ function launcher() {
       if (looksPath) extra.push({ name: `Open ${v}`, target: /^www\./i.test(v) ? `https://${v}` : v, i: -1, kind: "open" });
       extra.push({ name: `Search the web for “${v}”`, target: `https://www.bing.com/search?q=${encodeURIComponent(v)}`, i: -1, kind: "web" });
     }
+    // a sentence is for him; a word or two may be, once nothing by that name fits
+    const words = v.split(/\s+/).length;
+    const ask: LaunchRow[] = v && !/^([a-z]:\\|\\\\|https?:\/\/|www\.)/i.test(v) && (told.on || words >= 3)
+      ? [{ name: v, target: told.on ? (told.open ? "Enter to answer" : "Enter, and I'll do it") : "I can do this with Deskbud Mind: turn it on in Settings", i: -1, kind: told.on ? "ask" : "askoff" }] : [];
     // a pin that only has the letters somewhere ("excel" in "Microsoft Teams: …") comes after an app that fits
     const [good, loose] = [pins.filter((p) => !v || p.score >= 2), pins.filter((p) => v && p.score < 2)];
     const row = (p: (typeof pins)[number]) => ({ ...p, kind: "pin" });
-    return [...extra.filter((e) => e.kind === "sum"), ...good.map(row), ...extra.filter((e) => e.kind === "app"), ...loose.map(row), ...extra.filter((e) => e.kind !== "app" && e.kind !== "sum")] as LaunchRow[];
+    const of = (...k: string[]) => extra.filter((e) => k.includes(e.kind ?? ""));
+    const named = good.some((p) => p.name.toLowerCase() === v.toLowerCase());
+    // (his question first: "Gmail" is the answer to "Close which?", not an app to open)
+    const first = told.on && (!!told.open || words >= 3 && !named);
+    return [...(told.open ? [] : of("sum")), ...(first ? ask : []), ...good.map(row), ...of("app"), ...(first ? [] : ask), ...loose.map(row), ...extra.filter((e) => e.kind !== "app" && e.kind !== "sum")] as LaunchRow[];
   };
   const draw = () => {
+    if (!q.isConnected) return;
     const r = results();
     sel = Math.min(sel, Math.max(0, r.length - 1));
     $("#ll").innerHTML = r.map((it, k) => `
       <li class="${k === sel ? "sel" : ""}" data-k="${k}">
-        <span class="ico">${icon(it.kind === "sum" ? "calculator" : it.kind === "app" ? "zap" : it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : iconFor(it.target))}</span>
+        <span class="ico">${icon(it.kind === "ask" || it.kind === "askoff" ? "sparkles" : it.kind === "sum" ? "calculator" : it.kind === "app" ? "zap" : it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : iconFor(it.target))}</span>
         <span class="grow"><b>${esc(it.name)}</b><small>${esc(it.target)}</small></span>
         ${it.kind === "pin" ? `<button class="mini" data-unpin="${it.i}" title="Unpin">${icon("x")}</button>` : `<kbd>${icon("enter")}</kbd>`}
       </li>`).join("") || `<li class="empty">Nothing pinned matches.</li>`;
@@ -1224,12 +1236,19 @@ function launcher() {
       await loadPorts();
       return;
     }
+    if (it.kind === "askoff") { show("settings:ai"); return; }
+    if (it.kind === "ask") {
+      try { await invoke("typed_order", { text: it.name }); void win.close(); } catch (e) { toast(String(e)); }
+      return;
+    }
     if (it.kind === "sum") { await copyText(it.name, "Answer copied"); return; }
     const ok = await invoke<boolean>("shell_open", { target: it.open ?? it.target }).catch(() => false);
     if (ok) win.close(); else toast("Couldn't open that");
   };
   q.oninput = () => { sel = 0; armed = ""; if (portQuery(q.value) || /^ports?$/i.test(q.value.trim())) void loadPorts(); draw();
     const v = q.value.trim();
+    // its model takes a moment to load: it can while you finish the sentence
+    if (told.on && !told.loading && v.split(/\s+/).length >= 3) { told.loading = true; void invoke("typing_soon").catch(() => {}); }
     // (a date or a phone number has dashes too, but no spaces around them)
     if (/\d/.test(v) && !/^\+?\d+(-\d+){2,}$/.test(v) && /[-+*/×÷%^x]|\b(times|plus|minus|percent|divided|squared?|cubed?|root)\b/i.test(v))
       void invoke<string | null>("work_out", { q: v }).then((t) => { if (q.value.trim() === v && t) { answer = { q: v, text: t }; sel = 0; draw(); } }).catch(() => {});
@@ -1247,6 +1266,12 @@ function launcher() {
     save().then(() => { $<HTMLInputElement>("#pn").value = ""; $<HTMLInputElement>("#pt").value = ""; draw(); toast("Pinned"); });
   };
   draw();
+  void invoke<[boolean, string | null]>("typed_state").then((t) => {
+    if (!t || !q.isConnected) return;
+    told.on = t[0]; told.open = t[1] ?? "";
+    if (told.open) { const p = $("#lask"); p.hidden = false; p.textContent = told.open; q.placeholder = "Your answer"; }
+    draw();
+  }).catch(() => {});
   setTimeout(() => q.focus(), 30);
 }
 

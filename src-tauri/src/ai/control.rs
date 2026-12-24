@@ -209,8 +209,12 @@ fn parse(text: &str) -> Option<Want> {
         return Some(Want::Do(Cmd::Undo));
     }
     // power
-    if has(&["shutdown", "restart", "reboot"]) && has(&["cancel", "abort", "stop", "dont", "no"]) {
+    if has(&["shutdown", "restart", "reboot"]) && (has(&["cancel", "abort", "stop", "dont", "no"]) || phrase(&["do not"])) {
         return Some(Want::Do(Cmd::CancelShutdown));
+    }
+    // "don't close Teams", "close everything except Notepad": the opposite of the order in it
+    if !has(&["disturb"]) && (has(&["dont", "never", "except", "without", "besides"]) || phrase(&["do not", "apart from", "other than", "but not", "but keep", "but leave", "all but", "everything but"])) {
+        return None;
     }
     if has(&["restart", "reboot"]) && s.only(&["restart", "reboot"]) {
         return Some(Want::Do(Cmd::Restart));
@@ -418,6 +422,46 @@ pub struct AppWin {
     pub minimized: bool,
     /// a remote desktop client's window: never touched
     pub remote: bool,
+}
+
+/// Every window but these: what to do, which they are, and what stays. Remote desktops always stay.
+pub fn others(op: WinOp, keep: &str) -> Result<(Cmd, String, String), String> {
+    pick_others(op, keep, &app_windows())
+}
+fn pick_others(op: WinOp, keep: &str, all: &[AppWin]) -> Result<(Cmd, String, String), String> {
+    const BROWSERS: &[&str] = &["brave", "chrome", "msedge", "firefox", "opera", "vivaldi", "arc"];
+    let low = keep.to_lowercase();
+    let words: Vec<&str> = low.split_whitespace().collect();
+    let is = |w: &AppWin, x: &str| {
+        let exe = w.exe.to_lowercase();
+        let exe = exe.trim_end_matches(".exe");
+        x == "browser" && BROWSERS.contains(&exe) || exe == x || w.app.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|a| a == x)
+    };
+    // (one word that fits nothing open, and nothing is touched: it may be the one that matters)
+    if let Some(x) = words.iter().find(|x| !all.iter().any(|w| is(w, x))) {
+        return Err(format!("I don't see “{x}” open, so I left everything as it is."));
+    }
+    let stays = |w: &AppWin| w.remote || words.iter().any(|x| is(w, x));
+    let go: Vec<&AppWin> = all.iter().filter(|w| !stays(w) && (op != WinOp::Minimize || !w.minimized)).collect();
+    if words.is_empty() || go.is_empty() {
+        return Err("There's nothing else open.".into());
+    }
+    let list = |v: Vec<&AppWin>| {
+        let mut n: Vec<String> = Vec::new();
+        for w in v {
+            if !n.contains(&w.app) {
+                n.push(w.app.clone());
+            }
+        }
+        match n.len() {
+            0 => String::new(),
+            1 => n[0].clone(),
+            k if k <= 4 => format!("{} and {}", n[..k - 1].join(", "), n[k - 1]),
+            k => format!("{} and {} more", n[..3].join(", "), k - 3),
+        }
+    };
+    let (names, kept) = (list(go.clone()), list(all.iter().filter(|w| stays(w) && !w.remote).collect()));
+    Ok((Cmd::Win { op, hwnds: go.iter().map(|w| w.hwnd).collect(), label: names.clone() }, names, kept))
 }
 
 fn is_remote(exe: &str) -> bool {
@@ -1397,6 +1441,12 @@ fn kill_exe(exe: &str) -> usize {
     n
 }
 
+/// Windows' own timer for it: it holds even when Deskbud is closed.
+pub fn power_in(restart: bool, minutes: u32, words: &str) -> String {
+    let (t, what) = ((minutes * 60).to_string(), if restart { "restart" } else { "shutdown" });
+    let done = format!("{} in {words}. Say “cancel {what}” to stop it.", if restart { "🔄 Restarting" } else { "⏻ Shutting down" });
+    shutdown_exe(&[if restart { "/r" } else { "/s" }, "/t", &t, "/c", "Deskbud: you asked for this. Run 'shutdown /a' to stop it."], &done)
+}
 fn shutdown_exe(args: &[&str], ok: &str) -> String {
     use std::os::windows::process::CommandExt;
     match std::process::Command::new("shutdown.exe").args(args).creation_flags(0x0800_0000).output() {
@@ -1722,6 +1772,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn everything_but() {
+        let w = |h, app: &str, exe: &str, remote| AppWin { hwnd: h, pid: 1, exe: exe.into(), app: app.into(), title: String::new(), minimized: false, remote };
+        let all = [w(1, "Brave", "brave.exe", false), w(2, "Notepad", "Notepad.exe", false), w(3, "Word", "winword.exe", false), w(4, "Omnissa Horizon Client", "horizon-client.exe", true), w(5, "Notepad", "Notepad.exe", false)];
+        let go = |k: &str| pick_others(WinOp::Close, k, &all).map(|(c, n, s)| (match c { Cmd::Win { hwnds, .. } => hwnds, _ => vec![] }, n, s));
+        assert_eq!(go("notepad"), Ok((vec![1, 3], "Brave and Word".into(), "Notepad".into())));
+        assert_eq!(go("browser"), Ok((vec![2, 3, 5], "Notepad and Word".into(), "Brave".into())));
+        assert!(go("photoshop").is_err() && go("notepad photoshop").is_err() && go("").is_err());
+        assert!(go("brave notepad word").is_err());
+    }
     #[test]
     fn power_and_toggles() {
         assert_eq!(p("restart my pc"), Some(Want::Do(Cmd::Restart)));

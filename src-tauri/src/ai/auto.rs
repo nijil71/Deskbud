@@ -315,15 +315,37 @@ fn plan(doing: &str, ms: &[Moment]) -> Result<Vec<Step>, String> {
     }
     Ok(v)
 }
+/// "Lock the PC in ten minutes", as part of one: ("ten minutes", "lock the PC").
+fn delayed(p: &str) -> Option<(String, String)> {
+    let w: Vec<&str> = p.split_whitespace().collect();
+    let low = plain(p);
+    // "remind me in ten minutes to stretch"
+    if let Some(i) = w.iter().position(|x| x.eq_ignore_ascii_case("to")).filter(|i| *i > 3 && (low.starts_with("remind me in ") || low.starts_with("remind me after "))) {
+        let n = w[3..i].join(" ");
+        return buddycmd::secs_in(&n).filter(|s| (1..=24 * 3600).contains(s)).map(|_| (n, format!("remind me {}", w[i..].join(" "))));
+    }
+    // (words of yours, or his own timers, keep theirs)
+    if ["type ", "write ", "search ", "google ", "say ", "tell ", "send ", "message ", "play ", "set "].iter().any(|v| low.starts_with(v)) || low.starts_with("remind ") && !low.starts_with("remind me to ") || low.contains("timer") || low.contains("alarm") {
+        return None;
+    }
+    let i = w.iter().rposition(|x| ["in", "after"].contains(&x.to_lowercase().as_str())).filter(|i| *i > 0)?;
+    let n = w[i + 1..].join(" ");
+    let unit = plain(w.last()?);
+    let all = w.len() - i <= 6 && ["second", "seconds", "sec", "secs", "minute", "minutes", "min", "mins", "hour", "hours", "half"].contains(&unit.as_str());
+    (all && buddycmd::secs_in(&n).is_some_and(|s| (1..=24 * 3600).contains(&s))).then(|| (n, w[..i].join(" ")))
+}
 fn plan_any(doing: &str, ms: &[Moment]) -> Result<Vec<Step>, String> {
     if let Some(v) = by_rules(doing, ms) {
         return Ok(v);
+    }
+    if let Some((n, rest)) = delayed(doing).filter(|_| !doing.contains(" and ")) {
+        return plan_any(&rest, ms).map(|v| std::iter::once(step(&format!("wait {n}"), "wait", &[("n", &n)])).chain(v).collect());
     }
     if let Some(r) = (mind::on() && mind::up_for_writing()).then(|| mind::read(doing)).flatten() {
         agent::log(&format!("automations: mind ({:.0}%): {}", r.sure * 100.0, r.lines.join(" / ")));
         let steps = mind::steps(&r, doing);
         // (you see what he made of it on the card, before any of it happens)
-        if r.sure >= 0.6 && !steps.is_empty() && steps.iter().all(doable) {
+        if r.sure >= 0.6 && !steps.is_empty() && steps.iter().all(doable) && (tasks::in_minutes(doing).is_none() || steps.iter().any(|s| s.intent == "wait")) {
             return Ok(steps);
         }
     }
@@ -349,6 +371,15 @@ fn by_rules(doing: &str, ms: &[Moment]) -> Option<Vec<Step>> {
         if i == 0 && !brings(ms) && ["open", "close", "move", "minimize", "minimise", "maximize", "maximise", "delete", "print", "rename", "send", "share", "quit"].contains(&w.next().unwrap_or("")) && ["it", "that", "them", "those"].contains(&w.next().unwrap_or("")) {
             return None;
         }
+        // "lock it in ten minutes": a wait, then that
+        let late = delayed(p);
+        let p = match &late {
+            Some((n, rest)) => {
+                out.push(step(&format!("wait {n}"), "wait", &[("n", n)]));
+                rest
+            }
+            None => p,
+        };
         let s = one_part(p, ms).or_else(|| again.and_then(|a| one_part(&a, ms)))?;
         // (somebody's words can hold an "and": those are read whole)
         if ["message", "email", "reply"].contains(&s.intent.as_str()) || s.intent == "words" && ["type ", "write ", "search ", "google "].iter().any(|v| plain(&s.said).starts_with(v)) && i + 1 < parts.len() {
@@ -1025,6 +1056,25 @@ fn go(mut r: Run) {
         if let Some((c, says)) = power(&s) {
             return countdown(r, c, says);
         }
+        // (on its own: the other automations don't wait along)
+        if let Some(secs) = (s.intent == "wait").then(|| buddycmd::secs_in(s.slot("n"))).flatten().filter(|s| *s > 5) {
+            std::thread::spawn(move || {
+                voice::stoppable();
+                let until = Instant::now() + Duration::from_secs(secs);
+                while Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(300));
+                    if voice::called_off() {
+                        return finish(r, Err("You stopped it.".into()));
+                    }
+                }
+                // switched off or deleted meanwhile (one for just once is off by now anyway)
+                if r.auto.every && !r.hand && !all().iter().any(|a| a.id == r.auto.id && a.on) {
+                    return;
+                }
+                go(r);
+            });
+            return;
+        }
         if s.intent == "tell" {
             let t = if s.slot("text").is_empty() { r.it.what.clone() } else { cap(&you(s.slot("text"))) };
             tell_you(&t, s.slot("where") == "phone");
@@ -1462,5 +1512,18 @@ mod tests {
             let _ = step_says(&step(t, "words", &[]), &[]);
             let _ = step_says(&step(t, "file_move", &[("to", t)]), &[]);
         });
+    }
+    #[test]
+    fn a_delay_is_a_wait() {
+        for (t, n, rest) in [("lock the pc in ten minutes", "ten minutes", "lock the pc"), ("mute the sound after half an hour", "half an hour", "mute the sound"), ("remind me in ten minutes to send it", "ten minutes", "remind me to send it"), ("remind me to stretch in an hour", "an hour", "remind me to stretch")] {
+            assert_eq!(delayed(t), Some((n.to_string(), rest.to_string())), "{t}");
+        }
+        for t in ["remind me in ten minutes", "search how to run a mile in ten minutes", "open the file in documents", "set a timer in 5 minutes", "in ten minutes"] {
+            assert_eq!(delayed(t), None, "{t}");
+        }
+        let v = plan_any("lock the pc in ten minutes", &[]).unwrap();
+        assert_eq!(v.iter().map(|s| s.intent.as_str()).next(), Some("wait"));
+        // what's left never says when, so it isn't asked about again as it runs
+        assert!(v.len() == 2 && tasks::in_minutes(&v[1].said).is_none());
     }
 }

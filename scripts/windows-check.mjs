@@ -59,7 +59,7 @@ function bridge(T) {
   const tg = { linked: T.data !== "empty", bot: names[0] ?? "", low: true, unplug: true, full: false, claude: true, inbox: true, approvals: true, handoff: true, status: true, reply: true, error: T.data === "bad" ? H : "", levels: [20, 10, 6], hasBattery: true };
   const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0)).buffer;
   const reply = {
-    installed_apps: () => [["Excel", "x"], ["Visual Studio Code", "v"], ["Paint", "p"], ...names.map((x) => [x + " app", x])], work_out: (a) => (a.q === "12*7" ? "84" : null),
+    installed_apps: () => [["Excel", "x"], ["Visual Studio Code", "v"], ["Paint", "p"], ...names.map((x) => [x + " app", x])], typed_state: () => T.typed ?? null, work_out: (a) => (a.q === "12*7" ? "84" : null),
     get_monitors: () => [{ bounds: { x: 0, y: 0, w: 1920, h: 1080 }, work: { x: 0, y: 0, w: 1920, h: 1040 }, scale: 1, primary: true }],
     clip_history: () => names, clip_pins: () => names.slice(0, 1), tg_status: () => tg, claude_hooks_status: () => T.data !== "empty", claude_approvals_status: () => T.data !== "empty",
     claude_usage_status: () => T.data !== "empty", claude_present: () => true, exe_path: () => "C:\\Users\\" + (names[1] ?? "me") + "\\deskbud.exe", gh_status: () => ({ installed: T.data !== "empty", login: names[0] ?? "", error: T.data === "bad" ? H : "" }),
@@ -249,6 +249,28 @@ try {
     await first("exc"); q.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); await new Promise((r) => setTimeout(r, 40));
     if (!window.__calls.some((c) => c[0] === "shell_open" && c[1].target === "x")) p.push("Enter didn't open it");
     return p; })()`));
+
+  // ---- a sentence in the launcher: his to do, and his question answered there
+  const typedIn = (steps) => js(`(async () => {
+    const q = document.querySelector("#lq"), p = [], sleep = (ms) => new Promise((r) => setTimeout(r, ms)); await sleep(80);
+    const rows = async (v) => { q.value = v; q.dispatchEvent(new Event("input")); await sleep(60); return [...document.querySelectorAll("#ll li")].map((l) => [l.querySelector("b")?.textContent, l.querySelector("small")?.textContent]); };
+    const enter = async () => { q.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); await sleep(60); };
+    const told = () => window.__calls.filter((c) => c[0] === "typed_order").map((c) => c[1].text);
+    ${steps} return [...p, ...window.__errs, ...(${audit})()]; })()`);
+  await open("panel.html#launcher", { data: "full", typed: [true, null] }, 760, 620, "!!document.querySelector('#lq')");
+  check("launcher: a sentence is his to do, a name still opens the app", await typedIn(`
+    if ((await rows("excel"))[0][0] !== "Excel") p.push("excel isn't Excel first");
+    const s = "send me the invoice from last week please"; if ((await rows(s))[0][0] !== s) p.push("the sentence isn't first");
+    await enter(); if (told()[0] !== s) p.push("not passed on: " + told()); if (!window.__calls.some((c) => c[0] === "typing_soon")) p.push("the model isn't loaded meanwhile");`));
+  await shot("launcher sentence");
+  await open("panel.html#launcher", { data: "full", typed: [true, "Close which one?"] }, 760, 620, "!!document.querySelector('#lq')");
+  check("launcher: his open question is shown and answered", await typedIn(`
+    if (document.querySelector("#lask").hidden || document.querySelector("#lask").textContent !== "Close which one?") p.push("question not shown");
+    const r = await rows("Excel"); if (r[0][1] !== "Enter to answer") p.push("the answer isn't first: " + JSON.stringify(r[0])); await enter(); if (told()[0] !== "Excel") p.push("not passed on: " + told());`));
+  await shot("launcher question");
+  await open("panel.html#launcher", { data: "full", typed: [false, null] }, 760, 620, "!!document.querySelector('#lq')");
+  check("launcher: without Deskbud Mind it says how to turn it on", await typedIn(`
+    if (!(await rows("close all my browser windows")).some((r) => /turn it on in Settings/.test(r[1]))) p.push("no hint"); await enter(); if (told().length) p.push("passed on without the model");`));
 
   // ---- the welcome: through every step, both ways, with every card on and off
   for (const data of ["full", "empty", "bad"]) for (const fail of [false, true]) {

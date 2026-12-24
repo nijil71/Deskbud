@@ -390,7 +390,73 @@ pub struct Read {
 /// Under this nothing it says is done, or asked about (voice.rs, long.rs, answer_to).
 pub const LEAST: f32 = 0.6;
 pub fn read(heard: &str) -> Option<Read> {
-    ask(LEAST, || situation(heard, ""))
+    read_from(heard, LEAST)
+}
+/// …also what it's less sure of, where a guess is asked about and never just done.
+pub fn read_from(heard: &str, least: f32) -> Option<Read> {
+    let r = ask(least, || situation(heard, "")).or_else(|| plainly(heard).map(|_| Read { lines: Vec::new(), sure: 0.0, took: Duration::ZERO }))?;
+    as_said(heard, r)
+}
+/// "Close all windows but keep Notepad open", "minimize everything except the browser".
+fn all_but(heard: &str) -> Option<String> {
+    let p = super::callname::plain(heard);
+    let w: Vec<&str> = p.split(' ').collect();
+    let act = w.iter().take(6).find_map(|x| match *x { "close" | "quit" | "shut" | "exit" => Some("win_close"), "minimize" | "minimise" | "hide" => Some("win_min"), _ => None })?;
+    if !w.iter().any(|x| ["all", "every", "everything", "other", "others"].contains(x)) || w.iter().any(|x| ["tab", "tabs", "file", "files"].contains(x)) {
+        return None;
+    }
+    let t = format!(" {p} ");
+    let keep = [" except for ", " except ", " apart from ", " other than ", " besides ", " but not ", " but keep ", " and keep ", " but leave ", " and leave ", " but "].iter().find_map(|k| t.split_once(k)).map(|x| x.1)?;
+    if [" then ", " and open", " and play", " and send"].iter().any(|k| format!(" {keep}").contains(k)) {
+        return None; // more to do than that: not this one's
+    }
+    let small = ["the", "my", "a", "open", "window", "windows", "app", "apps", "one", "running", "on", "up", "please", "as", "it", "is", "keep", "leave", "and", "where", "alone", "for", "me"];
+    let names: Vec<&str> = keep.split(' ').filter(|x| !x.is_empty() && !small.contains(x)).collect();
+    (1..=4).contains(&names.len()).then(|| format!("{act} | but={}", names.join(" ")))
+}
+/// "Convert 50 dollars to rupees", "how much is 5 miles in km": today's rate is on the web, and so is the rest.
+/// "Read me the unread emails", "who sent me the last email": his inbox, in front of you.
+fn looked_up(heard: &str) -> Option<String> {
+    let p = heard.trim().trim_end_matches(['.', '?', '!']).to_lowercase();
+    let w: Vec<&str> = p.split_whitespace().collect();
+    let has = |l: &[&str]| w.iter().any(|x| l.contains(x));
+    let number = |x: &&str| super::tasks::number(x).is_some();
+    let from = w.iter().position(|x| *x == "convert").or_else(|| (p.starts_with("how much is ") || p.starts_with("how many ")).then_some(0));
+    if let Some(i) = from.filter(|i| *i <= 3) {
+        let to = w.iter().rposition(|x| ["to", "in", "into"].contains(x)).filter(|t| t + 1 < w.len() && w.len() - t <= 4)?;
+        // (an amount and what it's in, straight after: not "how many files are in two folders")
+        let amount = w[i..to].iter().position(number).map(|k| i + k)?;
+        let unit = to - amount;
+        return ((2..=4).contains(&unit) && !has(&["pdf", "file", "files", "video", "photo", "image", "picture", "this", "folder"]) && !number(&w[to + 1])).then(|| format!("web | q={}", w[i..].join(" ")));
+    }
+    let mail = has(&["email", "emails", "mail", "mails"]);
+    let news = has(&["unread", "new", "last", "latest", "newest"]);
+    let asks = w.first().is_some_and(|f| ["read", "show", "check", "who", "whos", "who's", "any", "do", "have", "did", "are"].contains(f));
+    let does = has(&["write", "send", "reply", "forward", "delete", "draft", "to", "from", "this", "when", "if", "and", "then"]);
+    (mail && news && asks && !does && w.len() <= 9).then(|| "mail".into())
+}
+fn plainly(heard: &str) -> Option<String> {
+    all_but(heard).or_else(|| looked_up(heard))
+}
+/// What code knows better than the model: "don't close Teams" never closes Teams, and "how do I…" is a
+/// question first.
+fn as_said(heard: &str, r: Read) -> Option<Read> {
+    if let Some(l) = plainly(heard) {
+        return Some(Read { lines: vec![l], sure: 0.95, ..r });
+    }
+    let p = super::callname::plain(heard);
+    let t = ["please ", "no ", "ok ", "okay ", "wait ", "oh ", "hey ", "buddy ", "and ", "but "].iter().fold(p.as_str(), |t, l| t.strip_prefix(l).unwrap_or(t));
+    let not = ["dont ", "don't ", "do not ", "never "].iter().any(|n| t.starts_with(n));
+    const COSTS: &[&str] = &["win_close", "tab_close", "tabs_others", "file_trash", "file_move", "file_rename", "empty_bin", "kill", "send", "share", "message", "email", "reply", "forward", "call", "shutdown", "restart", "signout", "sleep", "lock", "clear_text", "delete_text", "mail_trash"];
+    if not && r.lines.iter().any(|l| COSTS.contains(&parse(l).0.as_str())) {
+        return Some(Read { lines: vec!["say | text=OK, I won't.".into()], sure: 0.95, ..r });
+    }
+    let how = ["how do i ", "how do you ", "how can i ", "how to ", "how would i "].iter().any(|n| t.starts_with(n));
+    if how && !r.lines.iter().any(|l| talk(&parse(l).0) || ["where", "web", "look", "file_ask", "calc"].contains(&parse(l).0.as_str())) {
+        // (typed: "Take a screenshot?")
+        return Some(Read { sure: r.sure.min(0.55), ..r });
+    }
+    Some(r)
 }
 /// In the middle of a long task (long.rs): the screen as it is now, and what was done so far.
 pub fn read_on(heard: &str, done: &str) -> Option<Read> {
@@ -497,9 +563,54 @@ pub fn talk(act: &str) -> bool {
     ["none", "think", "look", "ask", "yes", "no", "pick", "answer", "say", "remember", "recall", "forget"].contains(&act)
 }
 
+/// A guess worth asking about. "Click Archive?" or "Clear the text?" for "sort it out" isn't: what you
+/// meant is the better question.
+pub fn worth_asking(r: &Read) -> bool {
+    r.sure >= 0.6 || !r.lines.iter().any(|l| ["click", "clear_text", "send", "fix_text", "fill", "type", "look", "shutdown", "restart", "signout", "empty_bin", "file_trash", "none"].contains(&parse(l).0.as_str()))
+}
+
+/// He had no idea what you meant, and asks.
+pub const MORE: &str = "What would you like me to do?";
+/// What you added to a sentence he couldn't place: on its own when that's an order, else the two
+/// together ("the thing from yesterday" + "send it to my phone").
+fn clarified(heard: &str, more: &str) -> super::tasks::Did {
+    use super::tasks::{self, Did};
+    let both = format!("{}, {more}", heard.trim_end_matches(['.', '?', '!']));
+    let mut best: Option<(Read, &str)> = None;
+    for t in [both.as_str(), more] {
+        // (lower than for a first try: under 0.8 he asks before he does it anyway)
+        let Some(r) = read_from(t, 0.2) else { continue };
+        let real = r.lines.iter().all(|l| !talk(&parse(l).0) && !["next", "end"].contains(&parse(l).0.as_str()));
+        if real && best.as_ref().is_none_or(|b| r.sure > b.0.sure) {
+            best = Some((r, t));
+        }
+    }
+    let Some((r, t)) = best else { return Did::Model };
+    let (sure, steps) = (r.sure, steps(&r, t));
+    let q: Option<Vec<String>> = steps.iter().map(|s| tasks::question(s).map(|q| q.trim_end_matches('?').to_string())).collect();
+    let go = move || {
+        let mut last = Did::Model;
+        for s in &steps {
+            last = tasks::run(s);
+            if !matches!(last, Did::Done(_) | Did::Opened(_)) {
+                break;
+            }
+        }
+        last
+    };
+    match q {
+        _ if sure >= 0.8 => go(),
+        Some(q) => tasks::yes_or_no(&format!("{}?", q.join(", then ")), go),
+        None => Did::Model,
+    }
+}
+
 /// You answered his question ("Close which? 1. Gmail, 2. Outlook"): what that comes to.
 pub fn answer_to(heard: &str, reply: &str, q: &str) -> super::tasks::Did {
     use super::tasks::Did;
+    if q == MORE {
+        return clarified(heard, reply);
+    }
     asked(q);
     let Some(r) = read(reply) else { return Did::Model };
     if r.sure < 0.6 {
@@ -627,6 +738,42 @@ mod tests {
         stop();
     }
 
+    #[test]
+    fn never_the_opposite() {
+        let r = |l: &str, sure: f32| Read { lines: vec![l.into()], sure, took: Duration::ZERO };
+        let said = |t: &str, l: &str| as_said(t, r(l, 0.9)).unwrap().lines[0].clone();
+        for (t, l, w) in [
+            ("don't close teams", "win_close | app=Teams", "say | text=OK, I won't."),
+            ("No, do not send it yet.", "send", "say | text=OK, I won't."),
+            ("Close all windows but keep Notepad open", "win_close | app=notepad", "win_close | but=notepad"),
+            ("minimize everything except the browser please", "show_desktop", "win_min | but=browser"),
+            ("close every window except word and excel", "win_close", "win_close | but=word excel"),
+            // these stay
+            ("close teams", "win_close | app=Teams", "win_close | app=Teams"),
+            ("don't disturb me", "switch_on | what=do not disturb", "switch_on | what=do not disturb"),
+            ("close all tabs except this one", "tabs_others", "tabs_others"),
+            ("close all chrome windows", "win_close | app=chrome", "win_close | app=chrome"),
+        ] {
+            assert_eq!(said(t, l), w, "{t}");
+        }
+        for (t, w) in [
+            ("convert 50 dollars to rupees", Some("web | q=convert 50 dollars to rupees")), ("Can you convert 12 miles into km?", Some("web | q=convert 12 miles into km")), ("how much is 200 euros in dollars", Some("web | q=how much is 200 euros in dollars")),
+            ("read me the unread emails", Some("mail")), ("who sent me the last email", Some("mail")), ("any new mail?", Some("mail")),
+            ("convert this pdf to word", None), ("convert 3 files to pdf", None), ("how much is left on my disk", None), ("how many files are in downloads", None), ("send the last email to anna", None), ("write a new email", None), ("read the last email from sam", None), ("show me the new photos", None),
+        ] {
+            assert_eq!(looked_up(t).as_deref(), w, "{t}");
+        }
+        crate::odd::each("looked_up", &|t: &str| { let _ = looked_up(t); let _ = looked_up(&format!("convert 5 {t} to")); });
+        assert!(as_said("how do i take a screenshot", r("screenshot", 0.95)).unwrap().sure < LEAST);
+        assert!(as_said("how do i turn it up", r("where | q=volume", 0.95)).unwrap().sure > LEAST);
+        crate::odd::each("all_but", &|t: &str| { let _ = all_but(&format!("close all but {t}")); });
+    }
+    #[test]
+    fn a_weak_guess_isnt_asked_about() {
+        let r = |sure: f32, l: &[&str]| Read { lines: l.iter().map(|x| x.to_string()).collect(), sure, took: Duration::ZERO };
+        assert!(worth_asking(&r(0.4, &["play | q=jazz"])) && worth_asking(&r(0.7, &["click | q=Archive"])));
+        assert!(!worth_asking(&r(0.45, &["click | q=Archive"])) && !worth_asking(&r(0.5, &["open | app=Word", "clear_text"])));
+    }
     #[test]
     fn titles_are_short() {
         assert_eq!(short("(3) Inbox - Gmail - Google Chrome"), "Inbox - Gmail");
