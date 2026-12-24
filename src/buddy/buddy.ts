@@ -1,7 +1,7 @@
 // The living core: frame loop, action playback with blending, and the always-on
 // "alive" layers (breathing, blinking, looking, facing).
 import { invoke } from "@tauri-apps/api/core";
-import { Rig, CX, GROUND } from "./rig";
+import { Rig } from "./rig";
 import { Fx } from "./fx";
 import { World } from "./world";
 import { Mood } from "./mood";
@@ -193,6 +193,7 @@ export class Buddy {
   /** An action ended with nothing new after it: ease into the plain standing pose the same way a
    *  new action eases in (it used to snap there in a single frame). */
   private easeOut() {
+    this.rig.setScene(""); // put the laptop / box / jetpack away; whatever plays next brings its own
     copyPose(this.from, this.pose);
     this.blendT = 0;
     this.blendDur = 0.3;
@@ -296,6 +297,7 @@ export class Buddy {
     this.schedule();
   };
 
+  private ledge = -1;
   private breathPh = 0;
   private breathRate = 1;
   private tracking = false;
@@ -312,6 +314,11 @@ export class Buddy {
     const p = this.target;
     copyPose(p, BASE);
     p.hat = this.hat;
+    // room for his legs below the floor line? Eased, so a taskbar sliding away under him while he sits
+    // folds his legs in rather than cutting them off
+    const ledge = this.world.roomBelow() >= LEDGE_ROOM ? 1 : 0;
+    this.ledge = this.ledge < 0 ? ledge : clamp(this.ledge + Math.sign(ledge - this.ledge) * dt * 4, 0, 1);
+    p.ledge = this.ledge;
 
     // facing turns smoothly through 0 (looks like a quick body turn)
     const dir = Math.sign(this.facing - this.faceCur);
@@ -340,9 +347,10 @@ export class Buddy {
         // Ease out from what was on screen last frame: an action that's done often returns before
         // posing this frame (walk does), so this frame's pose can't be trusted. Whatever plays next
         // (the awaiting code runs before the next frame) takes over the transition from here.
-        this.easeOut();
+        if (!this.cur) this.easeOut(); // (an action played from exit() already set up its own transition)
       }
     }
+    const switched = !!c && this.cur !== c;
     const a = c?.a;
 
     // mood colours calm behaviour; music makes it bob along
@@ -383,7 +391,8 @@ export class Buddy {
     // blinking (with occasional double blinks)
     if (!a?.noBlink) {
       this.blinkIn -= dt;
-      if (this.blinkIn <= 0 && this.blinkT < 0) { this.blinkT = 0; this.doubleBlink = Math.random() < 0.2; }
+      // (not in the middle of a wide-eyed moment, a jump say; he blinks right after it)
+      if (this.blinkIn <= 0 && this.blinkT < 0 && (p.eyeMode !== "wide" || this.blinkIn < -3)) { this.blinkT = 0; this.doubleBlink = Math.random() < 0.2; }
       if (this.blinkT >= 0) {
         // A blink is lopsided (Disney Research, "Modeling and Animating Eye Blinks"): the lid drops
         // fast, stays shut a moment and opens more slowly. Always fully shut on at least one drawn
@@ -443,17 +452,24 @@ export class Buddy {
 
     // into a new action: limbs carry their momentum (inertialization); the few channels it skips
     // (eye openness, blush) and the on/off ones (eye mode, mouth, props) cross-fade as before
-    if (this.inertStart) {
-      this.inertStart = false;
-      this.inert.start(this.pose, p, this.blendDur / 3);
+    //
+    // An action that ended or handed over during this very frame leaves its own pose in `p`, not the
+    // next one's: starting the transition from it measured an offset of nothing, and he snapped into
+    // the new pose a frame later. So what's on screen stays for this frame and the transition starts
+    // on the next one.
+    if (!switched) {
+      if (this.inertStart) {
+        this.inertStart = false;
+        this.inert.start(this.pose, p, this.blendDur / 3);
+      }
+      if (this.blendT < 1) {
+        this.blendT = Math.min(1, this.blendT + dt / this.blendDur);
+        blendPose(this.pose, this.from, p, easeInOut(this.blendT));
+        for (const k of INERT_CHANNELS) (this.pose as any)[k] = p[k];
+      } else copyPose(this.pose, p);
+      this.inert.apply(this.pose, dt);
+      this.inert.track(this.pose, dt);
     }
-    if (this.blendT < 1) {
-      this.blendT = Math.min(1, this.blendT + dt / this.blendDur);
-      blendPose(this.pose, this.from, p, easeInOut(this.blendT));
-      for (const k of INERT_CHANNELS) (this.pose as any)[k] = p[k];
-    } else copyPose(this.pose, p);
-    this.inert.apply(this.pose, dt);
-    this.inert.track(this.pose, dt);
 
     this.rig.talking = this.time < this.talkUntil;
     this.rig.render(this.pose, dt);
@@ -468,12 +484,10 @@ export class Buddy {
 
   /** Window-local CSS px → for effects positioned on the character. */
   headPos() { return this.rig.headCenter(this.pose); }
-  handPos(side: "L" | "R") {
-    // approximate: shoulders ±15 from centre
-    const p = this.pose;
-    const s = (side === "L" ? -1 : 1) * Math.sign(p.face || 1);
-    return { x: CX + p.x + s * 26, y: GROUND + p.y - 55 };
-  }
+  /** His hand (`out` px further along the forearm: the tip of what he's holding). */
+  handPos(side: "L" | "R", out = 0) { return this.rig.handPos(this.pose, side === "L" ? 0 : 1, out); }
+  /** Where a "!" or "?" goes: beside his hair, never on it. */
+  markPos() { const h = this.headPos(); return { x: h.x + 92, y: h.y - 78 }; }
 
   /** Send the current hit box (screen physical) to Rust for click-through. */
   private lastHit = "";
@@ -496,6 +510,8 @@ export class Buddy {
 }
 
 const BASE = basePose();
+/** Rig px below the floor line that his dangling legs need. */
+const LEDGE_ROOM = 30;
 
 // Blink timing (s): ~2 frames shut-down, 1–2 held, ~4 opening at 30 fps.
 const BLINK_CLOSE = 0.07, BLINK_HOLD = 0.05, BLINK_OPEN = 0.13;

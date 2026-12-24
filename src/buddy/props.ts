@@ -8,7 +8,9 @@ const A = `fill="var(--accent)"`;
 
 export interface Prop { svg: string; upright: boolean;
   /** how far it reaches above his head (px): his speech bubble rises by this much, so it isn't drawn over it */
-  lift?: number }
+  lift?: number;
+  /** drawn behind his head (an umbrella's pole) */
+  behind?: boolean }
 
 export const HAND_PROPS: Record<string, Prop> = {
   mug: { upright: true, svg: `
@@ -68,19 +70,29 @@ export const HAND_PROPS: Record<string, Prop> = {
       <text class="sign-text" x="0" y="5" font-size="14" text-anchor="middle" font-weight="800" fill="var(--ink)"></text>
     </g>` },
   // the canopy clears his tallest hair spike (it used to sit low enough for the spikes to poke through)
-  umbrella: { upright: true, lift: 78, svg: `
-    <path d="M0 0 L-42 -212" ${S} stroke-width="3"/>
+  umbrella: { upright: true, lift: 78, behind: true, svg: `
+    <path d="M0 0 L-28 -212" ${S} stroke-width="3"/>
     <path d="M0 4 q0 6 -6 5" fill="none" ${S} stroke-width="3"/>
-    <g transform="translate(-42,-52)"><path d="M-84 -156 q84 -76 168 0 q-21 -12 -42 0 q-21 -12 -42 0 q-21 -12 -42 0 q-21 -12 -42 0z" ${A} ${S}/>
+    <g transform="translate(-28,-52)"><path d="M-84 -156 q84 -76 168 0 q-21 -12 -42 0 q-21 -12 -42 0 q-21 -12 -42 0 q-21 -12 -42 0z" ${A} ${S}/>
     <path d="M0 -194 v-8" ${S} stroke-width="3"/></g>` },
   fan: { upright: false, svg: `
     <path d="M0 0 l-14 -24 q14 -10 28 0z" ${P} ${S} stroke-width="2.6"/>
     <path d="M0 0 l-7 -26 M0 0 v-27 M0 0 l7 -26" ${S} stroke-width="1.4"/>` },
-  yoyo: { upright: true, svg: `<path d="M0 0 v18" ${S} stroke-width="1.4"/>
+  yoyo: { upright: true, svg: `<path class="yoyo-string" d="M0 0 v18" fill="none" stroke="var(--ink)" stroke-width="1.8" stroke-linecap="round"/>
     <g class="yoyo-disc"><circle cx="0" cy="24" r="7" ${A} ${S} stroke-width="2.6"/><circle cx="0" cy="24" r="2" ${I}/></g>` },
   binoculars: { upright: true, svg: `<g transform="translate(-6,-30)">
     <rect x="-15" y="-10" width="12" height="16" rx="4" ${I}/><rect x="3" y="-10" width="12" height="16" rx="4" ${I}/>
     <rect x="-4" y="-6" width="8" height="6" ${I}/></g>` },
+  // a real thumbs-up: a bare round hand at his cheek read as nothing at all
+  thumb: { upright: true, svg: `<path d="M-4 -3 L-3.5 -13 q0.5 -4 3.8 -3.6 q3.2 0.5 2.7 4.6 L2.4 -5" fill="var(--skin)" stroke="var(--ink)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M-7 -4 q0 -3 3 -3 h7 q4 0 4 4 v4 q0 6 -6 6 h-2 q-6 0 -6 -6z" fill="var(--skin)" stroke="var(--ink)" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M1 -2 h5 M1 2 h5" stroke="var(--ink)" stroke-width="1.6" stroke-linecap="round"/>` },
+  // what he drew (doodle), held up by its bottom edge
+  drawing: { upright: true, lift: 10, svg: `<g transform="translate(0,-24)">
+    <rect x="-24" y="-28" width="48" height="54" rx="3" ${P} ${S} stroke-width="2.8"/>
+    <path d="M-13 -4 l-1 -13 l8 6 h11 l8 -6 l-1 13 q0 13 -12.500 13 q-12.500 0 -12.500 -13z" fill="var(--accent)" ${S} stroke-width="2.2"/>
+    <path d="M-6 -4 v2 M5 -4 v2 M-3 3 q1.500 2 2.500 0 q1 2 2.500 0 M-19 -1 l7 1 M-19 5 l7 -2 M18 -1 l-7 1 M18 5 l-7 -2" fill="none" ${S} stroke-width="1.8"/>
+    <path d="M-12 17 h10 M4 17 h7" ${S} stroke-width="1.6" opacity=".5"/></g>` },
   ball: { upright: true, svg: `<circle cx="0" cy="-4" r="6" ${A} ${S} stroke-width="2.4"/>` },
   // desk.ts: things he grabs off your desktop
   usb: { upright: true, svg: `<g transform="translate(0,-10)">
@@ -96,8 +108,7 @@ export const HAND_PROPS: Record<string, Prop> = {
     <path d="M-12 -18 h18 l5 5 v22 h-23z" ${P} ${S} stroke-width="2.2" transform="rotate(6)"/>
     <path d="M-12 -16 h20 l6 6 v24 h-26z" ${P} ${S} stroke-width="2.6"/>
     <path d="M-7 -6 h14 M-7 0 h14 M-7 6 h9" ${S} stroke-width="1.4"/></g>` },
-  broom: { upright: false, svg: `<path d="M0 8 L0 -30" stroke="#b07a45" stroke-width="5" stroke-linecap="round"/>
-    <path d="M0 8 L0 -30" fill="none" ${S} stroke-width="1.4" opacity=".5"/>
+  broom: { upright: false, svg: `<path d="M0 30 L0 -30" ${S} stroke-width="7.5"/><path d="M0 30 L0 -30" stroke="#b07a45" stroke-width="4" stroke-linecap="round"/>
     <path d="M-9 -30 h18 l5 -16 h-28z" fill="#f4c542" ${S} stroke-width="2.4"/>
     <path d="M-7 -35 l-2 -8 M-2 -35 l-1 -9 M3 -35 l1 -9 M8 -35 l2 -8" ${S} stroke-width="1.3"/>` },
   phone: { upright: true, svg: `<rect x="-7" y="-22" width="14" height="24" rx="3" ${I}/>
@@ -131,6 +142,7 @@ export const HAND_PROPS: Record<string, Prop> = {
 /** Things that sit on the head (head local coords; face centre = 0,0). */
 export const HATS: Record<string, string> = {
   headphones: `
+    <path d="M-72 4 q-6 -96 72 -100 q78 4 72 100" fill="none" stroke="var(--paper)" stroke-width="13" stroke-linecap="round"/>
     <path d="M-72 4 q-6 -96 72 -100 q78 4 72 100" fill="none" stroke="var(--ink)" stroke-width="7" stroke-linecap="round"/>
     <rect x="-82" y="-8" width="18" height="30" rx="8" ${A} ${S}/>
     <rect x="64" y="-8" width="18" height="30" rx="8" ${A} ${S}/>`,
@@ -152,6 +164,26 @@ export const HATS: Record<string, string> = {
     <path d="M-6 -12 h12" stroke="var(--ink)" stroke-width="5"/>
     <path d="M-48 -8 l10 0 M14 -8 l10 0" stroke="#fff" stroke-width="2.5" stroke-linecap="round" opacity=".7"/>`,
 };
+
+// Things held up to his eyes: drawn on the face, over both lenses, so they turn with his head. His hands
+// come up beside them (eyesUp in anims/util.ts). In a hand they only ever covered one eye.
+HATS.binoculars = `
+    <path d="M-10 -8 h20 v16 h-20z" ${I}/>
+    <path d="M-46 -20 q0 -6 6 -6 h24 q6 0 6 6 v40 q0 8 -8 8 h-20 q-8 0 -8 -8z M10 -20 q0 -6 6 -6 h24 q6 0 6 6 v40 q0 8 -8 8 h-20 q-8 0 -8 -8z" ${I} stroke="var(--paper)" stroke-width="2.6"/>
+    <circle cx="-28" cy="5" r="13" fill="#cfe6f5" stroke="var(--paper)" stroke-width="2.4"/><circle cx="28" cy="5" r="13" fill="#cfe6f5" stroke="var(--paper)" stroke-width="2.4"/>
+    <path d="M-35 3 q2 -7 8 -7 M21 3 q2 -7 8 -7" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/>`;
+HATS.camera = `
+    <rect x="-20" y="-34" width="28" height="12" rx="3" ${I} stroke="var(--paper)" stroke-width="2.4"/>
+    <rect x="-46" y="-25" width="92" height="52" rx="8" ${I} stroke="var(--paper)" stroke-width="2.6"/>
+    <circle cx="0" cy="1" r="19" ${P} stroke="var(--ink)" stroke-width="2"/><circle cx="0" cy="1" r="13" ${I}/>
+    <path d="M-7 -2 q2 -7 8 -7" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/>
+    <rect x="25" y="-18" width="13" height="8" rx="2" fill="#ffd84a"/>`;
+HATS.magnifier = `
+    <path d="M39 25 L48 60" ${S} stroke-width="8"/><path d="M40 28 L48 60" stroke="#b07a45" stroke-width="3.6" stroke-linecap="round"/>
+    <circle cx="28" cy="4" r="27" ${P} stroke="var(--ink)" stroke-width="5.500"/>
+    <ellipse cx="28" cy="4" rx="21" ry="18" fill="#fff" stroke="var(--ink)" stroke-width="2.6"/>
+    <g class="mag-eye"><circle cx="28" cy="4" r="10.500" fill="#1a1a1a"/><circle cx="24" cy="0" r="3.2" fill="#fff"/></g>
+    <path d="M10 -8 q4 -9 13 -11" fill="none" stroke="#9cc9ee" stroke-width="3.4" stroke-linecap="round"/>`;
 
 /** Scene props that live in the root (body) space, not in a hand. */
 export const SCENE: Record<string, string> = {

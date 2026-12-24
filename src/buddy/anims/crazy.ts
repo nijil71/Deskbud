@@ -6,8 +6,8 @@
 // everywhere else. Particles are in his box's coordinates: when the box moves we shift them back
 // (fx.shift) so smoke and flame trails stay where they were left instead of following him.
 import type { Buddy, Action } from "../buddy";
-import { arc, bump, clamp, easeIn, easeInOut, easeOut, easeOutBack, env, leave, pick, rand, seg, snapIn, type Pose } from "../pose";
-import { armsUp, gait, sit, typing } from "./util";
+import { arc, bump, clamp, easeIn, easeInOut, easeOut, easeOutBack, env, leave, once, pick, rand, seg, snapIn, type Pose } from "../pose";
+import { armsUp, crouch, gait, sit, toBrow, tuck as tuckLegs, typing } from "./util";
 import { CX, GROUND } from "../rig";
 import { boxPt, fallIfAloft, flames as burn, moveTo } from "./flight";
 
@@ -44,9 +44,9 @@ function farX(b: Buddy, min: number) {
 
 /** The superhero landing: knee down, fist on the floor, head bowed; a held key pose. k 0..1. */
 function heroKneel(p: Pose, k: number) {
-  p.y += 22 * k;
-  p.lL1 = 78 * k; p.lL2 = -6 * k + 84 * k;          // front leg: thigh forward, shin down
-  p.lR1 = -38 * k; p.lR2 = 96 * k;                  // back leg: knee on the floor
+  p.y += 15 * k;
+  p.lR1 = 78 * k; p.lR2 = 78 * k;          // front leg: thigh forward, shin down
+  p.lL1 = -38 * k; p.lL2 = 96 * k;                  // back leg: knee on the floor
   p.aR1 = 8 + (-26 - 8) * k; p.aR2 = 6 + (8 - 6) * k; // fist down to the floor
   p.aL1 = 8 + (62 - 8) * k; p.aL2 = 6 + (-20 - 6) * k; // other arm out behind for balance
   p.torso = 14 * k; p.head = 10 * k;
@@ -76,10 +76,10 @@ export function registerCrazy(b: Buddy) {
         if (t < T0) {
           // anticipation: crouch low, arms back, the engines sputter (a cough of smoke, then flame)
           const k = easeOut(seg(t, 0, 0.45));
-          p.sy = 1 - 0.18 * k; p.sx = 1 + 0.1 * k; p.y = 4 * k;
-          p.lL1 = -22 * k; p.lR1 = -22 * k; p.lL2 = 44 * k; p.lR2 = 44 * k;
+          p.sy = 1 - 0.12 * k; p.sx = 1 + 0.07 * k;
+          crouch(p, 16 * k);
           p.aL1 = 8 - 46 * k; p.aR1 = 8 - 46 * k; p.aL2 = 20; p.aR2 = 20;
-          p.lidTilt = -0.6 * k; p.mouth = "flat"; p.eyeMode = "normal"; p.lookX = dir * 0.4;
+          p.lidTilt = -0.6 * k; p.mouth = "flat"; p.eyeMode = "normal"; p.lookX = 0.4;
           b.facing = dir;
           sputter += dt;
           if (t > 0.3 && sputter > 0.12) { sputter = 0; flames(60, 0.6); }
@@ -101,16 +101,16 @@ export function registerCrazy(b: Buddy) {
           p.rot = dir * (22 - 18 * climb); // straight up off the pad, then leaning into it
           pivot(p, -dir * 360 * loop, 110);
           // superhero flight: one fist forward and up, the other arm tucked; legs trail behind
-          p.aR1 = 162; p.aR2 = 8 + Math.sin(t * 30) * 3;
+          { const up = easeOut(seg(t, T0, T0 + 0.14)); p.aR1 = -38 + 200 * up; p.aR2 = 20 + (Math.sin(t * 30) * 3 - 12) * up; } // punches up into the sky
           p.aL1 = -12; p.aL2 = 26;
           p.lL1 = -18 + Math.sin(t * 9) * 6; p.lR1 = -34 + Math.sin(t * 9 + 1.4) * 6; p.lL2 = 22; p.lR2 = 34;
           p.sy = 1.06; p.sx = 0.96; p.shadow = 0;
           p.eyeMode = v > 0.1 && v < 0.9 ? "wide" : "normal"; p.mouth = v > 0.1 && v < 0.9 ? "open" : "grin";
-          p.lidTilt = -0.35; p.lookX = dir * 0.6; p.pupilX = dir * 0.8;
+          p.lidTilt = -0.35; p.lookX = 0.6; p.pupilX = 0.8;
           b.facing = dir;
-          flames(46, 1);
+          burn(b, p, dt, 46, 1, u > 0.8 ? 0 : 0.3); // (no smoke near the ground: he sank through his own cloud)
           // touch-down: braking burn in the last stretch
-          if (u > 0.85) flames(40, 1.3);
+          if (u > 0.85) burn(b, p, dt, 40, 1.3, 0);
           return;
         }
         // superhero landing: impact, a held key pose, then rise and dust off
@@ -119,7 +119,7 @@ export function registerCrazy(b: Buddy) {
           moveTo(b, x1, y1);
           w.surface = { kind: "floor" };
           b.fx.ring("dust", CX, GROUND - 2, 12, 170, 0.7);
-          b.fx.emit("ring", CX, GROUND, { vy: 0, life: 0.5, s: 1, s1: 6 });
+          b.fx.emit("ring", CX, GROUND, { vy: 0, life: 0.5, s: 1, s1: 5 });
           b.rig.impulse("head", 1.2); b.rig.impulse("hair", 1.6);
           if (a?.text) b.say?.(a.text, { ms: 2800 });
         }
@@ -127,11 +127,12 @@ export function registerCrazy(b: Buddy) {
         const hit = Math.exp(-lt * 10) * Math.cos(lt * 30) * 0.08;
         const rise = easeInOut(seg(lt, 1.25, 1.85));
         heroKneel(p, 1 - rise);
+        if (lt < 0.1) p.aR1 += (118 - p.aR1) * (1 - easeOut(lt / 0.1)); // the raised fist slams down over a few frames
         p.sy = 1 - hit; p.sx = 1 + hit * 0.6; p.shadow = 1;
         p.eyeMode = lt < 1.2 ? "normal" : "happy"; p.mouth = lt < 1.2 ? "flat" : "grin";
         p.lookY = 0.3 * (1 - rise); p.lookX = 0;
         // dusts off his shoulder after standing up
-        if (lt > 1.9) { const k = bump(seg(lt, 1.9, 2.55)); p.aL1 = 8 - 40 * k; p.aL2 = 6 - 100 * k + Math.sin(lt * 26) * 12 * k; p.head = -4 * k; }
+        if (lt > 1.9) { const k = env(lt, 1.9, 2.02, 2.4, 2.58), f1 = env(lt, 2.04, 2.09, 2.12, 2.2) + env(lt, 2.22, 2.27, 2.3, 2.38); p.aR1 = 8 - 84 * k; p.aR2 = 6 - 62 * k + 26 * f1; p.aL1 = 8 + 14 * k; p.head = -5 * k; p.pupilX = -0.8 * k; if (once(lt, dt, 2.06) || once(lt, dt, 2.24)) b.fx.emit("dust", CX - b.facing * 30, GROUND - 72, { vx: -b.facing * 40, vy: -20, life: 0.5, s: 0.5, s1: 1.1 }); }
       },
       exit(b) {
         if (!landed) fallIfAloft(b);
@@ -142,6 +143,7 @@ export function registerCrazy(b: Buddy) {
   // ------------------------------------------------------------ breakdance: drop, headspin, freeze
   b.register("headspin", (a?: { text?: string }): Action => {
     let f0 = 1, spinT = 0, sparkT = 0;
+    const HEAD = 132; // turning about this height puts the top of his hair on the floor, not through it
     return {
       name: "headspin", dur: 6.4, fps: "high", priority: 2, blend: 0.15, noLook: true,
       enter(b) { f0 = b.facing; },
@@ -150,8 +152,8 @@ export function registerCrazy(b: Buddy) {
         if (t < 0.55) {
           // anticipation: a little bounce on the spot, then down onto the hands
           const k = easeOut(seg(t, 0.2, 0.55)), bob = Math.sin(t * 22) * 3 * (1 - k);
-          p.y = bob + 12 * k; p.sy = 1 - 0.12 * k;
-          p.lL2 = 36 * k; p.lR2 = 36 * k; p.lL1 = -12 * k; p.lR1 = -12 * k;
+          p.y = bob; p.sy = 1 - 0.08 * k;
+          crouch(p, 15 * k);
           p.aL1 = 8 + 40 * k; p.aR1 = 8 + 40 * k;
           p.mouth = "grin"; p.lidTilt = -0.4;
           return;
@@ -159,9 +161,9 @@ export function registerCrazy(b: Buddy) {
         if (t < 1.05) {
           // over the top onto his head, on an arc
           const u = easeInOut(seg(t, 0.55, 1.05));
-          pivot(p, 180 * u * f0, 112);
+          pivot(p, 180 * u * f0, HEAD);
           p.y -= 30 * arc(u);
-          p.lL1 = 40 * u; p.lR1 = -40 * u; p.lL2 = 10; p.lR2 = 10;
+          p.lL1 = -46 * u; p.lR1 = 46 * u; p.lL2 = -8; p.lR2 = 8;
           p.aL1 = 150; p.aR1 = 150; p.aL2 = 10; p.aR2 = 10;
           p.eyeMode = "wide"; p.mouth = "open";
           return;
@@ -171,10 +173,12 @@ export function registerCrazy(b: Buddy) {
           const u = seg(t, 1.05, 4.75), speed = 4 + 16 * bump(u);
           spinT += dt * speed;
           b.facing = Math.floor(spinT) % 2 === 0 ? f0 : -f0;
-          pivot(p, 180 * f0, 112);
+          pivot(p, 180 * f0, HEAD);
+          // a wide V that scissors as he turns, a wobble in the whole column, the arms pumping him round
           const sc = Math.sin(t * 6);
-          p.lL1 = 42 + sc * 16; p.lR1 = -42 + sc * 16; p.lL2 = 4; p.lR2 = 4;
-          p.aL1 = 150 + Math.sin(t * 12) * 8; p.aR1 = 150 - Math.sin(t * 12) * 8; p.aL2 = 14; p.aR2 = 14;
+          p.lL1 = -58 + sc * 22; p.lR1 = 58 + sc * 22; p.lL2 = -6; p.lR2 = 6;
+          p.rot += Math.sin(t * 4.3) * 4; p.torso = Math.sin(t * 4.3 + 1) * 5;
+          p.aL1 = 118; p.aR1 = 118; p.aL2 = 40 + Math.sin(t * 12) * 34; p.aR2 = 40 - Math.sin(t * 12) * 34;
           p.eyeMode = u > 0.3 && u < 0.8 ? "dizzy" : "happy"; p.mouth = "grin"; p.shadow = 0.6;
           sparkT += dt;
           if (sparkT > 0.09 * (12 / speed)) {
@@ -188,9 +192,9 @@ export function registerCrazy(b: Buddy) {
           // pop back onto his feet
           b.facing = f0;
           const u = easeInOut(seg(t, 4.75, 5.2));
-          pivot(p, 180 * f0 + 180 * f0 * u, 112);
+          pivot(p, 180 * f0 + 180 * f0 * u, HEAD);
           p.y -= 34 * arc(u);
-          p.lL1 = 30 * (1 - u); p.lR1 = -30 * (1 - u);
+          p.lL1 = -46 * (1 - u); p.lR1 = 46 * (1 - u);
           p.aL1 = 150 * (1 - u) + 8 * u; p.aR1 = 150 * (1 - u) + 8 * u;
           if (t - dt < 4.75) b.rig.impulse("hair", 1.2);
           return;
@@ -200,7 +204,7 @@ export function registerCrazy(b: Buddy) {
         if (lt < dt * 1.5) { b.fx.burst("dust", CX, GROUND - 4, 5, 80); if (a?.text) b.say?.(a.text, { ms: 2400 }); }
         p.aL1 = -60 * k; p.aL2 = -78 * k; p.aR1 = -50 * k; p.aR2 = -84 * k;
         p.rot = -5 * k * f0; p.torso = -6 * k; p.head = (-8 + 6 * env(lt, 0.4, 0.55, 0.55, 0.75)) * k;
-        p.lL1 = 14 * k; p.lR1 = -8 * k;
+        p.lL1 = -14 * k; p.lR1 = 10 * k;
         p.mouth = "smile"; p.lidTilt = -0.5 * k; p.eyeMode = "normal";
       },
       exit(b) { b.facing = f0; },
@@ -341,7 +345,7 @@ export function registerCrazy(b: Buddy) {
         const w = b.world;
         // a beat of ninja stance first: low, hand up at his face with two fingers raised
         const stance = (k: number) => {
-          p.y = 10 * k; p.sy = 1 - 0.08 * k; p.lL1 = 22 * k; p.lR1 = -26 * k; p.lL2 = 30 * k; p.lR2 = 34 * k;
+          p.sy = 1 - 0.06 * k; crouch(p, 12 * k);
           p.aR1 = 8 + (-30 - 8) * k; p.aR2 = 6 + (-118 - 6) * k; p.aL1 = 8 + (50 - 8) * k; p.aL2 = 6 + (-40 - 6) * k;
           p.lidTilt = -0.7 * k; p.eyeMode = "normal"; p.mouth = "flat";
         };
@@ -392,31 +396,31 @@ export function registerCrazy(b: Buddy) {
           if (r.t >= r.fuse) {
             r.t = -1; lastBoom = t;
             b.fx.ring(r.kind, r.x, r.y, r.kind === "confetti" ? 16 : 11, rand(110, 150), 1.3);
-            b.fx.emit("ring", r.x, r.y, { vy: 0, life: 0.35, s: 0.5, s1: 3 });
           }
         }
         // him: kneel and light (0–1.0), hop back covering his ears, then watch, flinching at each boom
         const light = 1 - easeInOut(seg(t, 0.95, 1.2));
         if (t < 1.2) {
           const k = easeOut(seg(t, 0, 0.35)) * light;
-          p.y = 14 * k; p.torso = 18 * k; p.lL1 = 40 * k; p.lL2 = 70 * k; p.lR1 = -20 * k; p.lR2 = 80 * k;
+          crouch(p, 20 * k); p.torso = 16 * k;
           p.aR1 = 8 + (-60 - 8) * k; p.aR2 = 6 + (10 - 6) * k; p.propR = k > 0.6 ? "wand" : "";
-          p.lookX = f * 0.5; p.lookY = 0.5; p.mouth = "flat";
+          p.lookX = 0.5; p.pupilX = 0.8; p.pupilY = 0.8; p.lookY = 0.5; p.mouth = "flat";
           if (t > 0.5 && Math.random() < dt * 30) b.fx.emit("spark", CX + f * 66, GROUND - 14, { vx: rand(-40, 40), vy: -rand(20, 60), life: 0.3, s: 0.5 });
           return;
         }
-        const back = easeOut(seg(t, 1.2, 1.5));
+        const back = easeInOut(seg(t, 1.2, 1.5));
         const ears = 1 - easeInOut(seg(t, 3.9, 4.3));
         p.y = -18 * arc(seg(t, 1.2, 1.5));
-        armsUp(p, ears, -40); // hands clamped over his ears
-        p.lookY = -0.7 * back; p.pupilY = -0.9; p.lookX = f * 0.3;
-        const flinch = Math.exp(-(t - lastBoom) * 9);
-        p.sy = 1 - 0.05 * flinch; p.head = -6 * back + 4 * flinch;
+        toBrow(p, "R", easeInOut(seg(t, 1.2, 1.44)) * ears, -30); toBrow(p, "L", easeOut(seg(t, 1.28, 1.55)) * ears, -24); // hands clamped to the sides of his head
+        p.lookY = -0.7 * back; p.pupilY = -0.9; p.lookX = 0.3;
+        const flinch = env(t - lastBoom, -0.01, 0.03, 0.12, 0.35);
+        if (flinch > 0) crouch(p, 6 * flinch); p.sy = 1 - 0.05 * flinch; p.head = -6 * back + 4 * flinch;
         p.eyeMode = flinch > 0.4 ? "squint" : "wide"; p.mouth = flinch > 0.4 ? "grin" : "o";
         if (t > 4.3) {
           // the finale was good: cheer
           const k = snapIn(seg(t, 4.3, 4.55)) * (1 - leave(seg(t, 6.3, 6.8)));
-          armsUp(p, k, 10); p.y = -10 * arc(((t - 4.3) * 2.2) % 1) * k;
+          armsUp(p, k, 10); const c = ((t - 4.3) * 1.7) % 1, up = arc(seg(c, 0.2, 1));
+          p.y = -14 * up * k; if (up > 0) tuckLegs(p, 0.5 * up * k); else crouch(p, 5 * k);
           p.eyeMode = "happy"; p.mouth = "grin";
         }
       },
@@ -453,30 +457,34 @@ export function registerCrazy(b: Buddy) {
         const wind = easeInOut(seg(t, 0.1, 0.85)), whip = easeIn(seg(t, 0.85, 1.0)), follow = 1 - easeInOut(seg(t, 1.5, 2.2));
         if (t < 0.85) {
           p.propR = prop;
-          p.rot = -10 * wind * f; p.torso = -14 * wind; p.lL1 = 22 * wind; p.lR1 = -30 * wind; p.lR2 = 30 * wind;
-          p.aR1 = 8 + (-160 - 8) * wind; p.aR2 = 6 + (40 - 6) * wind;
-          p.aL1 = 8 + (70 - 8) * wind; p.aL2 = 6 + (-50 - 6) * wind; // the other hand aims
-          p.lidTilt = -0.7 * wind; p.mouth = "flat"; p.lookX = f * 0.5;
+          // like a pitcher: the hand cocked back by his ear, the front foot up, the other arm out for balance
+          const step = env(t, 0.3, 0.6, 0.78, 0.92);
+          p.rot = -8 * wind * f; p.torso = -9 * wind; p.lR1 = 34 * step; p.lR2 = 52 * step; p.lL1 = -6 * wind;
+          toBrow(p, "R", wind, -24);
+          p.aL1 = 8 + (72 - 8) * wind; p.aL2 = 6 + (10 - 6) * wind;
+          p.lidTilt = -0.7 * wind; p.mouth = "flat"; p.lookX = 0.5; p.pupilX = 0.8;
           return;
         }
         // the throw: arm over the top, body lunges, release at the top of the arc
         if (!thrown && t >= 0.95) {
           thrown = true;
-          const [hx, hy] = boxPt(b, p, 30, -160);
+          const [hx, hy] = boxPt(b, p, 112, -150);
           b.fx.emit("doc", hx, hy, { vx: f * 520, vy: -360, g: 520, vr: f * 900, life: 1.3, s: 1.1, s1: 0.5 });
-          b.fx.emit("bang", hx + f * 30, hy - 30, { vy: -50, life: 0.7, s: 1.3 });
+          for (const dy of [-10, 6, 22]) b.fx.emit("zip", hx + f * 6, hy + dy, { vx: f * 160, vy: -60, life: 0.2, s: 0.8, s1: 1.2 });
           b.rig.impulse("hair", 1.4);
           a?.onRelease?.();
           if (a?.text !== "") b.say?.(a?.text ?? "YEET! 🗑️", { ms: 2200 });
         }
         p.propR = thrown ? "" : prop;
         const lunge = Math.max(whip, 0) * follow;
-        p.rot = 12 * lunge * f; p.torso = 18 * lunge; p.lL1 = 30 * lunge; p.lR1 = -36 * lunge; p.lL2 = 20 * lunge; p.lR2 = 20 * lunge;
-        p.aR1 = whip < 1 ? -160 + 300 * whip : 140 - 170 * easeOut(seg(t, 1.0, 1.4)); p.aR2 = 10;
-        p.aL1 = 8 + 30 * follow; p.aL2 = 6;
+        // over the top: from his ear out to full stretch in front, held a beat, then the arm swings down across
+        p.rot = 8 * lunge * f; p.torso = 10 * lunge; p.lR1 = 30 * lunge; p.lR2 = 14 * lunge; p.lL1 = -34 * lunge; p.lL2 = 8 * lunge;
+        const swing = easeInOut(seg(t, 1.25, 1.6)) * follow, rest = 1 - follow;
+        p.aR1 = 118 - 130 * swing - 110 * rest * (1 - swing); p.aR2 = -12 + 88 * whip - 90 * swing - 70 * rest * (1 - swing);
+        p.aL1 = 8 + (72 - 8) * follow - 60 * swing; p.aL2 = 6;
         p.mouth = t < 1.6 ? "open" : "smile"; p.eyeMode = t < 1.6 ? "wide" : "normal";
         // then shade his eyes and watch it go
-        if (t > 1.9) { const k = bump(seg(t, 1.9, 3.0)); p.aL1 = 8 + 128 * k; p.aL2 = 6 + 50 * k; p.lookX = f * 0.8 * k; p.lookY = -0.4 * k; p.mouth = "smile"; }
+        if (t > 1.85) { const k = env(t, 1.85, 2.1, 2.7, 3.0); p.aL1 = 8; toBrow(p, "R", k); p.lookX = 0.7 * k; p.pupilX = 0.9 * k; p.lookY = -0.4 * k; p.pupilY = -0.5 * k; p.head = -4 * k; p.y = -3 * k; p.mouth = "smile"; }
       },
     };
   });

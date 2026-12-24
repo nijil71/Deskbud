@@ -12,6 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone assistant: "open gmail on brave and send me a screenshot", "open vs code on screen 2", "what tabs are open in chrome", "how much claude usage is left".
 
 ### Fixed
+- He no longer snaps when one animation ends and the next begins. His arms and legs now travel there: after a landing, after holding something up, after nearly everything he does.
+- He sits properly when his taskbar hides itself or there's no room under him: cross-legged on the floor, instead of with his legs cut off by the bottom of the screen.
+- Every animation was filmed frame by frame and gone over. What he holds is in his hand and in view: he looks through the binoculars, the camera and the magnifying glass, holds photos and notes where you can see them, sweeps with the broom on the floor, and stands under his umbrella. Hands stay in front of his hair, and sparks, notes and sweat drops appear beside his head, not on it.
+- Jumps, landings, stretching, high fives, low battery, charging and his Claude Code work poses have clearer key poses, and still read at the low frame rates he uses to save power.
+- At the left side of the screen he looked and leaned the wrong way when peeking, throwing, flying or catching a paper.
 - "Click search on Claude" goes to Claude first when another app is in front.
 - Claude usage no longer says "all of it left" when the figures are old: he says he doesn't know, and what it was.
 - Phone assistant: a question he had to ask while working on the PC now comes to your phone instead of the PC's screen, and answering one that leads to another no longer freezes it.

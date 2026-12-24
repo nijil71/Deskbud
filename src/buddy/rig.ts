@@ -10,7 +10,7 @@
 //  • soft shading: fringe shadow, head volume, chin shadow
 import { blob, jitter, stroke, ellipsePts, roundRectPts, boilBlob, type Pt } from "./shapes";
 import { HAND_PROPS, HATS, SCENE } from "./props";
-import { Spring, clamp, type EyeMode, type Mouth, type Pose } from "./pose";
+import { Spring, clamp, easeOutBack, type EyeMode, type Mouth, type Pose } from "./pose";
 
 export const W = 280, H = 400;
 export const CX = 140, GROUND = 356;
@@ -76,7 +76,7 @@ const PARAM: Partial<Record<Mouth, [number, number, number]>> = {
 
 // ------------------------------------------------------------------ the rig
 
-interface Limb { path: SVGElement; hand: SVGElement; prop: SVGElement; propId: string; ox: number; oy: number; l1: number; l2: number; layer: "front" | "back" | "back-sign"; halo: SVGElement; hpx: number; hpy: number; }
+interface Limb { path: SVGElement; hand: SVGElement; prop: SVGElement; propId: string; ox: number; oy: number; l1: number; l2: number; layer: "front" | "back" | "behind"; halo: SVGElement; hpx: number; hpy: number; a: number; }
 /** A face shape re-drawn through the deformer each frame, keeping 3 hand-drawn boil variants. */
 interface Soft { el: SVGElement; v: Pt[][]; kind: "blob" | "stroke"; hair: number; dy?: number }
 
@@ -128,6 +128,7 @@ export class Rig {
   private armFront!: SVGElement;
   private boilers: { el: SVGElement; d: string[] }[] = [];
   private boilI = 0;
+  private sceneK = 1; private sceneWant = "";
   private cur = { eye: "", mouth: "", hat: "", scene: "", param: true };
   // secondary motion
   private tuftSpr = [new Spring(0, 90, 7), new Spring(0, 110, 8), new Spring(0, 95, 7)];
@@ -299,7 +300,7 @@ export class Rig {
       const hand = el("g", {}, this.armFront);
       el("circle", { r: 5.6, class: "hand" }, hand);
       const prop = el("g", {}, hand);
-      this.arms.push({ path, hand, prop, propId: "", ox, oy: -36, l1: 16, l2: 15, layer: "front", halo, hpx: 0, hpy: 0 });
+      this.arms.push({ path, hand, prop, propId: "", ox, oy: -36, l1: 16, l2: 15, layer: "front", halo, hpx: 0, hpy: 0, a: 0 });
     }
   }
 
@@ -386,6 +387,17 @@ export class Rig {
     else this.glassSpr.kick(-45 * k);
   }
 
+  /** Where his hand is (box px), from the last drawn frame. `out` goes that much further along the
+   *  forearm: the tip of a tool he's holding. */
+  handPos(p: Pose, i: 0 | 1, out = 0): { x: number; y: number } {
+    const A = this.arms[i], f = (p.face < 0 ? -1 : 1) * (0.86 + 0.14 * Math.abs(p.face));
+    const hx = A.hpx - Math.sin(A.a) * out, hy = A.hpy + Math.cos(A.a) * out;
+    const tr = (p.torso * Math.PI) / 180, rr = (p.rot * Math.PI) / 180;
+    const x = (hx * Math.cos(tr) - hy * Math.sin(tr)) * p.sx * f;
+    const y = (hx * Math.sin(tr) + hy * Math.cos(tr) + HIP_Y + p.hipY - GROUND) * p.sy;
+    return { x: CX + p.x + x * Math.cos(rr) - y * Math.sin(rr), y: GROUND + p.y + x * Math.sin(rr) + y * Math.cos(rr) };
+  }
+
   /** Screen-space (window CSS px) position of the head centre, for eye tracking. */
   headCenter(p: Pose) {
     return { x: CX + p.x, y: HIP_Y + p.y + NECK + FACE };
@@ -433,6 +445,7 @@ export class Rig {
   render(p: Pose, dt: number) {
     const f = (n: number) => Math.round(n * 100) / 100;
     this.t += dt;
+    this.stepScene(dt);
     // root: lean/squash around the feet
     // Front-facing character: never collapse to a sliver when turning. Snap the mirror at
     // zero and squash slightly (0.86..1) so a turn reads as a quick spin.
@@ -474,27 +487,33 @@ export class Rig {
       // rubber-hose "banzai": elbow out wide, hand popping up beside the hair.
       const r0 = Math.max(0, Math.min(1, (a1 - 80) / 35));
       const raise = r0 * r0 * (3 - 2 * r0);
+      let toFace = false;
       if (raise > 0) {
         const phi = ((22 + (a2 - 34) + (a1 - 118) * 0.5) * Math.PI) / 180;
+        // Folded back towards him (phi < 0) the hand comes to his brow, temple or eyes: shorter, seen
+        // from the front, and the arm passes in front of his face instead of behind his head.
+        toFace = phi < -0.2;
+        const L = 54 + Math.min(0, (phi * 180) / Math.PI) * 0.25;
         const hr = (p.head * Math.PI) / 180, hc = Math.cos(hr), hs = Math.sin(hr);
         const toBody = (x: number, y: number): [number, number] => {
           const dy = y - NECK;
           return [x * hc - dy * hs + p.headX, NECK + x * hs + dy * hc + p.headY];
         };
         const [bex, bey] = toBody(side * 76, -74);
-        const [bhx, bhy] = toBody(side * (76 + Math.sin(phi) * 54), -74 - Math.cos(phi) * 54);
+        const [bhx, bhy] = toBody(side * (76 + Math.sin(phi) * L), -74 - Math.cos(phi) * L);
         ex += (bex - ex) * raise; ey += (bey - ey) * raise;
         hx += (bhx - hx) * raise; hy += (bhy - hy) * raise;
       }
-      // raised arms tuck behind the head; a held sign stays in front of it (only the arm goes behind)
+      // A raised arm tucks behind the head, but the hand and what it holds stay in front: a wave or a
+      // scratch used to vanish into his hair. Only something like an umbrella goes behind, hand and all.
       const pid = props[i];
-      const layer = raise > 0.5 ? (pid === "picket" ? "back-sign" : "back") : "front";
+      const layer = HAND_PROPS[pid]?.behind ? "behind" : raise > 0.5 && !toFace ? "back" : "front";
       if (layer !== A.layer) {
         A.layer = layer;
         const g = layer === "front" ? this.armFront : this.armBack;
         g.appendChild(A.halo); // the outline travels with its arm, just behind it
         g.appendChild(A.path);
-        (layer === "back" ? this.armBack : this.armFront).appendChild(A.hand);
+        (layer === "behind" ? this.armBack : this.armFront).appendChild(A.hand);
       }
       const cx = ex + (ex - (sx + hx) / 2) * 0.5, cy = ey + (ey - (sy + hy) / 2) * 0.5;
       A.path.setAttribute("d", `M${f(sx)} ${f(sy)}Q${f(cx)} ${f(cy)} ${f(hx)} ${f(hy)}`);
@@ -509,7 +528,7 @@ export class Rig {
       // the sign's board lags the fist: it swings against the hand's motion and wobbles to rest
       const sdt0 = Math.max(dt, 1 / 120);
       const vx = (hx - A.hpx) / sdt0, vy = (hy - A.hpy) / sdt0;
-      A.hpx = hx; A.hpy = hy;
+      A.hpx = hx; A.hpy = hy; A.a = t2;
       let swing = 0;
       if (pid === "picket") swing = this.signSwing.step(clamp(-vx * 0.06 * side + vy * 0.035, -16, 16), dt);
       if (pid && HAND_PROPS[pid]) {
@@ -625,7 +644,8 @@ export class Rig {
     } else this.glint.setAttribute("opacity", "0");
 
     // ---------------------------------------------------------- eyes with real lids
-    const eyeKey = p.eyes < 0.1 && (p.eyeMode === "normal" || p.eyeMode === "wide") ? "closed" : p.eyeMode;
+    // (a wide eye has no lid: half-way through a blink it was a squashed ring, so it just shuts and opens)
+    const eyeKey = (p.eyeMode === "normal" && p.eyes < 0.1) || (p.eyeMode === "wide" && p.eyes < 0.55) ? "closed" : p.eyeMode;
     if (eyeKey !== this.cur.eye) {
       for (const modes of this.eyeModes) {
         if (modes[this.cur.eye]) modes[this.cur.eye].style.display = "none";
@@ -639,7 +659,7 @@ export class Rig {
       const side = i ? 1 : -1;
       const [ex, ey] = this.warp(i ? LENS_R : LENS_L, LENS_Y);
       const narrow = 1 - Math.min(0.22, Math.max(0, -side * D.turn) * 0.022); // far eye foreshortens
-      const sy = eyeKey === "wide" ? Math.max(0.2, open) : 1;
+      const sy = eyeKey === "wide" ? Math.max(0.85, open) : 1;
       g.setAttribute("transform", `translate(${f(ex)},${f(ey + p.glassesY * 0.3)}) scale(${f(narrow)},${f(sy)})`);
       if (eyeKey !== "normal") return;
       // lid height at the centre: open 1 → top of the eye, 0 → bottom; slant lowers the outer corner (sad)
@@ -684,9 +704,20 @@ export class Rig {
     }
   }
 
-  setScene(id: string) {
-    if (id === this.cur.scene) return;
-    this.cur.scene = id;
-    this.sceneG.innerHTML = SCENE[id] || "";
+  /** The big prop he's with (laptop, box, jetpack). It pops in and shrinks away over a few frames. */
+  setScene(id: string) { this.sceneWant = id; }
+
+  private stepScene(dt: number) {
+    if (this.sceneWant !== this.cur.scene) {
+      this.sceneK = this.cur.scene ? this.sceneK - dt / 0.12 : 0;
+      if (this.sceneK <= 0) {
+        this.sceneK = 0;
+        this.cur.scene = this.sceneWant;
+        this.sceneG.innerHTML = SCENE[this.sceneWant] || "";
+      }
+    } else if (this.sceneK < 1) this.sceneK = Math.min(1, this.sceneK + dt / 0.2);
+    else return;
+    const k = this.sceneK <= 0 ? 0.01 : easeOutBack(this.sceneK);
+    this.sceneG.setAttribute("transform", `translate(0,-16) scale(${k.toFixed(3)}) translate(0,16)`);
   }
 }

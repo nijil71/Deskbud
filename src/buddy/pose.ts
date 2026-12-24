@@ -28,6 +28,7 @@ export interface Pose {
   propL: string; propR: string;  // prop ids held in hands
   hat: string;                   // accessory on head ("" = skin default)
   shadow: number;                // ground shadow opacity multiplier
+  ledge: number;                 // 1 = room under his feet for the legs to dangle, 0 = he sits on the floor (set by the engine, not animated)
 }
 
 export const NUMERIC_KEYS = [
@@ -42,7 +43,7 @@ export function basePose(): Pose {
     head: 0, headX: 0, headY: 0, lookX: 0, lookY: 0, pupilX: 0, pupilY: 0,
     eyes: 1, lidTilt: 0, eyeMode: "normal", mouth: "o", blush: 0, glassesY: 0,
     aL1: 8, aL2: 6, aR1: 8, aR2: 6, lL1: 0, lL2: 0, lR1: 0, lR2: 0,
-    propL: "", propR: "", hat: "", shadow: 1,
+    propL: "", propR: "", hat: "", shadow: 1, ledge: 1,
   };
 }
 
@@ -149,6 +150,9 @@ export const arc = (t: number) => { t = clamp(t, 0, 1); return 4 * t * (1 - t); 
 export const bump = (t: number) => Math.sin(clamp(t, 0, 1) * Math.PI);
 /** Phase-windowed progress: maps t in [a,b] to 0..1 */
 export const seg = (t: number, a: number, b: number) => clamp((t - a) / (b - a), 0, 1);
+/** True on the one frame that crosses time `at`, at any frame rate. (A window like `t > 0.6 && t < 0.62`
+ *  is skipped at 10 fps and fires twice at 120.) */
+export const once = (t: number, dt: number, at: number) => t >= at && t - dt < at;
 export const rand = (a: number, b: number) => a + Math.random() * (b - a);
 export const pick = <T,>(arr: T[]): T => arr[(Math.random() * arr.length) | 0];
 

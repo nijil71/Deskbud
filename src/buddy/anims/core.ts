@@ -1,9 +1,9 @@
 // Core locomotion & physical reactions.
 import type { Buddy, Action } from "../buddy";
 import { arc, bump, clamp, easeInOut, easeOut, env, leave, rand, seg, snapIn, Spring, type Pose } from "../pose";
-import { gait, gaitPlanted, sit, armsCrossed } from "./util";
-import { CX, SIT_Y } from "../rig";
-import { LEG, legIK } from "../legs";
+import { crouch, gaitPlanted, seatDrop, sitAt, toBrow, tuck } from "./util";
+import { CX } from "../rig";
+import { boxPt, moveTo } from "./flight";
 
 export function registerCore(b: Buddy) {
   // ------------------------------------------------------------ idle (standing)
@@ -71,9 +71,13 @@ export function registerCore(b: Buddy) {
           // the head tilts first, then the hand comes up; the forearm scratches only once it's there
           const hk = env(ft, 0, 0.25, IN + hold, end + 0.1);
           p.head -= 7 * hk;
-          p.aR1 = mix(p.aR1, 120, k2);
-          p.aR2 = mix(p.aR2, 22 + (ft > IN ? Math.sin(ft * 20) * 10 : 0), k2);
-          if (k2 > 0.6) p.eyeMode = "squint";
+          const r1 = p.aR1, r2 = p.aR2;
+          // two bouts of scratching with a pause between, on the side of his hair where you can see it
+          const bout = ft > IN && (ft - IN) % 1.1 < 0.7 ? Math.sin(ft * 21) * 9 : 0;
+          toBrow(p, "R", 1, -20 + bout);
+          p.aR1 = mix(r1, p.aR1, k2); p.aR2 = mix(r2, p.aR2, k2);
+          p.eyes *= 1 - 0.4 * k2; p.lidTilt = 0.25 * k2; p.pupilX -= 0.3 * k2;
+          if (k2 > 0.5) p.mouth = "flat";
         }
         if (ft > end) { fidget = ""; quietFor = rand(4, 9); }
       },
@@ -95,7 +99,7 @@ export function registerCore(b: Buddy) {
     const swing = new Spring(1, 6, 4.9);
     return {
       name: "sit", dur, fps: "idle", priority: 0, blend: 0.15,
-      enter(b) { seated = b.pose.y > SIT_Y * 0.6; }, // already sitting (after reading, a nap…): no sit-down
+      enter(b) { seated = b.pose.y > 13; }, // already sitting (after reading, a nap…): no sit-down
       update(_b, t, dt, p) {
         nextBout -= dt;
         if (nextBout < 0) { bout = bout > 0.5 ? 0.12 : 1; nextBout = bout > 0.5 ? rand(4, 9) : rand(2, 5); }
@@ -111,15 +115,8 @@ export function registerCore(b: Buddy) {
           s = leave(seg(td, 0.12, 0.46)); out = snapIn(seg(td, 0.42, 0.75));
           lean = 6 * env(td, 0, 0.16, 0.3, 0.62) - 2 * env(td, 0.5, 0.75, 9, 10);
         }
-        sit(p, t, (0.25 + 0.75 * swing.x) * out);
-        const sitL1 = p.lL1, sitL2 = p.lL2, sitR1 = p.lR1, sitR2 = p.lR2;
-        const drop = SIT_Y * s;
-        p.y += drop - SIT_Y;
         // feet planted while the hips are on their way down (or up)
-        const [q1, q2] = legIK(4, 2 * LEG - Math.min(drop, 2 * LEG - 5));
-        const mix = (x: number, y: number) => x + (y - x) * out;
-        p.lL1 = mix(q1, sitL1); p.lL2 = mix(q2, sitL2); p.lR1 = mix(q1 - 3, sitR1); p.lR2 = mix(q2, sitR2);
-        p.shadow = 1 - s;
+        sitAt(p, t, (0.25 + 0.75 * swing.x) * out, s, out);
         // a little bump as he lands on the seat
         const land = td - 0.46;
         const sq = !seated && tu <= 0 && land > 0 ? Math.exp(-land * 12) * Math.cos(land * 18) * 0.05 : 0;
@@ -158,7 +155,7 @@ export function registerCore(b: Buddy) {
         const brake = clamp(Math.abs(d) / w.scale / (a.run ? 70 : 30), 0.35, 1);
         const v = speed * b.mood.pace * easeInOut(held) * brake;
         const step = Math.min(Math.abs(d), v * w.scale * dt);
-        w.fx += Math.sign(d) * step;
+        moveTo(b, w.fx + Math.sign(d) * step, w.fy); // (his dust stays where he kicked it up)
         const acc = (v - lastV) / Math.max(dt, 1e-3); lastV = v;
         lean.step(clamp(acc / (a.run ? 500 : 220), -1, 1), dt);
         phase += (step / w.scale / stride) * Math.PI;
@@ -186,29 +183,32 @@ export function registerCore(b: Buddy) {
       },
       update(b, t, _dt, p) {
         const w = b.world;
-        const crouch = a.quick ? 0.12 : 0.28;
-        if (t < crouch) { // anticipation
-          const k = easeOut(t / crouch);
-          p.sy = 1 - 0.16 * k; p.sx = 1 + 0.1 * k;
-          p.lL2 = 40 * k; p.lR2 = 40 * k; p.lL1 = -20 * k; p.lR1 = -20 * k;
-          p.aL1 = 8 - 30 * k; p.aR1 = 8 - 30 * k; p.eyeMode = "squint"; p.mouth = "flat";
+        const crouchT = a.quick ? 0.12 : 0.28;
+        if (t < crouchT) { // anticipation
+          const k = easeOut(t / crouchT);
+          p.sy = 1 - 0.1 * k; p.sx = 1 + 0.07 * k;
+          crouch(p, 13 * k);
+          p.aL1 = 8 - 34 * k; p.aR1 = 8 - 26 * k; p.head = 4 * k; p.eyeMode = "squint"; p.mouth = "flat";
           return;
         }
         if (!launched) { launched = true; if (!a.quick) b.fx.burst("dust", CX, 352, 5, 60); }
-        const k = Math.min(1, (t - crouch) / T);
+        const k = Math.min(1, (t - crouchT) / T);
         const apex = a.quick ? (sy - a.y) * 0.3 + 24 * w.scale : Math.max(90 * w.scale, (sy - a.y) * 0.35 + 60 * w.scale);
-        w.fx = sx + (a.x - sx) * k;
-        w.fy = sy + (a.y - sy) * k - apex * 4 * k * (1 - k);
+        moveTo(b, sx + (a.x - sx) * k, sy + (a.y - sy) * k - apex * 4 * k * (1 - k));
         // stretch with vertical speed (fastest at take-off and landing, round at the top), keeping
         // his volume (sx = 1/√sy); it used to switch 14 % → 4 % in one frame at the apex
         const sp = Math.abs(1 - 2 * k);
         p.sy = 1 + 0.15 * sp; p.sx = 1 / Math.sqrt(p.sy);
-        // spring out of the crouch into the air pose over 0.12 s instead of in a single frame
-        const go = easeOut(Math.min(1, (t - crouch) / 0.12)), from = (a: number, b: number) => a + (b - a) * go;
-        p.lL1 = from(-20, 18); p.lR1 = from(-20, -10); p.lL2 = from(40, 30); p.lR2 = from(40, 50);
-        p.aL1 = from(-22, 150); p.aR1 = from(-22, 150); p.aL2 = 20; p.aR2 = 20;
-        p.mouth = "open"; p.eyeMode = "wide";
-        p.torso = 6;
+        // The arms throw him up (the right leads, the left a beat behind), then float open as he drops;
+        // the legs push off straight, tuck at the top, and reach down for the landing.
+        const upR = snapIn(seg(k, 0, 0.22)), upL = snapIn(seg(k, 0.05, 0.3)), open = easeInOut(seg(k, 0.45, 0.95));
+        p.aR1 = -18 + 138 * upR; p.aR2 = 12 + 10 * upR + 34 * open;
+        p.aL1 = -26 + 140 * upL; p.aL2 = 12 + 18 * upL + 30 * open;
+        const legs = env(k, 0.1, 0.4, 0.55, 0.92);
+        tuck(p, legs);
+        p.lL1 -= 10 * (1 - legs); p.lR1 += 8 * (1 - legs);
+        p.mouth = "open"; p.eyeMode = k < 0.92 ? "wide" : "squint";
+        p.torso = 6 - 8 * open; p.head = -5 * upR * (1 - open) + 5 * open;
         if (k >= 1) { a.onLand?.(); return true; }
       },
       exit(b) { b.play("land", { impact: 900 }, { force: true }); },
@@ -230,8 +230,10 @@ export function registerCore(b: Buddy) {
         p.sy = 1 + clamp(Math.abs(vy) / 4000, 0, 0.12); p.sx = 1 / p.sy;
         p.aL1 = 140 + Math.sin(t * 18) * 25; p.aR1 = 140 + Math.sin(t * 18 + 1.5) * 25;
         p.aL2 = 20; p.aR2 = 20;
-        p.lL1 = 20 + legs.x + Math.sin(t * 15) * 15; p.lR1 = -10 - legs.x + Math.sin(t * 15 + 2) * 15;
-        p.lL2 = 30; p.lR2 = 30;
+        // legs kicking, each on its own side (crossed, they read as one leg)
+        const kick = Math.abs(legs.x) * 0.7;
+        p.lL1 = -20 - kick - Math.sin(t * 15) * 15; p.lR1 = 16 + kick + Math.sin(t * 15 + 2) * 15;
+        p.lL2 = -30; p.lR2 = 34;
         p.eyeMode = vy > 300 ? "wide" : "normal"; p.mouth = vy > 300 ? "yawn" : "open";
         p.pupilY = -0.8; p.lookY = -0.3;
         if (!still) return true; // landing is played from world.onLand
@@ -246,13 +248,16 @@ export function registerCore(b: Buddy) {
       name: "land", dur: 0.55, fps: "high", priority: 4, blend: 0.04,
       enter(b) { b.fx.burst("dust", CX - 16, 352, 3, 50 * imp + 20); b.fx.burst("dust", CX + 16, 352, 3, 50 * imp + 20); },
       update(_b, t, _dt, p) {
-        const k = t / 0.55;
-        const sq = Math.exp(-k * 6) * Math.cos(k * 14) * 0.28 * imp;
-        p.sy = 1 - sq; p.sx = 1 + sq * 0.8;
-        p.lL2 = 40 * imp * (1 - k); p.lR2 = 40 * imp * (1 - k); p.lL1 = -10 * imp * (1 - k); p.lR1 = -10 * imp * (1 - k);
-        p.aL1 = 60 * imp * (1 - k) + 8; p.aR1 = 60 * imp * (1 - k) + 8;
-        p.eyeMode = k < 0.4 ? "squint" : "normal";
-        p.mouth = k < 0.4 ? "flat" : "o";
+        // The squash is a key pose: knees out, held ~0.1 s (it used to rebound within one frame at 10 fps),
+        // then he comes up through standing, a touch tall, and settles. The arms drop after the body.
+        const down = env(t, -0.01, 0.015, 0.11, 0.3), tall = env(t, 0.24, 0.33, 0.35, 0.52), arms = env(t, 0, 0.05, 0.16, 0.5);
+        const deep = 0.45 + 0.55 * imp;
+        crouch(p, 17 * deep * down);
+        p.sy = 1 - 0.15 * deep * down + 0.035 * deep * tall; p.sx = 1 / Math.sqrt(p.sy);
+        p.head = 7 * deep * down - 2 * tall; p.headY = 3 * deep * down;
+        p.aL1 = 8 + 62 * deep * arms; p.aR1 = 8 + 50 * deep * arms; p.aL2 = 6 - 24 * arms; p.aR2 = 6 - 14 * arms;
+        p.eyeMode = t < 0.2 ? "squint" : "normal";
+        p.mouth = t < 0.2 ? "flat" : "o";
       },
     };
   });
@@ -282,20 +287,28 @@ export function registerCore(b: Buddy) {
   });
 
   // ------------------------------------------------------------ dizzy after a hard landing
-  b.register("dizzy", (): Action => ({
+  // Three stars go round the top of his head, the near side of the ring in front of it.
+  b.register("dizzy", (): Action => { let g: SVGGElement | null = null; return {
     name: "dizzy", dur: 2.6, fps: "high", priority: 3, noLook: true,
+    enter(b) {
+      g = document.createElementNS("http://www.w3.org/2000/svg", "g") as SVGGElement;
+      g.innerHTML = `<path d="M0 -10 l3 6.5 7 .8 -5.3 4.800 1.500 7 -6.2 -3.600 -6.2 3.600 1.500 -7 -5.3 -4.800 7 -.8z" fill="#f4c542" stroke="var(--ink)" stroke-width="2"/>`.repeat(3);
+      b.rig.fx.appendChild(g);
+    },
+    exit() { g?.remove(); },
     update(b, t, _dt, p) {
       p.rot = Math.sin(t * 5) * 6; p.head = Math.sin(t * 5 + 1) * 10;
       p.headX = Math.cos(t * 5) * 3;
       p.eyeMode = "dizzy"; p.mouth = "wavy";
       p.aL1 = 30 + Math.sin(t * 5) * 10; p.aR1 = 30 - Math.sin(t * 5) * 10;
       p.lL1 = Math.sin(t * 5) * 6; p.lR1 = -Math.sin(t * 5) * 6;
-      if (Math.floor(t * 4) !== Math.floor((t - 0.016) * 4) && t < 2) {
-        const hc = b.headPos(); const a = t * 5;
-        b.fx.emit("star", hc.x + Math.cos(a) * 50, hc.y - 70 + Math.sin(a) * 10, { vx: -Math.sin(a) * 60, vy: -10, life: 0.8, vr: 200, s: 0.9 });
-      }
+      const [cx, cy] = boxPt(b, p, 0, -206), size = snapIn(seg(t, 0, 0.25)) * (1 - leave(seg(t, 2.1, 2.5)));
+      if (g) [...g.children].forEach((el, i) => {
+        const a = t * 4.2 + (i * Math.PI * 2) / 3, near = Math.sin(a);
+        el.setAttribute("transform", `translate(${(cx + Math.cos(a) * 88).toFixed(1)},${(cy + near * 17).toFixed(1)}) rotate(${(t * 120).toFixed(0)}) scale(${(size * (1 + near * 0.28)).toFixed(3)})`);
+      });
     },
-  }));
+  }; });
 
   // ------------------------------------------------------------ look around (curious)
   // Gaze order, as a person does it: the eyes dart first and hold, the head follows a beat later and
@@ -347,33 +360,46 @@ export function registerCore(b: Buddy) {
   // He walks right up to the end of his screen (never past it: he stays 10 px clear) and leans out
   // over the edge, shading his eyes, as if looking down off a cliff at what's beyond the bezel.
   b.register("peek", (): Action => {
-    let side = 1, baseX = 0, edgeX = 0;
+    // the walk there and back takes as long as the distance needs (a fixed 1.4 s made him glide across a
+    // wide screen on pedalling legs), with planted feet
+    let side = 1, baseX = 0, edgeX = 0, T = 1, phase = 0, stride = 18;
+    const LOOK = 4.2;
     return {
-      name: "peek", dur: 7, fps: "mid", priority: 1,
+      name: "peek", dur: Infinity, fps: "high", priority: 1,
       enter(b) {
         const m = b.world.monitorAt(b.world.fx).work;
         side = b.world.fx > m.x + m.w / 2 ? 1 : -1;
         baseX = b.world.fx;
         const [lo, hi] = b.world.range();
         edgeX = side > 0 ? hi : lo;
+        const dist = Math.abs(edgeX - baseX) / b.world.scale;
+        T = Math.max(0.35, dist / clamp(dist / 3, 90, 230));
+        stride = dist / T > 130 ? 26 : 18;
       },
-      update(b, t, _dt, p) {
+      update(b, t, dt, p) {
         const w = b.world;
-        const go = easeInOut(seg(t, 0, 1.4)) * (1 - easeInOut(seg(t, 5.6, 7)));
-        w.fx = baseX + (edgeX - baseX) * go;
-        const out = t > 1.4 && t < 5.6 ? easeInOut(seg(t, 1.4, 1.9)) * (1 - easeInOut(seg(t, 5.1, 5.6))) : 0;
-        b.facing = t < 5.6 ? side : -side;
-        gait(p, t * 8 * (go > 0.02 && go < 0.98 ? 1 : 0), 0.6);
-        // lean out from the hips over the edge, one hand shading the eyes
-        p.rot = side * 9 * out;
-        p.torso = side * 8 * out;
-        p.lookX = side * 0.7 * out; p.pupilX = side * 0.8 * out; p.lookY = 0.25 * out;
+        const l = t - T, home = l - LOOK;
+        const go = home > 0 ? 1 - easeInOut(seg(home, 0, T)) : easeInOut(seg(t, 0, T));
+        const x = baseX + (edgeX - baseX) * go, step = Math.abs(x - w.fx) / w.scale;
+        moveTo(b, x, w.fy);
+        b.facing = home > 0 ? -side : side;
+        phase += (step / stride) * Math.PI;
+        if (l < 0 || home > 0) gaitPlanted(p, phase, stride, stride > 20, Math.min(1, step / Math.max(dt, 1e-3) / 60));
+        // lean out from the hips over the edge, one hand shading the eyes; the lean leads, the hand follows,
+        // and half-way he cranes a bit further ("what's that?"). (torso, lookX and pupilX are in his own
+        // frame, mirrored with him: multiplying them by the side made him look back into the screen.)
+        const out = env(l, 0.05, 0.4, LOOK - 0.55, LOOK), hand = env(l, 0.25, 0.6, LOOK - 0.7, LOOK - 0.15);
+        const crane = env(l, 1.7, 1.9, 2.9, 3.2), eye = env(l, 0, 0.1, LOOK - 0.6, LOOK - 0.4);
         if (out > 0) {
-          p.aR1 = 8 + 128 * out; p.aR2 = 6 + 50 * out;
+          p.rot = side * (7 * out + 4 * crane);
+          p.torso = 7 * out + 4 * crane; p.head = -3 * out + 5 * crane;
+          p.lookX = 0.7 * out; p.pupilX = 0.85 * eye - 0.5 * env(l, 1.0, 1.08, 1.4, 1.5); p.lookY = 0.25 * out;
+          toBrow(p, "R", hand);
           p.aL1 = 8 - 30 * out; p.aL2 = 6 + 20 * out;
-          p.lL1 = -14 * out; p.lR1 = 6 * out;
+          p.lL1 = -14 * out - 12 * crane; p.lR1 = 6 * out;
+          if (out > 0.5) p.mouth = l > 3.2 ? "smile" : "o";
         }
-        if (out > 0.5) { p.eyeMode = t % 2.2 < 0.35 ? "squint" : "normal"; p.mouth = t > 3.6 ? "smile" : "o"; }
+        if (home > T) return true;
       },
       exit(b) {
         const [lo, hi] = b.world.range();

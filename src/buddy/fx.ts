@@ -3,26 +3,31 @@ const NS = "http://www.w3.org/2000/svg";
 
 export type FxKind = "z" | "heart" | "note" | "sweat" | "star" | "confetti" | "steam" | "spark" | "dust" | "bang" | "q" | "bulb" | "drop" | "flake" | "ball" | "flame" | "smoke" | "ring" | "zip" | "spark2" | "doc";
 
+// Ink marks get an edge in the paper colour: plain ink vanished on his black hair and on dark wallpapers.
+const EDGE = `stroke="var(--paper)" stroke-width="5" stroke-linejoin="round" paint-order="stroke"`;
+const edged = (d: string, w: number, more = "") =>
+  `<path d="${d}" fill="none" stroke="var(--paper)" stroke-width="${w + 3}" stroke-linecap="round"/><path d="${d}" fill="none" stroke="var(--ink)" stroke-width="${w}" stroke-linecap="round" ${more}/>`;
+
 const GLYPH: Record<FxKind, string> = {
-  z: `<text font-size="18" font-weight="900" fill="var(--ink)" text-anchor="middle">Z</text>`,
+  z: `<text font-size="18" font-weight="900" fill="var(--ink)" ${EDGE} text-anchor="middle">Z</text>`,
   heart: `<path d="M0 6 C-10 -2 -6 -10 0 -5 C6 -10 10 -2 0 6z" fill="#e5484d" stroke="var(--ink)" stroke-width="1.6"/>`,
-  note: `<path d="M-3 4 a3.5 3 0 1 1 0.1 0 M0.3 4 V-9 l7 2" fill="var(--ink)" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/>`,
+  note: edged("M-3 4 a3.5 3 0 1 1 0.1 0 M0.3 4 V-9 l7 2", 2.2) + `<ellipse cx="-3" cy="1" rx="3.6" ry="3" fill="var(--ink)"/>`,
   sweat: `<path d="M0 -6 Q5 1 3 4 Q0 7 -3 4 Q-5 1 0 -6z" fill="#7cc4f5" stroke="var(--ink)" stroke-width="1.6"/>`,
   star: `<path d="M0 -7 l2 4.5 5 .6 -3.7 3.4 1 5 -4.3 -2.5 -4.3 2.5 1 -5 -3.7 -3.4 5 -.6z" fill="#f4c542" stroke="var(--ink)" stroke-width="1.4"/>`,
   confetti: `<rect x="-3" y="-1.5" width="6" height="3" rx="1"/>`,
-  steam: `<path d="M0 6 q-4 -4 0 -8 q4 -4 0 -8" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" opacity=".55"/>`,
-  spark: `<path d="M0 -6 V6 M-6 0 H6" stroke="var(--ink)" stroke-width="2.2" stroke-linecap="round"/>`,
+  steam: edged("M0 6 q-4 -4 0 -8 q4 -4 0 -8", 2.2),
+  spark: edged("M0 -6 V6 M-6 0 H6", 2.4),
   dust: `<circle r="4" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.6"/>`,
-  bang: `<text font-size="22" font-weight="900" fill="var(--ink)" text-anchor="middle">!</text>`,
-  q: `<text font-size="20" font-weight="900" fill="var(--ink)" text-anchor="middle">?</text>`,
+  bang: `<text font-size="30" font-weight="900" fill="var(--ink)" ${EDGE} text-anchor="middle">!</text>`,
+  q: `<text font-size="28" font-weight="900" fill="var(--ink)" ${EDGE} text-anchor="middle">?</text>`,
   bulb: `<g><circle cy="-4" r="7" fill="#f4c542" stroke="var(--ink)" stroke-width="2"/><rect x="-3.5" y="3" width="7" height="5" rx="1" fill="var(--ink)"/></g>`,
   drop: `<path d="M0 -4 Q2 1 0 3 Q-2 1 0 -4z" fill="#7cc4f5"/>`,
   flake: `<path d="M0 -5 V5 M-4.3 -2.5 L4.3 2.5 M-4.3 2.5 L4.3 -2.5" stroke="#9cc9ee" stroke-width="1.8" stroke-linecap="round"/>`,
   ball: `<circle r="6" fill="var(--accent)" stroke="var(--ink)" stroke-width="2.4"/>`,
   flame: `<g><path d="M0 -10 Q7 -2 6 4 Q4 10 0 10 Q-4 10 -6 4 Q-7 -2 0 -10z" fill="#ff8a3d" stroke="var(--ink)" stroke-width="1.6"/><path d="M0 -2 Q3 2 2 5 Q0 8 -2 5 Q-3 2 0 -2z" fill="#ffd84a"/></g>`,
   smoke: `<circle r="7" fill="#d9dde2" stroke="var(--ink)" stroke-width="1.4" opacity=".85"/>`,
-  ring: `<ellipse rx="16" ry="4" fill="none" stroke="var(--ink)" stroke-width="2.2"/>`,
-  zip: `<path d="M-14 0 H14" stroke="var(--ink)" stroke-width="2.4" stroke-linecap="round" opacity=".6"/>`,
+  ring: `<ellipse rx="16" ry="4" fill="none" stroke="var(--ink)" stroke-width="2.2" vector-effect="non-scaling-stroke" opacity=".7"/>`,
+  zip: edged("M-14 0 H14", 2.4),
   doc: `<g><path d="M-8 -10 h11 l5 5 v15 h-16z" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.8" stroke-linejoin="round"/><path d="M-4 -3 h8 M-4 1 h8 M-4 5 h6" stroke="var(--ink)" stroke-width="1.4" stroke-linecap="round"/></g>`,
   spark2: `<path d="M0 -7 V7 M-7 0 H7 M-5 -5 L5 5 M-5 5 L5 -5" stroke="#f4c542" stroke-width="2.4" stroke-linecap="round"/>`,
 };

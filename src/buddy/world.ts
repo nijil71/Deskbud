@@ -94,6 +94,13 @@ export class World {
     return f;
   }
 
+  /** Rig px of screen left under his feet. On a taskbar or a window's top edge there's room for legs to
+   *  dangle; with an auto-hide taskbar the floor is the very bottom of the screen and there's none. */
+  roomBelow() {
+    const m = (this.pin ?? this.monitorAt(this.fx)).bounds;
+    return (m.y + m.h - this.fy) / this.scale;
+  }
+
   /** How far his feet must stay from a screen's side so his whole body (hair ±90 rig px from the
    *  feet) stays EDGE_GAP screen px clear of it. */
   edgePad() { return BODY_HALF * this.scale + EDGE_GAP * (this.pin?.scale || window.devicePixelRatio || 1); }
