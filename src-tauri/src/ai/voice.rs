@@ -1717,6 +1717,44 @@ fn point_at(h: isize, r: point::Rect, t: &str) -> End {
     End::Done(String::new())
 }
 
+/// "search on claude": what to click, and which of these open windows it's in, when you named an app.
+fn click_in(name: &str, ws: &[control::AppWin]) -> Option<(String, usize)> {
+    let (i, n) = [" on ", " in "].iter().filter_map(|x| name.rfind(x).map(|i| (i, x.len()))).max()?;
+    let (what, at) = (name[..i].trim(), plain(&name[i + n..]));
+    let at = at.strip_prefix("the ").unwrap_or(&at);
+    let at = [" app", " window"].iter().find_map(|e| at.strip_suffix(e)).unwrap_or(at);
+    if what.is_empty() || at.len() < 3 {
+        return None;
+    }
+    let short = at.replace(' ', "");
+    ws.iter()
+        .position(|w| {
+            let (app, exe) = (plain(&w.app), w.exe.to_lowercase());
+            !w.remote && !exe.starts_with("deskbud") && (format!(" {app} ").contains(&format!(" {at} ")) || exe.trim_end_matches(".exe") == at || agent::shortens(&short, &app))
+        })
+        .map(|k| (what.to_string(), k))
+}
+/// A click in an app that isn't in front: that one comes up first. None: it's about what's in front.
+fn click_there(name: &str, f: &screen::Front) -> Option<End> {
+    let ws = control::app_windows();
+    let (what, k) = click_in(name, &ws)?;
+    let w = &ws[k];
+    // (a button may be called exactly that: "Open in VS Code")
+    if w.hwnd == f.hwnd || !f.remote && super::doer::ui::named(f.hwnd, name).is_some() {
+        return None;
+    }
+    log(&format!("voice: {} comes up first", w.app));
+    let up = control::focus(w.hwnd).then(|| {
+        std::thread::sleep(Duration::from_millis(450));
+        screen::front().filter(|n| n.hwnd == w.hwnd && n.exact)
+    });
+    let Some(there) = up.flatten() else {
+        return Some(End::Huh(format!("I couldn't bring {} to the front, so I clicked nothing.", w.app)));
+    };
+    let a = screen::parse(&format!("click {what}"), &there).unwrap_or(screen::Act::Click(what));
+    Some(on_screen(&a, &there, false))
+}
+
 /// The ones that need no thinking. None: not one of those.
 fn quick(o: &str) -> Option<End> {
     if let Some(end) = back_again(o) {
@@ -1734,6 +1772,11 @@ fn quick(o: &str) -> Option<End> {
                 return None; // the model's, in its own line: think()
             }
             doing(o);
+            if let screen::Act::Click(name) = &a {
+                if let Some(end) = click_there(name, &f) {
+                    return Some(end);
+                }
+            }
             return Some(on_screen(&a, &f, false));
         }
         if let Some(end) = closing(o, &f) {
@@ -2112,6 +2155,19 @@ pub fn finished(t: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_in_the_app_you_named() {
+        let w = |app: &str, exe: &str, remote| control::AppWin { hwnd: 1, pid: 1, exe: exe.into(), app: app.into(), title: String::new(), minimized: false, remote };
+        let ws = [w("Brave", "brave.exe", false), w("Claude", "claude.exe", false), w("Visual Studio Code", "Code.exe", false), w("Omnissa Horizon Client", "horizon-client.exe", true)];
+        let at = |t: &str| click_in(t, &ws);
+        assert_eq!(at("search on claude"), Some(("search".into(), 1)));
+        assert_eq!(at("New chat in the Claude app"), Some(("New chat".into(), 1)));
+        assert_eq!(at("run in vs code"), Some(("run".into(), 2)));
+        for t in ["search", "sign in", "log in with google", "save on photoshop", "ok on horizon", " on claude", ""] {
+            assert_eq!(at(t), None, "{t}");
+        }
+    }
 
     #[test]
     fn politeness_isnt_part_of_the_order() {

@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone assistant: "open gmail on brave and send me a screenshot", "open vs code on screen 2", "what tabs are open in chrome", "how much claude usage is left".
 
 ### Fixed
+- "Click search on Claude" goes to Claude first when another app is in front.
+- Claude usage no longer says "all of it left" when the figures are old: he says he doesn't know, and what it was.
 - Phone assistant: a question he had to ask while working on the PC now comes to your phone instead of the PC's screen, and answering one that leads to another no longer freezes it.
 - Phone assistant: screenshots work however you word them, "click allow" clicks it, and "close that tab" never closes the whole browser.
 

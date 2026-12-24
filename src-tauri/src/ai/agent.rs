@@ -453,7 +453,9 @@ fn handle(m: &Value, gen: u64) {
     if let Some((first, shot)) = then_shot(&text) {
         log(&format!("first {first:?}, then a screenshot"));
         remember(true, &text);
+        SHOT_NEXT.set(true); // (no "See it": the picture is on its way)
         handle(&json!({ "text": first, "message_id": m["message_id"] }), gen);
+        SHOT_NEXT.set(false);
         if gen == GEN.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(3500)); // what it opened, loaded
             screenshot(m, shot.count, &shot.text);
@@ -536,7 +538,14 @@ fn reply_done(m: &Value, text: &str) {
         return;
     }
     *DID.lock().unwrap() = Some(Instant::now());
-    reply_with(m, text, Some(json!({ "inline_keyboard": [[see_button()]] })));
+    reply_with(m, text, done_buttons());
+}
+thread_local! {
+    /// A picture of the screen follows this order anyway.
+    static SHOT_NEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn done_buttons() -> Option<Value> {
+    (!SHOT_NEXT.get()).then(|| json!({ "inline_keyboard": [[see_button()]] }))
 }
 static DID: Mutex<Option<Instant>> = Mutex::new(None);
 fn see_button() -> Value {
@@ -3093,9 +3102,9 @@ fn usage_words(u: &Value, now: u64) -> String {
     let line = |k: &str, name: &str| {
         let used = u[k]["pct"].as_f64()?;
         let at = u[k]["resets_at"].as_f64().unwrap_or(0.0) as u64;
-        // it has started over since
+        // it has started over since, and nobody told me what you've used from then on
         if at > 0 && at <= now {
-            return Some(format!("{name}: all of it left (it has started over)"));
+            return Some(format!("{name}: I don't know. It has started over since I last heard ({:.0}% was left then)", 100.0 - used));
         }
         let m = at.saturating_sub(now) / 60;
         let when = match m {
@@ -3108,7 +3117,7 @@ fn usage_words(u: &Value, now: u64) -> String {
     };
     let v: Vec<String> = [line("five_hour", "These 5 hours"), line("seven_day", "This week")].into_iter().flatten().collect();
     let old = now.saturating_sub(u["at"].as_u64().unwrap_or(0) / 1000);
-    let note = if old > 20 * 60 { format!("\n(as of {} ago, when Claude Code last told me)", if old < 7200 { format!("{} min", old / 60) } else { format!("{} h", old / 3600) }) } else { String::new() };
+    let note = if old > 20 * 60 { format!("\n(as of {} ago: only Claude Code in a terminal tells me, not the Claude app)", if old < 7200 { format!("{} min", old / 60) } else { format!("{} h", old / 3600) }) } else { String::new() };
     if v.is_empty() { "Claude Code hasn't told me your usage yet.".into() } else { format!("Claude\n{}{note}", v.join("\n")) }
 }
 
@@ -3336,7 +3345,7 @@ pub(super) fn resolve_open(what: &str) -> Option<(String, String)> {
 }
 
 /// "vscode", "vs code" for "Visual Studio Code": the start of each of its words, in order.
-fn shortens(short: &str, name: &str) -> bool {
+pub(super) fn shortens(short: &str, name: &str) -> bool {
     fn fits(s: &[char], words: &[Vec<char>]) -> bool {
         let Some((w, rest)) = words.split_first() else { return s.is_empty() };
         let same = s.iter().zip(w).take_while(|(a, b)| a == b).count();
@@ -4477,6 +4486,14 @@ mod tests {
     }
 
     #[test]
+    fn no_see_it_when_a_picture_follows() {
+        assert!(done_buttons().is_some());
+        SHOT_NEXT.set(true);
+        assert!(done_buttons().is_none());
+        SHOT_NEXT.set(false);
+    }
+
+    #[test]
     fn claude_usage_in_words() {
         for t in ["How much claude code usage left?", "claude usage", "what's my claude limit", "/usage"] {
             assert_eq!(rules(t, false).map(|p| p.tool).as_deref(), Some("usage"), "{t}");
@@ -4485,7 +4502,7 @@ mod tests {
         let u = json!({ "at": 1_000_000_000u64, "five_hour": { "pct": 42.4, "resets_at": 1_007_800.0 }, "seven_day": { "pct": 80.0, "resets_at": 1_260_000.0 } });
         assert_eq!(usage_words(&u, 1_000_000), "Claude\nThese 5 hours: 58% left, starts over in 2 h 10 min\nThis week: 20% left, starts over in 3 days");
         let later = usage_words(&u, 1_010_800);
-        assert!(later.contains("These 5 hours: all of it left") && later.contains("as of 3 h ago"), "{later}");
+        assert!(later.contains("These 5 hours: I don't know") && later.contains("58% was left then") && !later.contains("all of it") && later.contains("as of 3 h ago"), "{later}");
     }
 
     #[test]
