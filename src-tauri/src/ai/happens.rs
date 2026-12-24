@@ -37,6 +37,39 @@ pub struct Win {
     pub app: String,
     pub exe: String,
     pub title: String,
+    /// what its maker calls it: "Character Map", for charmap.exe
+    pub name: String,
+}
+/// The name a program carries inside itself, looked up once.
+fn maker_name(pid: u32) -> String {
+    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+    static KNOWN: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+    let Some(path) = super::voicecmd::exe_path(pid) else { return String::new() };
+    if let Some(n) = KNOWN.lock().unwrap().get_or_insert_with(HashMap::new).get(&path) {
+        return n.clone();
+    }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let read = || unsafe {
+        let file = wide(&path);
+        let file = windows::core::PCWSTR(file.as_ptr());
+        let mut data = vec![0u8; GetFileVersionInfoSizeW(file, None) as usize];
+        GetFileVersionInfoW(file, None, data.len() as u32, data.as_mut_ptr() as *mut _).ok()?;
+        let ask = |key: &str| {
+            let (key, mut p, mut n) = (wide(key), std::ptr::null_mut(), 0u32);
+            (VerQueryValueW(data.as_ptr() as *const _, windows::core::PCWSTR(key.as_ptr()), &mut p, &mut n).as_bool() && !p.is_null() && n > 0).then_some((p as *const u16, n as usize))
+        };
+        // (its languages first: the text is filed under one of them)
+        let (l, n) = ask("\\VarFileInfo\\Translation")?;
+        let l = std::slice::from_raw_parts(l, n / 2);
+        l.chunks_exact(2).find_map(|x| {
+            let (t, n) = ask(&format!("\\StringFileInfo\\{:04x}{:04x}\\FileDescription", x[0], x[1]))?;
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(t, n));
+            Some(s.trim_end_matches('\0').trim().to_string()).filter(|s| !s.is_empty())
+        })
+    };
+    let n = read().unwrap_or_default();
+    KNOWN.lock().unwrap().get_or_insert_with(HashMap::new).insert(path, n.clone());
+    n
 }
 #[derive(Debug, Clone, Default)]
 pub struct Toast {
@@ -79,7 +112,8 @@ pub struct Seen {
     armed: bool,
     held: u32,
     num: usize,
-    busy: bool,
+    /// how busy it got, percent
+    peak: f32,
     cpu: Vec<f32>,
     files: HashSet<String>,
     growing: HashMap<String, (u64, u32)>,
@@ -164,6 +198,11 @@ fn steady(on: &str) -> u32 {
 fn is_app(of: &str, w: &Win) -> bool {
     let of = plain(of);
     if voice::is_it(&of, &w.app, &w.exe) {
+        return true;
+    }
+    // (all of its name, but for the maker's and the year: "Visual Studio Code" isn't Visual Studio)
+    let core = |t: &str| plain(t).split(' ').filter(|x| !["microsoft", "windows", "adobe", "google", "app", "application", "desktop", "the"].contains(x) && !x.chars().all(|c| c.is_ascii_digit())).collect::<Vec<_>>().join(" ");
+    if !core(&of).is_empty() && core(&of) == core(&w.name) {
         return true;
     }
     of.len() > 2 && voice::is_it("", &w.app, &w.exe) && format!(" {} ", plain(&w.title)).contains(&format!(" {of} "))
@@ -257,11 +296,12 @@ pub fn look(m: &Moment, s: &mut Seen, n: &Now) -> Vec<It> {
                 s.cpu.remove(0);
             }
             let avg = |v: &[f32]| v.iter().sum::<f32>() / v.len().max(1) as f32;
-            if s.cpu.len() >= 5 && avg(&s.cpu[s.cpu.len() - 5..]) >= 35.0 {
-                s.busy = true;
+            if s.cpu.len() >= 5 {
+                s.peak = s.peak.max(avg(&s.cpu[s.cpu.len() - 5..]));
             }
-            if s.busy && s.cpu.len() == 15 && avg(&s.cpu) < 15.0 {
-                s.busy = false;
+            // (a PC that syncs or scans all day never gets to 15: a third of how busy it was will do)
+            if s.peak >= 35.0 && s.cpu.len() == 15 && avg(&s.cpu) < (s.peak / 3.0).max(15.0) {
+                s.peak = 0.0;
                 return vec![It::just("The PC has gone quiet, so what was running looks finished.")];
             }
             return Vec::new();
@@ -308,8 +348,8 @@ fn happened(m: &Moment, n: &Now) -> String {
         "wifi" => format!("You're on {}.", n.wifi),
         "offline" => "The internet dropped.".into(),
         "online" => "The internet is back.".into(),
-        "app_open" => format!("{} opened.", m.of),
-        "app_close" => format!("{} closed.", m.of),
+        "app_open" => cap(&format!("{} opened.", m.of)),
+        "app_close" => cap(&format!("{} closed.", m.of)),
         "screen" => format!("{} “{}”.", if m.app.is_empty() { "The window says".into() } else { format!("{} says", m.app) }, m.of),
         _ => describe(m),
     }
@@ -442,7 +482,7 @@ impl Eyes {
         }
         // (locked, windows can't be told apart from gone)
         if any(&["app_open", "app_close"]) {
-            n.wins = control::app_windows().into_iter().filter(|w| !w.remote).map(|w| Win { app: w.app, exe: w.exe, title: w.title }).collect();
+            n.wins = control::app_windows().into_iter().filter(|w| !w.remote).map(|w| Win { name: maker_name(w.pid), app: w.app, exe: w.exe, title: w.title }).collect();
         }
         if any(&["usb"]) {
             n.drives = drives();
@@ -467,7 +507,8 @@ impl Eyes {
                 *d = folder_of(m);
             }
             if let Some(d) = d.clone() {
-                if let Some(f) = files_in(&d) {
+                // (Windows makes the Screenshots folder with the first one: none yet is an empty one)
+                if let Some(f) = files_in(&d).or_else(|| (m.on == "screenshot" && !d.exists()).then(HashMap::new)) {
                     n.folders.insert(d, f);
                 }
             }
@@ -654,7 +695,7 @@ mod tests {
         assert_eq!(times(&m("screen_out"), mon(&[(2, false), (1, true), (1, true), (2, false), (2, false)])), 0, "it slept");
         let dr = |v: &[&[&str]]| v.iter().map(|x| Now { drives: x.iter().map(|d| d.to_string()).collect(), ..calm() }).collect::<Vec<_>>();
         assert_eq!(times(&m("usb"), dr(&[&["C:\\"], &["C:\\", "E:\\"], &["C:\\", "E:\\"], &["C:\\"], &["C:\\", "E:\\"]])), 2);
-        let w = |v: &[(&str, &str, &str)]| Now { wins: v.iter().map(|x| Win { app: x.0.into(), exe: x.1.into(), title: x.2.into() }).collect(), ..calm() };
+        let w = |v: &[(&str, &str, &str)]| Now { wins: v.iter().map(|x| Win { app: x.0.into(), exe: x.1.into(), title: x.2.into(), name: String::new() }).collect(), ..calm() };
         let of = |on: &str, x: &str| Moment { of: x.into(), ..m(on) };
         assert_eq!(times(&of("app_open", "Spotify"), vec![w(&[]), w(&[("Spotify", "Spotify.exe", "Home")]), w(&[("Spotify", "Spotify.exe", "A song")])]), 1);
         assert_eq!(times(&of("app_open", "youtube"), vec![w(&[("Chrome", "chrome.exe", "Mail")]), w(&[("Chrome", "chrome.exe", "Cats - YouTube")])]), 1);
@@ -716,5 +757,20 @@ mod tests {
             let _ = describe(&Moment { of: t.into(), n: t.into(), at: t.into(), ..m("download") });
             let _ = fits_toast(&Moment { of: t.into(), app: t.into(), ..m("mail") }, &Toast { id: 1, app: t.into(), title: t.into(), text: t.into() });
         });
+    }
+    #[test]
+    fn apps_by_their_own_name() {
+        let w = |exe: &str, app: &str, name: &str| Win { exe: exe.into(), app: app.into(), title: String::new(), name: name.into() };
+        assert!(is_app("character map", &w("charmap.exe", "Charmap", "Character Map")));
+        assert!(is_app("visual studio", &w("devenv.exe", "Devenv", "Microsoft Visual Studio 2022")));
+        assert!(!is_app("visual studio", &w("code.exe", "VS Code", "Visual Studio Code")));
+        assert!(!is_app("windows", &w("charmap.exe", "Charmap", "")));
+        // a real program's name comes out of its file (cargo's test exe has none, and that's fine)
+        assert_eq!(maker_name(std::process::id()), maker_name(std::process::id()));
+        let c = std::process::Command::new("cmd.exe").args(["/c", "ping -n 3 127.0.0.1 >nul"]).spawn();
+        if let Ok(mut c) = c {
+            assert!(!maker_name(c.id()).is_empty());
+            let _ = c.kill();
+        }
     }
 }
