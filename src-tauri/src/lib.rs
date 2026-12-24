@@ -332,6 +332,25 @@ fn work_out(q: String) -> Option<String> {
     ai::work_out(&q)
 }
 
+/// A whole sentence typed in the Launcher, for Deskbud Mind: understood and done like a spoken one.
+#[tauri::command]
+fn typed_order(app: AppHandle, st: St, text: String) -> Result<(), String> {
+    // (he answers, and may ask something: that needs him there)
+    if !st.visible.load(Ordering::Relaxed) {
+        apply_visibility(&app, &st, true);
+    }
+    ai::voice::typed(&text)
+}
+/// Whether sentences are understood here, and the question of his that's still open.
+#[tauri::command]
+fn typed_state() -> (bool, Option<String>) {
+    (ai::voice::takes_typing(), ai::voice::open_question())
+}
+#[tauri::command]
+fn typing_soon() {
+    ai::voice::typing_soon();
+}
+
 /// Smart clipboard's buttons: prettify / minify JSON, decode URL-encoded text, right on the clipboard.
 #[tauri::command]
 fn clip_transform(st: St, op: String) -> Result<(), String> {
@@ -1438,6 +1457,9 @@ pub fn run() {
             focus_me,
             installed_apps,
             work_out,
+            typed_order,
+            typed_state,
+            typing_soon,
             tg_status,
             tg_connect,
             tg_link_wait,

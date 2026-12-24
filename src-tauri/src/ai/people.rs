@@ -810,8 +810,58 @@ fn file_label(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
 }
 
+/// "Send me the invoice": to you, not to someone called Me.
+pub fn to_me(s: &Step) -> bool {
+    s.intent == "share" && ["me", "myself", "my phone", "phone", "the phone", "telegram", "my telegram", "me on telegram"].contains(&plain(s.slot("to")).as_str())
+}
+/// Your own files, to your phone: the chat you linked in Telegram, and nowhere else.
+/// `quiet`: you asked from there, so the file is the answer.
+pub fn send_me(s: &Step, quiet: bool) -> Did {
+    if crate::notify::linked_chat().is_none() {
+        return Did::Cant("Your phone isn't linked yet. Link Telegram in Settings, Phone, and I can send you files.".into());
+    }
+    let send = move |p: &Path| agent::send_to_you(p).map(|_| if quiet { String::new() } else { format!("Sent {} to your phone.", file_label(p)) });
+    let said = super::tasks::number(s.slot("n"));
+    // ("the photos from yesterday": all of them, ten at most)
+    let n = said.unwrap_or(if filejobs::plural(s) { 10 } else { 1 }).clamp(1, 10) as usize;
+    if n == 1 {
+        return file_for(s, move |p| send(&p).map_or_else(Did::Cant, Did::Done));
+    }
+    let v = match filejobs::several(s, n) {
+        Ok(v) => v,
+        Err(e) => return Did::Cant(e),
+    };
+    let more = said.is_none() && filejobs::several(s, 11).is_ok_and(|v| v.len() > 10);
+    let mut bad = Vec::new();
+    for p in &v {
+        if let Err(e) = send(p) {
+            bad.push(e);
+        }
+    }
+    let sent = v.len() - bad.len();
+    if !bad.is_empty() {
+        return Did::Cant(format!("I sent {sent} of {}. {}", v.len(), bad.join(" ")));
+    }
+    Did::Done(if more { "Those are the 10 newest: there are more. Say which ones, and I'll send them.".into() } else if said.is_some() && v.len() < n { format!("That's all I found: {sent}.") } else if quiet { String::new() } else { format!("Sent {sent} files to your phone.") })
+}
+
+/// "Take a screenshot and send it to my phone", asked at the PC.
+pub fn screen_to_me(s: &Step) -> bool {
+    let t = format!(" {} ", plain(&s.said));
+    s.intent == "screenshot" && ([" send me ", " send it to me ", " send to me "].iter().any(|w| t.contains(w)) || [" to my phone ", " on my phone ", " to phone "].iter().any(|w| t.contains(w))) && crate::notify::linked_chat().is_some()
+}
+pub fn send_screen() -> Did {
+    match shot().and_then(|p| agent::send_to_you(&p)) {
+        Ok(()) => Did::Done("Sent a screenshot to your phone.".into()),
+        Err(e) => Did::Cant(e),
+    }
+}
+
 /// "Send the budget sheet to Anna on Teams."
 pub fn share(s: &Step) -> Did {
+    if to_me(s) {
+        return send_me(s, false);
+    }
     if s.slot("to").is_empty() {
         let s = s.clone();
         return fill("Who should it go to?".into(), move |a| share(&with(&s, "to", &a)));
@@ -1075,6 +1125,7 @@ pub fn question(s: &Step) -> Option<String> {
         "email" => format!("Write an email{to}{t}?"),
         "reply" => format!("Reply{t}?"),
         "forward" => format!("Forward this{to}?"),
+        "share" if to_me(s) => format!("Send {} to your phone?", [s.slot("n"), s.slot("when"), s.slot("name"), s.slot("kind")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ")),
         "share" => format!("Send {}{to}{app}?", if s.slot("name").is_empty() { s.slot("kind") } else { s.slot("name") }),
         "attach" => format!("Attach {}?", if s.slot("name").is_empty() { s.slot("kind") } else { s.slot("name") }),
         "call" => format!("Call {}{app}?", named(s.slot("to"))),
@@ -1087,6 +1138,21 @@ pub fn question(s: &Step) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn me_is_you() {
+        let s = |to: &str, said: &str, intent: &str| Step { said: said.into(), intent: intent.into(), slots: vec![("name".into(), "invoice".into()), ("to".into(), to.into())], sure: 1.0 };
+        for to in ["me", "My phone", "myself", "my telegram"] {
+            assert!(to_me(&s(to, "", "share")), "{to}");
+        }
+        for to in ["", "Mehmet", "anna", "mum's phone"] {
+            assert!(!to_me(&s(to, "", "share")), "{to}");
+        }
+        assert!(!to_me(&s("me", "", "message")));
+        assert_eq!(question(&s("me", "", "share")).as_deref(), Some("Send invoice to your phone?"));
+        // (a screenshot for someone else never goes to your phone as if it were for you)
+        assert!(!screen_to_me(&s("", "take a screenshot and send it to anna", "screenshot")));
+    }
 
     #[test]
     fn a_line_break_never_sends_it() {

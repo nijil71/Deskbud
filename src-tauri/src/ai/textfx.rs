@@ -127,6 +127,8 @@ pub fn setup(app: &AppHandle) {
         let (id, original, text) = (v["id"].clone(), v["original"].as_str().unwrap_or_default().to_string(), v["text"].as_str().unwrap_or_default().to_string());
         let a = a.clone();
         std::thread::spawn(move || {
+            // (asked boldly: what it put in other words is done again, the careful way)
+            let text = if v["bold"] == true { settle(&original, &text, (original.len() / 3 + 120).min(1800)).unwrap_or(original.clone()) } else { text };
             let (out, back) = super::keepwords::keep_yours(&original, &text);
             let _ = a.emit_to(LABEL, "fx:kept", json!({ "id": id, "text": out, "back": back.len() }));
         });
@@ -615,6 +617,22 @@ pub(super) const SYSTEM: &str = "You edit or explain text the user selected on t
 /// do not, commas → semicolons, 2026-12-08). Deskbud Mind learned with this one.
 const FIX: &str = "Correct the mistakes in spelling, grammar, capitalisation and punctuation, such as their/they're, its/it's, a missing apostrophe or a lowercase i. Leave everything that is already correct as it is: the words, contractions like don't and I'll, commas, tone and line breaks.";
 
+/// Asked like this, Deskbud Mind (r9) mends far more: 61 of 73 mistakes against 44 (2026-12-24). But it
+/// also puts correct text in other words, so keepwords.rs keeps only what it mended, and FIX does the
+/// rest. fx.ts has the same. (Round 10 learns more with FIX: measure again then.)
+const FIX_BOLD: &str = "Fix the grammar.";
+/// The text with its mistakes mended, whichever way does it best on this model.
+fn mend(text: &str, budget: usize) -> Result<String, String> {
+    if remote().is_some() || !mind() {
+        return complete(FIX, text, budget);
+    }
+    let bold = strip_quotes(&complete(FIX_BOLD, text, budget)?, text);
+    settle(text, &bold, budget)
+}
+fn settle(text: &str, bold: &str, budget: usize) -> Result<String, String> {
+    super::keepwords::bold_or_careful(text, bold, || complete(FIX, text, budget).ok().map(|t| strip_quotes(&t, text))).ok_or_else(|| "no answer".to_string())
+}
+
 /// Longest text Ctrl+Alt+F fixes. A message, not a document: Ctrl+A in an email reply also takes the
 /// quoted thread, and the fix should come back in a few seconds.
 const FIX_MAX: usize = 2500;
@@ -732,7 +750,7 @@ pub(super) fn fix_in_place(app: &AppHandle) {
     }
     mood(app, "writing");
     let budget = (text.len() / 3 + 120).min(1800);
-    let fixed = match complete(FIX, &text, budget) {
+    let fixed = match mend(&text, budget) {
         Ok(f) => f,
         Err(e) => {
             say(app, &format!("The text model didn't answer ({e}). Try again in a moment."));
@@ -860,7 +878,8 @@ fn complete_here(task: &str, text: &str, budget: usize) -> Option<String> {
         return None;
     }
     let prompt = body_of(&resp)?["prompt"].as_str()?.to_string();
-    let req = json!({ "prompt": prompt, "cache_prompt": true, "n_predict": budget, "temperature": 0.4, "top_p": 0.8, "top_k": 20, "min_p": 0, "presence_penalty": 1.0 });
+    let fix = task == FIX || task == FIX_BOLD; // your words again, not new ones
+    let req = json!({ "prompt": prompt, "cache_prompt": true, "n_predict": budget, "temperature": if fix { 0.0 } else { 0.4 }, "top_p": 0.8, "top_k": 20, "min_p": 0, "presence_penalty": if fix { 0.0 } else { 1.0 } });
     // the 4B writes ~8 words a second: a 2500-character fix can take a minute or two
     let (code, resp) = http("POST", "/completion", &req.to_string(), Duration::from_secs(300))?;
     if code != 200 {
@@ -925,7 +944,7 @@ pub(super) fn reword(app: &AppHandle, how: &super::reword::How, text: &str) -> R
     };
     let budget = if how.tells() { 220 } else { (text.len() / 3 + 120).min(1800) };
     keep_warm();
-    let out = if here { complete(task, text, budget) } else { complete_brain(task, text, budget) }.map_err(|e| {
+    let out = if here && *how == How::Fix { mend(text, budget) } else if here { complete(task, text, budget) } else { complete_brain(task, text, budget) }.map_err(|e| {
         super::agent::log(&format!("voice: the text model failed: {e}"));
         "The text model didn't answer. Try me again in a moment.".to_string()
     })?;
@@ -1303,10 +1322,25 @@ mod tests {
     #[test]
     fn the_cards_wording() {
         let ts = include_str!("../../../src/ai/fx.ts");
-        for p in [SYSTEM, REPHRASE, POLITE, SHORTER, EXPLAIN, FIX] {
+        for p in [SYSTEM, REPHRASE, POLITE, SHORTER, EXPLAIN, FIX, FIX_BOLD] {
             assert!(ts.contains(p), "fx.ts has other words for: {p}");
         }
         assert!(ts.contains(&SUMMARY.replace('"', "\\\"")));
+    }
+
+    /// MEND: a file of texts, one a line. Needs Deskbud Mind up: cargo test ... mends_live -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn mends_live() {
+        for t in std::fs::read_to_string(std::env::var("MEND").unwrap()).unwrap().lines() {
+            let t = t.replace("\\n", "\n");
+            let t0 = Instant::now();
+            let (mut bold, mut twice) = (complete(FIX_BOLD, &t, 400).unwrap(), false);
+            bold = strip_quotes(&bold, &t);
+            let r = super::super::keepwords::bold_or_careful(&t, &bold, || { twice = true; complete(FIX, &t, 400).ok() }).unwrap();
+            let r = super::super::keepwords::keep_yours(&t, &r).0;
+            println!("MEND {} {} ms | {t:?} => {r:?}", if twice { "2" } else { "1" }, t0.elapsed().as_millis());
+        }
     }
 
     #[test]

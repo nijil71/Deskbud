@@ -205,7 +205,7 @@ fn words(s: &Step) -> Option<String> {
         }
         "timers" => "show my timers".into(),
         "timers_stop" => "cancel my timers".into(),
-        "weather" => "what's the weather".into(),
+        "weather" => weather_at(&s.said).map_or("what's the weather".into(), |w| format!("search google for {w}")),
         "clock" => {
             let t = s.said.to_lowercase();
             if ["date", "day", "month", "year"].iter().any(|w| t.contains(w)) { "what's the date".into() } else { "what time is it".into() }
@@ -243,6 +243,7 @@ pub fn question(s: &Step) -> Option<String> {
         "bright_set" => format!("set the brightness to {}", level(&d("n"))?),
         "mute" => "mute the sound".into(),
         "unmute" => "turn the sound back on".into(),
+        "win_close" | "win_min" if !d("but").is_empty() => format!("{} everything except {}", if s.intent == "win_close" { "close" } else { "minimize" }, d("but")),
         "win_focus" => format!("switch to {}", d("app")),
         "web" => format!("search the web for {}", d("q")),
         "where" => format!("show you where {} is", d("q")),
@@ -334,7 +335,64 @@ pub fn tells(s: &Step) -> bool {
     ["volume_ask", "top", "disk", "ip", "uptime", "wifi_info", "status", "clipboard", "timers", "clock", "file_ask", "is_on", "calc", "read"].contains(&s.intent.as_str())
 }
 
+/// "Turn off the PC in half an hour": how many minutes from now. None: now, or it's a reminder's time.
+fn in_minutes(said: &str) -> Option<u32> {
+    let t = said.to_lowercase().replace(['.', ',', '?', '!'], " ").replace('-', " ");
+    let w: Vec<&str> = t.split_whitespace().collect();
+    if w.iter().any(|x| x.starts_with("remind") || ["timer", "alarm", "wake"].contains(x)) {
+        return None;
+    }
+    let at = |x: &str| ["minute", "minutes", "min", "mins", "hour", "hours", "hr", "hrs"].contains(&x);
+    w.iter().enumerate().filter(|(_, x)| ["in", "after"].contains(x)).find_map(|(i, _)| {
+        let rest = &w[i + 1..];
+        let u = rest.iter().take(5).position(|x| at(x))?;
+        let n = &rest[..u];
+        if !n.iter().all(|x| ["a", "an", "half", "another", "about", "couple", "few", "of", "the", "next", "and", "quarter"].contains(x) || number(x).is_some()) {
+            return None;
+        }
+        let one = if rest[u].starts_with('h') { 60 } else { 1 };
+        let many = number(&n.join(" ")).unwrap_or(if n.contains(&"few") { 3 } else if n.contains(&"couple") { 2 } else { 1 });
+        let half = rest.get(u + 1..u + 4) == Some(&["and", "a", "half"]);
+        Some(if n.contains(&"quarter") { one / 4 } else if n.contains(&"half") && number(&n.join(" ")).is_none() { one / 2 } else { many.saturating_mul(one) + if half || n.contains(&"half") { one / 2 } else { 0 } })
+    }).filter(|m| (1..=24 * 60).contains(m))
+}
+fn span_words(m: u32) -> String {
+    match (m / 60, m % 60) {
+        (0, 1) => "1 minute".into(),
+        (0, m) => format!("{m} minutes"),
+        (1, 0) => "an hour".into(),
+        (h, 0) => format!("{h} hours"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+/// "What's the weather in Kochi tomorrow": your own weather isn't that.
+fn weather_at(said: &str) -> Option<String> {
+    let t = said.to_lowercase().replace(['.', ',', '?', '!'], " ");
+    let w: Vec<&str> = t.split_whitespace().collect();
+    let i = w.iter().position(|x| ["weather", "forecast", "rain", "raining", "snow", "hot", "cold", "temperature"].contains(x))?;
+    let p = i + w[i..].iter().position(|x| ["in", "at"].contains(x))?;
+    let when = ["today", "tomorrow", "tonight", "now", "right", "and", "then", "this", "next", "on", "please", "like", "for", "open", "send", "so"];
+    let place: Vec<&str> = w[p + 1..].iter().take_while(|x| !when.contains(x)).take(4).copied().collect();
+    let not = ["the", "a", "an", "my", "here", "our", "few", "couple", "half", "morning", "evening", "home"];
+    if place.is_empty() || not.contains(&place[0]) || number(place[0]).is_some() {
+        return None;
+    }
+    let day = ["tomorrow", "tonight"].iter().find(|d| w.contains(d)).map(|d| format!(" {d}")).unwrap_or_default();
+    Some(format!("weather in {}{day}", place.join(" ")))
+}
+
 pub fn run(s: &Step) -> Did {
+    // done now, it would be done at the wrong time: he says so
+    if let Some(m) = in_minutes(&s.said) {
+        let off = s.intent == "shutdown";
+        if off || s.intent == "restart" {
+            return yes_or_no(&format!("{} the PC in {}?", if off { "Shut down" } else { "Restart" }, span_words(m)), move || Did::Done(control::power_in(!off, m, &span_words(m))));
+        }
+        if ["sleep", "signout", "lock", "mute", "unmute", "screen_off", "wifi_off", "bt_off", "dark_on", "dark_off", "mic_mute", "mic_unmute", "show_desktop", "media_toggle"].contains(&s.intent.as_str()) {
+            let (now, what) = (Step { said: String::new(), ..s.clone() }, question(s).map_or("Do it now?".to_string(), |q| format!("{} now?", q.trim_end_matches('?'))));
+            return yes_or_no(&format!("I can't do that later yet. {what}"), move || run(&now));
+        }
+    }
     use voicecmd::{Act as V, Key, Media};
     let key = |k| Did::Voice(V::Key(k));
     let press = |k: &str, say| Did::Screen(screen::Act::Keys { keys: k.into(), say });
@@ -367,6 +425,14 @@ pub fn run(s: &Step) -> Did {
         }
         "media_next" => Did::Voice(V::Media(Media::Next)),
         "media_prev" => Did::Voice(V::Media(Media::Previous)),
+        "win_close" | "win_min" if !s.slot("but").is_empty() => {
+            let close = s.intent == "win_close";
+            match control::others(if close { WinOp::Close } else { WinOp::Minimize }, s.slot("but")) {
+                Err(e) => Did::Cant(e),
+                Ok((c, names, kept)) if close => yes_or_no(&format!("Close {names}, and keep {kept}?"), move || Did::Done(c.run())),
+                Ok((c, ..)) => cmd(c),
+            }
+        }
         "win_close" | "win_min" | "win_max" | "win_focus" | "snap_left" | "snap_right" | "other_screen" if !s.slot("which").is_empty() => {
             let op = match s.intent.as_str() {
                 "win_close" => WinOp::Close,
@@ -456,6 +522,7 @@ pub fn run(s: &Step) -> Did {
         "cut" => press("ctrl+x", "Cut."),
         "save" => press("ctrl+s", "Saved."),
         "print" => goals::print(s),
+        "screenshot" if people::screen_to_me(s) => people::send_screen(),
         "message" => people::message(s),
         "email" => people::email(s),
         "reply" => people::reply(s),
@@ -587,6 +654,26 @@ mod tests {
         Step { said: String::new(), intent: intent.into(), slots, sure: 1.0 }
     }
 
+    #[test]
+    fn later_isnt_now() {
+        for (t, m) in [("turn off the pc in half an hour", Some(30)), ("shut down in 45 minutes please", Some(45)), ("restart after two hours", Some(120)), ("shut it down in an hour", Some(60)), ("sleep in an hour and a half", Some(90)), ("in a few minutes, lock the pc", Some(3)), ("shut down in one and a half hours", Some(90)), ("turn off the pc in a quarter of an hour", Some(15)),
+            ("turn off the pc", None), ("remind me in 10 minutes and mute", None), ("mute, i'm in a meeting for an hour", None), ("lock it, back in the office at five", None), ("shut down everything in the background", None)] {
+            assert_eq!(in_minutes(t), m, "{t}");
+        }
+        let s = |i: &str, said: &str| Step { said: said.into(), ..step(i, "") };
+        for (i, t, q) in [("shutdown", "turn off the pc in half an hour", "Shut down the PC in 30 minutes?"), ("restart", "restart in 2 hours", "Restart the PC in 2 hours?")] {
+            let Did::Choose(got, _) = run(&s(i, t)) else { panic!("{t}") };
+            assert_eq!(got, q);
+        }
+        assert!(matches!(run(&s("lock", "lock the pc in ten minutes")), Did::Choose(q, _) if q.starts_with("I can't do that later yet.") && q.ends_with("now?")));
+    }
+    #[test]
+    fn the_weather_somewhere_else() {
+        for (t, w) in [("what's the weather like tomorrow in kochi", Some("weather in kochi tomorrow")), ("weather in new york today?", Some("weather in new york")), ("is it cold in paris right now", Some("weather in paris")),
+            ("what's the weather", None), ("will it rain in the evening", None), ("is it going to rain in 2 hours", None), ("weather in my area", None)] {
+            assert_eq!(weather_at(t).as_deref(), w, "{t}");
+        }
+    }
     #[test]
     fn numbers_and_keys() {
         assert_eq!((level("forty five"), level("max"), level("half"), level("a hundred"), level("30 percent"), level("loud")), (Some(45), Some(100), Some(50), Some(100), Some(30), None));
