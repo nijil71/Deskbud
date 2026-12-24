@@ -394,7 +394,7 @@ pub fn read(heard: &str) -> Option<Read> {
 }
 /// …also what it's less sure of, where a guess is asked about and never just done.
 pub fn read_from(heard: &str, least: f32) -> Option<Read> {
-    let r = ask(least, || situation(heard, "")).or_else(|| plainly(heard).map(|_| Read { lines: Vec::new(), sure: 0.0, took: Duration::ZERO }))?;
+    let r = ask(least, || situation(heard, "")).or_else(|| plainly(heard).or_else(|| to_phone(polite(&super::callname::plain(heard)))).map(|_| Read { lines: Vec::new(), sure: 0.0, took: Duration::ZERO }))?;
     as_said(heard, r)
 }
 /// "Close all windows but keep Notepad open", "minimize everything except the browser".
@@ -438,6 +438,24 @@ fn looked_up(heard: &str) -> Option<String> {
 fn plainly(heard: &str) -> Option<String> {
     all_but(heard).or_else(|| looked_up(heard))
 }
+/// "How do I take a screenshot": to be told, before anything is done.
+pub(super) fn how_to(heard: &str) -> bool {
+    let p = super::callname::plain(heard);
+    ["how do i ", "how do you ", "how can i ", "how to ", "how would i "].iter().any(|n| polite(&p).starts_with(n))
+}
+/// …without the words before it that say nothing.
+fn polite(t: &str) -> &str {
+    ["please ", "no ", "ok ", "okay ", "wait ", "oh ", "hey ", "buddy ", "and ", "but "].iter().fold(t, |t, l| t.strip_prefix(l).unwrap_or(t))
+}
+/// "Send me the zebra parade plan on my phone": the file it names. Only your own linked chat gets it.
+fn to_phone(t: &str) -> Option<String> {
+    let t = ["can you ", "could you ", "please "].iter().fold(t, |t, l| t.strip_prefix(l).unwrap_or(t));
+    let rest = ["send me ", "send ", "share "].iter().find_map(|v| t.strip_prefix(v))?;
+    let what = [" to my phone", " on my phone", " to my telegram", " on my telegram", " to me on telegram", " on telegram"].iter().find_map(|e| rest.strip_suffix(e))?;
+    let w: Vec<&str> = what.split(' ').skip_while(|x| ["the", "my", "that", "a"].contains(x)).filter(|x| !["file", "document"].contains(x)).collect();
+    let other = ["this", "it", "them", "me", "to", "and", "then", "when", "if", "in", "at", "saying", "that", "message", "text", "reminder", "notification", "screenshot", "screen", "link", "clipboard", "weather", "email", "from", "last", "latest", "newest", "photos", "pictures", "files"];
+    ((1..=6).contains(&w.len()) && !w.iter().any(|x| other.contains(x))).then(|| format!("share | name={} | to=me", w.join(" ")))
+}
 /// What code knows better than the model: "don't close Teams" never closes Teams, and "how do I…" is a
 /// question first.
 fn as_said(heard: &str, r: Read) -> Option<Read> {
@@ -445,14 +463,24 @@ fn as_said(heard: &str, r: Read) -> Option<Read> {
         return Some(Read { lines: vec![l], sure: 0.95, ..r });
     }
     let p = super::callname::plain(heard);
-    let t = ["please ", "no ", "ok ", "okay ", "wait ", "oh ", "hey ", "buddy ", "and ", "but "].iter().fold(p.as_str(), |t, l| t.strip_prefix(l).unwrap_or(t));
+    let t = polite(&p);
     let not = ["dont ", "don't ", "do not ", "never "].iter().any(|n| t.starts_with(n));
     const COSTS: &[&str] = &["win_close", "tab_close", "tabs_others", "file_trash", "file_move", "file_rename", "empty_bin", "kill", "send", "share", "message", "email", "reply", "forward", "call", "shutdown", "restart", "signout", "sleep", "lock", "clear_text", "delete_text", "mail_trash"];
     if not && r.lines.iter().any(|l| COSTS.contains(&parse(l).0.as_str())) {
         return Some(Read { lines: vec!["say | text=OK, I won't.".into()], sure: 0.95, ..r });
     }
-    let how = ["how do i ", "how do you ", "how can i ", "how to ", "how would i "].iter().any(|n| t.starts_with(n));
-    if how && !r.lines.iter().any(|l| talk(&parse(l).0) || ["where", "web", "look", "file_ask", "calc"].contains(&parse(l).0.as_str())) {
+    if r.sure < 0.8 {
+        if let Some(l) = to_phone(t) {
+            return Some(Read { lines: vec![l], sure: 0.7, ..r }); // (asked first)
+        }
+    }
+    // "do I have any PDFs from last week" is a question, not "open one"
+    if ["do i have any ", "do i have a ", "do we have any ", "are there any ", "is there a ", "is there any "].iter().any(|n| t.starts_with(n)) && r.lines.len() == 1 {
+        if let Some(rest) = r.lines[0].strip_prefix("find").filter(|x| x.is_empty() || x.starts_with(' ')) {
+            return Some(Read { lines: vec![format!("file_ask | ask=how many{rest}")], sure: r.sure.max(0.8), ..r });
+        }
+    }
+    if how_to(heard) && !r.lines.iter().any(|l| talk(&parse(l).0) || ["where", "web", "look", "file_ask", "calc"].contains(&parse(l).0.as_str())) {
         // (typed: "Take a screenshot?")
         return Some(Read { sure: r.sure.min(0.55), ..r });
     }
@@ -768,6 +796,22 @@ mod tests {
         assert!(as_said("how do i turn it up", r("where | q=volume", 0.95)).unwrap().sure > LEAST);
         crate::odd::each("all_but", &|t: &str| { let _ = all_but(&format!("close all but {t}")); });
     }
+    /// What the live test of 2026-12-24 got wrong.
+    #[test]
+    fn to_your_phone_and_do_i_have() {
+        let weak = |l: &str| Read { lines: vec![l.into()], sure: 0.36, took: Duration::ZERO };
+        for (t, w) in [("send me the zebra parade plan on my phone", Some("share | name=zebra parade plan | to=me")), ("Can you send my invoice file to my phone?", Some("share | name=invoice | to=me")), ("send this to my phone", None), ("send the last screenshot to my phone", None), ("send me a reminder on my phone", None), ("send the plan to anna", None)] {
+            let r = as_said(t, weak("find | name=x")).unwrap();
+            assert_eq!(r.lines[0].strip_prefix("find").is_none().then_some(r.lines[0].as_str()), w, "{t}");
+            assert!(r.sure < 0.8, "{t}");
+        }
+        assert_eq!(as_said("send me the plan on my phone", Read { sure: 0.9, ..weak("share | name=plan | to=me | kind=pdf") }).unwrap().lines[0], "share | name=plan | to=me | kind=pdf");
+        assert_eq!(as_said("do i have any pdfs from last week", weak("find | kind=pdf | when=last week")).unwrap().lines[0], "file_ask | ask=how many | kind=pdf | when=last week");
+        assert_eq!(as_said("open the pdf from last week", weak("find | kind=pdf")).unwrap().lines[0], "find | kind=pdf");
+        assert!(how_to("How do I take a screenshot?") && how_to("ok how do i mute") && !how_to("show me how to vote pdf in my folder"));
+        crate::odd::each("to_phone", &|t: &str| { let _ = to_phone(&format!("send {t} to my phone")); let _ = how_to(t); });
+    }
+
     #[test]
     fn a_weak_guess_isnt_asked_about() {
         let r = |sure: f32, l: &[&str]| Read { lines: l.iter().map(|x| x.to_string()).collect(), sure, took: Duration::ZERO };

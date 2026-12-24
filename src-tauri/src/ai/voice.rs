@@ -676,12 +676,24 @@ fn lost(text: &str, huh: &str) -> End {
 /// What he asked you to say more about.
 static UNCLEAR: Mutex<Option<String>> = Mutex::new(None);
 
+/// He's asked something, and this isn't one of the buttons under it.
+fn to_answer(t: &str) -> bool {
+    matches!(&*WAITING.lock().unwrap(), Some((at, Wait::Pick(v))) if at.elapsed() < TYPED_WAIT && !v.iter().any(|x| plain(&x.0) == t))
+}
 fn take(h: Heard) {
     // (what's typed isn't misheard)
     let h = if by_hand() { h } else { Heard { text: mend(&h.text), ..h } };
     let t = plain(&h.text);
     let t = t.trim_end_matches(" buddy");
     let picking = matches!(*WAITING.lock().unwrap(), Some((_, Wait::Pick(_))));
+    // "never mind" to a question of his ends it. (A plain "no" to a guess lets him try again, and the
+    // doer has to hear its no)
+    if NEVER_MIND.contains(&t) && to_answer(t) && PERM.lock().unwrap().is_none() {
+        WAITING.lock().unwrap().take();
+        *UNCLEAR.lock().unwrap() = None;
+        show(json!({ "ev": "done", "text": "OK, I left it." }));
+        return stay(0);
+    }
     // these don't wait behind what he's doing
     let busy = super::doer::busy() || PENDING.load(Ordering::SeqCst) > 0;
     // (someone across the room said it: not to him. But when he's busy, stopping is always safe)
@@ -2302,6 +2314,10 @@ fn think(text: &str, unsure: bool) -> End {
     if !super::aicfg::has(super::aicfg::Feature::Phone) {
         return lost(text, &format!("I heard “{text}”, but I don't know how to do that yet."));
     }
+    // (you want to be told how: not one of your files opened because it's called that)
+    if by_hand() && unsure && super::mind::how_to(text) {
+        return lost(text, "");
+    }
     // about what you're looking at: the one that can look at it. ("It's too loud in here" isn't:
     // the model here tells which, in about a second)
     if !agent::quick_to_sort() && screen::points(text) && !agent::is_question(text) {
@@ -2324,6 +2340,14 @@ fn think(text: &str, unsure: bool) -> End {
     }
     came(agent::by_voice(text, unsure), text)
 }
+/// "Open Zebra parade plan.txt?" for "sort out that thing": a file with nothing of what you typed in its name.
+fn out_of_nowhere(q: &str, text: &str) -> bool {
+    let Some(name) = q.rsplit("”. ").next().and_then(|q| q.strip_prefix("Open ")).and_then(|q| q.strip_suffix('?')) else { return false };
+    let Some((name, ext)) = name.rsplit_once('.').filter(|x| (2..=5).contains(&x.1.chars().count()) && !x.1.contains(' ')) else { return false };
+    let (name, text) = (plain(name), plain(text));
+    let end = |w: &str| w.trim_end_matches('s').to_string();
+    !text.split(' ').filter(|w| w.chars().count() > 2 || w.chars().all(|c| c.is_ascii_digit())).any(|w| name.contains(&end(w)) || end(w) == ext.to_lowercase())
+}
 /// What the model made of it.
 fn came(v: Voiced, text: &str) -> End {
     match v {
@@ -2338,7 +2362,11 @@ fn came(v: Voiced, text: &str) -> End {
         }
         Voiced::Cant(t) => End::Huh(t),
         Voiced::Pick(q, v) => ask(&q, v),
+        // typed, "Shall I do that?" asks nothing: he doesn't know what "that" is
+        Voiced::Check(q, _) if by_hand() && (q.ends_with("Shall I do that?") || out_of_nowhere(&q, text)) => lost(text, ""),
         Voiced::Check(q, yes) => {
+            // (what you typed is right there: only what's heard is said back)
+            let q = if by_hand() { q.split_once("”. ").map_or(q.clone(), |x| x.1.to_string()) } else { q };
             let text = text.to_string();
             ask(&q, vec![("Yes".into(), Box::new(move || then(came(yes(), &text)))), ("No".into(), Box::new(|| "OK, I left it.".into()))])
         }
@@ -2399,6 +2427,13 @@ mod tests {
         }
         assert!(matches!(control::plan("do not restart"), Some(control::Outcome::Run(control::Cmd::CancelShutdown))));
         assert!(control::claims("turn on do not disturb") == control::claims("turn off do not disturb"));
+    }
+
+    #[test]
+    fn a_file_out_of_nowhere_isnt_offered() {
+        assert!(out_of_nowhere("I heard “sort out that thing for me”. Open Zebra parade plan.txt?", "sort out that thing for me"));
+        assert!(!out_of_nowhere("Open Zebra parade plan.txt?", "where's my parade thing") && !out_of_nowhere("Open Scan 12.pdf?", "get me the pdfs") && !out_of_nowhere("Open Notepad?", "that writing app") && !out_of_nowhere("Play jazz?", "some music"));
+        crate::odd::each("out_of_nowhere", &|t: &str| { let _ = out_of_nowhere(&format!("Open {t}.txt?"), t); });
     }
 
     #[test]
