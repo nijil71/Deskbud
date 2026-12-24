@@ -17,6 +17,9 @@ use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter};
 
 fn dir() -> PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir().join("deskbud-test-inbox"); // never the running buddy's
+    }
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join("com.deskbud.app")
 }

@@ -292,7 +292,7 @@ test("legs: the planted foot doesn't slide, and it reaches the floor", () => {
   }
 });
 
-import { InboxQueue, stepAside, type InboxItem } from "../src/services/inbox.ts";
+import { Answers, InboxQueue, stepAside, type InboxItem } from "../src/services/inbox.ts";
 
 test("inbox: one at a time in order; cancels and answers move to the next", () => {
   const q = new InboxQueue();
@@ -529,4 +529,23 @@ test("claude: a request that was refused goes with its next step, or when the tu
   assert.ok(w.aloneIn(7, "s1"));
   w.handle({ ...ev("prompt", 0, "", "s2"), win: 7 });
   assert.ok(!w.aloneIn(7, "s1"));
+});
+
+test("Claude's questions: one after the other, and only whole answers go back", () => {
+  const a = new Answers([
+    { ask: "Which framework?", options: [{ label: "React" }, { label: "Vue" }] },
+    { ask: "Which tests?", options: [{ label: "Unit" }, { label: "E2E" }, { label: "None" }], many: true },
+  ]);
+  a.pick(7);
+  assert.equal(a.said.length, 0, "no such choice");
+  assert.equal(a.done(), false);
+  a.pick(1);
+  assert.equal(a.now!.ask, "Which tests?");
+  assert.equal(a.done(), false, "nothing picked yet");
+  a.pick(2); a.pick(1); a.pick(0); a.pick(2);
+  assert.equal(a.result, undefined);
+  assert.equal(a.done(), true);
+  assert.equal(a.result, 'answers:{"Which framework?":"Vue","Which tests?":"Unit, E2E"}');
+  a.pick(0);
+  assert.equal(a.said.length, 2, "a late click changes nothing");
 });

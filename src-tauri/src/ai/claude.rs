@@ -279,7 +279,9 @@ pub fn handle(m: &Value, ask: &str, model_task: &str, model_place: &str) {
     }
     // the answer to "what should Claude do?"
     if parse(ask).is_none() {
-        if let Some(p) = AWAIT.lock().unwrap().take().map(|(_, p)| p) {
+        // (taken out first: Claude can be at it for an hour)
+        let waiting = AWAIT.lock().unwrap().take();
+        if let Some((_, p)) = waiting {
             return start(m, p, ask.trim().to_string(), None);
         }
     }

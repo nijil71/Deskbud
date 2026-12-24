@@ -342,6 +342,12 @@ pub fn parse(said: &str, f: &Front) -> Option<Act> {
     let c = cut(t, &["click on", "click", "tap on", "tap", "press on", "press", "hit", "select"])?;
     let c = cut(c, &["the", "that", "this"]).unwrap_or(c);
     let c = c.trim_end_matches(['.', '!', '?']);
+    // "the message icon on reddit": where it is, when that's what's in front
+    let c = [" on ", " in "].iter().filter_map(|x| c.rfind(x).map(|i| (i, x.len()))).max().filter(|(i, n)| {
+        let at = plain(&c[i + n..]);
+        let at = at.strip_prefix("the ").unwrap_or(&at);
+        at.len() > 2 && (plain(&f.app).contains(at) || format!(" {} ", plain(&f.title)).contains(&format!(" {at} ")))
+    }).map_or(c, |(i, _)| c[..i].trim());
     let bare = cut_end(c, &["button", "link", "tab", "icon", "option", "menu"]).unwrap_or(c).trim();
     (!bare.is_empty() && bare.split(' ').count() <= 7 && !["it", "this", "that", "here", "there"].contains(&plain(bare).as_str())).then(|| Act::Click(bare.to_string()))
 }
@@ -1070,6 +1076,10 @@ fn click(f: &Front, name: &str, sure: bool) -> Did {
     if crate::win::foreground_hwnd() != f.hwnd {
         control::focus(f.hwnd);
         std::thread::sleep(Duration::from_millis(300));
+    }
+    // "the textbox": nothing is called that, but there's only one place to type
+    if ["textbox", "text box", "text field", "input", "input box", "input field", "message box", "chat box", "typing box", "box"].contains(&plain(name).as_str()) && ui::focus_main(f.hwnd) {
+        return Did::Done("The cursor is in the text box.".into());
     }
     // a control with that name, else the words as they're written on the screen (twice: a browser
     // shows what's on its page only a moment after it's first asked)

@@ -40,6 +40,7 @@ html, body {
 .bubble.thought { border-radius: 22px; border-style: dashed; }
 .bubble.thought::after { width: 9px; height: 9px; border: 2.5px solid var(--ui-line); border-radius: 50%; bottom: -16px; transform: translateX(-30%); }
 .bubble code.perm { display: block; margin-top: 4px; padding: 3px 6px; border-radius: 6px; background: rgba(127,127,127,.15); font: 11px/1.35 ui-monospace, "Cascadia Code", Consolas, monospace; white-space: pre-wrap; word-break: break-all; max-height: 10.5em; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; user-select: text; }
+.bubble .choice { display: block; margin-top: 4px; font-size: var(--fs-2); line-height: 1.35; opacity: .8; }
 .bubble .perm-cut { display: block; margin-top: 4px; font-size: var(--fs-2); font-weight: 600; opacity: .75; }
 .bubble-btns { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
 .bubble-btns:empty { display: none; }

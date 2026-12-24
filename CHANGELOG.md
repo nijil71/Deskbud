@@ -5,6 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Answer Claude's questions from his bubble or your phone. When Claude Code asks you something with choices, those choices are now the buttons (before, you only got Allow and Deny). Pick one, pick several, or reply on your phone in your own words.
+- Say no to Claude from your phone and tell it what to do instead: reply to its permission request.
+- Screenshots on your phone come with buttons: a new one, each screen, and the buttons of a question that's open on the PC.
+- Phone assistant: "open gmail on brave and send me a screenshot", "open vs code on screen 2", "what tabs are open in chrome", "how much claude usage is left".
+
+### Fixed
+- Phone assistant: a question he had to ask while working on the PC now comes to your phone instead of the PC's screen, and answering one that leads to another no longer freezes it.
+- Phone assistant: screenshots work however you word them, "click allow" clicks it, and "close that tab" never closes the whole browser.
+
 ## 2.0.0 - 2026-12-23
 
 ### Added

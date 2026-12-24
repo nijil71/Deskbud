@@ -491,10 +491,11 @@ pub fn inbox_cli(args: &[String]) -> i32 {
     inbox::cli_main(args)
 }
 
-/// The buddy answered a question from his inbox ("yes", "no" or "dismiss").
+/// The buddy answered a question from his inbox ("yes", "no", "dismiss", or "answers:{…}" to Claude's
+/// own questions).
 #[tauri::command]
 fn inbox_answer(id: String, answer: String) -> Result<(), String> {
-    if !matches!(answer.as_str(), "yes" | "no" | "dismiss") {
+    if !matches!(answer.as_str(), "yes" | "no" | "dismiss") && !answer.starts_with("answers:{") {
         return Err("bad answer".into());
     }
     inbox::answer(&id, &answer)?;

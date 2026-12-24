@@ -290,11 +290,33 @@ fn call_id(v: &Value) -> String {
     format!("{:x}", h.finish())
 }
 
+/// Claude's own questions (AskUserQuestion): each with its choices. None: not in a shape we know, so
+/// they're answered in Claude Code itself.
+fn questions(v: &Value) -> Option<Value> {
+    let l = v["tool_input"]["questions"].as_array().filter(|_| v["tool_name"] == "AskUserQuestion")?;
+    let text = |x: &Value, n: usize| x.as_str().map(|t| t.trim().chars().take(n).collect::<String>()).filter(|t| !t.is_empty());
+    let mut seen = std::collections::HashSet::new();
+    let out: Vec<Value> = l.iter().filter_map(|q| {
+        // the answer goes back under the question's exact words, so those come whole or not at all
+        let ask = q["question"].as_str().filter(|t| !t.trim().is_empty() && t.chars().count() <= 1500 && seen.insert(t.to_string()))?;
+        let opts: Vec<Value> = q["options"].as_array()?.iter().map(|o| {
+            let label = o["label"].as_str().filter(|t| !t.trim().is_empty() && t.chars().count() <= 200)?;
+            Some(json!({ "label": label, "about": text(&o["description"], 250).unwrap_or_default() }))
+        }).collect::<Option<_>>()?;
+        (1..=8).contains(&opts.len()).then(|| json!({ "ask": ask, "options": opts, "many": q["multiSelect"].as_bool() == Some(true) }))
+    }).collect();
+    (!out.is_empty() && out.len() == l.len() && out.len() <= 6).then(|| json!(out))
+}
+
 /// What the bubble shows for a permission request: the tool and the one thing that matters about it.
 fn perm_request(input: &str, id: &str, ts: u64) -> Value {
     let v: Value = serde_json::from_str(input.trim_start_matches('\u{feff}').trim()).unwrap_or(Value::Null);
     let tool = v["tool_name"].as_str().unwrap_or("a tool").to_string();
-    let detail = call_detail(&v["tool_input"]);
+    // (a plan is what you'd be agreeing to)
+    let detail = match v["tool_input"]["plan"].as_str().filter(|_| tool == "ExitPlanMode") {
+        Some(p) => p.trim().to_string(),
+        None => call_detail(&v["tool_input"]),
+    };
     // the whole thing, so what you allow is what you saw; only a huge one is cut, and says so
     // (the bubble then offers no Allow: that one is answered in the terminal)
     const MAX: usize = 4000;
@@ -307,15 +329,37 @@ fn perm_request(input: &str, id: &str, ts: u64) -> Value {
     });
     if let Some(a) = v["agent_id"].as_str() { out["agent"] = json!(a); }
     if cut { out["cut"] = json!(true); }
+    if let Some(q) = questions(&v) { out["questions"] = q; }
     out
 }
 
 /// The hook's stdout for an answer, or None to let Claude Code ask in the terminal.
-fn perm_output(answer: Option<&str>) -> Option<Value> {
+/// `input`: the request itself. "answers:{question: answer}" are your picks, "no:<words>" is a no with
+/// what Claude should do instead.
+fn perm_output(answer: Option<&str>, input: &str) -> Option<Value> {
+    let v: Value = serde_json::from_str(input.trim_start_matches('\u{feff}').trim()).unwrap_or(Value::Null);
+    let (asks, plan) = (v["tool_name"] == "AskUserQuestion", v["tool_name"] == "ExitPlanMode");
     let decision = match answer? {
+        // a bare yes would tell Claude you answered with nothing
+        "yes" if asks => return None,
+        // (Claude Code wants a plan's own input back with the yes)
+        "yes" if plan => json!({ "behavior": "allow", "updatedInput": v["tool_input"] }),
         "yes" => json!({ "behavior": "allow" }),
         "no" => json!({ "behavior": "deny", "message": "The user denied this from Deskbud." }),
-        _ => return None,
+        a => if let Some(p) = a.strip_prefix("answers:").filter(|_| asks) {
+            let picks: Value = serde_json::from_str(p).ok().filter(Value::is_object)?;
+            // every question answered, or it's asked again in Claude Code
+            if !questions(&v)?.as_array()?.iter().all(|q| picks[q["ask"].as_str().unwrap_or_default()].as_str().is_some_and(|a| !a.trim().is_empty())) {
+                return None;
+            }
+            let mut ti = v["tool_input"].clone();
+            ti["answers"] = picks;
+            json!({ "behavior": "allow", "updatedInput": ti })
+        } else if let Some(why) = a.strip_prefix("no:") {
+            json!({ "behavior": "deny", "message": format!("The user said no to this, and wrote: {}", why.trim()) })
+        } else {
+            return None;
+        },
     };
     Some(json!({ "hookSpecificOutput": { "hookEventName": PERM_EVENT, "decision": decision } }))
 }
@@ -332,7 +376,7 @@ fn perm_hook(input: &str) {
     if got.is_none() {
         let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": id, "ts": now_ms() }));
     }
-    if let Some(out) = perm_output(got.as_deref()) {
+    if let Some(out) = perm_output(got.as_deref(), input) {
         println!("{out}");
     }
 }
@@ -1144,11 +1188,45 @@ mod tests {
         let huge = "a".repeat(5000);
         let v = perm_request(&json!({"tool_name":"Bash","tool_input":{"command":huge}}).to_string(), "p4", 0);
         assert_eq!(v["cut"], true);
-        assert_eq!(perm_output(Some("yes")).unwrap()["hookSpecificOutput"]["decision"]["behavior"], "allow");
-        let deny = perm_output(Some("no")).unwrap();
+        assert_eq!(perm_output(Some("yes"), input).unwrap()["hookSpecificOutput"]["decision"]["behavior"], "allow");
+        let deny = perm_output(Some("no"), input).unwrap();
         assert_eq!(deny["hookSpecificOutput"]["hookEventName"], "PermissionRequest");
         assert_eq!(deny["hookSpecificOutput"]["decision"]["behavior"], "deny");
-        assert!(perm_output(Some("dismiss")).is_none() && perm_output(None).is_none(), "anything else: ask in the terminal");
+        assert!(perm_output(Some("dismiss"), input).is_none() && perm_output(None, input).is_none(), "anything else: ask in the terminal");
+        let why = perm_output(Some("no:use pnpm instead"), input).unwrap();
+        assert_eq!(why["hookSpecificOutput"]["decision"]["behavior"], "deny");
+        assert!(why.to_string().contains("use pnpm instead"));
+        assert!(perm_output(Some("answers:{\"a\":\"b\"}"), input).is_none(), "answers are only for questions");
+    }
+
+    #[test]
+    fn claudes_questions_go_out_with_their_choices_and_come_back_answered() {
+        let ti = json!({ "questions": [
+            { "question": "Which framework?", "header": "Framework", "options": [{ "label": "React", "description": "The usual" }, { "label": "Vue" }], "multiSelect": false },
+            { "question": "Which tests?", "header": "Tests", "options": [{ "label": "Unit" }, { "label": "E2E" }], "multiSelect": true },
+        ] });
+        let input = json!({ "tool_name": "AskUserQuestion", "tool_input": ti, "session_id": "s" }).to_string();
+        let q = &perm_request(&input, "p1", 1)["questions"];
+        assert_eq!((&q[0]["ask"], &q[0]["options"][0], &q[1]["many"]), (&json!("Which framework?"), &json!({ "label": "React", "about": "The usual" }), &json!(true)));
+        // the exact input goes back, with the answers in it
+        let out = perm_output(Some(r#"answers:{"Which framework?":"Svelte, please","Which tests?":"Unit, E2E"}"#), &input).unwrap();
+        let d = &out["hookSpecificOutput"]["decision"];
+        assert_eq!((&d["behavior"], &d["updatedInput"]["questions"], &d["updatedInput"]["answers"]["Which framework?"]), (&json!("allow"), &ti["questions"], &json!("Svelte, please")));
+        // one left out, or a bare yes: Claude Code asks itself, never an empty answer
+        for a in [r#"answers:{"Which framework?":"React"}"#, r#"answers:{"Which framework?":"React","Which tests?":" "}"#, "answers:", "answers:[]", "yes"] {
+            assert!(perm_output(Some(a), &input).is_none(), "{a}");
+        }
+        // a shape we don't know has no choices to show
+        for bad in [json!([]), json!([{ "question": "", "options": [{ "label": "A" }] }]), json!([{ "question": "Q", "options": [] }]), json!([{ "question": "Q", "options": [{ "label": "A" }] }, { "question": "Q", "options": [{ "label": "B" }] }]), json!("x")] {
+            assert!(perm_request(&json!({ "tool_name": "AskUserQuestion", "tool_input": { "questions": bad } }).to_string(), "p", 0).get("questions").is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_plan_is_shown_whole() {
+        let input = json!({ "tool_name": "ExitPlanMode", "tool_input": { "plan": "1. Move the parser\n2. Test it" } }).to_string();
+        assert_eq!(perm_request(&input, "p", 0)["detail"], "1. Move the parser\n2. Test it");
+        assert_eq!(perm_output(Some("yes"), &input).unwrap()["hookSpecificOutput"]["decision"]["updatedInput"]["plan"], "1. Move the parser\n2. Test it");
     }
 
     #[test]

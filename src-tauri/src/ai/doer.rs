@@ -680,7 +680,7 @@ pub(super) fn near(name: &str, w: &str) -> bool {
     (wl.saturating_sub(max)..=wl + max).any(|len| c.windows(len.max(1)).any(|win| lev(&win.iter().collect::<String>(), w) <= max))
 }
 
-fn lev(a: &str, b: &str) -> usize {
+pub(super) fn lev(a: &str, b: &str) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     for i in 1..=a.len() {

@@ -832,6 +832,35 @@ fn decide(w: Want, full: &str) -> Outcome {
     }
 }
 
+/// The open windows some words name, front-most first.
+pub(super) fn called(name: &str) -> Vec<AppWin> {
+    let words: Vec<String> = norm(name).split(' ').filter(|w| !w.is_empty()).map(String::from).collect();
+    if words.is_empty() { Vec::new() } else { find_windows(&words, &app_windows()) }
+}
+
+/// A window over to screen `n`, counted left to right from 1, as big as it was. False: it isn't there now.
+pub(super) fn to_screen(h: isize, n: usize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{IsZoomed, ShowWindow, SW_MAXIMIZE};
+    let mut mons = win::monitors();
+    mons.sort_by_key(|m| (m.bounds.x, m.bounds.y));
+    let Some(to) = n.checked_sub(1).filter(|i| *i < mons.len()) else { return false };
+    if remote_win(h) {
+        return false;
+    }
+    if monitor_of(h, &mons) == to {
+        return true;
+    }
+    let max = unsafe { IsZoomed(hwnd(h)).as_bool() };
+    let Some(r) = window_rect(h) else { return false };
+    let b = &mons[to].work;
+    let (w, t) = (r.w.min(b.w), r.h.min(b.h));
+    put(h, win::Rect { x: b.x + (b.w - w) / 2, y: b.y + (b.h - t) / 2, w, h: t });
+    if max {
+        unsafe { let _ = ShowWindow(hwnd(h), SW_MAXIMIZE); }
+    }
+    monitor_of(h, &mons) == to
+}
+
 /// One of an app's windows: "the other edge", "the chrome with my resume", "the one called notes".
 pub(super) fn one_window(op: WinOp, app: &str, which: &str) -> Outcome {
     let list = app_windows();

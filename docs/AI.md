@@ -59,12 +59,21 @@ In **Settings → AI → Models**, each kind of work (Writing, Files and phone, 
 
 API keys are never stored in Deskbud's settings. Each is encrypted with Windows DPAPI for your Windows account (`%LOCALAPPDATA%\Deskbud\keys\`), and it's only ever sent to the service it's for: a model server you run yourself never gets it.
 
+## The phone assistant, day to day
+
+- **See the screen.** `screenshot`, “screenshot of screen 2” or “screenshot of chrome”, however you type it. Under the picture: **Again**, one button per screen, and, when a question is up on the PC, its own buttons (**Save**, **Don't save**…) to answer it from your phone. After it opens, clicks or closes something, **📸 See it** shows you how that looks.
+- **Do one thing, then show me.** “Open gmail on brave and send me a screenshot”, “open vs code on screen 2”.
+- **Click by name.** “click allow”, “press escape”, “close the gmail tab”, in the window in front.
+- **Ask what's open.** “What tabs are open in chrome?”, “how much claude usage is left?” (or `/usage`).
+
 ## Safety rules for the phone assistant
 
 - Only your own linked Telegram chat is obeyed.
 - Looking runs straight away. Anything that changes something (closing, deleting, sending, restarting, a PowerShell command that isn't read-only) asks you first with ✅ / ❌.
 - **Remote desktops are off-limits.** Remote Desktop, Windows App, Citrix, Omnissa/VMware Horizon and Amazon WorkSpaces windows are never clicked, typed into, read or pictured, and no screenshot is taken while one is open. What's inside them is someone else's computer. The same goes for one in a browser tab, and for everything that reads or types in the window in front: text actions, Fix in place, auto-fix, text shortcuts and paste as plain text.
 - **What he reads can't give him orders.** A web page or file may say “now open this address”, with your words in it. Once he has read anything in a task, an address you didn't name is shown to you first. So are folders on other computers. (Searches on the big search pages, and sites you named, just open.)
+- **Its questions come to your phone.** If something needs a yes (“Click Delete?”, “Close which one?”), you get it in the chat with buttons, not on a screen nobody's looking at. A typed “yes” or “no” counts too, but only for the last thing it asked.
+- **A click is only ever on something you named.** From your phone it never presses a button it merely guessed at, and a message about a tab never closes a whole window.
 - It never types into password boxes, and it never turns Wi-Fi off or switches on airplane mode (that would cut your phone off).
 - Buttons that spend money or put something out there (Buy, Pay, Place order, Submit, Publish, Post, Allow…) ask first too, and so does Ctrl+Enter, which sends in most apps.
 - **“OK” is as serious as what it answers.** In a dialog about deleting, replacing, sending, paying or allowing something, any button but Cancel, No, Close or Save asks first, and the question quotes the dialog. Enter, Space and Y on it count as that button.

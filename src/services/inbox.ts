@@ -2,7 +2,8 @@
 // (`deskbud --page/--ask`), and Claude Code permission requests when approvals are on (cc.rs).
 //   page → he holds up a red sign until you click "Got it"
 //   ask  → your two buttons; the answer goes back to the waiting command
-//   perm → Allow / Deny / Answer in terminal; anything but Allow/Deny lets Claude ask in the terminal
+//   perm → Allow / Deny / Answer in terminal; anything but Allow/Deny lets Claude ask in the terminal.
+//          When Claude asks you something (AskUserQuestion), its own choices are the buttons.
 // While you're away, notify.rs also sends them to your phone and marks them `phone`. A permission
 // request marked so is held (not passed to the terminal) until you answer on the phone or come
 // back; then it shows here as usual. A tap on the phone arrives as a "cancel" that drops it here.
@@ -14,6 +15,37 @@ import { answeredBy, type ClaudeEvent } from "./claude.ts";
 import type { Buddy } from "../buddy/buddy";
 import type { Overlay } from "../ui/overlay";
 
+/** One of Claude's own questions, and what it can be answered with. */
+export interface Question { ask: string; options: { label: string; about?: string }[]; many?: boolean }
+
+/** Answering Claude's questions one by one. */
+export class Answers {
+  readonly said: string[] = [];
+  picked = new Set<number>();
+  readonly questions: Question[];
+  constructor(questions: Question[]) { this.questions = questions; }
+  get now(): Question | undefined { return this.questions[this.said.length]; }
+  /** A choice was clicked: on to the next question, or (when several may be picked) on or off. */
+  pick(i: number) {
+    const q = this.now;
+    if (!q?.options[i]) return;
+    if (!q.many) this.said.push(q.options[i].label);
+    else if (!this.picked.delete(i)) this.picked.add(i);
+  }
+  /** Those are the ones. False: nothing's picked yet. */
+  done(): boolean {
+    const q = this.now;
+    if (!q || !this.picked.size) return false;
+    this.said.push(q.options.filter((_, i) => this.picked.has(i)).map((o) => o.label).join(", "));
+    this.picked.clear();
+    return true;
+  }
+  /** What goes back to Claude's hook (cc.rs), once all are answered. */
+  get result(): string | undefined {
+    return this.now ? undefined : "answers:" + JSON.stringify(Object.fromEntries(this.questions.map((q, i) => [q.ask, this.said[i]])));
+  }
+}
+
 export interface InboxItem {
   kind: "page" | "ask" | "perm" | "cancel";
   id: string;
@@ -22,6 +54,8 @@ export interface InboxItem {
   ts: number;
   /** perm: which call it's about, and the agent that made it (see ClaudeEvent) */
   call?: string; agent?: string;
+  /** perm: Claude is asking you something (not for permission) */
+  questions?: Question[];
   /** also sent to your phone (you were away) */
   phone?: boolean;
   /** held for the phone, and you've come back: show it, don't hold it again */
@@ -86,7 +120,10 @@ export async function setupInbox(c: Ctx) {
   const q = new InboxQueue();
   // permission requests waiting on your phone while you're away
   const held = new Map<string, InboxItem>();
-  const answer = (it: InboxItem, a: "yes" | "no" | "dismiss") => {
+  // how far you are with Claude's questions, if the bubble gets covered halfway
+  const answers = new Map<string, Answers>();
+  const answer = (it: InboxItem, a: "yes" | "no" | "dismiss" | `answers:${string}`) => {
+    answers.delete(it.id);
     invoke("inbox_answer", { id: it.id, answer: a }).catch(() => {});
     next(it.id);
   };
@@ -108,8 +145,8 @@ export async function setupInbox(c: Ctx) {
       c.ui.say(`❓ ${from}${esc(it.text ?? "")}`, {
         html: true, ms: 0, key: key(it.id), prio: PRIO.ask,
         buttons: [
-          { label: esc(it.yes || "Yes"), primary: true, fn: () => answer(it, "yes") },
-          { label: esc(it.no || "No"), fn: () => answer(it, "no") },
+          { label: it.yes || "Yes", primary: true, fn: () => answer(it, "yes") },
+          { label: it.no || "No", fn: () => answer(it, "no") },
         ],
       });
     } else if (it.kind === "perm") {
@@ -121,6 +158,7 @@ export async function setupInbox(c: Ctx) {
       c.chime();
       c.b.play("holdSign", { text: "Claude asks", dur: 3 }, { force: true });
       const where = it.project ? ` in <b>${esc(it.project)}</b>` : "";
+      if (it.questions?.length) return showQuestion(it, where);
       // the whole command, never cut short: the part that matters is often at the end (… && rm -rf x).
       // It scrolls if it's long. Too long even for that: no Allow here, answer it in the terminal.
       const detail = it.detail ? `<code class="perm" tabindex="-1">${esc(it.detail)}</code>` : "";
@@ -135,10 +173,29 @@ export async function setupInbox(c: Ctx) {
     }
   }
 
+  /** Claude's own question, with its choices as the buttons. */
+  function showQuestion(it: InboxItem, where: string) {
+    const a = answers.get(it.id) ?? new Answers(it.questions!);
+    answers.set(it.id, a);
+    const q = a.now;
+    if (!q) return;
+    const n = a.questions.length > 1 ? ` <small>${a.said.length + 1} of ${a.questions.length}</small>` : "";
+    const about = q.options.filter((o) => o.about).map((o) => `<small class="choice"><b>${esc(o.label)}</b> ${esc(short(o.about!, 110))}</small>`).join("");
+    const on = () => { if (a.result) answer(it, a.result as `answers:${string}`); else showQuestion(it, where); };
+    c.ui.say(`❓ Claude asks${where}${n}<br><b>${esc(short(q.ask, 400))}</b>${about}`, {
+      html: true, ms: 0, key: key(it.id), prio: PRIO.ask,
+      buttons: [
+        ...q.options.map((o, i) => ({ label: `${a.picked.has(i) ? "✓ " : ""}${short(o.label, 40)}`, fn: () => { a.pick(i); on(); } })),
+        ...(q.many ? [{ label: "Done", primary: true, fn: () => { a.done(); on(); } }] : []),
+        { label: "Answer in Claude", fn: () => answer(it, "dismiss") },
+      ],
+    });
+  }
+
   await listen<InboxItem>("inbox", ({ payload }) => {
     const wasHead = q.head?.id;
     const headChanged = q.add(payload);
-    if (payload.kind === "cancel") { held.delete(payload.id); c.ui.drop(key(payload.id)); if (wasHead === payload.id) setTimeout(show, 400); }
+    if (payload.kind === "cancel") { held.delete(payload.id); answers.delete(payload.id); c.ui.drop(key(payload.id)); if (wasHead === payload.id) setTimeout(show, 400); }
     else if (headChanged) show();
     c.changed?.();
   });

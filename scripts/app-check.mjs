@@ -471,11 +471,28 @@ try {
       await say({ event: "tool", ts: t + 15000, act: "tool", tool: "AskUserQuestion", call: "c3" });
       const untold = !shows(/needs you/);
       await say({ event: "end", ts: t + 16000 });
-      return { asked, kept, gone, told, untold, answers };
+      // his own question: its choices are the buttons, one question after the other
+      await sleep(500); await clear();
+      const press = async (re) => { [...ui.bubbleBtns.querySelectorAll("button")].find((b) => re.test(b.textContent))?.click(); await sleep(250); };
+      window.__emit("inbox", { kind: "perm", id: "pp2", tool: "AskUserQuestion", detail: "", project: "shop", session: "ccy", ts: t + 20000, questions: [
+        { ask: "Which database should the shop use?", options: [{ label: "SQLite (Recommended)", about: "One file, nothing to install" }, { label: "Postgres", about: "Better once there's more than one server" }], many: false },
+        { ask: "Which tests?", options: [{ label: "Unit", about: "" }, { label: "E2E", about: "" }], many: true },
+      ] });
+      await sleep(300);
+      const ask1 = shows(/Which database/) && !shows(/wants to use/);
+      await press(/Postgres/);
+      const ask2 = shows(/Which tests/) && shows(/2 of 2/);
+      await press(/Unit/); await press(/E2E/);
+      const marked = [...ui.bubbleBtns.querySelectorAll("button")].filter((b) => /✓/.test(b.textContent) || b.querySelector("svg")).length;
+      await press(/Done/);
+      const picked = answers.filter((x) => x.startsWith("pp2:")).join();
+      return { asked, kept, gone, told, untold, answers: answers.filter((x) => x.startsWith("pp1:")), ask1, ask2, marked, picked };
     } finally { window.__TAURI_INTERNALS__.invoke = orig; await clear(); }
   })()`);
   check("claude: a permission bubble stays while something else runs", cl.asked && cl.kept, JSON.stringify(cl));
   check("claude: answered in Claude Code itself, the permission bubble goes", cl.gone && cl.answers.join() === "pp1:dismiss", JSON.stringify(cl));
+  check("claude: its own question shows its choices, one after the other", cl.ask1 && cl.ask2 && cl.marked === 2, JSON.stringify(cl));
+  check("claude: what you picked goes back to it", cl.picked === 'pp2:answers:{"Which database should the shop use?":"Postgres","Which tests?":"Unit, E2E"}', cl.picked);
   check("claude: answered there, 'Claude needs you' goes too", cl.told && cl.untold, JSON.stringify(cl));
   sock.close();
 } finally {

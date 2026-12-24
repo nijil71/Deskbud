@@ -1255,27 +1255,6 @@ fn carry_on(heard: &str, mut said: Vec<String>, done: usize, failed: Option<Stri
 }
 
 /// What a step came to, as the end of a request.
-/// A step's result for Telegram (agent.rs), in words. A question in it is asked on the PC.
-/// …and whether it worked, so that the phone's next step can follow (Err: it didn't, or it asks here).
-pub(super) fn settle_step(d: Did) -> Result<String, String> {
-    match settle(d) {
-        End::Done(t) => Ok(t),
-        End::Huh(t) => Err(t),
-        End::Asked => Err("I asked about that on the PC's screen.".into()),
-        End::Off => Err("Stopped.".into()),
-        _ => Err(String::new()),
-    }
-}
-pub(super) fn settle_words(d: Did) -> String {
-    match settle(d) {
-        End::Done(t) | End::Huh(t) => t,
-        End::Asked => "I asked about that on the PC's screen.".into(),
-        End::Working => "On it: I'll say when it's done.".into(),
-        End::Off => "Stopped.".into(),
-        End::NotMine | End::Later => String::new(),
-    }
-}
-
 fn settle(d: Did) -> End {
     match d {
         Did::Done(t) | Did::Opened(t) => End::Done(t),
@@ -1439,8 +1418,45 @@ fn pick(i: usize) {
     }
 }
 
+thread_local! {
+    /// The order came from your phone: what he asks goes there, not to a screen nobody's looking at.
+    /// Some(None): nothing asked so far.
+    static PHONE: std::cell::RefCell<Option<Option<(String, Wait)>>> = const { std::cell::RefCell::new(None) };
+}
+fn ask_away(q: &str, w: Wait) -> Option<Wait> {
+    PHONE.with(|a| {
+        let mut a = a.borrow_mut();
+        if a.is_none() {
+            return Some(w);
+        }
+        *a = Some(Some((q.to_string(), w)));
+        None
+    })
+}
+/// A step for your phone: done, or not, or a question with what each answer does.
+pub(super) fn from_phone(d: Did) -> Did {
+    away(Box::new(move || settle(d)))
+}
+fn away(f: Box<dyn FnOnce() -> End>) -> Did {
+    let was = PHONE.replace(Some(None));
+    let e = f();
+    let asked = PHONE.replace(was).flatten();
+    match (e, asked) {
+        (End::Asked, Some((q, Wait::Pick(v)))) => Did::Choose(q, v.into_iter().map(|(n, f)| (n, Box::new(move || away(Box::new(move || after(f())))) as tasks::Act)).collect()),
+        (End::Asked, Some((q, Wait::Fill(f)))) => Did::Fill(q, f),
+        (End::Asked, Some((q, w))) => Did::Fill(q, Box::new(move |t| away(Box::new(move || reply(w, &t).unwrap_or_else(|| End::Huh("I didn't get that, so I left it.".into())))))),
+        (End::Asked, None) => Did::Cant("I asked about that on the PC's screen.".into()),
+        (End::Done(t), _) => Did::Done(t),
+        (End::Huh(t), _) => Did::Cant(t),
+        (End::Working, _) => Did::Done("On it: I'll say when it's done.".into()),
+        (End::Off, _) => Did::Cant("Stopped.".into()),
+        (End::NotMine | End::Later, _) => Did::Done(String::new()),
+    }
+}
+
 /// Ask, with a button for each answer; saying it works too.
 fn ask(q: &str, v: Vec<(String, Do)>) -> End {
+    let Some(Wait::Pick(v)) = ask_away(q, Wait::Pick(v)) else { return End::Asked };
     // (a task on the PC waits a minute for its answer: so does the question)
     let ms = if PERM.lock().unwrap().is_some() { 60_000 } else { 22_000 };
     show(json!({ "ev": "ask", "text": q, "options": v.iter().map(|x| &x.0).collect::<Vec<_>>(), "ms": ms }));
@@ -1448,6 +1464,7 @@ fn ask(q: &str, v: Vec<(String, Do)>) -> End {
     End::Asked
 }
 fn ask_for(q: &str, w: Wait) -> End {
+    let Some(w) = ask_away(q, w) else { return End::Asked };
     show(json!({ "ev": "ask", "text": q, "options": [] }));
     *WAITING.lock().unwrap() = Some((Instant::now(), w));
     End::Asked
@@ -1877,30 +1894,48 @@ fn closing(o: &str, f: &screen::Front) -> Option<End> {
     // "the Gmail tab in Brave"
     let what = what.split_once(" tab ").filter(|x| x.1.starts_with("in ") || x.1.starts_with("on ")).map_or(what, |x| x.0);
     let what = what.trim_end_matches(" tab").trim_end_matches(" page").trim_end_matches(" website");
+    let tab = p.split(' ').any(|w| w == "tab");
     // "close this tab" in Notepad or VS Code
     let tabs = p.ends_with(" tab") && ["notepad", "code", "cursor"].contains(&f.exe.as_str());
-    if what.contains("window") || what.contains("all") {
+    // ("wallpaper" isn't "all")
+    if what.split(' ').any(|w| ["window", "windows", "all"].contains(&w)) {
         return None;
     }
-    let this = ["this", "it", "that", "this one", "this video", "video"].contains(&what);
+    let this = ["this", "it", "that", "this one", "that one", "this video", "video", "tab", "current", "the current"].contains(&what);
+    // "that sound booster tab": the one called that
+    let what = if this { what } else { ["this ", "that ", "current "].iter().find_map(|v| what.strip_prefix(v)).unwrap_or(what) };
     // the browser by its own name is the browser
     let named = !is_it(what, &f.app, &f.exe) && format!(" {} ", plain(&f.title)).contains(&format!(" {what} ")) && what.len() > 2 && what != "browser";
     if (f.browser() || tabs) && (this || named) {
+        return Some(on_screen(&screen::Act::CloseTab, f, false));
+    }
+    // you said a tab: whatever happens from here, a whole window never closes for it
+    let no_tab = |t: String| if tab { Some(End::Huh(t)) } else { None };
+    // "close the Brave tab": the one that's open in Brave
+    if tab && !this && f.browser() && is_it(what, &f.app, &f.exe) {
         return Some(on_screen(&screen::Act::CloseTab, f, false));
     }
     // another tab, or a browser behind this window: never the whole browser because one of its tabs
     // is called that (it nearly closed Brave for "close Gmail", 2026-12-17)
     let ws = control::app_windows();
     if this || what.len() < 3 || what == "browser" || ws.iter().any(|w| is_it(what, &w.app, &w.exe)) {
-        return None;
+        let browser = ws.iter().find(|w| tab && !this && !w.remote && !w.minimized && is_it("", &w.app, &w.exe) && (what == "browser" || is_it(what, &w.app, &w.exe)));
+        let up = browser.filter(|w| control::focus(w.hwnd)).and_then(|w| {
+            std::thread::sleep(Duration::from_millis(350));
+            screen::front().filter(|f| f.hwnd == w.hwnd && f.browser())
+        });
+        return match up {
+            Some(f) => Some(on_screen(&screen::Act::CloseTab, &f, false)),
+            None => no_tab("I'm not sure which tab you mean, so I closed nothing. Tell me a word from its title.".into()),
+        };
     }
     let bs: Vec<(isize, String)> = ws.iter().filter(|w| !w.remote && is_it("", &w.app, &w.exe)).map(|w| (w.hwnd, w.app.clone())).collect();
     if bs.is_empty() {
-        return None;
+        return no_tab("There's no browser open, so there's no tab to close.".into());
     }
     let has = |t: &str| format!(" {} ", plain(t)).contains(&format!(" {what} "));
     // a window of something else is called that: control.rs's
-    if ws.iter().any(|w| !bs.iter().any(|b| b.0 == w.hwnd) && has(&w.title)) {
+    if !tab && ws.iter().any(|w| !bs.iter().any(|b| b.0 == w.hwnd) && has(&w.title)) {
         return None;
     }
     let h = match super::doer::ui::pick_tab(&bs, what) {
@@ -1908,7 +1943,7 @@ fn closing(o: &str, f: &screen::Front) -> Option<End> {
         Err(e) if e.contains("tabs have") => return Some(End::Huh(format!("There's more than one {what} tab, so I closed nothing. Go to the one you mean and say “close this tab”."))),
         // (the browser it's in isn't what you asked to close)
         Err(_) if ws.iter().any(|w| bs.iter().any(|b| b.0 == w.hwnd) && has(&w.title)) => return Some(End::Huh(format!("I couldn't get to the {what} tab, so I closed nothing."))),
-        Err(_) => return None,
+        Err(_) => return no_tab(format!("I can't see a {what} tab, so I closed nothing.")),
     };
     control::focus(h);
     std::thread::sleep(Duration::from_millis(350));

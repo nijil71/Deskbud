@@ -116,7 +116,12 @@ fn cfg_cell() -> &'static Mutex<Option<Cfg>> {
 }
 
 fn cfg() -> Option<Cfg> {
-    cfg_cell().lock().unwrap().clone()
+    #[cfg(test)]
+    return Some(fake::cfg());
+    #[cfg(not(test))]
+    {
+        cfg_cell().lock().unwrap().clone()
+    }
 }
 
 fn set_cfg(c: Option<Cfg>) -> Result<(), String> {
@@ -230,6 +235,10 @@ struct ApiErr {
 }
 
 fn api(token: &str, method: &str, body: Value, secs: u64) -> Result<Value, ApiErr> {
+    #[cfg(test)]
+    if token == fake::TOKEN {
+        return Ok(fake::sent(method, body));
+    }
     let url = format!("https://api.telegram.org/bot{token}/{method}");
     match crate::net::post_json(&url, &body.to_string(), Duration::from_secs(secs)) {
         Err(e) => Err(ApiErr { code: 0, desc: e, retry: None }),
@@ -542,12 +551,24 @@ pub fn set_options(o: Options) -> Result<(), String> {
     Ok(())
 }
 
-/// "/claude" in the bot's command menu while it answers it.
+/// The bot's command menu: "/claude" while it answers it, and the phone assistant's while that's on.
+fn commands(c: &Cfg, agent: bool) -> Vec<Value> {
+    let one = |k: &str, d: &str| json!({ "command": k, "description": d });
+    let mut v = Vec::new();
+    if c.status {
+        v.push(one("claude", "What Claude Code is doing right now"));
+    }
+    if agent && c.handoff {
+        v.extend([one("screenshot", "What's on the PC's screen"), one("usage", "How much Claude usage is left"), one("pc", "What I can change on the PC"), one("cancel", "Stop what I'm doing"), one("help", "Things to ask me")]);
+    }
+    v
+}
 fn bot_commands(c: &Cfg) {
     let c = c.clone();
     std::thread::spawn(move || {
-        let _ = if c.status {
-            api(&c.token, "setMyCommands", json!({ "commands": [{ "command": "claude", "description": "What Claude Code is doing right now" }] }), 20)
+        let v = commands(&c, crate::ai::agent::active());
+        let _ = if !v.is_empty() {
+            api(&c.token, "setMyCommands", json!({ "commands": v }), 20)
         } else {
             api(&c.token, "deleteMyCommands", json!({}), 20)
         };
@@ -881,6 +902,7 @@ fn to_claude(c: &Cfg, m: &Value, text: &str) -> bool {
 // ---------------------------------------------------------------- questions with buttons
 
 /// A question on your phone, waiting for a tap.
+#[derive(Clone)]
 struct Ask {
     id: String,
     msg: i64,
@@ -889,6 +911,197 @@ struct Ask {
     yes: String,
     no: String,
     perm: bool,
+    /// no Allow: it was too long to show whole
+    cut: bool,
+    /// Claude's own questions, answered one after the other
+    asks: Option<Asks>,
+}
+
+/// Claude's questions (cc.rs `questions`), and your answers so far.
+#[derive(Clone, Default)]
+struct Asks {
+    project: String,
+    q: Vec<Value>,
+    said: Vec<String>,
+    /// more than one may be picked: which are, for the question on now
+    picked: Vec<usize>,
+}
+impl Asks {
+    fn now(&self) -> Option<&Value> {
+        self.q.get(self.said.len())
+    }
+    fn labels(q: &Value) -> Vec<String> {
+        q["options"].as_array().into_iter().flatten().filter_map(|o| o["label"].as_str().map(String::from)).collect()
+    }
+    /// What you've answered so far, and the question that's on.
+    fn html(&self, can_write: bool) -> String {
+        let at = if self.project.is_empty() { String::new() } else { format!(" in <b>{}</b>", h(&self.project)) };
+        let n = if self.q.len() > 1 && self.now().is_some() { format!(" ({} of {})", self.said.len() + 1, self.q.len()) } else { String::new() };
+        let mut t = format!("❓ Claude asks{at}{n}");
+        let cut = |s: &str, n: usize| -> String { if s.chars().count() > n { s.chars().take(n).collect::<String>() + "…" } else { s.into() } };
+        for (q, a) in self.q.iter().zip(&self.said) {
+            t += &format!("\n\n{}\n→ <b>{}</b>", h(&cut(q["ask"].as_str().unwrap_or_default(), 200)), h(&cut(a, 200)));
+        }
+        if let Some(q) = self.now() {
+            t += &format!("\n\n<b>{}</b>", h(q["ask"].as_str().unwrap_or_default()));
+            for (i, o) in q["options"].as_array().into_iter().flatten().enumerate() {
+                t += &format!("\n{}. {}", i + 1, h(o["label"].as_str().unwrap_or_default()));
+                if let Some(d) = o["about"].as_str().filter(|d| !d.is_empty()) {
+                    t += &format!(": <i>{}</i>", h(d));
+                }
+            }
+            let many = q["many"] == true;
+            t += match (many, can_write) {
+                (true, true) => "\n\nPick any that fit, then Done. Or reply to this message in your own words.",
+                (true, false) => "\n\nPick any that fit, then Done.",
+                (false, true) => "\n\nOr reply to this message in your own words.",
+                _ => "",
+            };
+        }
+        t
+    }
+    /// A button per choice, on its own line. Its number says which question it's for, so a second tap
+    /// on the last one never answers the next.
+    fn keys(&self, id: &str) -> Value {
+        let at = self.said.len();
+        let mut rows: Vec<Value> = Vec::new();
+        if let Some(q) = self.now() {
+            let many = q["many"] == true;
+            for (i, l) in Self::labels(q).iter().enumerate() {
+                let mark = if self.picked.contains(&i) { "✅ " } else if many { "▫️ " } else { "" };
+                rows.push(json!([{ "text": format!("{mark}{}", l.chars().take(60).collect::<String>()), "callback_data": format!("q{at}.{i}:{id}") }]));
+            }
+            if many {
+                rows.push(json!([{ "text": "Done", "callback_data": format!("q{at}.d:{id}") }]));
+            }
+        }
+        rows.push(json!([{ "text": "Answer on the PC", "callback_data": format!("t:{id}") }]));
+        json!({ "inline_keyboard": rows })
+    }
+    /// A tap: what to say about it.
+    fn tap(&mut self, at: usize, opt: Option<usize>) -> &'static str {
+        if at != self.said.len() {
+            return "Already answered";
+        }
+        let Some(q) = self.now().cloned() else { return "Already answered" };
+        let labels = Self::labels(&q);
+        match opt {
+            Some(i) if i >= labels.len() => return "",
+            Some(i) if q["many"] == true => {
+                match self.picked.iter().position(|x| *x == i) {
+                    Some(p) => { self.picked.remove(p); }
+                    None => self.picked.push(i),
+                }
+                return "";
+            }
+            Some(i) => self.said.push(labels[i].clone()),
+            None if self.picked.is_empty() => return "Pick at least one first",
+            None => {
+                self.picked.sort();
+                self.said.push(self.picked.iter().map(|i| labels[*i].clone()).collect::<Vec<_>>().join(", "));
+            }
+        }
+        self.picked.clear();
+        "Got it"
+    }
+    /// Your own words: a choice by its number or name, else exactly what you wrote.
+    fn write(&mut self, text: &str) {
+        let Some(q) = self.now().cloned() else { return };
+        let labels = Self::labels(&q);
+        let t = text.trim().trim_end_matches('.');
+        let one = |t: &str| t.parse::<usize>().ok().and_then(|n| labels.get(n.wrapping_sub(1))).or_else(|| labels.iter().find(|l| l.trim().eq_ignore_ascii_case(t))).cloned();
+        let parts: Vec<Option<String>> = t.split([',', '&']).flat_map(|p| p.split(" and ")).map(|p| one(p.trim())).collect();
+        let said = match one(t) {
+            Some(l) => l,
+            None if q["many"] == true && parts.iter().all(Option::is_some) => parts.into_iter().flatten().collect::<Vec<_>>().join(", "),
+            None => text.trim().to_string(),
+        };
+        self.picked.clear();
+        self.said.push(said);
+    }
+    fn answers(&self) -> Option<String> {
+        (self.now().is_none()).then(|| format!("answers:{}", Value::Object(self.q.iter().zip(&self.said).map(|(q, a)| (q["ask"].as_str().unwrap_or_default().to_string(), json!(a))).collect())))
+    }
+}
+/// "q0.2:<id>" → (question 0, choice 2, id); "q0.d:<id>": done picking.
+fn parse_pick(data: &str) -> Option<(usize, Option<usize>, &str)> {
+    let (k, id) = data.strip_prefix('q')?.split_once(':')?;
+    let (at, o) = k.split_once('.')?;
+    let o = if o == "d" { None } else { Some(o.parse().ok()?) };
+    Some((at.parse().ok()?, o, id))
+}
+/// What you type in the chat is read (else only button taps are).
+fn reads(c: &Cfg) -> bool {
+    c.handoff || c.status || c.reply
+}
+
+/// One of Claude's questions was answered: the next one, or all the answers to Claude.
+fn asked_on(c: &Cfg, a: &Ask) {
+    let Some(asks) = &a.asks else { return };
+    if let Some(ans) = asks.answers() {
+        take_ask(&a.id);
+        let ok = crate::inbox::answer(&a.id, &ans).is_ok();
+        let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": a.id, "ts": 0 }));
+        let mut done = a.clone();
+        done.html = asks.html(false);
+        return finish(c, &done, if ok { "📱 Sent to Claude." } else { "⚠️ Couldn't pass that on: answer it on the PC." });
+    }
+    let _ = api(&c.token, "editMessageText", json!({ "chat_id": c.chat, "message_id": a.msg, "text": asks.html(reads(c)), "parse_mode": "HTML", "reply_markup": asks.keys(&a.id) }), 20);
+}
+
+/// A reply to a question with buttons, in your own words. true: it was one.
+fn wrote_back(c: &Cfg, m: &Value, text: &str) -> bool {
+    let Some(to) = m["reply_to_message"]["message_id"].as_i64() else { return false };
+    let Some(a) = ASKS.lock().unwrap().iter().find(|a| a.msg == to).cloned() else { return false };
+    let say = |t: &str| {
+        let _ = api(&c.token, "sendMessage", json!({ "chat_id": c.chat, "text": t, "reply_parameters": { "message_id": m["message_id"], "allow_sending_without_reply": true } }), 20);
+    };
+    if text.is_empty() {
+        say("I can only pass text on there. Type your answer, or tap a button.");
+        return true;
+    }
+    if a.asks.is_some() {
+        let now = {
+            let mut v = ASKS.lock().unwrap();
+            let Some(x) = v.iter_mut().find(|x| x.id == a.id) else { return true };
+            if let Some(q) = &mut x.asks { q.write(text); }
+            x.clone()
+        };
+        ack(c, m);
+        asked_on(c, &now);
+        return true;
+    }
+    let t = text.trim().trim_end_matches(['.', '!']).to_lowercase();
+    let yes = ["yes", "y", "allow", "ok", "okay", "sure", "yep", "yeah", "go ahead", "approve", "approved"].contains(&t.as_str()) || (!a.perm && t == a.yes.to_lowercase());
+    let no = ["no", "n", "deny", "nope", "don't", "dont", "stop"].contains(&t.replace('’', "'").as_str()) || (!a.perm && t == a.no.to_lowercase());
+    let ans = match (yes, no) {
+        (true, _) if a.cut => {
+            say("That one was too long to show in full, so I can't allow it from here. Reply with what Claude should do instead, or answer it on the PC.");
+            return true;
+        }
+        (true, _) => "yes".to_string(),
+        (_, true) => "no".to_string(),
+        // like Claude Code's own "no, and tell Claude what to do differently"
+        _ if a.perm => format!("no:{}", text.trim()),
+        _ => {
+            say(&format!("That one only takes “{}” or “{}”.", a.yes, a.no));
+            return true;
+        }
+    };
+    if take_ask(&a.id).is_none() {
+        say("That one's answered already.");
+        return true;
+    }
+    if let Err(e) = crate::inbox::answer(&a.id, &ans) {
+        set_err(&e);
+        say("Couldn't pass that on.");
+        return true;
+    }
+    let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": a.id, "ts": 0 }));
+    ack(c, m);
+    let l = if ans.starts_with("no:") { "Denied, and Claude got what you wrote".to_string() } else { format!("{} from your phone", label(&a, &ans)) };
+    finish(c, &a, &format!("📱 {l}"));
+    true
 }
 
 static ASKS: Mutex<Vec<Ask>> = Mutex::new(Vec::new());
@@ -985,7 +1198,7 @@ fn item_message(v: &Value) -> Option<(String, Vec<Value>)> {
             // what you allow is what you saw: a request too long to show whole gets no Allow
             let cut = v["cut"].as_bool() == Some(true) || detail.chars().count() > MAX_DETAIL;
             let shown: String = detail.chars().take(MAX_DETAIL).collect();
-            let mut html = format!("🔐 Claude wants to use <b>{}</b>", h(if tool.is_empty() { "a tool" } else { &tool }));
+            let mut html = if tool == "ExitPlanMode" { "📋 Claude has a plan".to_string() } else { format!("🔐 Claude wants to use <b>{}</b>", h(if tool.is_empty() { "a tool" } else { &tool })) };
             if !project.is_empty() {
                 html += &format!(" in <b>{}</b>", h(&project));
             }
@@ -1022,6 +1235,7 @@ fn label(a: &Ask, ans: &str) -> String {
     match (ans, a.perm) {
         ("yes", true) => "Allowed".into(),
         ("no", true) => "Denied".into(),
+        (a, true) if a.starts_with("answers:") => "answered".into(),
         ("yes", false) => a.yes.clone(),
         ("no", false) => a.no.clone(),
         _ => "left for the terminal".into(),
@@ -1096,9 +1310,17 @@ fn send_item(c: &Cfg, v: &Value) {
     }
     let id = v["id"].as_str().unwrap_or_default().to_string();
     let perm = v["kind"] == "perm";
-    let Some((html, buttons)) = item_message(v) else { return };
+    let Some((mut html, buttons)) = item_message(v) else { return };
+    let asks = v["questions"].as_array().filter(|q| perm && !q.is_empty()).map(|q| Asks { project: v["project"].as_str().unwrap_or_default().trim().into(), q: q.clone(), ..Default::default() });
+    if let Some(a) = &asks {
+        html = a.html(reads(c));
+    } else if perm && reads(c) {
+        html += "\n<i>Reply to this to say no and tell Claude what to do instead.</i>";
+    }
     let mut body = json!({ "chat_id": c.chat, "text": html, "parse_mode": "HTML", "link_preview_options": { "is_disabled": true } });
-    if !buttons.is_empty() {
+    if let Some(a) = &asks {
+        body["reply_markup"] = a.keys(&id);
+    } else if !buttons.is_empty() {
         body["reply_markup"] = json!({ "inline_keyboard": [buttons] });
     }
     match api(&c.token, "sendMessage", body, 20) {
@@ -1108,7 +1330,7 @@ fn send_item(c: &Cfg, v: &Value) {
                 return;
             }
             let label = |k: &str, d: &str| v[k].as_str().filter(|s| !s.trim().is_empty()).unwrap_or(d).trim().to_string();
-            ASKS.lock().unwrap().push(Ask { id, msg: m["message_id"].as_i64().unwrap_or(0), html, yes: label("yes", "Yes"), no: label("no", "No"), perm });
+            ASKS.lock().unwrap().push(Ask { id, msg: m["message_id"].as_i64().unwrap_or(0), html, yes: label("yes", "Yes"), no: label("no", "No"), perm, cut: v["cut"] == true || v["detail"].as_str().is_some_and(|d| d.chars().count() > MAX_DETAIL), asks });
             poller();
         }
         Err(e) => {
@@ -1160,6 +1382,28 @@ fn on_callback(c: &Cfg, q: &Value) {
         return;
     }
     if crate::ai::agent::on_callback(q) { return; }
+    // one of Claude's own questions
+    if let Some((at, opt, id)) = q["data"].as_str().and_then(parse_pick) {
+        let now = {
+            let mut v = ASKS.lock().unwrap();
+            v.iter_mut().find(|a| a.id == id).and_then(|a| {
+                let said = a.asks.as_mut()?.tap(at, opt);
+                Some((a.clone(), said))
+            })
+        };
+        let Some((a, said)) = now else {
+            reply("Already answered");
+            if let Some(m) = q["message"]["message_id"].as_i64() {
+                let _ = api(&c.token, "editMessageReplyMarkup", json!({ "chat_id": c.chat, "message_id": m }), 15);
+            }
+            return;
+        };
+        reply(said);
+        if said.is_empty() || said == "Got it" {
+            asked_on(c, &a);
+        }
+        return;
+    }
     let Some((ans, id)) = q["data"].as_str().and_then(parse_cb) else { return reply("") };
     let Some(a) = take_ask(id) else {
         reply("Already answered");
@@ -1184,6 +1428,9 @@ fn on_callback(c: &Cfg, q: &Value) {
 /// Long-polls Telegram for button taps (while a question is open) and, with the phone handoff or
 /// "/claude" on, for what you send the bot. Pauses while a new link is being made (that polls on its own).
 fn poller() {
+    if cfg!(test) {
+        return;
+    }
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
         std::thread::spawn(|| {
@@ -1202,7 +1449,7 @@ fn poller() {
                 }
                 // your replies to a finished Claude are messages too (asked for whenever replying is
                 // on, so a poll begun before a session started waiting doesn't leave them out)
-                let messages = c.handoff || c.status || c.reply;
+                let messages = reads(&c);
                 let kinds = if messages { json!(["callback_query", "message"]) } else { json!(["callback_query"]) };
                 let mut body = json!({ "timeout": 25, "allowed_updates": kinds });
                 if let Some((_, o)) = offset.as_ref().filter(|o| o.1 > 0) {
@@ -1254,7 +1501,7 @@ pub fn start(app: tauri::AppHandle) {
     // the hooks read the switch from a file: keep it in step (and its menu entry)
     let c = cfg();
     crate::ccnow::set_enabled(c.as_ref().is_some_and(|c| c.status));
-    if let Some(c) = c.filter(|c| c.status) {
+    if let Some(c) = c.filter(|c| !commands(c, crate::ai::agent::active()).is_empty()) {
         bot_commands(&c);
     }
     // the reply hook follows its switch (the waiting itself is armed by the presence worker, whose
@@ -1383,6 +1630,10 @@ fn receive(c: &Cfg, m: &Value) {
         let _ = api(&c.token, "sendMessage", json!({ "chat_id": c.chat, "text": t, "reply_parameters": { "message_id": m["message_id"], "allow_sending_without_reply": true } }), 20);
     };
     let text = m["text"].as_str().unwrap_or_default().trim();
+    // in your own words, to one of the questions with buttons
+    if wrote_back(c, m, text) {
+        return;
+    }
     // a reply to Claude, while a finished session waits for one
     if to_claude(c, m, text) {
         return;
@@ -1461,7 +1712,14 @@ pub(crate) fn linked_chat() -> Option<i64> {
 /// One Bot API call; errors in plain words.
 pub(crate) fn bot_call(method: &str, body: Value, secs: u64) -> Result<Value, String> {
     let c = cfg().ok_or("Telegram isn't linked")?;
-    api(&c.token, method, body, secs).map_err(|e| explain(&e))
+    match api(&c.token, method, body.clone(), secs) {
+        // too many at once: Telegram says how long to wait, and an answer shouldn't get lost over it
+        Err(e) if e.code == 429 && e.retry.is_some_and(|s| s <= 30) => {
+            std::thread::sleep(Duration::from_secs(e.retry.unwrap_or(1) + 1));
+            api(&c.token, method, body, secs).map_err(|e| explain(&e))
+        }
+        r => r.map_err(|e| explain(&e)),
+    }
 }
 
 /// A file you sent the bot, by its file_id (up to 20 MB, Telegram's limit for bots).
@@ -1475,6 +1733,14 @@ pub(crate) fn bot_file(file_id: &str) -> Result<Vec<u8>, String> {
 /// Upload bytes to your chat with `method` (sendPhoto, sendDocument…) as its `field`.
 pub(crate) fn bot_upload(method: &str, field: &str, name: &str, data: &[u8], extra: &[(&str, String)]) -> Result<Value, String> {
     let c = cfg().ok_or("Telegram isn't linked")?;
+    #[cfg(test)]
+    if c.token == fake::TOKEN {
+        let mut b = json!({ "file": name, "bytes": data.len() });
+        for (k, v) in extra {
+            b[*k] = json!(v);
+        }
+        return Ok(fake::sent(method, b));
+    }
     let mut fields = vec![("chat_id", c.chat.to_string())];
     fields.extend(extra.iter().cloned());
     let url = format!("https://api.telegram.org/bot{}/{method}", c.token);
@@ -1756,9 +2022,122 @@ fn send_status(c: &Cfg, edit: Option<i64>) -> Result<(), ApiErr> {
     }
 }
 
+/// A Telegram that only writes down what it's told: no test ever messages your real phone.
+#[cfg(test)]
+pub(crate) mod fake {
+    use super::*;
+    pub const TOKEN: &str = "1:test";
+    pub const CHAT: i64 = 7;
+    static SENT: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+    /// Tests that look at what was sent, one at a time.
+    pub static ONE: Mutex<()> = Mutex::new(());
+    pub(super) fn cfg() -> Cfg {
+        Cfg { token: TOKEN.into(), chat: CHAT, handoff: true, status: true, reply: true, approvals: true, ..Default::default() }
+    }
+    pub fn sent(method: &str, body: Value) -> Value {
+        let mut v = SENT.lock().unwrap();
+        v.push((method.into(), body));
+        json!({ "message_id": 1000 + v.len(), "date": 1 })
+    }
+    /// All that was sent since the last look (typing and reactions left out).
+    pub fn take() -> Vec<(String, Value)> {
+        std::mem::take(&mut *SENT.lock().unwrap()).into_iter().filter(|x| !["sendChatAction", "setMessageReaction"].contains(&x.0.as_str())).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn two_questions() -> Asks {
+        Asks { project: "demo <1>".into(), q: vec![
+            json!({ "ask": "Which <framework>?", "options": [{ "label": "React", "about": "The usual" }, { "label": "Vue", "about": "" }], "many": false }),
+            json!({ "ask": "Which tests?", "options": [{ "label": "Unit", "about": "" }, { "label": "E2E", "about": "" }, { "label": "None", "about": "" }], "many": true }),
+        ], ..Default::default() }
+    }
+
+    #[test]
+    fn claudes_questions_one_after_the_other() {
+        let mut a = two_questions();
+        let t = a.html(true);
+        assert!(t.contains("(1 of 2)") && t.contains("Which &lt;framework&gt;?") && t.contains("1. React: <i>The usual</i>") && !t.contains("Which tests?"), "{t}");
+        assert_eq!(a.keys("p1")["inline_keyboard"][1][0]["callback_data"], "q0.1:p1");
+        assert_eq!(a.tap(0, Some(9)), "");
+        assert_eq!(a.tap(0, Some(1)), "Got it");
+        assert_eq!(a.tap(0, Some(0)), "Already answered", "a second tap isn't for the next question");
+        assert_eq!(a.tap(1, None), "Pick at least one first");
+        a.tap(1, Some(1));
+        a.tap(1, Some(0));
+        a.tap(1, Some(2));
+        a.tap(1, Some(2)); // off again
+        assert_eq!(a.keys("p1")["inline_keyboard"][0][0]["text"], "✅ Unit");
+        assert!(a.answers().is_none());
+        a.tap(1, None);
+        let v: Value = serde_json::from_str(a.answers().unwrap().strip_prefix("answers:").unwrap()).unwrap();
+        assert_eq!(v, json!({ "Which <framework>?": "Vue", "Which tests?": "Unit, E2E" }));
+        assert_eq!(a.tap(2, Some(0)), "Already answered");
+    }
+
+    #[test]
+    fn a_question_answered_in_words() {
+        let ans = |first: &str, second: &str| {
+            let mut a = two_questions();
+            a.write(first);
+            a.write(second);
+            a.said
+        };
+        assert_eq!(ans("2", "1, 3"), ["Vue", "Unit, None"]);
+        assert_eq!(ans("react.", "unit and e2e"), ["React", "Unit, E2E"]);
+        assert_eq!(ans("Svelte, but only for the admin page", "whatever is fast"), ["Svelte, but only for the admin page", "whatever is fast"]);
+        assert_eq!(ans("9", "0"), ["9", "0"]);
+        assert_eq!(parse_pick("q1.d:p-1"), Some((1, None, "p-1")));
+        assert_eq!(parse_pick("q0.12:p1"), Some((0, Some(12), "p1")));
+        for bad in ["q", "q1", "q1:p", "qx.1:p", "y:p1", "q1.:p", ""] {
+            assert_eq!(parse_pick(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_question_from_start_to_finish_on_the_phone() {
+        let _one = fake::ONE.lock().unwrap_or_else(|e| e.into_inner());
+        fake::take();
+        let c = fake::cfg();
+        let id = format!("ptest{}", std::process::id());
+        send_item(&c, &json!({ "kind": "perm", "id": id, "tool": "AskUserQuestion", "project": "demo", "questions": two_questions().q }));
+        let msg = ASKS.lock().unwrap().iter().find(|a| a.id == id).unwrap().msg;
+        let out = fake::take();
+        assert!(out[0].1["text"].as_str().unwrap().contains("Claude asks") && !out[0].1.to_string().contains("Allow"), "{out:?}");
+        let tap = |d: &str| on_callback(&c, &json!({ "id": "1", "from": { "id": c.chat }, "data": format!("{d}:{id}"), "message": { "message_id": msg } }));
+        tap("q0.0");
+        assert!(fake::take().iter().any(|(m, b)| m == "editMessageText" && b["text"].as_str().unwrap().contains("Which tests?")));
+        assert!(ASKS.lock().unwrap().iter().any(|a| a.id == id), "one more to answer");
+        // the second in words, as a reply to it
+        assert!(wrote_back(&c, &json!({ "message_id": 5, "reply_to_message": { "message_id": msg } }), "2"));
+        assert!(!ASKS.lock().unwrap().iter().any(|a| a.id == id));
+        let got = crate::inbox::wait_answer(&id, Duration::from_secs(1)).unwrap();
+        assert!(got.starts_with("answers:") && got.contains("React") && got.contains("E2E"), "{got}");
+        assert!(fake::take().iter().any(|(m, b)| m == "editMessageText" && b["text"].as_str().unwrap().contains("Sent to Claude") && b["reply_markup"].is_null()));
+        tap("q1.0"); // a late tap
+        assert!(fake::take().iter().any(|(_, b)| b["text"] == "Already answered"));
+        // someone else's tap or reply never counts
+        on_callback(&c, &json!({ "id": "1", "from": { "id": 8 }, "data": format!("q0.0:{id}") }));
+        assert!(fake::take()[0].1["text"].as_str().unwrap().contains("not yours"));
+    }
+
+    #[test]
+    fn a_permission_answered_in_words() {
+        let _one = fake::ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let c = fake::cfg();
+        for (n, (cut, text, want)) in [(false, "Yes", Some("yes")), (false, "no.", Some("no")), (false, "use pnpm instead", Some("no:use pnpm instead")), (true, "yes", None), (true, "Split it up", Some("no:Split it up"))].into_iter().enumerate() {
+            let id = format!("pword{}x{n}", std::process::id());
+            send_item(&c, &json!({ "kind": "perm", "id": id, "tool": "Bash", "detail": "npm i", "cut": cut }));
+            let msg = ASKS.lock().unwrap().iter().find(|a| a.id == id).unwrap().msg;
+            assert!(wrote_back(&c, &json!({ "message_id": 5, "reply_to_message": { "message_id": msg } }), text));
+            assert_eq!(crate::inbox::wait_answer(&id, Duration::from_millis(300)).as_deref(), want, "{text}");
+            take_ask(&id);
+        }
+        assert!(!wrote_back(&c, &json!({ "message_id": 5 }), "yes"), "not a reply: not an answer");
+    }
 
     fn on() -> Cfg {
         Cfg { low: true, unplug: true, full: true, ..Default::default() }
