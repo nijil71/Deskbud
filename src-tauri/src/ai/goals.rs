@@ -680,7 +680,10 @@ fn translate(s: &Step) -> Did {
 /// A sum as people say it: "fifteen percent of eighty", "12 times 9", "the square root of 81".
 /// ("Fifty into fifty" is times: that's how much of the world says it. The answer shows it as ×.)
 pub fn sum(q: &str) -> Option<f64> {
-    let p = q.to_lowercase().replace('×', " times ").replace('÷', " divided by ").replace('%', " percent ").replace('+', " plus ").replace(" x ", " times ").replace('*', " times ").replace('/', " divided by ").replace('-', " - ").replace('–', " - ").replace(',', "");
+    let p = q.to_lowercase().replace('×', " times ").replace('÷', " divided by ").replace('%', " percent ").replace('+', " plus ").replace(" x ", " times ").replace('*', " times ").replace('/', " divided by ").replace('-', " - ").replace('–', " - ").replace(',', "").replace('^', " power ").replace('(', " ( ").replace(')', " ) ");
+    // "12x7", typed without spaces
+    let c: Vec<char> = p.chars().collect();
+    let p: String = c.iter().enumerate().map(|(i, &x)| if x == 'x' && i > 0 && c[i - 1].is_ascii_digit() && c.get(i + 1).is_some_and(char::is_ascii_digit) { " times ".into() } else { x.to_string() }).collect();
     let w: Vec<String> = p.split_whitespace().map(|w| w.trim_end_matches(['?', '.', '!'])).map(|w| if ["percentage", "percents"].contains(&w) { "percent" } else { w }.to_string()).filter(|w| !w.is_empty() && !["what", "what's", "is", "the", "a", "how", "much", "equals", "equal", "to", "and", "plus?", "calculate", "work", "out", "please", "are", "whats"].contains(&w.as_str())).collect();
     let w: Vec<&str> = w.iter().map(String::as_str).collect();
     let (mut i, mut v) = (0, terms(&w, &mut 0)?);
@@ -767,7 +770,17 @@ fn one(w: &[&str], i: &mut usize) -> Option<f64> {
         }
         _ => {}
     }
-    let mut v = figure(w, i)?;
+    let mut v = if w[*i] == "(" {
+        *i += 1;
+        let v = terms(w, i)?;
+        if w.get(*i) != Some(&")") {
+            return None;
+        }
+        *i += 1;
+        v
+    } else {
+        figure(w, i)?
+    };
     loop {
         match w.get(*i) {
             Some(&"squared") => v *= v,
@@ -791,8 +804,13 @@ fn figure(w: &[&str], i: &mut usize) -> Option<f64> {
     const ONES: &[&str] = &["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
     const TENS: &[&str] = &["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
     let (mut all, mut part, mut any) = (0.0, 0.0, false);
+    let mut digits = false; // "50 60" is two numbers, not 110
     while let Some(x) = w.get(*i) {
         if let Ok(n) = x.parse::<f64>() {
+            if digits {
+                return None;
+            }
+            digits = true;
             part += n;
         } else if let Some(n) = ONES.iter().position(|o| o == x) {
             part += n as f64;
@@ -820,11 +838,17 @@ fn figure(w: &[&str], i: &mut usize) -> Option<f64> {
     }
     any.then_some(all + part)
 }
+fn n(v: f64) -> String {
+    // four decimals, more for something tiny (1 / 30000 isn't 0)
+    let places = if v != 0.0 && v.abs() < 0.01 { (3.0 - v.abs().log10().floor()).min(15.0) as usize } else { 4 };
+    let t = format!("{v:.places$}");
+    t.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+/// Just the number, for the Launcher.
+pub fn number(q: &str) -> Option<String> {
+    sum(q).map(n)
+}
 fn worked_out(q: &str) -> Option<String> {
-    let n = |v: f64| {
-        let t = format!("{v:.4}");
-        t.trim_end_matches('0').trim_end_matches('.').to_string()
-    };
     let v = sum(q)?;
     if let Some((a, b)) = q.to_lowercase().split_once(" into ").and_then(|(a, b)| Some((sum(a)?, sum(b)?))) {
         return Some(format!("{} × {} is {}.", n(a), n(b), n(v)));
@@ -859,13 +883,13 @@ pub struct Moment {
     /// none: all day
     pub at: Option<(u32, u32)>,
 }
-fn day_number(y: i64, m: i64, d: i64) -> i64 {
+pub(super) fn day_number(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let (era, doy) = (y.div_euclid(400), (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1);
     let yoe = y - era * 400;
     era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
 }
-fn date_of(n: i64) -> (i64, i64, i64) {
+pub(super) fn date_of(n: i64) -> (i64, i64, i64) {
     let z = n + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -965,7 +989,7 @@ fn moment(when: &str, now: (i64, i64, i64, i64)) -> Option<Moment> {
             at = Some((h, m));
         }
     }
-    let at = at.map(|(h, m)| (if h >= 12 || am { h } else if pm || h < 7 { h + 12 } else { h }, m));
+    let at = at.map(|(h, m)| (if am && h == 12 { 0 } else if h >= 12 || am { h } else if pm || h < 7 { h + 12 } else { h }, m));
     let day = day.or(at.map(|_| today))?;
     let (y, m, d) = date_of(day);
     Some(Moment { y, m, d, at })
@@ -1081,11 +1105,11 @@ mod tests {
         for (q, v) in [
             ("fifteen percent of eighty", 12.0), ("fifteen percentage of eighty", 12.0), ("12 times 9", 108.0), ("a hundred divided by four", 25.0), ("the square root of 81", 9.0), ("20 plus 5 minus 3", 22.0), ("half of ninety", 45.0), ("two hundred and fifty three point five plus one", 254.5), ("what's 7 x 8?", 56.0),
             ("three thousand two hundred minus 200", 3000.0), ("80 minus 15 percent", 68.0), ("twelve squared", 144.0), ("2 plus 3 times 4", 14.0), ("1,200 / 12", 100.0), ("twice thirty five", 70.0), ("2 to the power of 10", 1024.0),
-            ("What is fifty into fifty", 2500.0), ("50 * 50", 2500.0), ("6 multiplied with 7", 42.0),
+            ("What is fifty into fifty", 2500.0), ("50 * 50", 2500.0), ("6 multiplied with 7", 42.0), ("(3+4)*2", 14.0), ("12x7", 84.0), ("2^10", 1024.0), ("2 * (3 + (4 - 1))", 12.0),
         ] {
             assert!(sum(q).is_some_and(|x| (x - v).abs() < 1e-6), "{q}: {:?}", sum(q));
         }
-        for q in ["five dollars in euros", "how many days until christmas", "five plus", "my age", "12 miles in km", "one divided by zero"] {
+        for q in ["five dollars in euros", "how many days until christmas", "five plus", "my age", "12 miles in km", "one divided by zero", "50 60", "(3+4", "3+4)", "()"] {
             assert_eq!(sum(q), None, "{q}");
         }
     }
@@ -1109,6 +1133,8 @@ mod tests {
             ("on tuesday at three", (2026, 12, 22, Some((15, 0)))),
             ("tomorrow", (2026, 12, 18, None)),
             ("tomorrow at nine thirty", (2026, 12, 18, Some((9, 30)))),
+            ("friday at 12 am", (2026, 12, 18, Some((0, 0)))),
+            ("friday at 12 30 pm", (2026, 12, 18, Some((12, 30)))),
             ("friday at half past two", (2026, 12, 18, Some((14, 30)))),
             ("the fifth of march", (2027, 3, 5, None)),
             ("march 5 at 10 am", (2027, 3, 5, Some((10, 0)))),
@@ -1136,5 +1162,26 @@ mod tests {
         assert_eq!(tab_names("[1] Chrome: “Pasta recipe - Food” (showing)\n[2] Edge: “Flights”"), [(1, "Pasta recipe - Food".to_string()), (2, "Flights".into())]);
         let w = |t: &str| t.split(' ').map(String::from).collect::<Vec<_>>();
         assert!(score("Pasta recipe - Food", &w("recipe")) == 1 && score("Best recipes ever", &w("recipe")) == 1 && score("Flights to Rome", &w("recipe")) == 0);
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("enc", |t| { let _ = enc(t); }),
+            ("cap", |t| { let _ = cap(t); }),
+            ("asks_off", |t| { let _ = asks_off(t); }),
+            ("asked_open", |t| { let _ = asked_open(t); }),
+            ("winget_rows", |t| { let _ = winget_rows(t); }),
+            ("tab_names", |t| { let _ = tab_names(t); }),
+            ("sum", |t| { let _ = sum(t); }),
+            ("number", |t| { let _ = number(t); }),
+            ("worked_out", |t| { let _ = worked_out(t); }),
+            ("asked_sum", |t| { let _ = asked_sum(t); }),
+            ("moment", |t| { let _ = moment(t, (2026, 12, 31, 4)); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

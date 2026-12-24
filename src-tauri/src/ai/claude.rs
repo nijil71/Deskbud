@@ -1130,4 +1130,25 @@ mod tests {
         println!("picked: {:?}", pick_project(&[], &projects()).map(|p| p.name));
         println!("uuid {}", uuid());
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("tokens", |t| { let _ = tokens(t); }),
+            ("is_claude", |t| { let _ = is_claude(t); }),
+            ("parse", |t| { let _ = parse(t); }),
+            ("clean_task", |t| { let _ = clean_task(t); }),
+            ("is_stop", |t| { let _ = is_stop(t); }),
+            ("claims", |t| { let _ = claims(t); }),
+            ("squash", |t| { let _ = squash(t); }),
+            ("our_tool", |t| { let _ = our_tool(t); }),
+            ("is_open_in_vscode", |t| { let _ = is_open_in_vscode(t); }),
+            ("read_only", |t| { let _ = read_only(t); }),
+            ("read_only_ps", |t| { let _ = read_only_ps(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

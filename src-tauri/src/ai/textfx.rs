@@ -320,6 +320,10 @@ pub(super) fn trigger(app: &AppHandle) {
     if fg == 0 || win::is_own(fg) {
         return;
     }
+    if win::remote_window(fg) {
+        say(app, REMOTE);
+        return;
+    }
     // Ctrl, Alt, R: still down, they'd turn our Ctrl+C into Ctrl+Alt+C
     // which app: the card opens on the action you pick most there (fx.ts usual())
     let exe = foreground_exe();
@@ -542,7 +546,8 @@ fn copy_selection(app: &AppHandle) -> Option<String> {
     use std::sync::atomic::Ordering;
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT};
     let s = app.state::<std::sync::Arc<crate::Shared>>();
-    let prev = win::clipboard_text().map(|(t, _)| t);
+    // all of it: a screenshot or files you copied come back too, not only text
+    let prev = win::clipboard_save();
     let seq0 = win::clipboard_seq();
     let seq = [key(0x11, false), key(0x43, false), key(0x43, true), key(0x11, true)];
     unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) };
@@ -556,7 +561,7 @@ fn copy_selection(app: &AppHandle) -> Option<String> {
     s.clip_skip_seq.store(win::clipboard_seq(), Ordering::Relaxed);
     let got = win::clipboard_text().map(|(t, _)| t);
     if let Some(p) = prev {
-        if win::set_clipboard_text(&p) {
+        if win::clipboard_restore(&p) {
             s.clip_skip_seq.store(win::clipboard_seq(), Ordering::Relaxed);
         }
     }
@@ -581,8 +586,12 @@ fn paste_into(app: &AppHandle, target: isize, text: &str) -> bool {
         return false;
     }
     std::thread::sleep(Duration::from_millis(140));
-    let prev = win::clipboard_text().map(|(t, _)| t);
-    if !win::set_clipboard_text(text) {
+    if win::remote_window(win::foreground_hwnd()) {
+        say(app, REMOTE);
+        return false;
+    }
+    let prev = win::clipboard_save();
+    if !win::set_clipboard_passing(text) {
         return false;
     }
     s.clip_skip_seq.store(win::clipboard_seq(), Ordering::Relaxed);
@@ -590,7 +599,7 @@ fn paste_into(app: &AppHandle, target: isize, text: &str) -> bool {
     // the app reads the clipboard when it handles Ctrl+V: give it a moment before putting yours back
     std::thread::sleep(Duration::from_millis(450));
     if let Some(p) = prev {
-        if win::set_clipboard_text(&p) {
+        if win::clipboard_restore(&p) {
             s.clip_skip_seq.store(win::clipboard_seq(), Ordering::Relaxed);
         }
     }
@@ -609,6 +618,7 @@ const FIX: &str = "Correct the mistakes in spelling, grammar, capitalisation and
 /// Longest text Ctrl+Alt+F fixes. A message, not a document: Ctrl+A in an email reply also takes the
 /// quoted thread, and the fix should come back in a few seconds.
 const FIX_MAX: usize = 2500;
+const REMOTE: &str = "That looks like a remote desktop, and I don't read or type there.";
 /// Apps where Ctrl+A would take a whole file or the terminal's scrollback: there it needs a selection.
 const EDITORS: &[&str] = &["code.exe", "code - insiders.exe", "cursor.exe", "devenv.exe", "windowsterminal.exe", "wt.exe", "conhost.exe", "openconsole.exe", "powershell.exe", "pwsh.exe", "cmd.exe", "notepad++.exe", "idea64.exe", "rider64.exe", "sublime_text.exe"];
 
@@ -667,6 +677,10 @@ pub(super) fn fix_in_place(app: &AppHandle) {
     }
     let Some(w) = win::foreground() else { return }; // None for Deskbud's own windows
     let fg = win::foreground_hwnd();
+    if win::remote_window(fg) {
+        say(app, REMOTE);
+        return;
+    }
     win::wait_keys_released(&crate::hotkeys::held("fix"), Duration::from_millis(900));
     if !have_model() {
         say(app, &super::models::waiting(Some(Role::Writing)).unwrap_or_else(|| "Fixing needs a model: Settings → AI.".into()));
@@ -1302,5 +1316,17 @@ mod tests {
         assert_eq!(changed_words("all good, thanks", "All good; thanks."), 1);
         assert_eq!(changed_words("same text", "same text"), 0);
         assert_eq!(changed_words("one two", "one two three"), 1);
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("model_label", |t| { let _ = model_label(t); }),
+            ("strip_quotes", |t| { let _ = strip_quotes(t, "x"); let _ = strip_quotes("“a”", t); let _ = changed_words(&t.chars().take(300).collect::<String>(), "a b"); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

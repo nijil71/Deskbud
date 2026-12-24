@@ -438,4 +438,20 @@ mod tests {
             println!("   {:.2} s", t.elapsed().as_secs_f32());
         }
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("parse", |t| { let _ = parse(t); }),
+            ("claims", |t| { let _ = claims(t); }),
+            ("tokens", |t| { let _ = tokens(t); }),
+            ("telling", |t| { let _ = telling(t); }),
+            ("short", |t| { let _ = short(t); }),
+            ("thing", |t| { let _ = thing(t, true); let _ = same(t, "a"); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

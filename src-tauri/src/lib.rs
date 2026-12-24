@@ -20,6 +20,8 @@ mod media;
 mod net;
 mod notify;
 mod ocr;
+#[cfg(test)]
+mod odd;
 mod pin;
 mod ports;
 mod apps;
@@ -305,16 +307,29 @@ fn clip_history(st: St) -> Vec<String> {
 }
 
 #[tauri::command]
-fn clip_set(st: St, text: String) -> bool {
-    let ok = win::set_clipboard_text(&text);
+fn clip_set(st: St, text: String) -> Result<bool, String> {
+    if !win::set_clipboard_text(&text) {
+        return Err("Another app is using the clipboard".into());
+    }
     // Don't re-record our own write as a new copy.
     st.clip_skip_seq.store(win::clipboard_seq(), Ordering::Relaxed);
-    if ok {
-        let mut c = st.clip.lock().unwrap();
-        c.retain(|s| s != &text);
-        c.push_front(text);
-    }
-    ok
+    let mut c = st.clip.lock().unwrap();
+    c.retain(|s| s != &text);
+    c.push_front(text);
+    c.truncate(30);
+    Ok(true)
+}
+
+/// The Launcher's list: every app on the Start menu as (name, what opens it).
+#[tauri::command]
+async fn installed_apps() -> Vec<(String, String)> {
+    tauri::async_runtime::spawn_blocking(ai::launcher_apps).await.unwrap_or_default()
+}
+
+/// A sum typed in the Launcher ("12*7", "15% of 80"), worked out; none when it isn't one.
+#[tauri::command]
+fn work_out(q: String) -> Option<String> {
+    ai::work_out(&q)
 }
 
 /// Smart clipboard's buttons: prettify / minify JSON, decode URL-encoded text, right on the clipboard.
@@ -354,8 +369,12 @@ fn clip_pin(st: St, text: String, on: bool) -> Result<Vec<String>, String> {
 
 /// The plain-paste hotkey: put the clipboard's text back without its formatting, then paste it.
 fn paste_plain(st: &Shared) {
-    let Some((text, _)) = win::clipboard_text() else { return };
-    if !win::set_clipboard_text(&text) {
+    if win::remote_window(win::foreground_hwnd()) {
+        return;
+    }
+    let Some((text, flags)) = win::clipboard_text_whole() else { return };
+    // a password manager's copy stays out of Win+V and the cloud, as it asked
+    if !(if flags.private() { win::set_clipboard_passing(&text) } else { win::set_clipboard_text(&text) }) {
         return;
     }
     st.clip_skip_seq.store(win::clipboard_seq(), Ordering::Relaxed);
@@ -1416,6 +1435,8 @@ pub fn run() {
         .manage(pin::Pins::default())
         .invoke_handler(tauri::generate_handler![
             focus_me,
+            installed_apps,
+            work_out,
             tg_status,
             tg_connect,
             tg_link_wait,

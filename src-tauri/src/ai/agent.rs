@@ -598,7 +598,7 @@ fn contact_sheet(items: &[(usize, Option<PathBuf>)]) -> Option<Vec<u8>> {
     for (i, (n, path)) in items.iter().enumerate() {
         let (x0, y0) = (GAP + (i as u32 % cols) * (TILE + GAP), GAP + (i as u32 / cols) * (TILE + GAP));
         image::imageops::replace(&mut sheet, &image::RgbImage::from_pixel(TILE, TILE, image::Rgb([42, 42, 48])), x0 as i64, y0 as i64);
-        if let Some(t) = path.as_ref().and_then(|p| image::open(p).ok()).map(|im| im.thumbnail(TILE, TILE).to_rgb8()) {
+        if let Some(t) = path.as_ref().and_then(|p| crate::convert::open_upright(p).ok()).map(|im| im.thumbnail(TILE, TILE).to_rgb8()) {
             let (dx, dy) = ((TILE - t.width()) / 2, (TILE - t.height()) / 2);
             image::imageops::replace(&mut sheet, &t, (x0 + dx) as i64, (y0 + dy) as i64);
             drawn += 1;
@@ -4475,5 +4475,31 @@ mod tests {
     fn transcripts_lose_markers() {
         assert_eq!(clean_transcript(" [BLANK_AUDIO]\n"), "");
         assert_eq!(clean_transcript(" (music) Send me the last PDF.\n"), "Send me the last PDF.");
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("is_cancel", |t| { let _ = is_cancel(t); }),
+            ("quick", |t| { let _ = quick(t); }),
+            ("watch_rule", |t| { let _ = watch_rule(t); }),
+            ("ordinal", |t| { let _ = ordinal(t); }),
+            ("is_question", |t| { let _ = is_question(t); }),
+            ("no_filler", |t| { let _ = no_filler(t); }),
+            ("wants_look", |t| { let _ = wants_look(t); }),
+            ("told_to_look", |t| { let _ = told_to_look(t); }),
+            ("about_him", |t| { let _ = about_him(t); }),
+            ("when_range", |t| { let _ = when_range(t); }),
+            ("when_words", |t| { let _ = when_words(t); }),
+            ("wants_newest", |t| { let _ = wants_newest(t); }),
+            ("tab_label", |t| { let _ = tab_label(t); }),
+            ("remind_words", |t| { let _ = remind_words(t); }),
+            ("clean_transcript", |t| { let _ = clean_transcript(t); }),
+            ("cant", |t| { let _ = cant(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

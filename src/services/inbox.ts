@@ -10,6 +10,7 @@
 import { PRIO } from "../ui/prio.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { answeredBy, type ClaudeEvent } from "./claude.ts";
 import type { Buddy } from "../buddy/buddy";
 import type { Overlay } from "../ui/overlay";
 
@@ -19,6 +20,8 @@ export interface InboxItem {
   text?: string; from?: string; yes?: string; no?: string;
   tool?: string; detail?: string; cut?: boolean; project?: string; session?: string;
   ts: number;
+  /** perm: which call it's about, and the agent that made it (see ClaudeEvent) */
+  call?: string; agent?: string;
   /** also sent to your phone (you were away) */
   phone?: boolean;
   /** held for the phone, and you've come back: show it, don't hold it again */
@@ -43,8 +46,16 @@ export class InboxQueue {
     return i === 0;
   }
   get head(): InboxItem | undefined { return this.items[0]; }
+  /** Permission requests this event shows were answered in Claude Code itself. */
+  answered(e: ClaudeEvent): InboxItem[] { return answeredIn(this.items, e); }
   /** Claude sessions with a permission request waiting here (their own "needs you" alert is redundant). */
   permSessions() { return new Set(this.items.filter((x) => x.kind === "perm" && x.session).map((x) => x.session!)); }
+}
+
+/** (Two waiting about the very same call: one run answers the older one.) */
+function answeredIn(items: InboxItem[], e: ClaudeEvent) {
+  const hit = items.filter((x) => x.kind === "perm" && !!x.session && x.session === e.session && answeredBy(x, e));
+  return e.event === "tool" ? hit.slice(0, 1) : hit;
 }
 
 /**
@@ -130,6 +141,12 @@ export async function setupInbox(c: Ctx) {
     if (payload.kind === "cancel") { held.delete(payload.id); c.ui.drop(key(payload.id)); if (wasHead === payload.id) setTimeout(show, 400); }
     else if (headChanged) show();
     c.changed?.();
+  });
+
+  // You answered in Claude Code itself: take the bubble down, and let its hook end ("dismiss" leaves
+  // the decision to Claude Code; it also tidies the message on your phone).
+  await listen<ClaudeEvent>("claude-event", ({ payload: e }) => {
+    for (const it of [...q.answered(e), ...answeredIn([...held.values()], e)]) { held.delete(it.id); answer(it, "dismiss"); }
   });
 
   // back at the desk: requests held for the phone come here (or go to the terminal, if you're in it)

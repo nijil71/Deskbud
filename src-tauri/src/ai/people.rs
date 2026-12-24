@@ -1167,4 +1167,25 @@ mod tests {
             assert_eq!(meeting_job(t), Some(m), "{t}");
         }
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("enc", |t| { let _ = enc(t); }),
+            ("joined", |t| { let _ = joined(t); }),
+            ("address", |t| { let _ = address(t); }),
+            ("username", |t| { let _ = username(t); }),
+            ("sentence", |t| { let _ = sentence(t); }),
+            ("brief", |t| { let _ = brief(t); }),
+            ("who_in", |t| { let _ = who_in(t); }),
+            ("one_line", |t| { let _ = one_line(t); }),
+            ("pronoun", |t| { let _ = pronoun(t); }),
+            ("subject", |t| { let _ = subject(t); }),
+            ("meeting_job", |t| { let _ = meeting_job(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

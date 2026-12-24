@@ -57,6 +57,9 @@ details.later li { break-inside: avoid; word-break: break-all; }
 .result ul.dests { list-style: none; padding: 0; margin: 12px 0 10px; color: var(--ink); font-size: var(--fs-3); border-top: 1px solid var(--hair); }
 .dests li { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--hair); padding: 2px 0; }
 .dest-link { display: inline-flex; align-items: center; gap: 8px; font: inherit; font-weight: 700; color: var(--ink); background: transparent; border: 0; padding: 7px 8px; margin-left: -8px; border-radius: var(--r-1); cursor: pointer; }
+.dest-link { max-width: 100%; }
+.dest-link .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dest-link svg { flex: none; }
 .dest-link:hover { background: var(--soft); }
 .dest-link svg { width: 18px; height: 18px; color: var(--muted); }
 .result .err { color: var(--red-ink); }
@@ -89,7 +92,7 @@ footer .grow { flex: 1; color: var(--muted); font-size: var(--fs-2); }
 .btn.small { padding: 5px 11px; font-size: var(--fs-2); }
 
 .group.check { border-color: color-mix(in srgb, var(--accent) 40%, var(--hair)); }
-.head.plain { grid-template-columns: 1fr auto; }
+.head.plain { grid-template-columns: minmax(0, 1fr) auto; }
 .pickrow { grid-template-columns: auto 1fr auto !important; }
 .pickrow .fn { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .pickrow .fn .why { text-align: left; }

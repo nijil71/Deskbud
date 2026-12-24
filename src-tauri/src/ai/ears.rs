@@ -1001,4 +1001,16 @@ mod tests {
         let i = b.windows(4).position(|w| w == b"data").unwrap() + 8;
         b[i..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect()
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("noise", |t| { let _ = noise(t); }),
+            ("unfinished", |t| { let _ = unfinished(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

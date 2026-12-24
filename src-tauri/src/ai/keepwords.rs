@@ -277,4 +277,18 @@ mod tests {
         }
         }
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("core", |t| { let _ = core(t); }),
+            ("tokens", |t| { let _ = tokens(t); }),
+            ("key", |t| { let _ = key(t); }),
+            ("restore", |t| { let t: String = t.chars().take(2500).collect(); let k = HashSet::new(); let _ = restore(&t, &t.chars().rev().collect::<String>(), |y, i| is_yours(y, i, &k, fake)); let _ = restore("Hello wörld 👋 machane", &t, |y, i| is_yours(y, i, &k, fake)); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

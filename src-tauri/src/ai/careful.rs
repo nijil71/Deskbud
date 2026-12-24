@@ -284,4 +284,19 @@ mod tests {
         assert_eq!(Why::Dialog("Delete\nreport?".into(), "OK".into()).question("Enter", "Reports"), "Press “OK” in “Reports”? It says: “Delete report?”");
         assert_eq!(Why::MaySend(String::new()).question("Enter", "Slack"), "Press Enter in “Slack”? It may send what's there.");
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("says", |t| { let _ = says(t); }),
+            ("words", |t| { let _ = words(t); }),
+            ("risky_text", |t| { let _ = risky_text(t); }),
+            ("backs_out", |t| { let _ = backs_out(t); }),
+            ("parts", |t| { let _ = parts(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

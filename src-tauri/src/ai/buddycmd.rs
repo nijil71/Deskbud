@@ -15,8 +15,13 @@ pub enum Act {
     Focus { action: &'static str, minutes: Option<u32> },
     Brief,
     Timer { secs: u64, what: String },
-    /// at this time of day (24 h), today or tomorrow
-    At { hour: u32, minute: u32, what: String },
+    /// at this time of day (24 h). `day`: how many days from today, or none for the next time the
+    /// clock shows it
+    At { day: Option<i64>, hour: u32, minute: u32, what: String },
+    /// again and again, until you say stop
+    Every { every: Every, what: String },
+    /// the ones about this ("the water reminder")
+    CancelOne { what: String },
     /// "remind me to call mum": when?
     When { what: String },
     Timers,
@@ -46,12 +51,108 @@ fn number_at(w: &[&str], i: usize) -> Option<(u32, usize)> {
     }
 }
 
+/// How often: "every 2 hours", or on these days (bit 0 is Sunday) at that time.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Every {
+    Secs(u64),
+    Days { days: u8, hour: u32, minute: u32 },
+}
+const DAYS: &[&str] = &["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+impl Every {
+    fn next(&self, last: u64) -> u64 {
+        match *self {
+            Every::Secs(s) => {
+                let s = s.max(60);
+                // (the PC slept through some of them: the next one there still is)
+                last + s * (unix().saturating_sub(last) / s + 1)
+            }
+            Every::Days { days, hour, minute } => {
+                let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+                let d = days_to(days, (hour, minute), (t.wDayOfWeek as i64, t.wHour as u32, t.wMinute as u32));
+                local_unix(&t, d, hour, minute)
+            }
+        }
+    }
+    fn says(&self) -> String {
+        match *self {
+            Every::Secs(s) => format!("every {}", length(s).trim_start_matches("1 ")),
+            Every::Days { days, hour, minute } => {
+                let on = match days {
+                    0x7F => "day".to_string(),
+                    0x3E => "weekday".into(),
+                    _ => (0..7).map(|i| (i + 1) % 7).filter(|i| days >> i & 1 == 1).map(|i| cap(DAYS[i])).collect::<Vec<_>>().join(" and "),
+                };
+                format!("every {on} at {}:{minute:02} {}", (hour + 11) % 12 + 1, if hour < 12 { "AM" } else { "PM" })
+            }
+        }
+    }
+}
+/// Days until the next of those days at that time, from (weekday, hour, minute) now.
+fn days_to(days: u8, at: (u32, u32), now: (i64, u32, u32)) -> i64 {
+    (0..=7).find(|d| days >> ((now.0 + d) % 7) & 1 == 1 && (*d > 0 || at > (now.1, now.2))).unwrap_or(1)
+}
+/// "Every day", "every monday and friday", "on mondays", "every 2 hours", "daily": how often, and the
+/// words without it. Err: something he can't do ("every month").
+fn often<'a>(w: &[&'a str], now: (u32, u32), weekday: i64) -> Option<Result<(Every, Vec<&'a str>), ()>> {
+    let day = |x: &str| DAYS.iter().position(|d| *d == x.strip_suffix('s').unwrap_or(x) && !x.is_empty());
+    let cut = |a: usize, b: usize| w[..a].iter().chain(&w[b..]).copied().collect::<Vec<_>>();
+    let mut part = "";
+    let (mask, rest) = if let Some(i) = w.iter().position(|x| ["everyday", "daily"].contains(x)) {
+        (0x7Fu8, cut(i, i + 1))
+    } else if let Some(i) = (0..w.len()).find(|&i| ["every", "each"].contains(&w[i]) && w.get(i + 1).is_some_and(|x| ["day", "single", "other", "morning", "afternoon", "evening", "night", "week", "weekday", "month", "year", "hour", "minute", "half"].contains(x) || day(x).is_some() || number_at(w, i + 1).is_some())) {
+        let at = if w[i + 1] == "single" { i + 2 } else { i + 1 };
+        match *w.get(at)? {
+            "day" => (0x7F, cut(i, at + 1)),
+            "weekday" => (0x3E, cut(i, at + 1)),
+            x @ ("morning" | "afternoon" | "evening" | "night") => {
+                part = x;
+                (0x7F, cut(i, at + 1))
+            }
+            "week" => (1 << weekday, cut(i, at + 1)),
+            x if day(x).is_some() => {
+                let (mut m, mut j) = (0u8, at);
+                while let Some(d) = w.get(j).and_then(|x| day(x)) {
+                    m |= 1 << d;
+                    j += 1;
+                    if w.get(j) == Some(&"and") && w.get(j + 1).is_some_and(|x| day(x).is_some()) {
+                        j += 1;
+                    }
+                }
+                (m, cut(i, j))
+            }
+            // "every hour", "every 2 hours", "every half an hour"
+            _ => {
+                let one: Vec<&str> = if ["hour", "minute"].contains(&w[at]) { vec!["a", w[at]] } else if w[at] == "half" && w.get(at + 1) == Some(&"hour") { vec!["half", "an", "hour"] } else { w[at..].to_vec() };
+                let used = match one[..] { ["a", ..] => 1, ["half", ..] if w.get(at + 1) == Some(&"hour") => 2, _ => 0 };
+                return Some(match span(&one) {
+                    Some((secs, 0, to)) if secs >= 60 => Ok((Every::Secs(secs), cut(i, at + if used > 0 { used } else { to }))),
+                    _ => Err(()),
+                });
+            }
+        }
+    } else if let Some(i) = (1..w.len()).find(|&i| w[i - 1] == "on" && w[i].ends_with('s') && day(w[i]).is_some()) {
+        (1 << day(w[i])?, cut(i - 1, i + 1))
+    } else {
+        return None;
+    };
+    let (mut hour, minute, a, b) = clock(&rest, now, true).or_else(|| part_of_day(&rest).map(|(h, a, b)| (h, 0, a, b))).unwrap_or((match part { "afternoon" => 14, "evening" => 18, "night" => 20, _ => 9 }, 0, rest.len(), rest.len()));
+    // "every evening at eight"
+    if part == "night" && hour == 12 {
+        hour = 0;
+    } else if ["afternoon", "evening", "night"].contains(&part) && hour < 12 {
+        hour += 12;
+    }
+    Some(Ok((Every::Days { days: mask, hour, minute }, rest[..a].iter().chain(&rest[b..]).copied().collect())))
+}
+
 /// The length of time in there, and where its words are: "an hour and a half", "1 hour 20 minutes".
 fn span(w: &[&str]) -> Option<(u64, usize, usize)> {
     let unit = |x: &str| match x.trim_end_matches('s') {
         "second" | "sec" => Some(1u64),
         "minute" | "min" => Some(60),
         "hour" | "hr" => Some(3600),
+        "day" => Some(86_400),
+        "week" => Some(7 * 86_400),
         _ => None,
     };
     let mut i = 0;
@@ -94,10 +195,15 @@ fn span(w: &[&str]) -> Option<(u64, usize, usize)> {
 }
 
 /// "at 5", "at 5 30 pm", "at half past six", "at noon": (hour, minute, where its words are).
-/// Without am or pm it's the next time the clock shows that.
-fn clock(w: &[&str], now: (u32, u32)) -> Option<(u32, u32, usize, usize)> {
-    let at = w.iter().position(|x| ["at", "for", "by"].contains(x) )?;
-    let mut i = at + 1;
+/// Without am or pm it's the next time the clock shows that; on another day (`other_day`), one to six
+/// are in the afternoon.
+fn clock(w: &[&str], now: (u32, u32), other_day: bool) -> Option<(u32, u32, usize, usize)> {
+    // "for" and "by" aren't always about the time: "a gift for mum at 5". Then "7 am" on its own.
+    let words = (0..w.len()).filter(|&i| ["at", "for", "by"].contains(&w[i])).map(|i| (i, i + 1));
+    let bare = (0..w.len()).filter(|&i| number_at(w, i).is_some_and(|(_, n)| (0..2).any(|k| w.get(i + n + k).is_some_and(|x| ["am", "pm"].contains(x))) || w.get(i + n) == Some(&"oclock")) || w[i].len() > 2 && w[i].strip_suffix("am").or(w[i].strip_suffix("pm")).is_some_and(|n| n.parse::<u32>().is_ok())).map(|i| (i, i));
+    words.chain(bare).find_map(|(at, i)| clock_at(w, at, i, now, other_day))
+}
+fn clock_at(w: &[&str], at: usize, mut i: usize, now: (u32, u32), other_day: bool) -> Option<(u32, u32, usize, usize)> {
     let (mut h, mut m);
     match *w.get(i)? {
         "noon" => return Some((12, 0, at, i + 1)),
@@ -142,9 +248,12 @@ fn clock(w: &[&str], now: (u32, u32)) -> Option<(u32, u32, usize, usize)> {
             i += 2;
         }
         ["pm", ..] | ["p", "m", ..] | ["in", "the", "evening" | "afternoon", ..] | ["tonight", ..] | ["at", "night", ..] => {
-            h = h % 12 + 12;
+            // twelve at night is midnight
+            let night = matches!(w[i], "tonight" | "at");
+            h = if night && h == 12 { 0 } else { h % 12 + 12 };
             i += match w[i] { "pm" | "tonight" => 1, "p" | "at" => 2, _ => 3 };
         }
+        _ if h <= 12 && other_day => h = if h < 7 { h + 12 } else { h },
         _ if h <= 12 => {
             let t = now.0 * 60 + now.1;
             let (a, b) = ((h % 12) * 60 + m, (h % 12 + 12) * 60 + m);
@@ -153,6 +262,57 @@ fn clock(w: &[&str], now: (u32, u32)) -> Option<(u32, u32, usize, usize)> {
         _ => {}
     }
     Some((h, m, at, i))
+}
+
+/// The day it's for ("tomorrow", "on friday", "next monday"), as days from today, and the words
+/// without it. `weekday`: today's, Sunday is 0.
+fn day_of<'a>(w: &[&'a str], weekday: i64) -> (Option<i64>, Vec<&'a str>) {
+    let cut = |a: usize, b: usize| w[..a].iter().chain(&w[b..]).copied().collect::<Vec<_>>();
+    for i in 0..w.len() {
+        let before = |n: usize| if i >= n { w[i - n] } else { "" };
+        if w[i] == "tomorrow" {
+            // "prepare for tomorrow at 5": what it's about, not when
+            if before(1) == "for" && !w[..i].iter().any(|x| ["alarm", "timer", "reminder"].contains(x)) && w.contains(&"at") {
+                continue;
+            }
+            let after = before(1) == "after" && before(2) == "day";
+            let mut a = if after { i - 2 } else { i };
+            while a > 0 && ["the", "for", "on"].contains(&w[a - 1]) {
+                a -= 1;
+            }
+            return (Some(1 + i64::from(after)), cut(a, i + 1));
+        }
+        if let Some(d) = DAYS.iter().position(|x| *x == w[i]) {
+            let mut a = i;
+            for part in [&["next", "this", "coming"][..], &["on", "for", "by"][..]] {
+                if a > 0 && part.contains(&w[a - 1]) {
+                    a -= 1;
+                }
+            }
+            // "book the friday flight": not a day to be reminded on
+            if a == i && !(before(1) == "me" || w.get(i + 1).is_none_or(|x| ["at", "morning", "afternoon", "evening", "night", "to"].contains(x))) {
+                continue;
+            }
+            let mut on = (d as i64 - weekday).rem_euclid(7);
+            if on == 0 || w[a..i].contains(&"next") && on < 3 {
+                on += 7;
+            }
+            return (Some(on), cut(a, i + 1));
+        }
+    }
+    (None, w.to_vec())
+}
+
+/// "in the morning", "this evening", "tonight" with no time: when that is, and its words.
+fn part_of_day(w: &[&str]) -> Option<(u32, usize, usize)> {
+    let i = w.iter().position(|x| ["morning", "afternoon", "evening", "tonight", "night"].contains(x))?;
+    let hour = match w[i] { "morning" => 9, "afternoon" => 14, "evening" => 18, _ => 20 };
+    let mut a = i;
+    while a > 0 && ["in", "the", "this", "at"].contains(&w[a - 1]) {
+        a -= 1;
+    }
+    // "watch the evening news": about something else
+    (w[a..i].iter().any(|x| *x != "the") || w[i] == "tonight" || i + 1 == w.len() || a > 0 && w[a - 1] == "me").then_some((hour, a, i + 1))
 }
 
 /// The thing to be reminded of: "me to call mum", "remind me about the oven" → "call mum", "the oven".
@@ -167,7 +327,7 @@ fn what(w: &[&str], from: usize, to: usize) -> String {
         i += 1;
     }
     let mut r = &rest[i.min(rest.len())..];
-    while r.last().is_some_and(|x| ["in", "at", "for", "please", "timer", "from", "now", "tomorrow", "today", "alarm", "reminder"].contains(x)) {
+    while r.last().is_some_and(|x| ["in", "at", "for", "please", "timer", "from", "now", "today", "alarm", "reminder"].contains(x)) {
         r = &r[..r.len() - 1];
     }
     let r = r.join(" ");
@@ -201,10 +361,10 @@ fn of(what: &str) -> String {
 
 pub fn parse(text: &str) -> Option<Act> {
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    parse_at(text, (t.wHour as u32, t.wMinute as u32))
+    parse_at(text, (t.wHour as u32, t.wMinute as u32), t.wDayOfWeek as i64)
 }
 
-fn parse_at(text: &str, now: (u32, u32)) -> Option<Act> {
+fn parse_at(text: &str, now: (u32, u32), weekday: i64) -> Option<Act> {
     let p = plain(text);
     let w: Vec<&str> = p.split(' ').collect();
     let has = |x: &str| w.contains(&x);
@@ -218,18 +378,36 @@ fn parse_at(text: &str, now: (u32, u32)) -> Option<Act> {
     // ---- timers and reminders
     let timer = any(&["timer", "timers", "alarm", "reminder", "reminders", "countdown"]);
     if timer && any(&["cancel", "stop", "delete", "remove", "clear"]) {
-        return Some(Act::CancelTimers);
+        const ALL: &[&str] = &["cancel", "stop", "delete", "remove", "clear", "timer", "timers", "alarm", "alarms", "reminder", "reminders", "countdown", "the", "my", "all", "of", "a", "that", "this", "every", "please", "for", "to", "about", "me", "running", "current"];
+        let what: Vec<&str> = w.iter().filter(|x| !ALL.contains(x)).copied().collect();
+        return Some(if what.is_empty() { Act::CancelTimers } else { Act::CancelOne { what: what.join(" ") } });
+    }
+    if let Some(x) = p.split_once("stop reminding me").map(|x| x.1.trim().trim_start_matches("to ").trim_start_matches("about ")) {
+        return Some(if x.is_empty() { Act::CancelTimers } else { Act::CancelOne { what: x.into() } });
     }
     if timer && (any(&["what", "whats", "list", "many", "left", "any"]) || is(&["timers", "my timers", "show my timers"])) {
         return Some(Act::Timers);
     }
     let remind = p.starts_with("remind me") || p.contains(" remind me") && w.len() < 20 || p.starts_with("wake me up") || p.starts_with("tell me to ");
     if timer || remind {
-        if let Some((secs, a, b)) = span(&w) {
-            return Some(Act::Timer { secs: secs.min(7 * 86_400), what: what(&w, a, b) });
+        match often(&w, now, weekday) {
+            Some(Ok((every, w))) => return Some(Act::Every { every, what: what(&w, w.len(), w.len()) }),
+            Some(Err(())) => return Some(Act::Say("I can repeat it every day, on days of the week, or every few minutes or hours.")),
+            None => {}
         }
-        if let Some((hour, minute, a, b)) = clock(&w, now) {
-            return Some(Act::At { hour, minute, what: what(&w, a, b) });
+        if let Some((secs, a, b)) = span(&w) {
+            return Some(Act::Timer { secs: secs.min(366 * 86_400), what: what(&w, a, b) });
+        }
+        let (day, w) = day_of(&w, weekday);
+        if let Some((hour, minute, a, b)) = clock(&w, now, day.is_some()) {
+            return Some(Act::At { day, hour, minute, what: what(&w, a, b) });
+        }
+        // "tomorrow morning", "tonight"; a day alone means the morning of it
+        match (day, part_of_day(&w)) {
+            (Some(_), Some((hour, a, b))) => return Some(Act::At { day, hour, minute: 0, what: what(&w, a, b) }),
+            (Some(_), None) => return Some(Act::At { day, hour: 9, minute: 0, what: what(&w, w.len(), w.len()) }),
+            (None, Some((hour, a, b))) if hour > now.0 || w.contains(&"morning") => return Some(Act::At { day, hour, minute: 0, what: what(&w, a, b) }),
+            _ => {}
         }
         return Some(Act::When { what: what(&w, w.len(), w.len()) });
     }
@@ -328,14 +506,32 @@ pub fn run(app: &AppHandle, a: &Act) -> String {
             add(unix() + secs, what);
             if what.is_empty() { format!("{} timer, starting now.", cap(&length(*secs))) } else { format!("OK, I'll remind you {} in {}.", of(what), length(*secs)) }
         }
-        Act::At { hour, minute, what } => {
+        Act::At { day, hour, minute, what } => {
             let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-            let now = t.wHour as u64 * 3600 + t.wMinute as u64 * 60 + t.wSecond as u64;
-            let at = *hour as u64 * 3600 + *minute as u64 * 60;
-            let tomorrow = at <= now;
-            add(unix() + if tomorrow { at + 86_400 - now } else { at - now }, what);
-            let when = format!("{}:{minute:02} {}{}", (hour + 11) % 12 + 1, if *hour < 12 { "AM" } else { "PM" }, if tomorrow { " tomorrow" } else { "" });
+            let days = day.unwrap_or(i64::from((*hour, *minute) <= (t.wHour as u32, t.wMinute as u32)));
+            add(local_unix(&t, days, *hour, *minute), what);
+            let on = match days {
+                0 => String::new(),
+                1 => " tomorrow".into(),
+                d => format!(" on {}{}", if d > 6 { "next " } else { "" }, cap(DAYS[((t.wDayOfWeek as i64 + d) % 7) as usize])),
+            };
+            let when = format!("{}:{minute:02} {}{on}", (hour + 11) % 12 + 1, if *hour < 12 { "AM" } else { "PM" });
             if what.is_empty() { format!("Alarm set for {when}.") } else { format!("OK, I'll remind you {} at {when}.", of(what)) }
+        }
+        Act::Every { every, what } => {
+            TIMERS.lock().unwrap().push(Timer { at: every.next(unix()), what: what.clone(), every: Some(*every) });
+            save();
+            if what.is_empty() { format!("Alarm set for {}. Say “cancel the alarm” to stop it.", every.says()) } else { format!("OK, I'll remind you {} {}. Say “cancel the reminder” to stop it.", of(what), every.says()) }
+        }
+        Act::CancelOne { what } => {
+            let mut t = TIMERS.lock().unwrap();
+            let words: Vec<&str> = what.split(' ').filter(|w| w.len() > 2 || !w.is_ascii()).collect();
+            let is = |x: &Timer| !words.is_empty() && { let has: Vec<&str> = x.what.split(' ').collect(); words.iter().all(|w| has.contains(w)) };
+            let gone: Vec<Timer> = t.iter().filter(|x| is(x)).cloned().collect();
+            t.retain(|x| !is(x));
+            drop(t);
+            save();
+            match gone.as_slice() { [] => format!("I have no reminder about “{what}”."), [x] => format!("Cancelled: “{}”.", x.what.trim_start_matches(ABOUT)), l => format!("Cancelled {} reminders about “{what}”.", l.len()) }
         }
         Act::When { .. } => "When should I remind you? Say something like “in ten minutes” or “at five”.".into(),
         Act::Timers => {
@@ -343,7 +539,7 @@ pub fn run(app: &AppHandle, a: &Act) -> String {
             let now = unix();
             match l.as_slice() {
                 [] => "No timers are running.".into(),
-                l => l.iter().map(|t| format!("{} left{}.", cap(&length(t.at.saturating_sub(now))), if t.what.is_empty() { String::new() } else { format!(" for “{}”", t.what) })).collect::<Vec<_>>().join(" "),
+                l => l.iter().map(|t| if let Some(e) = &t.every { format!("{} {}.", if t.what.is_empty() { "Alarm".into() } else { format!("“{}”", t.what.trim_start_matches(ABOUT)) }, e.says()) } else { format!("{} left{}.", cap(&length(t.at.saturating_sub(now))), if t.what.is_empty() { String::new() } else { format!(" for “{}”", t.what.trim_start_matches(ABOUT)) }) }).collect::<Vec<_>>().join(" "),
             }
         }
         Act::CancelTimers => {
@@ -363,9 +559,23 @@ fn cap(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
+/// That time of day, `days` from today, as a time stamp: by the calendar, so the night the clocks
+/// change doesn't shift it by an hour.
+fn local_unix(today: &windows::Win32::Foundation::SYSTEMTIME, days: i64, hour: u32, minute: u32) -> u64 {
+    use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows::Win32::System::Time::{SystemTimeToFileTime, TzSpecificLocalTimeToSystemTime};
+    let (y, m, d) = super::goals::date_of(super::goals::day_number(today.wYear as i64, today.wMonth as i64, today.wDay as i64) + days);
+    let local = SYSTEMTIME { wYear: y as u16, wMonth: m as u16, wDay: d as u16, wHour: hour as u16, wMinute: minute as u16, ..Default::default() };
+    let (mut utc, mut f) = (SYSTEMTIME::default(), FILETIME::default());
+    if unsafe { TzSpecificLocalTimeToSystemTime(None, &local, &mut utc).is_ok() && SystemTimeToFileTime(&utc, &mut f).is_ok() } {
+        return ((((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64) / 10_000_000).saturating_sub(11_644_473_600);
+    }
+    let now = today.wHour as i64 * 3600 + today.wMinute as i64 * 60 + today.wSecond as i64;
+    (unix() as i64 + days * 86_400 + hour as i64 * 3600 + minute as i64 * 60 - now).max(0) as u64
+}
 fn length(s: u64) -> String {
     let part = |n: u64, w: &str| (n > 0).then(|| format!("{n} {w}{}", if n == 1 { "" } else { "s" }));
-    let v: Vec<String> = [part(s / 3600, "hour"), part(s / 60 % 60, "minute"), part(if s >= 3600 { 0 } else { s % 60 }, "second")].into_iter().flatten().collect();
+    let v: Vec<String> = [part(s / 86_400, "day"), part(s / 3600 % 24, "hour"), part(s / 60 % 60, "minute"), part(if s >= 3600 { 0 } else { s % 60 }, "second")].into_iter().flatten().collect();
     if v.is_empty() { "a moment".into() } else { v.join(" ") }
 }
 
@@ -375,6 +585,8 @@ fn length(s: u64) -> String {
 struct Timer {
     at: u64,
     what: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    every: Option<Every>,
 }
 static TIMERS: Mutex<Vec<Timer>> = Mutex::new(Vec::new());
 
@@ -393,7 +605,7 @@ fn save() {
     }
 }
 fn add(at: u64, what: &str) {
-    TIMERS.lock().unwrap().push(Timer { at, what: what.to_string() });
+    TIMERS.lock().unwrap().push(Timer { at, what: what.to_string(), every: None });
     save();
 }
 
@@ -410,6 +622,8 @@ pub fn setup(app: &AppHandle) {
                 let mut t = TIMERS.lock().unwrap();
                 let (due, rest) = t.drain(..).partition(|x| x.at <= now);
                 *t = rest;
+                // the next time for the ones that repeat
+                t.extend(due.iter().filter_map(|d| d.every.map(|e| Timer { at: e.next(d.at), ..d.clone() })));
                 due
             };
             if !due.is_empty() {
@@ -417,6 +631,10 @@ pub fn setup(app: &AppHandle) {
             }
             for d in due {
                 let late = now.saturating_sub(d.at) > 120; // the PC was off or asleep
+                // one that comes again isn't worth waking up to
+                if late && matches!(d.every, Some(Every::Secs(_))) {
+                    continue;
+                }
                 let say = match (d.what.is_empty(), late) {
                     (true, false) => "⏰ Time's up!".to_string(),
                     (true, true) => "⏰ Your timer ended while the PC was away.".into(),
@@ -436,13 +654,99 @@ pub fn setup(app: &AppHandle) {
 mod tests {
     use super::*;
     fn p(t: &str) -> Option<Act> {
-        parse_at(t, (14, 0))
+        parse_at(t, (14, 0), 4) // a Thursday
     }
     fn timer(secs: u64, what: &str) -> Option<Act> {
         Some(Act::Timer { secs, what: what.into() })
     }
     fn at(hour: u32, minute: u32, what: &str) -> Option<Act> {
-        Some(Act::At { hour, minute, what: what.into() })
+        Some(Act::At { day: None, hour, minute, what: what.into() })
+    }
+    fn on(day: i64, hour: u32, minute: u32, what: &str) -> Option<Act> {
+        Some(Act::At { day: Some(day), hour, minute, what: what.into() })
+    }
+
+    #[test]
+    fn reminders_on_other_days() {
+        for (t, want) in [
+            ("remind me tomorrow at 9 am to call mum", on(1, 9, 0, "call mum")),
+            ("remind me tomorrow at 9 to call mum", on(1, 9, 0, "call mum")),
+            ("remind me to call mum tomorrow at three", on(1, 15, 0, "call mum")),
+            ("remind me to call mum at 5 tomorrow", on(1, 17, 0, "call mum")),
+            ("set an alarm for tomorrow at 7 am", on(1, 7, 0, "")),
+            ("set an alarm for 7 am tomorrow", on(1, 7, 0, "")),
+            ("remind me on friday at 3 pm to send the report", on(1, 15, 0, "send the report")),
+            ("remind me next monday at ten to book the flight", on(4, 10, 0, "book the flight")),
+            ("remind me on thursday at 9 to water the plants", on(7, 9, 0, "water the plants")),
+            ("remind me the day after tomorrow at noon to pay rent", on(2, 12, 0, "pay rent")),
+            ("remind me tomorrow to call mum", on(1, 9, 0, "call mum")),
+            ("remind me to call mum tomorrow", on(1, 9, 0, "call mum")),
+            ("remind me tomorrow morning to stretch", on(1, 9, 0, "stretch")),
+            ("remind me tomorrow evening to call dad", on(1, 18, 0, "call dad")),
+            ("remind me tonight to take out the bins", at(20, 0, "take out the bins")),
+            ("remind me in the morning to water the plants", at(9, 0, "water the plants")),
+            ("remind me to buy a gift for mum at 5 pm", at(17, 0, "buy a gift for mum")),
+            ("remind me to finish this by friday", on(1, 9, 0, "finish this")),
+            ("remind me 7 pm to eat", at(19, 0, "eat")),
+            ("remind me to prepare for tomorrow at 5", at(17, 0, "prepare for tomorrow")),
+            ("remind me to book the friday flight at 5", at(17, 0, "book the friday flight")),
+            ("remind me at 10 at night to lock the door", at(22, 0, "lock the door")),
+            ("set an alarm for 12 at night", at(0, 0, "")),
+            ("remind me in 3 days to renew the pass", timer(3 * 86_400, "renew the pass")),
+            ("remind me in two weeks to call the dentist", timer(14 * 86_400, "call the dentist")),
+        ] {
+            assert_eq!(p(t), want, "{t}");
+        }
+    }
+
+    #[test]
+    fn reminders_that_repeat() {
+        let days = |days: u8, hour: u32, minute: u32, what: &str| Some(Act::Every { every: Every::Days { days, hour, minute }, what: what.into() });
+        let secs = |s: u64, what: &str| Some(Act::Every { every: Every::Secs(s), what: what.into() });
+        for (t, want) in [
+            ("remind me every day at 9 to stand up", days(0x7F, 9, 0, "stand up")),
+            ("remind me to take my pills every day at 8 pm", days(0x7F, 20, 0, "take my pills")),
+            ("remind me daily at five thirty to leave", days(0x7F, 17, 30, "leave")),
+            ("remind me every friday at 4 to send the report", days(1 << 5, 16, 0, "send the report")),
+            ("remind me every monday and thursday at 10 to call the bank", days(1 << 1 | 1 << 4, 10, 0, "call the bank")),
+            ("remind me on mondays at 9 to water the plants", days(1 << 1, 9, 0, "water the plants")),
+            ("wake me up every weekday at 7", days(0x3E, 7, 0, "")),
+            ("set an alarm for 7 am every day", days(0x7F, 7, 0, "")),
+            ("remind me every morning to stretch", days(0x7F, 9, 0, "stretch")),
+            ("remind me every evening at 8 to call dad", days(0x7F, 20, 0, "call dad")),
+            ("remind me every week to back up", days(1 << 4, 9, 0, "back up")),
+            ("remind me every 2 hours to drink water", secs(7200, "drink water")),
+            ("remind me every two hours to drink water", secs(7200, "drink water")),
+            ("remind me to drink water every hour", secs(3600, "drink water")),
+            ("remind me every half an hour to blink", secs(1800, "blink")),
+            ("remind me every 45 minutes to look away", secs(2700, "look away")),
+            ("remind me to water every plant at 5", at(17, 0, "water every plant")),
+            ("stop reminding me to drink water", Some(Act::CancelOne { what: "drink water".into() })),
+            ("cancel the water reminder", Some(Act::CancelOne { what: "water".into() })),
+            ("cancel all my reminders", Some(Act::CancelTimers)),
+        ] {
+            assert_eq!(p(t), want, "{t}");
+        }
+        assert!(matches!(p("remind me every month to pay rent"), Some(Act::Say(_))));
+        assert_eq!(Every::Days { days: 0x7F, hour: 9, minute: 0 }.says(), "every day at 9:00 AM");
+        assert_eq!(Every::Days { days: 1 << 1 | 1 << 4, hour: 0, minute: 5 }.says(), "every Monday and Thursday at 12:05 AM");
+        assert_eq!((Every::Secs(3600).says(), Every::Secs(7200).says()), ("every hour".into(), "every 2 hours".into()));
+        // Thursday, 14:00
+        let now = (4, 14, 0);
+        assert_eq!((days_to(0x7F, (15, 0), now), days_to(0x7F, (14, 0), now), days_to(1 << 4, (9, 0), now), days_to(1 << 1, (9, 0), now)), (0, 1, 7, 4));
+        // the PC slept through three of them
+        let n = Every::Secs(3600).next(unix() - 3 * 3600 - 100);
+        assert!(n > unix() && n <= unix() + 3600);
+        // one saved by an older version still loads
+        assert!(serde_json::from_str::<Vec<Timer>>(r#"[{"at":1,"what":"x"}]"#).is_ok_and(|t| t[0].every.is_none()));
+    }
+
+    /// The stamp is that time on this PC's clock.
+    #[test]
+    fn a_day_from_now() {
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let in_a_day = local_unix(&t, 1, t.wHour as u32, t.wMinute as u32) as i64 - unix() as i64;
+        assert!((in_a_day - 86_400).abs() <= 3660, "{in_a_day}");
     }
 
     #[test]
@@ -500,5 +804,21 @@ mod tests {
     fn says_lengths() {
         assert_eq!(length(90), "1 minute 30 seconds");
         assert_eq!(length(5400), "1 hour 30 minutes");
+        assert_eq!(length(3 * 86_400), "3 days");
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("number", |t| { let _ = number(t); }),
+            ("parse", |t| { let _ = parse(t); }),
+            ("you", |t| { let _ = you(t); }),
+            ("cap", |t| { let _ = cap(t); }),
+            ("reminders", |t| { let _ = parse_at(&format!("remind me {t}"), (23, 59), 6); let _ = parse_at(&format!("set an alarm for {t}"), (0, 0), 0); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

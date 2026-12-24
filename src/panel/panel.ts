@@ -112,6 +112,10 @@ function renderTabs() {
 /** where links that predate a tab's move land now (the tray, his menu, tips and the tour still say "reminders") */
 const MOVED: Record<string, string> = { reminders: "settings:day" };
 
+/** Copy, and say so only once it's really on the clipboard (another app can be holding it). */
+const copyText = (text: string, said = "Copied") =>
+  invoke("clip_set", { text }).then(() => toast(said), () => toast("Couldn't copy: another app is using the clipboard. Try again"));
+
 /** Open a tab: "notes", "week" (My day's week), or a Settings section like "settings:phone". */
 function show(route: string) {
   route = MOVED[route] ?? route;
@@ -344,42 +348,69 @@ function nextHalfHour() {
 
 const COLORS = ["#fff4a8", "#ffd6e0", "#cdeffd", "#d7f5d0", "#eadcff"];
 const COLOR_NAMES = ["Yellow", "Pink", "Blue", "Green", "Lilac"];
+// a half-typed note survives another tab, and closing the window
+const DRAFT = "deskbud.notedraft";
 async function notes() {
   let list = await loadNotes();
-  const draw = () => {
+  if (current !== "notes") return; // switched tabs while loading
+  let color = COLORS[0];
+  // one change at a time, each on the list as it is now: notes also come from your phone and from
+  // text dropped on him, and saving this window's copy would wipe those
+  let queue = Promise.resolve();
+  const change = (f: (now: Note[]) => Note[]) => (queue = queue.then(async () => { list = f(await loadNotes()); await saveNotes(list); }).catch(() => toast("Couldn't save the note")));
+  const draw = (focusBox = false) => {
     view.innerHTML = `
       <section class="card">
         <textarea id="nt" rows="3" placeholder="Jot something down… (Ctrl+Enter to save)"></textarea>
-        <div class="row gap"><div class="swatches">${COLORS.map((c, i) => `<button class="sw ${i === 0 ? "on" : ""}" data-c="${c}" style="background:${c}" aria-label="${COLOR_NAMES[i]} note" aria-pressed="${i === 0}" title="${COLOR_NAMES[i]}"></button>`).join("")}</div><span class="grow"></span><button class="btn primary" id="nadd">Add note</button></div>
+        <div class="row gap"><div class="swatches">${COLORS.map((c, i) => `<button class="sw ${c === color ? "on" : ""}" data-c="${c}" style="background:${c}" aria-label="${COLOR_NAMES[i]} note" aria-pressed="${c === color}" title="${COLOR_NAMES[i]}"></button>`).join("")}</div><span class="grow"></span><button class="btn primary" id="nadd">Add note</button></div>
       </section>
       <div class="notes">${list.length ? list.map((n) => `
         <article class="note" style="background:${n.color}" data-id="${n.id}">
-          <div contenteditable="true" spellcheck="false">${esc(n.text)}</div>
+          <div contenteditable="true" spellcheck="false" role="textbox" aria-multiline="true" aria-label="Note">${esc(n.text)}</div>
           <footer><small>${new Date(n.ts).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</small>
           <span class="grow"></span><button class="mini" data-show title="Buddy holds it up">${icon("hand")}</button><button class="mini" data-copy title="Copy">${icon("copy")}</button><button class="mini" data-del title="Delete">${icon("x")}</button></footer>
         </article>`).join("") : `<p class="muted center">No notes yet.</p>`}</div>`;
-    let color = COLORS[0];
+    const box = $<HTMLTextAreaElement>("#nt");
+    box.value = localStorage.getItem(DRAFT) ?? "";
+    box.oninput = () => localStorage.setItem(DRAFT, box.value);
     $$(".sw").forEach((b) => (b.onclick = () => { $$(".sw").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); color = b.dataset.c!; }));
     const add = async () => {
-      const t = $<HTMLTextAreaElement>("#nt").value.trim();
+      const t = box.value.trim();
       if (!t) return;
-      list = [{ id: uid(), text: t, color, ts: Date.now() }, ...list];
-      await saveNotes(list); draw();
+      localStorage.removeItem(DRAFT); box.value = "";
+      await change((l) => [{ id: uid(), text: t, color, ts: Date.now() }, ...l]);
+      if (current === "notes") draw(true);
     };
     $("#nadd").onclick = add;
-    $<HTMLTextAreaElement>("#nt").onkeydown = (e) => { if (e.key === "Enter" && e.ctrlKey) add(); };
-    $<HTMLTextAreaElement>("#nt").focus();
+    box.onkeydown = (e) => { if (e.key === "Enter" && e.ctrlKey) add(); };
+    if (focusBox) box.focus();
     $$(".note").forEach((card) => {
       const id = card.dataset.id!;
-      const n = list.find((x) => x.id === id) as Note;
       const body = card.querySelector("[contenteditable]") as HTMLElement;
-      body.onblur = async () => { n.text = body.innerText.trim(); await saveNotes(list); };
-      (card.querySelector("[data-del]") as HTMLElement).onclick = async () => { list = list.filter((x) => x.id !== id); await saveNotes(list); draw(); };
-      (card.querySelector("[data-copy]") as HTMLElement).onclick = async () => { await invoke("clip_set", { text: n.text }); toast("Copied"); };
-      (card.querySelector("[data-show]") as HTMLElement).onclick = () => lab("holdNote", { text: n.text.slice(0, 120) });
+      const text = () => body.innerText.trim();
+      let saved = text(), t = 0;
+      const keep = () => {
+        clearTimeout(t);
+        const now = text();
+        if (now === saved) return;
+        saved = now;
+        void change((l) => l.map((n) => (n.id === id ? { ...n, text: now } : n)));
+      };
+      // saved while you type too: Alt+F4 doesn't wait for the field to lose focus
+      body.oninput = () => { clearTimeout(t); t = window.setTimeout(keep, 500); };
+      body.onblur = keep;
+      (card.querySelector("[data-del]") as HTMLElement).onclick = async () => { clearTimeout(t); await change((l) => l.filter((x) => x.id !== id)); if (current === "notes") draw(); };
+      (card.querySelector("[data-copy]") as HTMLElement).onclick = () => copyText(text());
+      (card.querySelector("[data-show]") as HTMLElement).onclick = () => lab("holdNote", { text: text().slice(0, 120) });
     });
   };
-  draw();
+  listen<Note[]>("notes-changed", (e) => {
+    const same = JSON.stringify(e.payload) === JSON.stringify(list);
+    list = e.payload;
+    // not under your fingers: a note you're editing is drawn again when you're done
+    if (!same && current === "notes" && !document.activeElement?.closest(".note")) { const typing = document.activeElement?.id === "nt"; draw(typing); }
+  }).then((u) => cleanup.push(u));
+  draw(true);
 }
 
 // ------------------------------------------------------------------ Clipboard
@@ -393,7 +424,8 @@ async function clipboard() {
         ${pinned ? "" : `<button class="mini" data-del="${i}" title="Remove">${icon("x")}</button>`}
       </li>`;
   const draw = async () => {
-    const [items, pins] = await Promise.all([invoke<string[]>("clip_history"), invoke<string[]>("clip_pins")]);
+    const [items, pins] = await Promise.all([invoke<string[]>("clip_history").catch(() => [] as string[]), invoke<string[]>("clip_pins").catch(() => [] as string[])]);
+    if (current !== "clipboard") return; // switched tabs while loading
     const has = (t: string) => t.toLowerCase().includes(q.toLowerCase());
     const p = pins.filter(has), f = items.filter((t) => has(t) && !pins.includes(t));
     const all = [...p, ...f];
@@ -410,7 +442,7 @@ async function clipboard() {
           try { await invoke("clip_pin", { text: t, on }); toast(on ? "Pinned. It's kept, encrypted, on this PC" : "Unpinned"); } catch (err) { toast(String(err)); }
           draw(); return;
         }
-        await invoke("clip_set", { text: t }); toast("Copied to clipboard"); draw();
+        await copyText(t, "Copied to clipboard"); draw();
       };
     });
   };
@@ -422,7 +454,7 @@ async function clipboard() {
   $<HTMLInputElement>("#pp").onchange = (e) => { S.plainPaste = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#scl").onchange = (e) => { S.smartClip = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#cq").oninput = (e) => { q = (e.target as HTMLInputElement).value; draw(); };
-  $("#cc").onclick = async () => { await invoke("clip_remove", { text: null }); draw(); };
+  $("#cc").onclick = async () => { await invoke("clip_remove", { text: null }).catch(() => {}); draw(); };
   $<HTMLInputElement>("#cq").focus();
   listen("clipboard", () => draw()).then((u) => cleanup.push(u));
   draw();
@@ -672,7 +704,7 @@ async function phone() {
       const it = list.find((x) => x.id === b.closest<HTMLElement>("li")!.dataset.id);
       if (!it) return;
       switch (b.dataset.act) {
-        case "copy": await invoke("clip_set", { text: it.text ?? "" }).catch(() => {}); toast("Copied"); break;
+        case "copy": await copyText(it.text ?? ""); break;
         case "open": {
           const ok = await invoke<boolean>("shell_open", { target: it.kind === "file" ? it.path : it.text?.trim() }).catch(() => false);
           if (!ok) toast(it.kind === "file" ? "Can't open it: was it moved or deleted?" : "Couldn't open that");
@@ -728,6 +760,8 @@ function bindModeSwitch() {
 }
 
 async function day() {
+  // the tab you came from doesn't stay under "My day" while he writes the numbers out
+  if (!$(".day-nav, .day-mode, .empty-day")) view.innerHTML = "";
   // ask the buddy window to write out the latest numbers first (it owns the diary)
   await new Promise<void>((res) => {
     let done = false;
@@ -800,8 +834,8 @@ async function day() {
       lastSaved = path;
     } catch (e) { console.error(e); toast("Couldn't save the image"); }
   };
-  $("#copen").onclick = () => invoke("shell_open", { target: lastSaved ? lastSaved.replace(/[\\/][^\\/]+$/, "") : "shell:My Pictures" });
-  $("#scopy").onclick = () => invoke("clip_set", { text: $<HTMLTextAreaElement>("#sup").value }).then(() => toast("Copied — paste it in your standup"));
+  $("#copen").onclick = () => invoke("shell_open", { target: lastSaved ? lastSaved.replace(/[\\/][^\\/]+$/, "") : "shell:My Pictures" }).catch(() => toast("Couldn't open the folder"));
+  $("#scopy").onclick = () => copyText($<HTMLTextAreaElement>("#sup").value, "Copied. Paste it in your standup");
   bindPrivacy(d.day);
 }
 let lastSaved = "";
@@ -879,7 +913,7 @@ function week(H: History) {
   }));
   if (detailed) {
     const ts = timesheet(mon, H.days);
-    $("#tcopy").onclick = () => invoke("clip_set", { text: timesheetMarkdown(ts) }).then(() => toast("Copied. Paste it into Teams, Word or a ticket"));
+    $("#tcopy").onclick = () => copyText(timesheetMarkdown(ts), "Copied. Paste it into Teams, Word or a ticket");
     $("#tcsv").onclick = async () => {
       try {
         const path = await invoke<string>("save_text", { name: `deskbud-timesheet-${mon}`, ext: "csv", text: timesheetCsv(ts) });
@@ -981,21 +1015,42 @@ function fuzzy(q: string, s: string) {
   return i === q.length ? 1 : 0;
 }
 
-type LaunchRow = { name: string; target: string; i: number; kind: string; l?: Listener };
+/** Every app on the Start menu (name, target), kept from last time so the first letters already find
+ *  them: asking Windows takes a second or two. */
+let apps: { name: string; target: string }[] = (() => { try { return JSON.parse(localStorage.getItem("deskbud.apps") ?? "[]"); } catch { return []; } })();
+/** How well an app's name fits: the start, the start of a word, its initials ("vsc"), or anywhere in it. */
+function appScore(q: string, name: string) {
+  q = q.toLowerCase(); const s = name.toLowerCase(), words = s.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (s === q) return 5;
+  if (s.startsWith(q)) return 4;
+  if (s.includes(" " + q)) return 3;
+  if (q.length > 1 && words.map((w) => w[0]).join("").startsWith(q)) return 2.5;
+  if (q.length > 1 && s.includes(q)) return 2;
+  return q.split(/\s+/).length > 1 && q.split(/\s+/).every((p) => words.some((w) => w.startsWith(p))) ? 1.5 : 0;
+}
+
+type LaunchRow = { name: string; target: string; i: number; kind: string; l?: Listener; open?: string };
 
 function launcher() {
   let sel = 0;
   // programs on ports, for "3000" / "port 3000" / "ports"; armed = the Stop waiting for a second Enter
   let ports: Listener[] = [];
   let armed = "";
+  let answer = { q: "", text: "" }; // a sum typed here, worked out
+  void invoke<[string, string][]>("installed_apps").then((l) => {
+    if (!l?.length) return;
+    apps = l.map(([name, target]) => ({ name, target }));
+    localStorage.setItem("deskbud.apps", JSON.stringify(apps));
+    if (current === "launcher") draw();
+  }).catch(() => {});
   const loadPorts = () => invoke<Listener[]>("ports_list").then((p) => { ports = p; draw(); }).catch(() => {});
   view.innerHTML = `
-    <input id="lq" class="search" placeholder="Type to launch an app, folder, URL, or a port like 3000…" autocomplete="off">
+    <input id="lq" class="search" placeholder="Any app, folder, site, sum or port" autocomplete="off">
     <ul class="list launch" id="ll"></ul>
     <section class="card">
       <h3>Pin something</h3>
       <div class="row gap"><input id="pn" placeholder="Name" style="width:34%"><input id="pt" class="grow" placeholder="Path, app.exe, URL or shell:…"><button class="btn primary" id="padd">Pin</button></div>
-      <p class="muted">Tip: press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> anywhere to open this.</p>
+      ${S.launcherHotkey ? `<p class="muted">Tip: press ${keyCaps(keysOf("launcher"))} anywhere to open this.</p>` : ""}
     </section>`;
   const q = $<HTMLInputElement>("#lq");
   const results = () => {
@@ -1023,18 +1078,26 @@ function launcher() {
       return extra;
     }
     if (v) {
+      if (answer.q === v && answer.text) extra.push({ name: answer.text, target: "Enter copies the answer", i: -1, kind: "sum" });
+      const have = new Set(pins.map((p) => p.name.toLowerCase()));
+      const found = apps.map((a) => ({ ...a, score: appScore(v, a.name) })).filter((a) => a.score > 0 && !have.has(a.name.toLowerCase()))
+        .sort((a, b) => b.score - a.score || a.name.length - b.name.length).slice(0, 6);
+      for (const a of found) extra.push({ name: a.name, target: "App", i: -1, kind: "app", open: a.target });
       const looksPath = /^([a-z]:\\|\\\\|https?:\/\/|www\.|[a-z-]+:|.+\.(exe|lnk|bat|cmd|msc)$)/i.test(v);
       if (looksPath) extra.push({ name: `Open ${v}`, target: /^www\./i.test(v) ? `https://${v}` : v, i: -1, kind: "open" });
       extra.push({ name: `Search the web for “${v}”`, target: `https://www.bing.com/search?q=${encodeURIComponent(v)}`, i: -1, kind: "web" });
     }
-    return [...pins.map((p) => ({ ...p, kind: "pin" })), ...extra] as LaunchRow[];
+    // a pin that only has the letters somewhere ("excel" in "Microsoft Teams: …") comes after an app that fits
+    const [good, loose] = [pins.filter((p) => !v || p.score >= 2), pins.filter((p) => v && p.score < 2)];
+    const row = (p: (typeof pins)[number]) => ({ ...p, kind: "pin" });
+    return [...extra.filter((e) => e.kind === "sum"), ...good.map(row), ...extra.filter((e) => e.kind === "app"), ...loose.map(row), ...extra.filter((e) => e.kind !== "app" && e.kind !== "sum")] as LaunchRow[];
   };
   const draw = () => {
     const r = results();
     sel = Math.min(sel, Math.max(0, r.length - 1));
     $("#ll").innerHTML = r.map((it, k) => `
       <li class="${k === sel ? "sel" : ""}" data-k="${k}">
-        <span class="ico">${icon(it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : iconFor(it.target))}</span>
+        <span class="ico">${icon(it.kind === "sum" ? "calculator" : it.kind === "app" ? "zap" : it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : iconFor(it.target))}</span>
         <span class="grow"><b>${esc(it.name)}</b><small>${esc(it.target)}</small></span>
         ${it.kind === "pin" ? `<button class="mini" data-unpin="${it.i}" title="Unpin">${icon("x")}</button>` : `<kbd>${icon("enter")}</kbd>`}
       </li>`).join("") || `<li class="empty">Nothing pinned matches.</li>`;
@@ -1054,10 +1117,16 @@ function launcher() {
       await loadPorts();
       return;
     }
-    const ok = await invoke<boolean>("shell_open", { target: it.target });
+    if (it.kind === "sum") { await copyText(it.name, "Answer copied"); return; }
+    const ok = await invoke<boolean>("shell_open", { target: it.open ?? it.target }).catch(() => false);
     if (ok) win.close(); else toast("Couldn't open that");
   };
-  q.oninput = () => { sel = 0; armed = ""; if (portQuery(q.value) || /^ports?$/i.test(q.value.trim())) void loadPorts(); draw(); };
+  q.oninput = () => { sel = 0; armed = ""; if (portQuery(q.value) || /^ports?$/i.test(q.value.trim())) void loadPorts(); draw();
+    const v = q.value.trim();
+    // (a date or a phone number has dashes too, but no spaces around them)
+    if (/\d/.test(v) && !/^\+?\d+(-\d+){2,}$/.test(v) && /[-+*/×÷%^x]|\b(times|plus|minus|percent|divided|squared?|cubed?|root)\b/i.test(v))
+      void invoke<string | null>("work_out", { q: v }).then((t) => { if (q.value.trim() === v && t) { answer = { q: v, text: t }; sel = 0; draw(); } }).catch(() => {});
+  };
   q.onkeydown = (e) => {
     const n = results().length;
     if (e.key === "ArrowDown") { sel = (sel + 1) % Math.max(1, n); draw(); e.preventDefault(); }
@@ -1440,10 +1509,11 @@ async function settings() {
   const list = (id: string, max: number, f: (v: string[]) => void, msg = "Saved") => ($<HTMLInputElement>(id).onchange = (e) => {
     f((e.target as HTMLInputElement).value.split(",").map((k) => k.trim()).filter(Boolean).slice(0, max)); save(); toast(msg);
   });
-  const mins = (v: string) => { const [h, m] = v.split(":").map(Number); return h * 60 + m; };
+  /** null when the box was cleared: the old time stays */
+  const mins = (v: string) => { const [h, m] = v.split(":").map(Number); return Number.isFinite(h * 60 + m) ? h * 60 + m : null; };
   $$(".segb[data-mode]").forEach((b) => (b.onclick = () => { S.mode = b.dataset.mode as Settings["mode"]; S.shhUntil = 0; $$(".segb[data-mode]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); }); save(); }));
-  $<HTMLInputElement>("#ks").onchange = (e) => { K.startMin = mins((e.target as HTMLInputElement).value); save(); };
-  $<HTMLInputElement>("#kn").onchange = (e) => { K.endMin = mins((e.target as HTMLInputElement).value); save(); };
+  $<HTMLInputElement>("#ks").onchange = (e) => { const v = mins((e.target as HTMLInputElement).value); if (v === null) return settings(); K.startMin = v; save(); };
+  $<HTMLInputElement>("#kn").onchange = (e) => { const v = mins((e.target as HTMLInputElement).value); if (v === null) return settings(); K.endMin = v; save(); };
   $<HTMLInputElement>("#as").onchange = async (e) => {
     const on = (e.target as HTMLInputElement).checked;
     try { on ? await autoOn() : await autoOff(); S.autostart = on; save(); toast(on ? "Starts with Windows" : "Won't start with Windows"); }
@@ -1456,7 +1526,7 @@ async function settings() {
   $<HTMLInputElement>("#un").onchange = (e) => { S.userName = (e.target as HTMLInputElement).value.trim().slice(0, 30); save(); toast("Nice to meet you!"); };
   $<HTMLInputElement>("#bd").onchange = (e) => { const v = (e.target as HTMLInputElement).value; S.birthday = v ? v.slice(5) : ""; save(); };
   const um = document.getElementById("unmute");
-  if (um) um.onclick = async () => { const m = await loadMemory(); m.muted = {}; m.dismissed = {}; await saveMemory(m); toast("All suggestions unmuted"); settings(); };
+  if (um) um.onclick = async () => { const m = await loadMemory(); m.muted = {}; m.dismissed = {}; await saveMemory(m); await emit("unmute-all"); /* he keeps his own copy */ toast("All suggestions unmuted"); settings(); };
   $$(".look").forEach((b) => (b.onclick = () => {
     S.skin = b.dataset.skin as Settings["skin"];
     $$(".look").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
@@ -1558,7 +1628,7 @@ async function settings() {
   chk("#lon", (v) => { S.looseEnds.on = v; reveal("lsubs", v); });
   list("#lfold", 20, (v) => (S.looseEnds.folders = v), "Folders saved");
   bindGitHub();
-  $$("[data-copy]").forEach((b) => (b.onclick = () => invoke("clip_set", { text: document.getElementById(b.dataset.copy!)!.textContent }).then(() => toast("Copied"))));
+  $$("[data-copy]").forEach((b) => (b.onclick = () => copyText(document.getElementById(b.dataset.copy!)!.textContent ?? "")));
 
   // ---- App
   $<HTMLInputElement>("#aon").onchange = (e) => { S.activity.on = (e.target as HTMLInputElement).checked; save(); toast(S.activity.on ? "Diary on" : "Diary paused"); };
@@ -1864,7 +1934,7 @@ function bindTelegram() {
       <div class="tgqr">${qrSvg(c.url)}<small>Point your phone's camera here, open the link, then press Start in Telegram.</small></div>
       <div class="row gap"><button class="btn primary" id="tgopen">Open in Telegram</button><button class="btn" id="tgcancel">Cancel</button></div>`;
     $("#tgopen").onclick = () => void invoke("shell_open", { target: c.url });
-    $("#tgcopy").onclick = () => invoke("clip_set", { text: c.url }).then(() => toast("Copied"));
+    $("#tgcopy").onclick = () => copyText(c.url);
     $("#tgcancel").onclick = () => { void invoke("tg_cancel"); void render(); };
     invoke<string>("tg_link_wait")
       .then((bot) => { toast(`Linked to @${bot}`); void render(); })
@@ -1975,7 +2045,7 @@ function labTab() {
     const a = b.dataset.a!;
     let args = b.dataset.args ? JSON.parse(b.dataset.args) : undefined;
     if (a === "walk") {
-      const [x] = await invoke<[number, number]>("get_cursor");
+      const [x] = await invoke<[number, number]>("get_cursor").catch(() => [500, 500]);
       args = { x };
     }
     lab(a, args);

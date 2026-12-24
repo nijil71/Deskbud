@@ -224,4 +224,22 @@ mod tests {
         assert_eq!(request("but he opened chrome", false), "but he opened chrome");
         assert_eq!(request("hey buddy mute", false), "mute");
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("plain", |t| { let _ = plain(t); }),
+            ("asks", |t| { let _ = asks(t); }),
+            ("like", |t| { let _ = like(t); }),
+            ("nearly", |t| { let _ = nearly(t); }),
+            ("nearly_hey", |t| { let _ = nearly_hey(t); }),
+            ("misheard", |t| { let _ = misheard(t); }),
+            ("present", |t| { let _ = present(t); }),
+            ("find", |t| { let _ = find(t, true, true); let _ = find(&format!("{t} hey buddy {t}"), false, false); let _ = request(&format!("hey buddy {t}"), true); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

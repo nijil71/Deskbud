@@ -1098,6 +1098,7 @@ async function boot() {
   brain.activity.on = settings.activity.on; brain.activity.ignore = settings.activity.ignore;
   await brain.activity.load();
   // the panel asks for fresh numbers / to forget a day; the diary lives here, so we do the writing
+  await listen("unmute-all", () => voice.unmuteAll());
   await listen("activity-flush", () => brain.activity.flush().then(() => emit("activity-flushed")));
   await listen<string | null>("activity-forget", (e) => {
     brain.activity.forget(e.payload ?? undefined);
@@ -1177,6 +1178,7 @@ async function boot() {
     changed: () => ui.refreshMenu(),
     asking: () => inbox?.permSessions() ?? new Set(),
     fg: () => brain.fgId,
+    idleMs: () => brain.presence.youIdleMs ?? brain.presence.idleMs,
     sound: () => settings.claudeWait,
     hush: () => voice.inCall || voice.mode === "quiet" || brain.presence.locked,
     helpers,
@@ -1369,7 +1371,16 @@ async function boot() {
   if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, quests, github, updates, refreshPorts, showPorts, showUpdates, showBrightness, singTick, hearTick, tellHearing, get sing() { return sing; }, get hear() { return hear; }, chipsTick, onUpdProgress, tellUpdating, showFocusControls, chipTest: { mic: (v: boolean) => { micMuted = v; }, ports: (v: Listener[]) => { devPorts = v; }, upd: (on: boolean, name = "") => { updating = on; updNow = name; }, hear: (v: HearState) => { hear = v; } }, patchSettings, get settings() { return settings; } };
 }
 
-boot();
+// Something at start-up failed (a file in use, a busy PC): try once more rather than stay invisible.
+boot().then(() => sessionStorage.removeItem("boot-again")).catch((e) => {
+  console.error("start-up:", e);
+  if (!sessionStorage.getItem("boot-again")) {
+    sessionStorage.setItem("boot-again", "1");
+    setTimeout(() => location.reload(), 3000);
+    return;
+  }
+  void getCurrentWindow().show().then(() => ui.say(`I couldn't start properly: ${String(e).slice(0, 120)}`, { ms: 0, buttons: [{ label: "Try again", primary: true, fn: () => location.reload() }] }));
+});
 
 // keep CX/GROUND imports used for type-checkers / future tweaks
 void CX; void GROUND;

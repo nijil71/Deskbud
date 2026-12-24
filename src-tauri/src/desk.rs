@@ -163,14 +163,16 @@ pub fn eject(letter: &str) -> Result<(), String> {
 
 // ---------------------------------------------------------------- zip
 
-/// Zip files / folders next to the first one (Windows' own Compress-Archive). Returns the zip's path.
+/// Zip files / folders next to the first one (Windows' own .NET zip; Compress-Archive leaves hidden
+/// files out without a word, and stops at 2 GB). Returns the zip's path.
 pub fn zip(paths: &[String]) -> Result<String, String> {
     use std::path::Path;
     let list: Vec<&String> = paths.iter().filter(|p| Path::new(p).exists()).collect();
     let first = Path::new(list.first().ok_or("Those files are gone")?);
     let dir = first.parent().ok_or("No folder to put it in")?;
     let stem = if list.len() == 1 {
-        first.file_stem().unwrap_or_default().to_string_lossy().to_string()
+        // (a folder's name has no extension: "Website v1.2" isn't "Website v1")
+        if first.is_dir() { first.file_name() } else { first.file_stem() }.unwrap_or_default().to_string_lossy().to_string()
     } else {
         dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Files".into())
     };
@@ -182,7 +184,7 @@ pub fn zip(paths: &[String]) -> Result<String, String> {
         out = dir.join(format!("{stem} ({n}).zip"));
     }
     // the paths go in through an environment variable, one per line: no quoting to get wrong
-    let ps = "$p = $env:DESKBUD_ZIP_IN -split \"`n\" | Where-Object { $_ }; Compress-Archive -LiteralPath $p -DestinationPath $env:DESKBUD_ZIP_OUT -CompressionLevel Fastest -ErrorAction Stop";
+    let ps = include_str!("zip.ps1");
     let mut cmd = std::process::Command::new("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", ps])
         .env("DESKBUD_ZIP_IN", list.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n"))
@@ -193,6 +195,7 @@ pub fn zip(paths: &[String]) -> Result<String, String> {
     }
     let o = cmd.output().map_err(|e| e.to_string())?;
     if !o.status.success() || !out.exists() {
+        let _ = std::fs::remove_file(&out); // no half a zip left behind
         let e = String::from_utf8_lossy(&o.stderr);
         return Err(e.lines().find(|l| !l.trim().is_empty()).unwrap_or("Windows couldn't zip it").trim().chars().take(160).collect());
     }
@@ -322,5 +325,40 @@ mod tests {
         assert!(total > free && free > 0);
         let b = super::bin();
         assert!(b.items >= 0 && b.bytes >= 0);
+    }
+
+    /// Everything goes in: hidden files, empty folders, an open file, odd names, two of the same name.
+    #[test]
+    fn zips_everything() {
+        use std::os::windows::process::CommandExt;
+        let d = std::env::temp_dir().join("deskbud zip é 会 [x] & 100%");
+        let _ = std::fs::remove_dir_all(&d);
+        let f = d.join("Website v1.2");
+        std::fs::create_dir_all(f.join("empty")).unwrap();
+        std::fs::create_dir_all(f.join("sub ü")).unwrap();
+        for (n, t) in [("a.txt", "one"), (".env", "hidden by name"), ("sub ü/naïve 🦊.txt", "two"), ("hidden.txt", "three")] {
+            std::fs::write(f.join(n), t).unwrap();
+        }
+        std::process::Command::new("attrib").arg("+h").arg(f.join("hidden.txt")).creation_flags(0x0800_0000).status().unwrap();
+        std::fs::write(d.join("a.txt"), "another a").unwrap();
+        let _open = std::fs::OpenOptions::new().write(true).open(f.join("a.txt")).unwrap();
+        let s = |p: &std::path::Path| p.to_string_lossy().to_string();
+        use super::zip;
+        let z = zip(&[s(&f)]).unwrap();
+        assert!(z.ends_with("Website v1.2.zip"), "{z}");
+        let names = |z: &str| {
+            let o = std::process::Command::new("powershell").args(["-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -A System.IO.Compression.FileSystem; ([IO.Compression.ZipFile]::OpenRead($env:Z)).Entries | % { $_.FullName }"]).env("Z", z).creation_flags(0x0800_0000).output().unwrap();
+            let mut v: Vec<String> = String::from_utf8_lossy(&o.stdout).lines().map(String::from).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(names(&z), ["Website v1.2/.env", "Website v1.2/a.txt", "Website v1.2/empty/", "Website v1.2/hidden.txt", "Website v1.2/sub ü/naïve 🦊.txt"]);
+        // never over the one before; and two files called a.txt
+        let two = zip(&[s(&f.join("a.txt")), s(&d.join("a.txt"))]).unwrap();
+        assert_eq!(names(&two), ["a (2).txt", "a.txt"]);
+        assert!(zip(&[s(&f)]).unwrap().ends_with("Website v1.2 (2).zip"));
+        assert!(zip(&[s(&d.join("gone"))]).is_err());
+        drop(_open);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

@@ -275,20 +275,26 @@ const PERM_WAIT: Duration = Duration::from_secs(60);
 pub const PERM_PHONE_WAIT: Duration = Duration::from_secs(10 * 60);
 const PERM_HOOK_TIMEOUT: u64 = 630;
 
+/// The one thing that matters about a tool call: its command, file, address…
+fn call_detail(ti: &Value) -> String {
+    ["command", "file_path", "url", "path", "pattern", "query", "description"].iter().find_map(|k| ti[*k].as_str()).unwrap_or_default().to_string()
+}
+
+/// A fingerprint of a tool call, the same when it's asked about and when it has run, so an answer
+/// given in Claude Code itself takes the right bubble down. (A permission request has no call id,
+/// and a question comes back with your answers in it: so by the tool and its `call_detail`.)
+fn call_id(v: &Value) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (v["tool_name"].as_str().unwrap_or(""), call_detail(&v["tool_input"])).hash(&mut h);
+    format!("{:x}", h.finish())
+}
+
 /// What the bubble shows for a permission request: the tool and the one thing that matters about it.
 fn perm_request(input: &str, id: &str, ts: u64) -> Value {
     let v: Value = serde_json::from_str(input.trim_start_matches('\u{feff}').trim()).unwrap_or(Value::Null);
     let tool = v["tool_name"].as_str().unwrap_or("a tool").to_string();
-    let ti = &v["tool_input"];
-    let pick = |k: &str| ti[k].as_str().map(str::to_string);
-    let detail = pick("command")
-        .or_else(|| pick("file_path"))
-        .or_else(|| pick("url"))
-        .or_else(|| pick("path"))
-        .or_else(|| pick("pattern"))
-        .or_else(|| pick("query"))
-        .or_else(|| pick("description"))
-        .unwrap_or_default();
+    let detail = call_detail(&v["tool_input"]);
     // the whole thing, so what you allow is what you saw; only a huge one is cut, and says so
     // (the bubble then offers no Allow: that one is answered in the terminal)
     const MAX: usize = 4000;
@@ -297,8 +303,9 @@ fn perm_request(input: &str, id: &str, ts: u64) -> Value {
     let project = v["cwd"].as_str().map(|c| project_name(Path::new(c))).unwrap_or_default();
     let mut out = json!({
         "kind": "perm", "id": id, "tool": tool, "detail": detail, "project": project,
-        "session": v["session_id"].as_str().unwrap_or(""), "ts": ts,
+        "session": v["session_id"].as_str().unwrap_or(""), "ts": ts, "call": call_id(&v),
     });
+    if let Some(a) = v["agent_id"].as_str() { out["agent"] = json!(a); }
     if cut { out["cut"] = json!(true); }
     out
 }
@@ -454,6 +461,10 @@ fn event_line(event: &str, input: &str, ts: u64) -> Value {
     });
     if matches!(event, "pre" | "tool") {
         line["act"] = json!(activity(v["tool_name"].as_str().unwrap_or(""), &v["tool_input"]));
+        // which call, so the bubble that asked about it goes once you've answered
+        line["tool"] = json!(v["tool_name"].as_str().unwrap_or(""));
+        line["call"] = json!(call_id(&v));
+        if let Some(a) = v["agent_id"].as_str() { line["agent"] = json!(a); }
     }
     line
 }
@@ -875,7 +886,14 @@ fn write_settings(path: &Path, mut root: Value) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
-    std::fs::write(path, text + "\n").map_err(|e| format!("Couldn't save Claude Code settings: {e}"))
+    // written beside it and swapped in: never half a file, whatever happens. (A linked file, as people
+    // with a dotfiles folder have, stays linked.)
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let new = path.with_extension(format!("json.deskbud-{}", std::process::id()));
+    std::fs::write(&new, text + "\n").and_then(|_| std::fs::rename(&new, &path)).map_err(|e| {
+        let _ = std::fs::remove_file(&new);
+        format!("Couldn't save Claude Code settings: {e}")
+    })
 }
 
 fn read_settings(path: &Path) -> Value {
@@ -905,7 +923,13 @@ fn upgrade_hooks_at(path: &Path) {
     let sync_pre = root["hooks"]["PreToolUse"].as_array().is_some_and(|l| {
         l.iter().filter(|e| is_ours(e)).any(|e| e["hooks"][0]["async"] != json!(true))
     });
-    if n > 0 && (n < EVENTS.len() || sync_pre) {
+    // the Deskbud they start is gone (moved, or it was a test build): start this one
+    let gone = root["hooks"].as_object().is_some_and(|h| {
+        h.values().filter_map(Value::as_array).flatten().filter(|e| is_ours(e)).any(|e| {
+            e["hooks"][0]["command"].as_str().and_then(|c| c.split('"').nth(1)).is_some_and(|x| Path::new(x).is_absolute() && !Path::new(x).exists())
+        })
+    });
+    if n > 0 && (n < EVENTS.len() || sync_pre || gone) {
         let _ = set_hooks_at(path, true);
     }
     // approvals from a build whose hook gave up before your phone could answer
@@ -1064,6 +1088,19 @@ mod tests {
     }
 
     #[test]
+    fn a_request_and_the_call_that_ran_have_the_same_fingerprint() {
+        let id = |tool: &str, input: Value| json!({ "session_id": "s", "agent_id": "a1", "tool_name": tool, "tool_input": input }).to_string();
+        let ask = perm_request(&id("Bash", json!({ "command": "npm test", "timeout": 5 })), "p1", 1);
+        let ran = event_line("tool", &id("Bash", json!({ "command": "npm test" })), 2);
+        assert_eq!((&ask["call"], &ask["agent"]), (&ran["call"], &ran["agent"]));
+        assert_ne!(ask["call"], event_line("tool", &id("Bash", json!({ "command": "npm run build" })), 2)["call"]);
+        // a question comes back with your answers added
+        let q = json!([{ "question": "Which?" }]);
+        let ask = perm_request(&id("AskUserQuestion", json!({ "questions": q })), "p2", 1);
+        assert_eq!(ask["call"], event_line("tool", &id("AskUserQuestion", json!({ "questions": q, "answers": { "Which?": "A" } })), 2)["call"]);
+    }
+
+    #[test]
     fn tool_calls_become_one_word_and_nothing_else() {
         let pre = r#"{"session_id":"t1","cwd":"C:\\x\\demo","tool_name":"Bash","tool_input":{"command":"cd SECRET && npm test"}}"#;
         let v = event_line("pre", pre, 5);
@@ -1096,7 +1133,7 @@ mod tests {
     fn permission_requests_show_the_command_and_answer_in_claudes_format() {
         let input = r#"{"session_id":"s9","cwd":"C:\\x\\demo","tool_name":"Bash","tool_input":{"command":"rm -rf node_modules","description":"Remove"},"transcript_path":"SECRET"}"#;
         let v = perm_request(input, "p1", 7);
-        assert_eq!(v, json!({"kind":"perm","id":"p1","tool":"Bash","detail":"rm -rf node_modules","project":"demo","session":"s9","ts":7}));
+        assert_eq!(v, json!({"kind":"perm","id":"p1","tool":"Bash","detail":"rm -rf node_modules","project":"demo","session":"s9","ts":7,"call":v["call"]}));
         assert!(!v.to_string().contains("SECRET"));
         assert_eq!(perm_request(r#"{"tool_name":"Edit","tool_input":{"file_path":"C:/a/b.rs"}}"#, "p2", 0)["detail"], "C:/a/b.rs");
         // long commands come whole (the dangerous part is often at the end); only a huge one is cut, and flagged
@@ -1278,5 +1315,18 @@ mod tests {
         let mut buf = [0u16; 256];
         let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(windows::Win32::Foundation::HWND(h as *mut _), &mut buf) } as usize;
         println!("host window: {h:#x} \"{}\"", String::from_utf16_lossy(&buf[..n]));
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("shell_activity", |t| { let _ = shell_activity(t); }),
+            ("reply_reason", |t| { let _ = reply_reason(t); }),
+            ("events", |t| { let _ = usage_from(t, 1); let _ = event_line("stop", t, 1); let _ = perm_request(t, "a", 1); let _ = status_hook(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

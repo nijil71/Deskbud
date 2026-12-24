@@ -123,7 +123,8 @@ pub fn wait_for_snip() -> Result<(), String> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(90) {
         std::thread::sleep(Duration::from_millis(250));
-        if crate::win::clipboard_seq() != seq {
+        // (text you copy meanwhile isn't the snip, and mustn't cost you a screenshot)
+        if crate::win::clipboard_seq() != seq && crate::win::clipboard_has_image() {
             std::thread::spawn(move || remove_saved_snip(&crate::win::screenshots_dir(), began, Duration::from_secs(6)));
             std::thread::sleep(Duration::from_millis(200)); // let the snipping tool finish writing
             return Ok(());

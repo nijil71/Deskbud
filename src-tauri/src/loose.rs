@@ -178,7 +178,7 @@ pub fn check(dir: &Path) -> Option<Repo> {
             if name.is_empty() || name == r.branch {
                 continue;
             }
-            if (up.is_empty() && has_remote && local_only(name)) || track.contains("ahead") {
+            if ((up.is_empty() || track.contains("gone")) && has_remote && local_only(name)) || track.contains("ahead") {
                 r.other.push(name.to_string());
             }
         }

@@ -60,7 +60,8 @@ fn new_id() -> String {
 pub fn post(v: &Value) -> std::io::Result<()> {
     std::fs::create_dir_all(dir())?;
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(inbox_file())?;
-    writeln!(f, "{v}")
+    // in one write: two questions at the same moment mustn't mix
+    f.write_all(format!("{v}\n").as_bytes())
 }
 
 /// Is the buddy running? (It touches `alive` every few seconds.)
@@ -349,13 +350,16 @@ pub fn worker(app: AppHandle) {
             if f.seek(SeekFrom::Start(pos)).is_err() {
                 continue;
             }
-            let mut buf = String::new();
-            if f.take(len - pos).read_to_string(&mut buf).is_err() {
+            let mut raw = Vec::new();
+            if f.take(len - pos).read_to_end(&mut raw).is_err() {
                 continue;
             }
-            let done = buf.rfind('\n').map(|i| i + 1).unwrap_or(0);
+            // whole lines only: the last one can still be on its way, even mid-letter
+            raw.truncate(raw.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1));
+            let done = raw.len();
+            let buf = String::from_utf8_lossy(&raw);
             pos += done as u64;
-            for l in buf[..done].lines() {
+            for l in buf.lines() {
                 if let Ok(mut v) = serde_json::from_str::<Value>(l) {
                     // away: also to your phone (marks it `phone`, so the buddy holds it for you)
                     crate::notify::inbox_item(&mut v);

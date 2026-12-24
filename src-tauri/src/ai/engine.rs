@@ -280,7 +280,7 @@ pub fn body(resp: &str) -> &str {
 
 /// The JSON in a body, also when it's wrapped in something else (chunk sizes).
 pub fn json_in(b: &str) -> Option<Value> {
-    serde_json::from_str(b).ok().or_else(|| serde_json::from_str(&b[b.find('{')?..=b.rfind('}')?]).ok())
+    serde_json::from_str(b).ok().or_else(|| serde_json::from_str(b.get(b.find('{')?..=b.rfind('}')?)?).ok())
 }
 
 pub fn healthy(port: u16) -> bool {
@@ -309,5 +309,17 @@ mod tests {
         // chunked: sizes around it
         assert_eq!(json_in("7\r\n{\"a\":2}\r\n0\r\n").unwrap()["a"], 2);
         assert!(json_in("nothing").is_none());
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("body", |t| { let _ = body(t); }),
+            ("json_in", |t| { let _ = json_in(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

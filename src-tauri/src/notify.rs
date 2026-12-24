@@ -2036,4 +2036,21 @@ mod tests {
         assert_eq!(parse_cb(&format!("{REPLY_STOP}r123")), None);
         assert!(format!("{REPLY_STOP}r18f3a2b4c5d1234").len() <= 64, "fits Telegram's callback data");
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("inline_html", |t| { let _ = inline_html(t); }),
+            ("bold_html", |t| { let _ = bold_html(t); }),
+            ("for_claude", |t| { let _ = for_claude(t); }),
+            ("parse_cb", |t| { let _ = parse_cb(t); }),
+            ("safe_name", |t| { let _ = safe_name(t); }),
+            ("asks_status", |t| { let _ = asks_status(t); }),
+            ("html", |t| { let _ = said_html(t, 50); let _ = reply_message(t, t); let _ = route(t, None, &[1], &[2], true); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

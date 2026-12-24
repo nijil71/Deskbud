@@ -275,7 +275,7 @@ function explainMissing(ui: Overlay, name: string, tool: string) {
     prio: PRIO.you, once: true,
     buttons: [
       { label: "Install it", primary: true, fn: () => void installTool(ui, tool) },
-      { label: "Copy command", fn: () => { invoke("clip_set", { text: cmd }).catch(() => {}); ui.say("Copied! Paste it in a terminal 📋", { ms: 2500 }); } },
+      { label: "Copy command", fn: () => { invoke("clip_set", { text: cmd }).then(() => ui.say("Copied! Paste it in a terminal 📋", { ms: 2500 }), () => ui.say(`Couldn't copy it. It's: ${cmd}`, { ms: 0 })); } },
       { label: "Later", fn: () => {} },
     ],
   });
@@ -295,7 +295,7 @@ async function installTool(ui: Overlay, tool: string) {
       html: true, ms: 0,
       prio: PRIO.you, once: true,
       buttons: [
-        { label: "Copy command", primary: true, fn: () => { invoke("clip_set", { text: cmd }).catch(() => {}); ui.say("Copied! Paste it in a terminal 📋", { ms: 2500 }); } },
+        { label: "Copy command", primary: true, fn: () => { invoke("clip_set", { text: cmd }).then(() => ui.say("Copied! Paste it in a terminal 📋", { ms: 2500 }), () => ui.say(`Couldn't copy it. It's: ${cmd}`, { ms: 0 })); } },
         { label: "OK", fn: () => {} },
       ],
     });

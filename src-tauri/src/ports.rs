@@ -391,4 +391,19 @@ mod tests {
     fn print_this_pc() {
         for l in list() { println!("{:>5} {:>6} {:<24} {:<10} {:<10} local={} dev={} {}", l.port, l.pid, l.exe, l.label, l.project, l.local, l.dev, l.keep); }
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("args", |t| { let _ = args(t); }),
+            ("normalize", |t| { let _ = normalize(t); }),
+            ("base", |t| { let _ = base(t); }),
+            ("short_label", |t| { let _ = short_label(t); }),
+            ("project_of", |t| { let _ = project_of(t, t); let _ = is_dev(t, t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

@@ -816,6 +816,9 @@ fn answer(h: &Heard) -> End {
     // "write a mail to Nijil" is to someone, not into the window in front, when it's sure of that
     let to_someone = small && h.steps.iter().any(|s| ["email", "message", "reply", "forward", "share", "call"].contains(&s.intent.as_str()));
     let mut minded = false;
+    if !asked && super::orders::only_forbids(&h.text) {
+        return End::Done("OK, I won't.".into());
+    }
     // ("what can you do", "tell me a joke": his own words, whatever the small model made of it)
     let talk = matches!(&parts[..], [p] if super::look::lists(p).is_some() || matches!(buddycmd::parse(p), Some(buddycmd::Act::Say(_))));
     if !talk && !(all_known && !to_someone && parts.iter().all(|p| !weak(p)) && h.steps.len() <= parts.len() && h.steps.iter().all(|s| s.slot("which").is_empty())) {
@@ -1390,7 +1393,7 @@ fn reply(w: Wait, text: &str) -> Option<End> {
                 format!("remind me to {what} at {text}")
             };
             match buddycmd::parse(&full)? {
-                a @ (buddycmd::Act::Timer { .. } | buddycmd::Act::At { .. }) => Some(End::Done(buddycmd::run(APP.get()?, &a))),
+                a @ (buddycmd::Act::Timer { .. } | buddycmd::Act::At { .. } | buddycmd::Act::Every { .. }) => Some(End::Done(buddycmd::run(APP.get()?, &a))),
                 _ => None,
             }
         }
@@ -2437,7 +2440,8 @@ mod tests {
             let o = orders(&mend(t));
             let all = o.iter().all(|p| quick_known(p) || edit::about_text(p));
             let web: Vec<bool> = o.iter().map(|p| voicecmd::parse(p, &voicecmd::ctx(None)).is_some_and(|a| voicecmd::is_fallback(&a))).collect();
-            println!("{}\t{t}\t{:?}\twhole={} firm={} web={web:?} his={}", if all { "quick" } else { "MODEL" }, o, whole(t), o.iter().all(|p| firm(p)), agent::sees_screen(t).is_some() || agent::about_him(t));
+            println!("{}\t{t}\t{:?}\twhole={} firm={} web={web:?} his={}\tdoes={:?}", if all { "quick" } else { "MODEL" }, o, whole(t), o.iter().all(|p| firm(p)), agent::sees_screen(t).is_some() || agent::about_him(t),
+                o.iter().map(|p| format!("{:?} {:?} {:?} {}", buddycmd::parse(p), voicecmd::parse(p, &voicecmd::ctx(None)), control::plan(p), if screen::claims(p) { "screen" } else { "" })).collect::<Vec<_>>());
         }
     }
 
@@ -2463,6 +2467,29 @@ mod tests {
         }
         for t in ["I think we should ship it on Friday", "did you see the game last night", "she said the report is late"] {
             assert!(!quick_known(t), "{t}");
+        }
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("tell", |t| { let _ = tell(t); }),
+            ("half_heard", |t| { let _ = half_heard(t); }),
+            ("mend", |t| { let _ = mend(t); }),
+            ("about_volume", |t| { let _ = about_volume(t); }),
+            ("weak", |t| { let _ = weak(t); }),
+            ("firm", |t| { let _ = firm(t); }),
+            ("bare", |t| { let _ = bare(t); }),
+            ("bare_start", |t| { let _ = bare_start(t); }),
+            ("opens", |t| { let _ = opens(t); }),
+            ("sound", |t| { let _ = sound(t); }),
+            ("whole", |t| { let _ = whole(t); }),
+            ("orders", |t| { let _ = orders(t); }),
+            ("another", |t| { let _ = another(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
         }
     }
 }

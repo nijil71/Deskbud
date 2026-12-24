@@ -612,7 +612,7 @@ fn peek(it: &Item, show_picture: bool) -> (String, Option<String>, String) {
 
 /// The picture at most 768 px on its long side, as JPEG, base64.
 pub(super) fn picture(path: &Path) -> Option<String> {
-    let img = image::open(path).ok()?.thumbnail(768, 768).to_rgb8();
+    let img = crate::convert::open_upright(path).ok()?.thumbnail(768, 768).to_rgb8();
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82).encode_image(&img).ok()?;
     Some(base64(&out))
@@ -1650,5 +1650,28 @@ mod tests {
         std::fs::write(&p, &z).unwrap();
         assert_eq!(zip_names(&p), Some((1, vec!["a.txt".to_string()])));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("split_words", |t| { let _ = split_words(t); }),
+            ("words", |t| { let _ = words(t); }),
+            ("ext_of", |t| { let _ = ext_of(t); }),
+            ("clean_folder", |t| { let _ = clean_folder(t); }),
+            ("clean_path", |t| { let _ = clean_path(t); }),
+            ("meaningless", |t| { let _ = meaningless(t); }),
+            ("camera_name", |t| { let _ = camera_name(t); }),
+            ("fixed_name", |t| { let _ = fixed_name(t); }),
+            ("filler", |t| { let _ = filler(t); }),
+            ("title_from", |t| { let _ = title_from(t); }),
+            ("capitals", |t| { let _ = capitals(t); }),
+            ("file_words", |t| { let _ = file_words(t); }),
+            ("described_name", |t| { let _ = described_name(t, "İ ß report 2024", "IMG_1"); let _ = grounded_name(t, t, "x"); let _ = clip(t, 7); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

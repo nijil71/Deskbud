@@ -1355,4 +1355,27 @@ mod tests {
         assert_eq!(best("rust", &v), Some(1));
         assert_eq!(best("cooking pasta", &v), None);
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("dictation", |t| { let _ = dictation(t); }),
+            ("nth", |t| { let _ = nth(t); }),
+            ("rewords", |t| { let _ = rewords(t); }),
+            ("tells", |t| { let _ = tells(t); }),
+            ("claims", |t| { let _ = claims(t); }),
+            ("points", |t| { let _ = points(t); }),
+            ("flat", |t| { let _ = flat(t); }),
+            ("is_final", |t| { let _ = is_final(t); }),
+            ("final_word", |t| { let _ = final_word(t); }),
+            ("page_title", |t| { let _ = page_title(t); }),
+            ("host", |t| { let _ = host(t); }),
+            ("goes_to", |t| { let _ = goes_to(t); }),
+            ("vid", |t| { let _ = vid(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

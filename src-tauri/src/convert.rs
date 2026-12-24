@@ -264,7 +264,7 @@ pub fn convert(path: &str, to: &str) -> Result<String, String> {
         image_convert(src, &dst, &to)
     } else if has(IMG_FF_IN, e) {
         // FFmpeg decodes (avif/heic/jxl) to a temp PNG, then the image path encodes it.
-        let tmp = std::env::temp_dir().join(format!("deskbud-convert-{}.png", std::process::id()));
+        let tmp = temp(".png");
         let _ = std::fs::remove_file(&tmp);
         let r = ffmpeg_convert(src, &tmp, "png").and_then(|_| image_convert(&tmp, &dst, &to));
         let _ = std::fs::remove_file(&tmp);
@@ -289,14 +289,32 @@ pub fn convert(path: &str, to: &str) -> Result<String, String> {
     }
 }
 
-fn image_convert(src: &Path, dst: &Path, to: &str) -> Result<(), String> {
-    use image::{imageops::FilterType, DynamicImage, ImageFormat};
-    let img = image::ImageReader::open(src)
+/// A picture the right way up: phones store photos on their side with a note saying how to turn them.
+pub fn open_upright(src: &Path) -> Result<image::DynamicImage, String> {
+    use image::ImageDecoder;
+    let bad = |e: image::ImageError| format!("Couldn't read the image: {e}");
+    let mut d = image::ImageReader::open(src)
         .map_err(|e| e.to_string())?
         .with_guessed_format() // trust the bytes, not the extension
         .map_err(|e| e.to_string())?
-        .decode()
-        .map_err(|e| format!("Couldn't read the image: {e}"))?;
+        .into_decoder()
+        .map_err(bad)?;
+    let turn = d.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(d).map_err(bad)?;
+    img.apply_orientation(turn);
+    Ok(img)
+}
+
+/// A temp name of its own for each job: several files can be converting at once.
+fn temp(ext: &str) -> PathBuf {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!("deskbud-convert-{}-{n}{ext}", std::process::id()))
+}
+
+fn image_convert(src: &Path, dst: &Path, to: &str) -> Result<(), String> {
+    use image::{imageops::FilterType, DynamicImage, ImageFormat};
+    let img = open_upright(src)?;
 
     let (fmt, img) = match to {
         // JPEG has no alpha channel: flatten onto white instead of letting transparency go black.
@@ -305,7 +323,8 @@ fn image_convert(src: &Path, dst: &Path, to: &str) -> Result<(), String> {
         // Icons max out at 256×256.
         "ico" => (
             ImageFormat::Ico,
-            if img.width() > 256 || img.height() > 256 { img.resize(256, 256, FilterType::Lanczos3) } else { img },
+            // (always with transparency: Windows and others refuse an icon without it)
+            DynamicImage::ImageRgba8(if img.width() > 256 || img.height() > 256 { img.resize(256, 256, FilterType::Lanczos3) } else { img }.to_rgba8()),
         ),
         "png" => (ImageFormat::Png, img),
         "webp" => (ImageFormat::WebP, DynamicImage::ImageRgba8(img.to_rgba8())),
@@ -338,6 +357,9 @@ fn run(mut cmd: Command, what: &str) -> Result<(), String> {
         return Ok(());
     }
     let err = String::from_utf8_lossy(&out.stderr);
+    if err.contains("does not contain any stream") {
+        return Err("That video has no sound in it".into());
+    }
     let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("unknown error");
     Err(format!("{what} failed: {}", last.trim()))
 }
@@ -349,7 +371,8 @@ fn ffmpeg_convert(src: &Path, dst: &Path, to: &str) -> Result<(), String> {
     let a: &[&str] = match to {
         // video
         "mp4" | "mov" => &["-c:v", "libx264", "-preset", "medium", "-crf", "22", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"],
-        "mkv" => &["-map", "0", "-c", "copy"], // MKV holds almost anything: just rewrap, instant
+        // MKV holds almost anything: just rewrap, instant (but not a camera's time code or sensor data)
+        "mkv" => &["-map", "0:v?", "-map", "0:a?", "-c", "copy"],
         "webm" => &["-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4", "-c:a", "libopus", "-b:a", "128k"],
         "avi" => &["-c:v", "mpeg4", "-q:v", "3", "-c:a", "libmp3lame", "-q:a", "3"],
         "gif" => &["-vf", "fps=12,scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse", "-loop", "0"],
@@ -382,7 +405,7 @@ fn libreoffice_convert(src: &Path, dst: &Path, to: &str) -> Result<(), String> {
     let bin = soffice().ok_or("LibreOffice isn't installed")?;
     // LibreOffice picks the output name itself (<stem>.<ext>) inside --outdir, so convert in a
     // private temp folder and then move the result to the non-clobbering destination.
-    let tmp = std::env::temp_dir().join(format!("deskbud-convert-{}", std::process::id()));
+    let tmp = temp("");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let mut c = Command::new(bin);
@@ -461,6 +484,68 @@ mod tests {
         let a = convert(jpg.to_str().unwrap(), "png").unwrap();
         assert!(a.ends_with("pic (1).png"), "{a}");
         assert!(convert(s, "exe").is_err());
+    }
+
+    /// A phone photo is stored lying on its side, with a note saying which way is up.
+    #[test]
+    fn phone_photos_stay_upright() {
+        let d = tmpdir("exif");
+        let src = d.join("photo.jpg");
+        image::RgbImage::from_fn(60, 40, |x, _| if x < 30 { image::Rgb([250, 0, 0]) } else { image::Rgb([0, 0, 250]) }).save(&src).unwrap();
+        let mut b = std::fs::read(&src).unwrap();
+        // an Exif block with one entry: orientation 6 (turn 90 degrees clockwise)
+        let exif = b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        b.splice(2..2, exif.iter().copied());
+        std::fs::write(&src, b).unwrap();
+        for f in ["png", "webp", "gif", "ico"] {
+            let out = image::open(convert(src.to_str().unwrap(), f).unwrap()).unwrap().to_rgb8();
+            assert_eq!((out.width(), out.height()), (40, 60), "{f} is on its side");
+            assert!(out.get_pixel(20, 5).0[0] > 200, "{f}: red should be on top");
+        }
+    }
+
+    #[test]
+    fn odd_files() {
+        let d = tmpdir("odd é 会 & 100%, (1)");
+        let pic = |n: &str| { let p = d.join(n); image::RgbImage::from_pixel(8, 8, image::Rgb([9, 9, 9])).save_with_format(&p, image::ImageFormat::Png).unwrap(); p.to_str().unwrap().to_string() };
+        assert!(convert(&pic("wrong name.jpg"), "bmp").is_ok(), "a png called .jpg");
+        assert!(convert(&pic("a.b.c 🦊.png"), "jpg").unwrap().ends_with("a.b.c 🦊.jpg"));
+        for (n, b) in [("empty.png", &b""[..]), ("junk.png", b"not a picture"), ("cut.png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")] {
+            let p = d.join(n);
+            std::fs::write(&p, b).unwrap();
+            assert!(convert(p.to_str().unwrap(), "jpg").is_err(), "{n}");
+            assert!(!p.with_extension("jpg").exists(), "{n} left a file behind");
+        }
+        assert!(convert(d.to_str().unwrap(), "jpg").is_err());
+        assert!(convert(d.join("gone.png").to_str().unwrap(), "jpg").is_err());
+    }
+
+    #[test]
+    fn phone_and_camera_video() {
+        let Some(ff) = ffmpeg() else { return };
+        let d = tmpdir("tmcd");
+        let make = |n: &str, a: &[&str]| {
+            let p = d.join(n);
+            assert!(Command::new(&ff).creation_flags(CREATE_NO_WINDOW).args(["-hide_banner", "-loglevel", "error", "-y"]).args(a).arg(&p).status().unwrap().success());
+            p.to_str().unwrap().to_string()
+        };
+        let v = ["-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=1"];
+        // cameras add a time-code track, which MKV can't hold
+        let cam = make("cam.mov", &[&v[..], &["-timecode", "01:00:00:00"]].concat());
+        convert(&cam, "mkv").unwrap_or_else(|e| panic!("camera video: {e}"));
+        let e = convert(&cam, "mp3").unwrap_err();
+        assert!(e.contains("no sound"), "{e}");
+        // several at once don't use each other's files
+        let all: Vec<_> = (0..4).map(|i| make(&format!("p{i}.avif"), &["-f", "lavfi", "-i", &format!("color=c=0x{0}{0}{0}:size=64x64:duration=0.04", ["20", "60", "a0", "e0"][i]), "-frames:v", "1"])).collect();
+        std::thread::scope(|s| {
+            for (i, p) in all.iter().enumerate() {
+                s.spawn(move || {
+                    let out = image::open(convert(p, "png").unwrap()).unwrap().to_rgb8();
+                    let got = out.get_pixel(30, 30).0[0] as i32;
+                    assert!((got - [0x20, 0x60, 0xa0, 0xe0][i]).abs() < 12, "picture {i} came out as another one ({got})");
+                });
+            }
+        });
     }
 
     #[test]

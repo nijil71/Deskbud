@@ -83,7 +83,7 @@ export async function setupPhone(d: PhoneDeps) {
 
   const open = (target: string) => invoke<boolean>("shell_open", { target }).catch(() => false)
     .then((ok) => { if (!ok) ui.say("Couldn't open that 😕", { ms: 2500 }); });
-  const copy = (text: string) => invoke("clip_set", { text }).then(() => ui.say("Copied 📋", { ms: 1800 })).catch(() => {});
+  const copy = (text: string) => invoke("clip_set", { text }).then(() => ui.say("Copied 📋", { ms: 1800 }), () => ui.say("Another app is using the clipboard. Try again?", { ms: 3000 }));
   const say = (html: string, buttons: { label: string; fn: () => void; primary?: boolean }[]) =>
     ui.say(html, { html: true, ms: 0, prio: PRIO.you, once: true, buttons });
 

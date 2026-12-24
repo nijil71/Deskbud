@@ -234,7 +234,7 @@ try {
     L.runOne = async () => { if (!ran.length) window.__lifeSeen = window.__changes.length; const p = one(); await sleep(0); ran.push(L.current); return p; };
     // a long-idle buddy who's dying to know what's over there
     // (whatever he's in the middle of, he finishes first: wait for the next pick)
-    for (let i = 0; i < 400 && !ran.length; i++) {
+    for (let i = 0; i < 1000 && !ran.length; i++) {
       L.needs.v = { fun: 0.9, social: 0.9, curiosity: 0.02, rest: 0.95 };
       L.last = {};
       await sleep(100);
@@ -443,6 +443,40 @@ try {
   check("github: he holds up the sign", gh.sign);
   check("github: the menu shows what's waiting", gh.menu.includes("GitHub · 1"), gh.menu.join(" | "));
   check("github: switched off, it's gone from the menu", !gh.menuOff.some((l) => l.startsWith("GitHub")), gh.menuOff.join(" | "));
+  // ---- Claude asks: answered in Claude Code itself, both kinds of bubble go by themselves
+  const cl = await js(`(async () => {
+    const A = window.__app, ui = A.ui, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const clear = async () => { for (let i = 0; i < 8 && ui.bubbleVisible; i++) { ui.hideBubble(); await sleep(300); } };
+    const shows = (re) => ui.bubbleVisible && re.test(ui.bubble.textContent);
+    const orig = window.__TAURI_INTERNALS__.invoke, answers = [];
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => (cmd === "inbox_answer" ? (answers.push(args.id + ":" + args.answer), null) : orig(cmd, args));
+    const t = Date.now(), base = { project: "shop", session: "ccx", message: "" };
+    const say = async (o) => { window.__emit("claude-event", { ...base, ...o }); await sleep(120); };
+    try {
+      A.brain.onPresence({ idleMs: 30000, locked: false, fullscreen: false, inCall: false, keepalive: false, inHours: true });
+      await clear();
+      await say({ event: "prompt", ts: t });
+      await say({ event: "pre", ts: t + 10, act: "run", tool: "Bash", call: "c1" });
+      window.__emit("inbox", { kind: "perm", id: "pp1", tool: "Bash", detail: "npm test", project: "shop", session: "ccx", call: "c1", ts: t + 20 });
+      await sleep(200);
+      const asked = shows(/wants to use/);
+      await say({ event: "tool", ts: t + 3000, act: "read", tool: "Read", call: "c2" });
+      const kept = shows(/wants to use/);
+      await say({ event: "tool", ts: t + 5000, act: "run", tool: "Bash", call: "c1" });
+      const gone = !shows(/wants to use/);
+      await sleep(500); await clear();
+      await say({ event: "pre", ts: t + 6000, act: "tool", tool: "AskUserQuestion", call: "c3" });
+      await say({ event: "notify", ts: t + 12000, message: "Claude needs your permission to use AskUserQuestion" });
+      const told = shows(/needs you/);
+      await say({ event: "tool", ts: t + 15000, act: "tool", tool: "AskUserQuestion", call: "c3" });
+      const untold = !shows(/needs you/);
+      await say({ event: "end", ts: t + 16000 });
+      return { asked, kept, gone, told, untold, answers };
+    } finally { window.__TAURI_INTERNALS__.invoke = orig; await clear(); }
+  })()`);
+  check("claude: a permission bubble stays while something else runs", cl.asked && cl.kept, JSON.stringify(cl));
+  check("claude: answered in Claude Code itself, the permission bubble goes", cl.gone && cl.answers.join() === "pp1:dismiss", JSON.stringify(cl));
+  check("claude: answered there, 'Claude needs you' goes too", cl.told && cl.untold, JSON.stringify(cl));
   sock.close();
 } finally {
   await cleanup();

@@ -1386,6 +1386,8 @@ fn button_words(name: &str) -> Vec<String> {
 pub(super) fn costs(name: &str) -> bool {
     let w = button_words(name);
     let pair = |a: &str, b: &str| w.windows(2).any(|p| p[0] == a && p[1] == b);
+    // "Place your order", "Start my free trial"
+    let near = |a: &str, b: &str| w.iter().position(|x| x == a).is_some_and(|i| w[i + 1..].iter().any(|x| x == b));
     w.iter().any(|w| {
         [
             "buy", "pay", "payment", "purchase", "checkout", "subscribe", "donate", "preorder", "bid", //
@@ -1394,7 +1396,7 @@ pub(super) fn costs(name: &str) -> bool {
         ]
         .contains(&w.as_str())
             || ["购买", "購買", "支付", "付款", "购入", "購入", "支払", "注文", "구매", "결제", "खरीद", "भुगतान"].iter().any(|c| w.contains(c))
-    }) || pair("place", "order") || pair("order", "now") || pair("confirm", "order") || pair("submit", "order") || pair("check", "out") || pair("transfer", "money") || pair("send", "money") || pair("start", "trial") || (w.len() <= 2 && w.contains(&"transfer".to_string()))
+    }) || near("place", "order") || near("complete", "order") || near("complete", "booking") || near("confirm", "booking") || pair("book", "now") || pair("order", "now") || near("confirm", "order") || near("submit", "order") || pair("check", "out") || pair("transfer", "money") || pair("send", "money") || near("start", "trial") || (w.len() <= 2 && w.contains(&"transfer".to_string()))
 }
 
 /// A button that puts something out there or hands something over: "Submit", "Publish", "Allow".
@@ -3923,6 +3925,10 @@ mod tests {
         for b in ["Save", "Open", "Sort order", "Payload", "Next", "Blog posts", "How to buy a house in 2026 - Reddit", "Allowance", "Order history", "Display", "Settings", "Post office near me", "New tab"] {
             assert!(!risky_words(b), "{b}");
         }
+        for x in ["Place your order", "Complete your order", "Complete booking", "Start your free trial", "Confirm my order", "Book now"] {
+            assert!(costs(x), "{x}");
+        }
+        assert!(!costs("Complete task") && !costs("Start") && !costs("My orders"));
         assert!(costs("Buy now") && !costs("Submit") && !costs("Sort order"));
     }
 
@@ -4269,5 +4275,25 @@ mod tests {
         assert!(check_done("how many folders on my desktop", "There are 11.", &h("ps", "11")).is_none());
         assert!(check_done("turn on dark mode", "Done: dark mode is on.", &[]).is_some());
         assert!(check_done("turn on dark mode", "Done: dark mode is on.", &h("pc", "Dark mode is on.")).is_none());
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("failed", |t| { let _ = failed(t); }),
+            ("file_name_in", |t| { let _ = file_name_in(t); }),
+            ("quoted_words", |t| { let _ = quoted_words(t); }),
+            ("number", |t| { let _ = number(t); }),
+            ("control_name", |t| { let _ = control_name(t); }),
+            ("risky_words", |t| { let _ = risky_words(t); }),
+            ("button_words", |t| { let _ = button_words(t); }),
+            ("kills", |t| { let _ = kills(t); }),
+            ("wait_spec", |t| { let _ = wait_spec(t); }),
+            ("clip", |t| { let _ = clip(t, 7); let _ = stranger("open", t); let _ = goes_to("type", t); let _ = lev(&t.chars().take(200).collect::<String>(), "abc"); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

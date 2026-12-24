@@ -388,4 +388,21 @@ mod tests {
         assert!(just_look("Look at my screen and tell me what's on it") && !just_look("look at my screen and tell me what the error is"));
         assert!(picture("describe the photo on my screen") && !picture("look at my screen"));
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("lists", |t| { let _ = lists(t); }),
+            ("sentences", |t| { let _ = sentences(t); }),
+            ("just_look", |t| { let _ = just_look(t); }),
+            ("picture", |t| { let _ = picture(t); }),
+            ("ends", |t| { let _ = ends(t); }),
+            ("tidy", |t| { let _ = tidy(t); }),
+            ("whole", |t| { let _ = whole(t, true); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

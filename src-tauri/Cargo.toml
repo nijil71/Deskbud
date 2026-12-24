@@ -36,6 +36,7 @@ features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_System_SystemInformation",
+  "Win32_System_Time",
   "Win32_System_Power",
   "Win32_System_RestartManager",
   "Win32_System_Console",

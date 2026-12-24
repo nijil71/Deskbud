@@ -53,7 +53,7 @@ const CSS = `
 .ai-f .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .ai-out { font-size: var(--fs-2); color: var(--muted); }
 .ai-out.ok { color: var(--green, #2da44e); } .ai-out.bad { color: #b45309; }
-.ai-dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--hair); }
+.ai-dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; overflow-wrap: anywhere; gap: 2px 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--hair); }
 .ai-dl:first-child { border-top: 0; }
 .ai-dl small { grid-column: 1; color: var(--muted); font-size: var(--fs-1); }
 .ai-dl .act { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 6px; align-items: center; }

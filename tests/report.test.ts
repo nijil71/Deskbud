@@ -87,5 +87,7 @@ test("last workday: Friday normally, Saturday for a six-day week, Friday when no
   assert.equal(lastWorkday([false, true, true, true, true, true, false]), 5);
   assert.equal(lastWorkday([false, true, true, true, true, true, true]), 6);
   assert.equal(lastWorkday([false, false, false, true, true, false, false]), 4);
+  assert.equal(lastWorkday([true, true, true, true, true, false, false]), 4); // Sunday to Thursday
+  assert.equal(lastWorkday([true, true, true, true, true, true, true]), 0);
   assert.equal(lastWorkday([false, false, false, false, false, false, false]), 5);
 });

@@ -107,4 +107,15 @@ mod tests {
         // never past the card's limit
         assert!(reading(&body.repeat(20)).chars().count() <= super::MAX);
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("reading", |t| { let _ = reading(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

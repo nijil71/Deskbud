@@ -491,3 +491,42 @@ test("menu's top line: the one thing worth knowing now", () => {
   assert.equal(t({ quiet: "" }), "Keeping quiet | Until you say so");
   assert.equal(t({ focus: { work: true, paused: false, left: "18:42" }, meeting: soon }), "Focusing | 18:42 left");
 });
+
+test("claude: answering in Claude Code itself takes the request down, other calls running beside it don't", () => {
+  // the real trace of 24 Dec 2026: a question, with a build running beside it
+  const call = (event: ClaudeEvent["event"], ts: number, tool: string, agent?: string): ClaudeEvent => ({ ...ev(event, ts), tool, call: `#${tool}`, agent });
+  const q = new InboxQueue();
+  q.add({ id: "p1", kind: "perm", ts: 2_961, session: "s1", tool: "AskUserQuestion", call: "#AskUserQuestion" });
+  const w = new ClaudeWatcher();
+  w.handle(ev("prompt", 0));
+  const send = (e: ClaudeEvent) => { w.handle(e); return q.answered(e).map((x) => x.id); };
+  assert.deepEqual(send(call("pre", 2_999, "AskUserQuestion")), [], "its own start");
+  assert.deepEqual(send(call("pre", 4_823, "Bash")), [], "started along with it");
+  assert.deepEqual(send(ev("notify", 8_954, "Claude needs your permission to use AskUserQuestion")), []);
+  assert.ok(w.isWaiting("s1"));
+  assert.deepEqual(send(call("tool", 9_090, "Bash")), []);
+  assert.deepEqual(send(call("pre", 15_000, "Read", "helper")), [], "an agent's own work");
+  assert.ok(w.isWaiting("s1"), "still needs you");
+  assert.deepEqual(send({ ...call("tool", 19_722, "AskUserQuestion"), session: "other" }), []);
+  assert.deepEqual(send(call("tool", 19_722, "AskUserQuestion")), ["p1"]);
+  assert.ok(!w.isWaiting("s1"), "answered");
+});
+
+test("claude: a request that was refused goes with its next step, or when the turn ends", () => {
+  const p = (agent?: string): InboxItem => ({ id: "p", kind: "perm", ts: 1_000, session: "s1", call: "#x", agent });
+  const by = (it: InboxItem, e: ClaudeEvent) => { const q = new InboxQueue(); q.add(it); return q.answered(e).length === 1; };
+  assert.ok(by(p(), ev("pre", 9_000)));
+  assert.ok(by(p(), ev("stop", 2_000)) && by(p(), ev("prompt", 2_000)) && by(p(), ev("end", 2_000)));
+  assert.ok(!by(p("a1"), ev("stop", 2_000)), "an agent in the background still waits");
+  assert.ok(by(p("a1"), { ...ev("pre", 9_000), agent: "a1" }));
+  assert.ok(!by(p(), ev("prompt", 500)), "from before it asked");
+  const q = new InboxQueue();
+  q.add({ ...p(), id: "a" }); q.add({ ...p(), id: "b" });
+  assert.deepEqual(q.answered({ ...ev("tool", 5_000), call: "#x" }).map((x) => x.id), ["a"], "one run answers one request");
+  // the window rule: only when it's the only session there
+  const w = new ClaudeWatcher();
+  w.handle({ ...ev("prompt", 0), win: 7 });
+  assert.ok(w.aloneIn(7, "s1"));
+  w.handle({ ...ev("prompt", 0, "", "s2"), win: 7 });
+  assert.ok(!w.aloneIn(7, "s1"));
+});

@@ -1005,7 +1005,7 @@ export class Brain {
       this.snoozes[kind] = (this.snoozes[kind] ?? 0) + 1;
       if (this.snoozes[kind] >= 2) {
         // snoozed twice in a row: stop asking about this one for the rest of the day
-        const end = new Date(); end.setHours(23, 59, 0, 0);
+        const end = new Date(); end.setHours(28, 0, 0, 0); // 4 in the morning, when nobody is asked
         this.remindAt[kind] = end.getTime();
         this.snoozes[kind] = 0;
         this.ui.say("Got it — I'll leave that one for today 👍", { ms: 2400 });
@@ -1109,7 +1109,7 @@ export class Brain {
         // a meeting that's on or about to start: Join comes first
         ...(rows.some((r) => r.act === "join") ? [{ label: "Join", primary: true, fn: () => { this.voice.engaged("brief"); act("join"); } }] : []),
         { label: "Got it", primary: !rows.some((r) => r.act === "join"), fn: () => {} },
-        ...(notes ? [{ label: "Copy standup", fn: () => { this.voice.engaged("brief"); invoke("clip_set", { text: notes }).catch(() => {}); this.ui.say("Standup notes copied 📋", { ms: 2000 }); } }] : []),
+        ...(notes ? [{ label: "Copy standup", fn: () => { this.voice.engaged("brief"); invoke("clip_set", { text: notes }).then(() => this.ui.say("Standup notes copied 📋", { ms: 2000 }), () => this.ui.say("Another app is using the clipboard. They're in My day too", { ms: 4000 })); } }] : []),
       ],
     }), asked ? 0 : 1600);
   }
@@ -1197,14 +1197,12 @@ export class Brain {
   // ------------------------------------------------------------------ focus
 
   /** length of the focus round now running (the state's `total` becomes the break's when it ends) */
-  private focusLen = 0;
 
   private onFocusPhase(next: string, prev: string) {
     if (next === "work" && this.noiseManual === false) this.noiseManual = null; // "off" lasts until the next round
     this.syncNoise();
     if (next === "work") {
       if (prev !== "work") this.guard.reset();
-      this.focusLen = this.focus.s.total;
       chime("up");
       this.b.play("focus", undefined, { force: true });
       const task = this.focus.s.task;
@@ -1218,14 +1216,17 @@ export class Brain {
     } else if (next === "short" || next === "long") {
       chime("down");
       this.work.focusBreak(Date.now());
-      if (prev === "work") { this.activity.count("focus"); this.activity.task(this.focus.s.task ?? "", (this.focusLen || this.s.focus.work * 60_000) / 1000); }
+      // skipped early: the minutes you did count, but it's no finished round
+      const { ms, whole } = this.focus.last;
+      if (prev === "work" && whole) this.activity.count("focus");
+      if (prev === "work" && ms >= 60_000) this.activity.task(this.focus.s.task ?? "", ms / 1000);
       this.b.mood.nudge(0.1);
       this.ui.setRing(true, 0, "", "break");
       const brk = () => this.b.play("breakTime", { text: next === "long" ? "Long break! Go for a walk 🚶" : "Break time! Stretch with me 🙆" }, { force: true });
       // a finished round earns a high five first, once you've finished your sentence (at most a minute late)
       this.atPause(() => {
         if (this.focus.s.phase !== next) return; // skipped or stopped meanwhile
-        if (prev === "work") this.play.highFive("Round done! High five ✋").then(brk); else brk();
+        if (prev === "work" && whole) this.play.highFive("Round done! High five ✋").then(brk); else brk();
       }, 60_000);
     } else if (next === "idle" && (prev === "short" || prev === "long")) {
       chime("up");
@@ -1526,7 +1527,7 @@ export class Brain {
     setTimeout(() => this.voice.say("standup", "I wrote your standup notes from yesterday 📝", {
       prio: PRIO.low,
       buttons: [
-        { label: "Copy", primary: true, fn: () => { invoke("clip_set", { text }).catch(() => {}); this.ui.say("Copied! Paste away 📋", { ms: 2000 }); } },
+        { label: "Copy", primary: true, fn: () => { invoke("clip_set", { text }).then(() => this.ui.say("Copied! Paste away 📋", { ms: 2000 }), () => this.ui.say("Another app is using the clipboard. They're in My day too", { ms: 4000 })); } },
         { label: "Show", fn: () => invoke("open_panel", { tab: "day" }) },
       ],
     }), 1200);

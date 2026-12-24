@@ -212,9 +212,9 @@ fn words(s: &Step) -> Option<String> {
         }
         "remind" => {
             let (what, when) = (s.slot("what"), s.slot("when"));
-            let when = if when.is_empty() || ["in ", "at ", "for ", "on ", "after ", "by ", "tomorrow", "tonight", "every"].iter().any(|p| when.to_lowercase().starts_with(p)) {
+            let when = if when.is_empty() || ["in ", "at ", "for ", "on ", "after ", "by ", "tomorrow", "tonight", "every", "next ", "this ", "the day", "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"].iter().any(|p| when.to_lowercase().starts_with(p)) {
                 when.to_string()
-            } else if ["second", "minute", "hour"].iter().any(|u| when.to_lowercase().contains(u)) {
+            } else if ["second", "minute", "hour", "day", "week"].iter().any(|u| when.to_lowercase().contains(u)) {
                 format!("in {when}")
             } else {
                 format!("at {when}")
@@ -487,9 +487,11 @@ pub fn run(s: &Step) -> Did {
         }
         "replace_text" | "delete_text" if edit::parse(&words(s).unwrap_or_default()).is_none() => Did::Model,
         "where" if point::parse(&words(s).unwrap_or_default()).is_none() => Did::Model,
+        // one of them, not all
+        "timers_stop" if matches!(buddycmd::parse(&s.said), Some(buddycmd::Act::CancelOne { .. })) => Did::Say(s.said.clone()),
         // the way you said it, when his rules get a time out of that; else put plainly
         "remind" => match buddycmd::parse(&s.said) {
-            Some(buddycmd::Act::Timer { .. } | buddycmd::Act::At { .. }) => Did::Say(s.said.clone()),
+            Some(buddycmd::Act::Timer { .. } | buddycmd::Act::At { .. } | buddycmd::Act::Every { .. }) => Did::Say(s.said.clone()),
             _ => Did::Say(words(s).unwrap_or_default()),
         },
         _ => words(s).map_or(Did::Model, Did::Say),
@@ -613,6 +615,8 @@ mod tests {
         }
         assert_eq!(words(&step("web", "q=shoes | site=zarnia")).as_deref(), Some("search google for zarnia shoes"));
         assert_eq!(words(&step("remind", "when=five minutes")).as_deref(), Some("set a timer for five minutes"));
+        assert_eq!(words(&step("remind", "what=call mum | when=friday at 3")).as_deref(), Some("remind me to call mum friday at 3"));
+        assert_eq!(words(&step("remind", "what=call mum | when=two days")).as_deref(), Some("remind me to call mum in two days"));
     }
 
     #[test]
@@ -634,6 +638,21 @@ mod tests {
         }
         for i in ["pc", "chat", "watch", "claude", "multi"] {
             assert!(!mine(&step(i, "")), "{i}");
+        }
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("number", |t| { let _ = number(t); }),
+            ("level", |t| { let _ = level(t); }),
+            ("seconds", |t| { let _ = seconds(t); }),
+            ("keys", |t| { let _ = keys(t); }),
+            ("plain_name", |t| { let _ = plain_name(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
         }
     }
 }

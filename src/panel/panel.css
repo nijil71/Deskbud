@@ -91,6 +91,7 @@ header button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline
 .chip {
   font: inherit; font-weight: 700; font-size: var(--fs-3); padding: 6px 11px; border-radius: 999px; cursor: pointer;
   border: 1px solid var(--hair-2); background: var(--card); color: var(--ink); transition: transform .12s cubic-bezier(.34,1.56,.64,1), background .15s;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .chip:hover { background: var(--soft); }
 @media (hover: hover) and (pointer: fine) { .chip:hover { transform: translateY(-1px); } }
@@ -167,6 +168,7 @@ header button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline
   /* whole lines only: a pixel cap cut the last line in half */
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
 .search { width: 100%; font-size: var(--fs-4); padding: 10px 12px; margin-top: 6px; }
+.launch .grow b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .launch .ico { font-size: var(--fs-5); width: 24px; text-align: center; }
 
 /* notes */

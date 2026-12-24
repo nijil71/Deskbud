@@ -596,7 +596,15 @@ unsafe fn clipboard_flags() -> crate::clip::Flags {
 }
 
 /// The clipboard text plus whether the copying app asked monitors to ignore it.
+/// The start of it when it's enormous: this is for looking at, not for putting back.
 pub fn clipboard_text() -> Option<(String, crate::clip::Flags)> {
+    clipboard_text_to(200_000)
+}
+/// All of it.
+pub fn clipboard_text_whole() -> Option<(String, crate::clip::Flags)> {
+    clipboard_text_to(usize::MAX)
+}
+fn clipboard_text_to(most: usize) -> Option<(String, crate::clip::Flags)> {
     unsafe {
         let mut opened = false;
         for _ in 0..5 {
@@ -618,7 +626,7 @@ pub fn clipboard_text() -> Option<(String, crate::clip::Flags)> {
                 return None;
             }
             let mut len = 0usize;
-            while *p.add(len) != 0 && len < 200_000 {
+            while len < most && *p.add(len) != 0 {
                 len += 1;
             }
             let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
@@ -631,6 +639,10 @@ pub fn clipboard_text() -> Option<(String, crate::clip::Flags)> {
 }
 
 const CF_DIB: u32 = 8;
+
+pub fn clipboard_has_image() -> bool {
+    unsafe { windows::Win32::System::DataExchange::IsClipboardFormatAvailable(CF_DIB).is_ok() }
+}
 
 /// The clipboard image (e.g. a fresh snip) as a complete .bmp file, if there is one.
 pub fn clipboard_bmp() -> Option<Vec<u8>> {
@@ -783,7 +795,8 @@ pub fn set_clipboard_passing(text: &str) -> bool {
 
 pub fn set_clipboard_text(text: &str) -> bool {
     unsafe {
-        if OpenClipboard(None).is_err() {
+        // another app (a clipboard manager, a remote desktop) often holds it for a moment
+        if !(0..6).any(|_| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(30)); false }) {
             return false;
         }
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -938,10 +951,19 @@ pub fn is_remote_desktop(exe: &str) -> bool {
         || ["mstsc", "msrdc", "rdcman", "workspaces", "windows365"].contains(&e)
 }
 
+/// This window is a remote desktop, its own program or a browser tab: he never reads it, types or
+/// pastes there.
+pub fn remote_window(h: isize) -> bool {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(HWND(h as *mut _), Some(&mut pid)) };
+    let exe = process_name(pid).to_lowercase();
+    is_remote_desktop(&exe) || ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe", "arc.exe"].contains(&exe.as_str()) && names_remote_desktop(&window_title(HWND(h as *mut _)))
+}
+
 /// Whether some text names a remote desktop client ("close horizon", "type into citrix").
 pub fn names_remote_desktop(text: &str) -> bool {
     let l = text.to_lowercase();
-    l.contains("remote desktop") || l.split(|c: char| !c.is_alphanumeric() && c != '-').any(is_remote_desktop)
+    ["remote desktop", "azure virtual desktop", "windows 365"].iter().any(|x| l.contains(x)) || l.split(|c: char| !c.is_alphanumeric() && c != '-').any(is_remote_desktop)
 }
 
 /// It runs as administrator and we don't: Windows drops our keys on their way there, without a word.
@@ -1305,6 +1327,7 @@ mod tests {
         for e in ["chrome.exe", "ms-teams.exe", "code.exe", "explorer.exe"] {
             assert!(!super::is_remote_desktop(e), "{e}");
         }
+        assert!(super::names_remote_desktop("VMware Horizon - Google Chrome") && super::names_remote_desktop("Azure Virtual Desktop") && !super::names_remote_desktop("Desktop icons - Google Chrome"));
         assert!(super::names_remote_desktop("close Horizon") && super::names_remote_desktop("type in the remote desktop"));
         assert!(!super::names_remote_desktop("close notepad > ctrl+s"));
     }
@@ -1344,7 +1367,16 @@ mod drag_tests {
             SetLayeredWindowAttributes(h, Default::default(), 1, LWA_ALPHA).unwrap();
             let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
             let p = POINT { x: 100, y: 100 };
-            assert_eq!(WindowFromPoint(p), h, "a solid window catches the drop");
+            // something of another program lies over everything (a Windows picker dims the whole screen)
+            let over = WindowFromPoint(p);
+            let mut pid = 0u32;
+            super::GetWindowThreadProcessId(over, Some(&mut pid));
+            if over != h && pid != std::process::id() {
+                println!("skipped: another program covers the spot");
+                let _ = DestroyWindow(h);
+                return;
+            }
+            assert_eq!(over, h, "a solid window catches the drop");
             {
                 let _through = super::MouseThrough::new(h.0 as isize);
                 assert_ne!(WindowFromPoint(p), h, "while dragging from the shelf, the drop goes beneath");

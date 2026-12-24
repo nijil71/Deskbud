@@ -1949,4 +1949,18 @@ mod tests {
             o => panic!("{t:?} → {o:?}"),
         }
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("norm", |t| { let _ = norm(t); }),
+            ("parse", |t| { let _ = parse(t); }),
+            ("alias", |t| { let _ = alias(t); }),
+            ("claims", |t| { let _ = claims(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

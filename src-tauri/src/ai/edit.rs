@@ -500,4 +500,28 @@ mod tests {
         assert_eq!(swap("the cat sat", "cat", "Dog"), Some((7, "dog sat".into())));
         assert_eq!(swap("concatenate", "cat", "dog"), None);
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("words", |t| { let _ = words(t); }),
+            ("unit", |t| { let _ = unit(t); }),
+            ("lead_of", |t| { let _ = lead_of(t); }),
+            ("lead", |t| { let _ = lead(t); }),
+            ("trailing", |t| { let _ = trailing(t); }),
+            ("count", |t| { let _ = count(t); }),
+            ("parse", |t| { let _ = parse(t); }),
+            ("replace", |t| { let _ = replace(t); }),
+            ("anything", |t| { let _ = anything(t); }),
+            ("clean", |t| { let _ = clean(t); }),
+            ("spoken", |t| { let _ = spoken(t); }),
+            ("capital", |t| { let _ = capital(t); }),
+            ("about_text", |t| { let _ = about_text(t); }),
+            ("swap", |t| { let _ = swap(t, "ß", "x"); let _ = swap("İstanbul ßa é", t, "x"); let _ = swap(t, "a", t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

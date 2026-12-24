@@ -605,6 +605,28 @@ mod tests {
         h.join().unwrap();
     }
 
+    /// What he makes of many orders on a made-up screen. Only reads: nothing is done. MIND_ORDERS: a file
+    /// of `what's said <TAB> regex-free start of the first line, or several with "/"`.
+    /// Needs a Mind: cargo test ... reads_orders -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn reads_orders() {
+        let screen = "front: Brave | Inbox - Gmail\nopen: Brave (YouTube, Docs, Calendar), Teams (General), Notepad (notes.txt), File Explorer (Downloads)\nview: button Compose | link Inbox | link Sent | link Drafts | edit Search mail | button Settings | button Reply | button Forward | button Archive | button Delete | tab Primary | tab Promotions | button Refresh page";
+        let (mut right, mut all, mut unsure) = (0, 0, 0);
+        for l in std::fs::read_to_string(std::env::var("MIND_ORDERS").unwrap()).unwrap().lines() {
+            let Some((t, want)) = l.split_once('\t') else { continue };
+            let Some(r) = ask(0.0, || Some(format!("{}\nasked: -\nheard: {t}", start(screen)))) else { println!("ORDER none\t{t}"); continue };
+            let got = r.lines.join(" // ");
+            let ok = want.split('/').any(|w| w.split('+').all(|p| got.contains(p.trim())));
+            all += 1;
+            right += usize::from(ok);
+            unsure += usize::from(r.sure < LEAST);
+            println!("ORDER {}\t{:.0}%\t{} ms\t{t}\t{got}\t{}", if ok { "ok" } else if r.sure < LEAST { "unsure" } else { "WRONG" }, r.sure * 100.0, r.took.as_millis(), if ok { "" } else { want });
+        }
+        println!("ORDER {right} of {all} right, {unsure} unsure");
+        stop();
+    }
+
     #[test]
     fn titles_are_short() {
         assert_eq!(short("(3) Inbox - Gmail - Google Chrome"), "Inbox - Gmail");
@@ -618,6 +640,21 @@ mod tests {
         assert_eq!(parse("mute").0, "mute");
         assert_eq!((runs("4, 7-9"), runs("none"), runs("6")), (vec![4, 7, 8, 9], vec![], vec![6]));
         assert_eq!(choices("Close which? 1. Gmail, 2. Outlook"), vec!["Gmail", "Outlook"]);
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("short", |t| { let _ = short(t); }),
+            ("runs", |t| { let _ = runs(t); }),
+            ("parse", |t| { let _ = parse(t); }),
+            ("talk", |t| { let _ = talk(t); }),
+            ("choices", |t| { let _ = choices(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }
 

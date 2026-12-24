@@ -152,8 +152,15 @@ export function timesheetMarkdown(t: Timesheet) {
 
 /** Weekday (0 = Sun … 6 = Sat) of the last working day of your week; Friday if none are set. */
 export function lastWorkday(days: boolean[]) {
-  for (const d of [0, 6, 5, 4, 3, 2, 1]) if (days[d]) return d; // Sunday ends a Monday-first week
-  return 5;
+  // the working day with the longest break after it: Friday, or Thursday where the week starts on Sunday
+  let best = 5, off = 0;
+  for (const d of [0, 6, 5, 4, 3, 2, 1]) {
+    if (!days[d]) continue;
+    let n = 1;
+    while (n < 7 && !days[(d + n) % 7]) n++;
+    if (n > off) { off = n; best = d; }
+  }
+  return best;
 }
 
 const short = (sec: number) => { const h = sec / 3600; return h >= 10 ? `${Math.round(h)}h` : h >= 1 ? `${h.toFixed(1).replace(/\.0$/, "")}h` : `${Math.round(sec / 60)}m`; };

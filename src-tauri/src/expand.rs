@@ -269,35 +269,38 @@ pub(crate) fn typed(text: &str) -> Vec<windows::Win32::UI::Input::KeyboardAndMou
     seq
 }
 
-fn clipboard_empty() -> bool {
-    unsafe { windows::Win32::System::DataExchange::CountClipboardFormats() == 0 }
-}
-
 /// Remove the abbreviation and put the text in its place.
 fn replace(del: usize, text: &str, shared: Option<Arc<crate::Shared>>) {
     use crate::win;
+    if win::remote_window(win::foreground_hwnd()) {
+        return;
+    }
     // the abbreviation's last key may have needed Shift: wait for it so Backspace isn't Shift+Backspace
     win::wait_keys_released(&[VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN], Duration::from_millis(600));
     let (date, time) = today();
-    let text = fill(text, &date, &time, || win::clipboard_text().map(|(t, _)| t).unwrap_or_default());
+    let text = fill(text, &date, &time, || win::clipboard_text_whole().map(|(t, _)| t).unwrap_or_default());
     let mut seq = Vec::new();
     for _ in 0..del {
         seq.extend([vk(VK_BACK, false), vk(VK_BACK, true)]);
     }
     send(&seq);
-    let prev = win::clipboard_text().map(|(t, _)| t);
     let long = text.contains('\n') || text.chars().count() > TYPE_LIMIT;
-    // pasting would lose a picture or files on the clipboard: type it instead
-    if !long || (prev.is_none() && !clipboard_empty()) {
+    if !long {
         send(&typed(&text));
         return;
     }
+    // what's on the clipboard, all of it (a picture, files, a table): put back afterwards. If it
+    // can't be kept, the text is typed instead
+    let Some(prev) = win::clipboard_save() else {
+        send(&typed(&text));
+        return;
+    };
     let skip = |s: &Option<Arc<crate::Shared>>| {
         if let Some(s) = s {
             s.clip_skip_seq.store(win::clipboard_seq(), Ordering::Relaxed);
         }
     };
-    if !win::set_clipboard_text(&text) {
+    if !win::set_clipboard_passing(&text) {
         send(&typed(&text));
         return;
     }
@@ -305,10 +308,8 @@ fn replace(del: usize, text: &str, shared: Option<Arc<crate::Shared>>) {
     win::send_ctrl_v();
     // the app reads the clipboard when it handles Ctrl+V: give it a moment before putting yours back
     std::thread::sleep(Duration::from_millis(450));
-    if let Some(p) = prev {
-        if win::set_clipboard_text(&p) {
-            skip(&shared);
-        }
+    if win::clipboard_restore(&prev) {
+        skip(&shared);
     }
 }
 
@@ -397,5 +398,16 @@ mod tests {
         assert_eq!(seq.len(), 8);
         let vks: Vec<u16> = seq.iter().map(|i| unsafe { i.Anonymous.ki.wVk.0 }).collect();
         assert_eq!(&vks[2..6], &[VK_SHIFT, 0x0D, 0x0D, VK_SHIFT]);
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("typed", |t| { let _ = typed(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

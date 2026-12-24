@@ -217,4 +217,16 @@ mod tests {
         assert!(is_private("hello", Flags { exclude: false, no_history: true }));
         assert!(!is_private("hello", Flags::default()));
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("looks_secret", |t| { let _ = looks_secret(t); }),
+            ("high_entropy_token", |t| { let _ = high_entropy_token(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

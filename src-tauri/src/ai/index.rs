@@ -876,4 +876,18 @@ mod tests {
         vision().lock().unwrap().take();
         embed().lock().unwrap().take();
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("secret_name", |t| { let _ = secret_name(t); }),
+            ("redact", |t| { let _ = redact(t); }),
+            ("words", |t| { let _ = words(t); }),
+            ("clip", |t| { let _ = clip(t, 7); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

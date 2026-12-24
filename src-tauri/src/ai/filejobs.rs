@@ -688,4 +688,19 @@ mod tests {
         assert!(d.join("zz final report.txt").exists());
         assert!(matches!(rename(&step("file_rename", &[("name", "zznothinglikeit"), at, ("new", "x")])), Did::Cant(_)));
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("plain", |t| { let _ = plain(t); }),
+            ("kind", |t| { let _ = kind(t); }),
+            ("first", |t| { let _ = first(t); }),
+            ("span", |t| { let _ = span(t); }),
+            ("file_name", |t| { let _ = file_name(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

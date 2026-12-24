@@ -71,11 +71,21 @@ pub fn outlook(days: u32) -> OutlookRead {
         .creation_flags(CREATE_NO_WINDOW)
         .spawn();
     let Ok(mut child) = child else { return res("error", "Couldn't start PowerShell".into()) };
+    // read while it runs: a full week's meetings don't fit in the pipe, and it would wait for us forever
+    fn drain(mut p: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut b = Vec::new();
+            let _ = p.read_to_end(&mut b);
+            b
+        })
+    }
+    let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else { return res("error", "No answer from PowerShell".into()) };
+    let (out, err) = (drain(out), drain(err));
     // Outlook can hang while it's busy (a modal dialog, a big sync): give up after 40 s
     let t0 = Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(s)) => break s,
             Ok(None) if t0.elapsed() > Duration::from_secs(40) => {
                 let _ = child.kill();
                 return res("error", "Outlook didn't answer (is a dialog open in Outlook?)".into());
@@ -83,14 +93,14 @@ pub fn outlook(days: u32) -> OutlookRead {
             Ok(None) => std::thread::sleep(Duration::from_millis(100)),
             Err(e) => return res("error", e.to_string()),
         }
-    }
-    let Ok(out) = child.wait_with_output() else { return res("error", "No answer from PowerShell".into()) };
-    let text = String::from_utf8_lossy(&out.stdout).trim().trim_start_matches('\u{feff}').to_string();
+    };
+    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    let text = String::from_utf8_lossy(&out).trim().trim_start_matches('\u{feff}').to_string();
     if text == "CLOSED" {
         return res("closed", String::new());
     }
-    if !out.status.success() || !text.starts_with('[') {
-        let err = String::from_utf8_lossy(&out.stderr);
+    if !status.success() || !text.starts_with('[') {
+        let err = String::from_utf8_lossy(&err);
         let first = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("Outlook didn't answer").trim();
         return res("error", first.chars().take(200).collect());
     }

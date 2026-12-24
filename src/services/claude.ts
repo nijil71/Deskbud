@@ -17,7 +17,26 @@ const ACTS = new Set<string>(["think", "read", "search", "edit", "plan", "web", 
 
 /** `win`: the window the session runs in (terminal / editor), 0 if unknown (see cc.rs host_window).
  *  `act`: for "pre" (about to use a tool) and "tool" (just used one), what kind of tool. */
-export interface ClaudeEvent { event: "prompt" | "stop" | "notify" | "pre" | "tool" | "end"; project: string; session: string; message: string; ts: number; win?: number; act?: string }
+export interface ClaudeEvent { event: "prompt" | "stop" | "notify" | "pre" | "tool" | "end"; project: string; session: string; message: string; ts: number; win?: number; act?: string;
+  /** for "pre" and "tool": the tool, a fingerprint of the call (cc.rs `call_id`), and the agent that made it (none: the session itself) */
+  tool?: string; call?: string; agent?: string }
+
+/** Claude asks before a call it started: other calls it started along with it begin within this long. */
+const BATCH_MS = 6000;
+/**
+ * Does this event mean a request was answered (in Claude Code itself)? The call it was about has run,
+ * or whoever asked went on to a new step. Other calls running beside it say nothing: Claude keeps
+ * working on those while it waits for you. Pure (unit-tested).
+ */
+export function answeredBy(ask: { ts: number; call?: string; tool?: string; agent?: string }, e: ClaudeEvent): boolean {
+  if (e.event === "end") return true;
+  if (e.ts < ask.ts) return false;
+  // the session's own turn moved on; an agent working in the background may still be waiting
+  if (e.event === "stop" || e.event === "prompt") return !ask.agent;
+  if ((e.agent ?? "") !== (ask.agent ?? "")) return false;
+  if (e.event === "tool") return ask.call ? e.call === ask.call : e.tool === ask.tool;
+  return e.event === "pre" && e.ts - ask.ts > BATCH_MS;
+}
 
 /** A session the buddy is counting: Claude is working on it, or waiting for you. `act` is what it's
  *  doing right now, since `actAt`. */
@@ -47,6 +66,8 @@ interface Ctx {
   asking?: () => Set<string>;
   /** the foreground window's handle (0 if unknown) */
   fg?: () => number;
+  /** ms since you last touched the mouse or keyboard */
+  idleMs?: () => number;
   /** the waiting sound setting */
   sound?: () => WaitSound;
   /** no sound right now: a call, quiet mode, shh, locked */
@@ -73,6 +94,8 @@ export class ClaudeWatcher {
   private stoppedAt = new Map<string, number>(); // session → when it last finished
   private live = new Map<string, ClaudeSession>(); // working or waiting right now
   private wins = new Map<string, number>(); // session → its window
+  private open = new Map<string, Map<string, ClaudeEvent>>(); // session → its calls that haven't finished
+  private asks = new Map<string, ClaudeEvent>(); // session → the call it's waiting for you about, if known
   /** sessions that finished lately (for their helper's little cheer) */
   private finished = new Map<string, { project: string; ts: number }>();
   /** the session the buddy himself acts out; sticks until it stops, so he doesn't flit between them */
@@ -91,6 +114,16 @@ export class ClaudeWatcher {
     if (e.win && (e.event === "prompt" || !this.wins.has(key))) this.wins.set(key, e.win);
     const cur = this.live.get(key);
     if (cur) cur.seen = e.ts;
+    if (e.event === "prompt" || e.event === "stop" || e.event === "end") this.open.delete(key);
+    else if (e.call && e.event === "pre") {
+      if (!this.open.has(key)) this.open.set(key, new Map());
+      this.open.get(key)!.set(e.call, e);
+    } else if (e.call && e.event === "tool") this.open.get(key)?.delete(e.call);
+    const ask = this.asks.get(key);
+    if (cur?.state === "waiting" && ask && !answeredBy(ask, e)) {
+      // something else it runs meanwhile, or an agent of its own still waiting: it still needs you
+      if (e.event === "pre" || e.event === "tool") return null;
+    } else if (e.event !== "notify") this.asks.delete(key);
     if (e.event === "prompt") {
       this.started.set(key, e.ts);
       this.finished.delete(key);
@@ -133,6 +166,10 @@ export class ClaudeWatcher {
       if (idle && last !== undefined && e.ts - last < 5 * 60_000) return null;
       // A permission prompt or question mid-task: count it. The idle reminder alerts but isn't a live task.
       if (!idle) {
+        // which call it's about: the latest unfinished one of the tool the message names
+        const about = [...(this.open.get(key)?.values() ?? [])].filter((o) => o.tool && e.message.includes(o.tool)).sort((a, b) => b.ts - a.ts)[0];
+        // (counted from the message: calls started along with it have begun by then)
+        if (about) this.asks.set(key, { ...about, ts: Math.max(about.ts, e.ts - BATCH_MS) }); else this.asks.delete(key);
         if (cur) { cur.state = "waiting"; cur.since = e.ts; }
         else this.live.set(key, { key, project: e.project, state: "waiting", since: e.ts, seen: e.ts, act: "think", actAt: e.ts });
       }
@@ -142,6 +179,11 @@ export class ClaudeWatcher {
   }
 
   get working() { return this.started.size; }
+
+  /** Is it waiting for an answer from you right now? */
+  isWaiting(key: string) { return this.live.get(key)?.state === "waiting"; }
+  /** The only live session in its window (a window can hold several, in tabs). */
+  aloneIn(win: number, key: string) { return ![...this.live.keys()].some((k) => k !== key && this.windowOf(k) === win); }
 
   /** When a session last finished (0: none yet). */
   get lastStopAt() { return Math.max(0, ...this.stoppedAt.values()); }
@@ -236,6 +278,9 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
   const alarm = new WaitAlarm();
   const music = new WaitMusic();
   let last = "";
+  // "Claude needs you" bubbles up now, and how long you've been at each one's window since
+  const needs = new Map<string, number>();
+  const unneed = (key: string) => { if (needs.delete(key)) c.ui.drop(`!claude:${key}`); };
   // the little helpers for the other sessions: redrawn on every event, and each second (a finished
   // one leaves after its cheer; they hide while he's in the air)
   const goHelper = (h: HelperView) => { alarm.ack(h.key); goToSession(c.ui, h.win); };
@@ -244,7 +289,10 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
   await listen<ClaudeEvent>("claude-event", ({ payload: e }) => {
     const key = e.session || e.project;
     const r = w.handle(e);
-    if (e.event === "prompt" || e.event === "pre" || e.event === "tool" || e.event === "end") alarm.clear(key);
+    if (e.event !== "notify" && !w.isWaiting(key)) {
+      if (e.event !== "stop") alarm.clear(key);
+      unneed(key); // answered in Claude Code itself
+    }
     if (r) alarm.wait(key, e.ts, w.windowOf(key));
     const label = countLabel(w.counts());
     if (label !== last) { last = label; c.changed?.(); }
@@ -267,6 +315,7 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
       c.b.play((r.dur ?? 0) >= 10 * 60_000 ? "fireworks" : "celebrate", undefined, { force: true });
       c.ui.say(`✅ Claude finished${where}<br><small>took ${fmtDur(r.dur ?? 0)}</small>`, { html: true, ms: 12_000, key: `!claude:${key}`, prio: PRIO.low, buttons: go.length ? [...go, { label: "OK", fn: () => alarm.ack(key) }] : undefined });
     } else {
+      needs.set(key, 0);
       c.b.play("holdSign", { text: "Claude!", dur: 3.5 }, { force: true });
       const msg = e.message && !/waiting for your input/i.test(e.message) ? `<br><small>${esc(e.message.slice(0, 120))}</small>` : "";
       c.ui.say(`🔔 Claude needs you${where}${msg}`, { html: true, ms: 0, key: `!claude:${key}`, prio: PRIO.ask, buttons: [...go, { label: "OK", primary: !go.length, fn: () => alarm.ack(key) }] });
@@ -274,6 +323,13 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
   });
   // the waiting sound: checked every 2 s
   setInterval(() => {
+    // Saying no in Claude Code tells us nothing. Busy in that session's own window for a few seconds:
+    // you've seen what it asks.
+    for (const [key, n] of needs) {
+      const win = w.windowOf(key);
+      if (!win || c.fg?.() !== win || (c.idleMs?.() ?? Infinity) > 2000 || !w.aloneIn(win, key)) continue;
+      if (n >= 2) { alarm.ack(key); unneed(key); } else needs.set(key, n + 1);
+    }
     const d = alarm.decide(Date.now(), c.fg?.() ?? 0, c.sound?.() ?? "off", !!c.hush?.());
     if (d.play === "chime") waitChime();
     if (d.play === "music") music.start(); else if (music.playing) music.stop();

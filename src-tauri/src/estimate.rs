@@ -58,7 +58,7 @@ pub fn parse_ts(s: &str) -> Option<i64> {
         Some("Z") | Some("") | None => 0,
         Some(o) if o.len() >= 6 && (o.starts_with('+') || o.starts_with('-')) => {
             let sign = if o.starts_with('-') { -1 } else { 1 };
-            sign * (o[1..3].parse::<i64>().ok()? * 60 + o[4..6].parse::<i64>().ok()?) * 60_000
+            sign * (o.get(1..3)?.parse::<i64>().ok()? * 60 + o.get(4..6)?.parse::<i64>().ok()?) * 60_000
         }
         _ => 0,
     };
@@ -299,5 +299,17 @@ mod tests {
         let t = std::time::Instant::now();
         let _ = current(&home, now);
         println!("next read {:.3} s (incremental)", t.elapsed().as_secs_f32());
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("parse_ts", |t| { let _ = parse_ts(t); }),
+            ("entry_from", |t| { let _ = entry_from(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }
