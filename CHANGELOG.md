@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Automations: "when my call ends, unmute the sound", "every weekday at 9, open Outlook and Teams", "when a PDF downloads, move it to Documents". Type one in the panel's new Automations tab, say it to him, or send it from your phone. He shows what he understood, and it runs only once you say yes. He can wait for about 35 things: calls and meetings, downloads and files, apps opening and closing, messages and mail, the battery, screens, headphones, Wi-Fi, locking the PC, a time, words on the screen, Claude and GitHub. Each one shows when it last ran and what came of it. He asks before he sends or deletes anything, gives you half a minute to stop a shutdown, and switches off one that keeps failing.
 - Answer Claude's questions from his bubble or your phone. When Claude Code asks you something with choices, those choices are now the buttons (before, you only got Allow and Deny). Pick one, pick several, or reply on your phone in your own words.
 - Say no to Claude from your phone and tell it what to do instead: reply to its permission request.
 - Screenshots on your phone come with buttons: a new one, each screen, and the buttons of a question that's open on the PC.

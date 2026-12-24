@@ -6,6 +6,7 @@
 mod addr;
 pub mod agent;
 pub mod aicfg;
+pub mod auto;
 pub mod autofix;
 pub mod buddycmd;
 pub mod callname;
@@ -20,6 +21,7 @@ pub mod engine;
 mod filejobs;
 mod board;
 mod goals;
+mod happens;
 pub mod hands;
 pub mod index;
 pub mod keepwords;
@@ -45,6 +47,7 @@ pub mod textfx;
 pub mod voicecmd;
 pub mod voice;
 pub mod watch;
+mod when;
 
 /// Every app on the Start menu as (name, what opens it), for the Launcher. No AI: Windows' own list,
 /// without the uninstallers, manuals and web links that come along with it.
@@ -93,4 +96,5 @@ pub fn setup(app: &tauri::AppHandle) {
     watch::setup();
     deskai::setup(app);
     voice::setup(app);
+    auto::setup(app);
 }

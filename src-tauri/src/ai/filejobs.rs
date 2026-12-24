@@ -85,6 +85,15 @@ fn kind(t: &str) -> Kind {
     KINDS.iter().find(|k| has(k.0)).map_or(Kind::Word, |k| k.1)
 }
 
+/// "photo", "spreadsheet": is that what files ending like this are? None: not a kind he knows.
+pub fn is_kind(word: &str, ext: &str) -> Option<bool> {
+    match kind(word) {
+        Kind::Ext(l) => Some(l.contains(&ext)),
+        Kind::Any => Some(true),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum First {
     Newest,

@@ -344,6 +344,8 @@ pub fn run(s: &Step) -> Did {
     let front = screen::front();
     match s.intent.as_str() {
         "volume_set" => level(s.slot("n")).map_or(Did::Model, |n| cmd(Cmd::Volume(n))),
+        // (an automation's step: your own words, which the rules know)
+        "words" => Did::Say(s.said.clone()),
         "mute" => cmd(Cmd::Mute(true)),
         "unmute" => cmd(Cmd::Mute(false)),
         "volume_ask" => cmd(Cmd::Info(Info::Volume)),

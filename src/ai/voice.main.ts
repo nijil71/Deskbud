@@ -23,7 +23,7 @@ interface Ctx {
   menu: (f: () => { label: string; icon: string; fn: () => void; tip?: string } | null) => void;
 }
 interface Ear {
-  ev: "wake" | "level" | "think" | "listen" | "heard" | "doing" | "done" | "huh" | "ask" | "bye" | "act" | "brief" | "timer" | "loading" | "error" | "point" | "unpoint";
+  ev: "wake" | "level" | "think" | "listen" | "heard" | "doing" | "done" | "huh" | "ask" | "bye" | "act" | "brief" | "timer" | "loading" | "error" | "point" | "unpoint" | "auto" | "auto_did";
   v?: number; text?: string; step?: boolean; options?: string[]; action?: string; ms?: number;
   x?: number; y?: number; w?: number; h?: number;
 }
@@ -178,6 +178,14 @@ export function init(ctx: object) {
         c.ui.say(e.text ?? "Time's up!", { key: `timer ${Date.now()}`, prio: c.PRIO.you, buttons: [{ label: "Got it", primary: true, fn: () => {} }] });
         if (!on) void b.play("celebrate", undefined, { force: !b.dragging && b.world.surface.kind !== "air" });
         return;
+      // an automation (auto.rs): what you wanted to be told stays until you've seen it; what it did, a moment
+      case "auto":
+        if (b.hidden) return;
+        chime();
+        return c.ui.say(e.text ?? "", { key: `auto ${Date.now()}`, prio: c.PRIO.you, buttons: [{ label: "Got it", primary: true, fn: () => {} }] });
+      case "auto_did":
+        if (b.hidden || on) return;
+        return c.ui.say(e.text ?? "", { key: "auto", prio: c.PRIO.normal, ms: 7000 });
       case "loading": return say("One moment, I'm still waking my ears up.", { ms: 3000 });
       case "error": then("bye", bye); return say(`I can't hear you: ${e.text}`);
     }

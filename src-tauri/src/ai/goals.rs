@@ -78,7 +78,7 @@ fn keys(k: &str, say: &str) -> Did {
 // ------------------------------------------------------------------ read it to me
 
 /// Windows' own voice. "Stop" ends it.
-fn speak(text: &str) -> Did {
+pub(super) fn speak(text: &str) -> Did {
     use windows::Win32::Media::Speech::{ISpVoice, SpVoice, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK};
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
     let w: Vec<u16> = text.encode_utf16().chain([0]).collect();

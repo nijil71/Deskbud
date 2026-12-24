@@ -302,6 +302,7 @@ pub fn setup(app: &AppHandle) {
 
 // ------------------------------------------------------------------ what was said
 
+#[derive(Clone)]
 struct Heard {
     text: String,
     /// his name was in it; else it's what you said next
@@ -764,6 +765,12 @@ fn answer(h: &Heard) -> End {
         // something else: a new request
         *REST.lock().unwrap() = None;
         refuse();
+    }
+    // for later: nothing in it is done now
+    if sure && (h.named || !screen::dictating()) {
+        if let Some(e) = for_later(h, for_him) {
+            return e;
+        }
     }
     // you're dictating: what isn't an order goes into the text, "type" in front of it or not
     if sure && !h.named && screen::dictating() && !parts.iter().all(|p| firm(p)) {
@@ -1454,11 +1461,82 @@ fn away(f: Box<dyn FnOnce() -> End>) -> Did {
     }
 }
 
+// ------------------------------------------------------------------ for automations (auto.rs)
+
+/// He knows this one for sure, without a model.
+pub(super) fn known_order(o: &str) -> bool {
+    quick_known(o) && !weak(o)
+}
+/// One saved step, done to its end. `more`: another one follows, so what it opens has to be there.
+pub(super) fn one_step(s: &Step, more: bool) -> Did {
+    let before = windows();
+    match from_phone(tasks::run(s)) {
+        Did::Done(t) if more => match arrives(s, &before) {
+            Ok(()) => Did::Done(t),
+            Err(e) => Did::Cant(e),
+        },
+        d => d,
+    }
+}
+/// What this thread does from here on ends when you say "stop".
+pub(super) fn stoppable() {
+    MINE.set(Some(GEN.load(Ordering::SeqCst)));
+}
+/// He's on something you asked, or waiting for your answer.
+pub(super) fn occupied() -> bool {
+    PENDING.load(Ordering::SeqCst) > 0 || WAITING.lock().unwrap().as_ref().is_some_and(|w| w.0.elapsed() < Duration::from_secs(22))
+}
+pub(super) fn bubble(ev: &str, text: &str) {
+    show(json!({ "ev": ev, "text": text }));
+}
+/// A question of his own, nothing you'd just said.
+pub(super) fn put(q: &str, v: Vec<(String, tasks::Act)>, ms: u64) {
+    let v = v.into_iter().map(|(n, f)| (n, Box::new(move || then(settle(f()))) as Do)).collect();
+    ask_ms(q, v, ms);
+}
+thread_local! {
+    /// You said "now" to "now, or when…?": not asked again.
+    static NOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// "When my call ends, unmute the sound": the card, before anything in it could be done at once.
+fn for_later(h: &Heard, for_him: bool) -> Option<End> {
+    if NOW.take() {
+        return None;
+    }
+    let again = h.clone();
+    let now = Box::new(move || {
+        away(Box::new(move || {
+            NOW.set(true);
+            let e = answer(&again);
+            NOW.set(false);
+            if matches!(e, End::Later) {
+                PENDING.fetch_add(1, Ordering::SeqCst); // (it counts for itself there)
+                return End::Done(String::new());
+            }
+            e
+        }))
+    });
+    let d = super::auto::hear(&h.text, false, now)?;
+    // (talk near him: "when I get home I'll cook" isn't his to refuse)
+    if !for_him && matches!(d, Did::Cant(_) | Did::Fill(..)) {
+        return Some(End::NotMine);
+    }
+    show(json!({ "ev": "heard", "text": h.text }));
+    Some(match d {
+        // (more to read than "which one?")
+        Did::Choose(q, v) => ask_ms(&q, v.into_iter().map(|(n, f)| (n, Box::new(move || then(settle(f()))) as Do)).collect(), 60_000),
+        d => settle(d),
+    })
+}
+
 /// Ask, with a button for each answer; saying it works too.
 fn ask(q: &str, v: Vec<(String, Do)>) -> End {
-    let Some(Wait::Pick(v)) = ask_away(q, Wait::Pick(v)) else { return End::Asked };
     // (a task on the PC waits a minute for its answer: so does the question)
     let ms = if PERM.lock().unwrap().is_some() { 60_000 } else { 22_000 };
+    ask_ms(q, v, ms)
+}
+fn ask_ms(q: &str, v: Vec<(String, Do)>, ms: u64) -> End {
+    let Some(Wait::Pick(v)) = ask_away(q, Wait::Pick(v)) else { return End::Asked };
     show(json!({ "ev": "ask", "text": q, "options": v.iter().map(|x| &x.0).collect::<Vec<_>>(), "ms": ms }));
     *WAITING.lock().unwrap() = Some((Instant::now(), Wait::Pick(v)));
     End::Asked
@@ -2579,6 +2657,7 @@ mod tests {
             ("orders", |t| { let _ = orders(t); }),
             ("another", |t| { let _ = another(t); }),
         ];
+        let _ = agent::resolve_open("warm it up"); // (the PC's list of apps takes seconds to load, once)
         for (name, f) in all {
             crate::odd::each(name, f);
         }

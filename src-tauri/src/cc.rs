@@ -747,6 +747,10 @@ pub fn worker(app: AppHandle) {
                 let Ok(v) = serde_json::from_slice::<Value>(line) else { continue };
                 if let Some((project, took)) = tasks.step(&v) {
                     crate::notify::claude_done(&project, v["session"].as_str().unwrap_or(""), took, None);
+                    crate::ai::auto::claude(true, &project);
+                }
+                if v["event"] == "notify" {
+                    crate::ai::auto::claude(false, v["project"].as_str().unwrap_or("your project"));
                 }
                 let _ = app.emit_to("main", "claude-event", v);
             }

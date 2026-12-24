@@ -100,6 +100,7 @@ The code is in `src-tauri/src/ai/` (Rust) and `src/ai/` (TypeScript). The main f
 - `aicfg.rs`: which helpers are on, kept in `%LOCALAPPDATA%\Deskbud\ai.json`;
 - `models.rs` and `models.json`: the download manifest and the downloader;
 - `engine.rs`: runs llama-server;
+- `auto.rs`, `when.rs` and `happens.rs`: automations: running them, reading "when…" in what you said (its patterns are in `moments.txt`), and noticing that the moment has come;
 - `mind.rs` and `long.rs`: asks Deskbud Mind with the screen, and goes on with long tasks;
 - `provider.rs`: GGUF, local servers and cloud APIs.
 

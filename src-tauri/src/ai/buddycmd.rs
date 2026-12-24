@@ -59,7 +59,7 @@ pub enum Every {
 }
 const DAYS: &[&str] = &["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 impl Every {
-    fn next(&self, last: u64) -> u64 {
+    pub(super) fn next(&self, last: u64) -> u64 {
         match *self {
             Every::Secs(s) => {
                 let s = s.max(60);
@@ -73,7 +73,7 @@ impl Every {
             }
         }
     }
-    fn says(&self) -> String {
+    pub(super) fn says(&self) -> String {
         match *self {
             Every::Secs(s) => format!("every {}", length(s).trim_start_matches("1 ")),
             Every::Days { days, hour, minute } => {
@@ -103,7 +103,11 @@ fn often<'a>(w: &[&'a str], now: (u32, u32), weekday: i64) -> Option<Result<(Eve
         let at = if w[i + 1] == "single" { i + 2 } else { i + 1 };
         match *w.get(at)? {
             "day" => (0x7F, cut(i, at + 1)),
-            "weekday" => (0x3E, cut(i, at + 1)),
+            "weekday" => {
+                let more = w.get(at + 1).filter(|x| ["morning", "afternoon", "evening", "night"].contains(x));
+                part = more.copied().unwrap_or("");
+                (0x3E, cut(i, at + 1 + usize::from(more.is_some())))
+            }
             x @ ("morning" | "afternoon" | "evening" | "night") => {
                 part = x;
                 (0x7F, cut(i, at + 1))
@@ -117,6 +121,11 @@ fn often<'a>(w: &[&'a str], now: (u32, u32), weekday: i64) -> Option<Result<(Eve
                     if w.get(j) == Some(&"and") && w.get(j + 1).is_some_and(|x| day(x).is_some()) {
                         j += 1;
                     }
+                }
+                // "every friday evening at six"
+                if let Some(x) = w.get(j).filter(|x| ["morning", "afternoon", "evening", "night"].contains(x)) {
+                    part = x;
+                    j += 1;
                 }
                 (m, cut(i, j))
             }
@@ -143,6 +152,51 @@ fn often<'a>(w: &[&'a str], now: (u32, u32), weekday: i64) -> Option<Result<(Eve
         hour += 12;
     }
     Some(Ok((Every::Days { days: mask, hour, minute }, rest[..a].iter().chain(&rest[b..]).copied().collect())))
+}
+
+/// A time in these words, for automations (when.rs): when it is, and the words without it. Err: a time
+/// he can't keep ("every month").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Due {
+    Again(Every),
+    In(u64),
+    On { day: Option<i64>, hour: u32, minute: u32 },
+}
+pub(super) fn due<'a>(w: &[&'a str], now: (u32, u32), weekday: i64) -> Option<Result<(Due, Vec<&'a str>), ()>> {
+    match often(w, now, weekday) {
+        Some(Ok((e, rest))) => return Some(Ok((Due::Again(e), rest))),
+        Some(Err(())) => return Some(Err(())),
+        None => {}
+    }
+    if let Some((secs, a, b)) = span(w).filter(|(_, a, _)| *a > 0 && w[a - 1] == "in") {
+        return Some(Ok((Due::In(secs), w[..a - 1].iter().chain(&w[b..]).copied().collect())));
+    }
+    let (day, rest) = day_of(w, weekday);
+    let cut = |a: usize, b: usize| rest[..a].iter().chain(&rest[b..]).copied().collect::<Vec<_>>();
+    if let Some((hour, minute, a, b)) = clock(&rest, now, day.is_some()) {
+        return Some(Ok((Due::On { day, hour, minute }, cut(a, b))));
+    }
+    if let Some((hour, a, b)) = part_of_day(&rest) {
+        return Some(Ok((Due::On { day, hour, minute: 0 }, cut(a, b))));
+    }
+    day.map(|_| Ok((Due::On { day, hour: 9, minute: 0 }, rest)))
+}
+/// The time stamp of its next time, and whether it comes again after that.
+pub(super) fn due_at(d: &Due) -> u64 {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    match *d {
+        Due::Again(e) => e.next(unix()),
+        Due::In(s) => unix() + s,
+        Due::On { day, hour, minute } => {
+            let past = day.is_none() && (hour, minute) <= (t.wHour as u32, t.wMinute as u32);
+            local_unix(&t, day.unwrap_or(0) + i64::from(past), hour, minute)
+        }
+    }
+}
+/// The length of time those words say ("ten minutes").
+pub(super) fn secs_in(t: &str) -> Option<u64> {
+    let p = plain(t);
+    span(&p.split(' ').collect::<Vec<_>>()).map(|s| s.0)
 }
 
 /// The length of time in there, and where its words are: "an hour and a half", "1 hour 20 minutes".
@@ -590,7 +644,7 @@ struct Timer {
 }
 static TIMERS: Mutex<Vec<Timer>> = Mutex::new(Vec::new());
 
-fn unix() -> u64 {
+pub(super) fn unix() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 fn file() -> std::path::PathBuf {

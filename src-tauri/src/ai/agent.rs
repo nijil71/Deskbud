@@ -449,6 +449,28 @@ fn handle(m: &Value, gen: u64) {
     if !is_cancel(&text) && mind_answer(m, &text) {
         return;
     }
+    // "when my call ends, …": for later, so nothing in it is done now (auto.rs). Being told once is a
+    // watch's (watch.rs)
+    if !LATER_ASKED.take() && !text.starts_with('/') && !super::claude::conversing() {
+        let watch = rules(&text, false).is_some_and(|p| p.tool == "watch");
+        if !(watch && super::auto::only_tells(&text)) {
+            let (m2, now) = (m.clone(), text.clone());
+            let now = Box::new(move || {
+                LATER_ASKED.set(true);
+                handle(&json!({ "text": now, "message_id": m2["message_id"] }), gen);
+                LATER_ASKED.set(false);
+                super::tasks::Did::Done(String::new())
+            });
+            if let Some(d) = super::auto::hear(&text, true, now) {
+                remember(true, &text);
+                if let Some(t) = phone_did(m, d).filter(|t| !t.is_empty()) {
+                    remember(false, &t);
+                    reply_to(m, &t);
+                }
+                return;
+            }
+        }
+    }
     // "…and send me a screenshot": first that, then the picture
     if let Some((first, shot)) = then_shot(&text) {
         log(&format!("first {first:?}, then a screenshot"));
@@ -541,6 +563,8 @@ fn reply_done(m: &Value, text: &str) {
     reply_with(m, text, done_buttons());
 }
 thread_local! {
+    /// "Now", you said, to "now, or when…?"
+    static LATER_ASKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// A picture of the screen follows this order anyway.
     static SHOT_NEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -4179,6 +4203,10 @@ fn carry(ask: &str, p: Plan, unsure: bool) -> Voiced {
 
 pub(super) fn tell(text: &str) {
     reply_to(&Value::Null, text);
+}
+/// An automation's own question.
+pub(super) fn ask_auto(q: &str, answers: Vec<(String, super::tasks::Act)>) {
+    ask_then(&Value::Null, q, answers);
 }
 pub(super) fn send_path(p: &Path) {
     send_file(&Value::Null, p);

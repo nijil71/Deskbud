@@ -1318,6 +1318,7 @@ fn clipboard_worker(app: AppHandle, st: Arc<Shared>) {
             }
             let preview: String = text.chars().take(80).collect();
             let _ = app.emit("clipboard", preview);
+            ai::auto::copied(&text);
             // A single copied link (full, untruncated): the UI may offer to download it.
             let t = text.trim();
             if (t.starts_with("https://") || t.starts_with("http://")) && t.len() < 2048 && !t.contains(char::is_whitespace) {
@@ -1498,6 +1499,12 @@ pub fn run() {
             hotkeys::hotkeys_status,
             hotkeys::hotkeys_pause,
             hotkeys::hotkey_check,
+            ai::auto::auto_list,
+            ai::auto::auto_draft,
+            ai::auto::auto_save,
+            ai::auto::auto_set,
+            ai::auto::auto_delete,
+            ai::auto::auto_try,
             set_hitbox,
             set_keepalive,
             get_keepalive,

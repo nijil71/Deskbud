@@ -84,6 +84,10 @@ features = [
   "Win32_Globalization",
   "Data_Pdf",
   "Devices_Radios",
+  "Networking_Connectivity",
+  "UI_Notifications",
+  "UI_Notifications_Management",
+  "ApplicationModel",
   "Win32_System_ProcessStatus",
 ]
 

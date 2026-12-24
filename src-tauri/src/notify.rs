@@ -621,6 +621,9 @@ pub fn set_presence(idle_ms: u64, locked: bool) {
     }
 }
 
+pub(crate) fn is_away() -> bool {
+    away()
+}
 fn away() -> bool {
     LOCKED.load(Ordering::Relaxed) || IDLE_MS.load(Ordering::Relaxed) >= AWAY_MS
 }
