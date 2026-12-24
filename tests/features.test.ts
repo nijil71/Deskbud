@@ -208,7 +208,7 @@ test("spring: frame-rate independent and stable at the 10 fps idle rate", () => 
   const s = new Spring(0, 120, 12); s.step(Number.NaN, 0.1); assert.ok(Number.isFinite(s.x));
 });
 
-import { Inertializer, basePose, copyPose } from "../src/buddy/pose.ts";
+import { Inertializer, basePose, copyPose, once } from "../src/buddy/pose.ts";
 
 test("inertialization: no jump at the switch, momentum carries over, then settles on the new pose", () => {
   // an arm swinging up at 300°/s when a new action (arm down at 0°) takes over
@@ -548,4 +548,12 @@ test("Claude's questions: one after the other, and only whole answers go back", 
   assert.equal(a.result, 'answers:{"Which framework?":"Vue","Which tests?":"Unit, E2E"}');
   a.pick(0);
   assert.equal(a.said.length, 2, "a late click changes nothing");
+});
+
+test("once fires on exactly one frame at any frame rate", () => {
+  for (const fps of [120, 60, 30, 20, 10]) {
+    const dt = 1 / fps; let n = 0;
+    for (let i = 1; i <= fps * 2; i++) if (once(i * dt, dt, 0.61)) n++;
+    assert.equal(n, 1, `${fps} fps`);
+  }
 });
