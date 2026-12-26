@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Small panel motions: a sliding tab pill, copy icons that blur into a check, rows that collapse when deleted, hold-to-clear on destructive buttons, a shake on rejected input, and quicker tooltips once you've seen one. His right-click More list can open beside the menu, and a safe-triangle keeps it open while you move toward it.
 - Richer Allow / Deny previews: file edits show a short old → new snippet, and shell commands still show in full with scrolling.
 - Claude plan usage also shows this session's cost and context-window use when Claude Code's status line sends them.
 - Optional Codex CLI and Cursor hooks, with one-click setup in Settings → Developers, plus a documented `deskbud --agent` interface.

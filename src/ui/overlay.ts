@@ -5,6 +5,7 @@ import type { Buddy, SayOpts } from "../buddy/buddy";
 import { icon, iconize } from "../shared/icons";
 import { CX, HIP_Y, NECK, FACE, W, H } from "../buddy/rig";
 import { HAND_PROPS } from "../buddy/props";
+import { inSafeTriangle, pointInBox, type Box, type Pt, type SubSide } from "../shared/micro";
 
 const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -41,6 +42,12 @@ export class Overlay {
   private pos = { x: -1, y: -1, tx: 0 };
   private bh = 0; // bubble height, so tall bubbles slide down instead of leaving the window
   menuOpen = false;
+  private sub!: HTMLDivElement;
+  private subFor: HTMLElement | null = null;
+  private subFrom: Pt = { x: 0, y: 0 };
+  private subSide: SubSide = "right";
+  private subHold = false;
+  private subActs: MenuAct[] = [];
   currentKey = "";   // suggestion key of the visible bubble ("" = you asked for it)
   /** what's on screen now, so it can come back if something more important takes its place */
   private current: Queued | null = null;
@@ -61,6 +68,14 @@ export class Overlay {
 
     this.menu = div("menu");
     host.appendChild(this.menu);
+    this.sub = div("menu-sub");
+    this.sub.setAttribute("role", "menu");
+    this.sub.setAttribute("aria-label", "More");
+    host.appendChild(this.sub);
+    this.sub.addEventListener("pointerenter", () => { this.subHold = true; });
+    this.sub.addEventListener("pointerleave", () => { this.subHold = false; });
+    this.sub.addEventListener("keydown", (e) => this.subKey(e));
+    document.addEventListener("pointermove", (e) => this.guardSub(e));
     // hover text for the compact list rows: its own element, because the menu scrolls (and would clip it)
     this.tip = div("mtip");
     this.tip.setAttribute("role", "tooltip");
@@ -77,7 +92,7 @@ export class Overlay {
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.menuOpen) this.closeMenu(); });
     window.addEventListener("blur", () => { if (this.menuOpen && this.menuFocused) this.closeMenu(false); });
     document.addEventListener("pointerdown", (e) => {
-      if (this.menuOpen && !this.menu.contains(e.target as Node)) this.closeMenu();
+      if (this.menuOpen && !this.menu.contains(e.target as Node) && !this.sub.contains(e.target as Node)) this.closeMenu();
     }, true);
 
     this.ring = div("ring");
@@ -386,6 +401,7 @@ export class Overlay {
     clearInterval(this.menuTick);
     if (this.menuOpen) this.menuClosedAt = performance.now();
     this.menu.classList.remove("show");
+    this.closeSub();
     this.hideTip();
     const hadFocus = this.menuFocused;
     this.menuOpen = false;
@@ -410,6 +426,10 @@ export class Overlay {
     const m = this.menu, c = this.cursorRig, pad = 18;
     let inside = c.x >= m.offsetLeft - pad && c.x <= m.offsetLeft + m.offsetWidth + pad
       && c.y >= m.offsetTop - pad && c.y <= m.offsetTop + m.offsetHeight + pad;
+    if (!inside && this.sub.classList.contains("show")) {
+      inside = c.x >= this.sub.offsetLeft - pad && c.x <= this.sub.offsetLeft + this.sub.offsetWidth + pad
+        && c.y >= this.sub.offsetTop - pad && c.y <= this.sub.offsetTop + this.sub.offsetHeight + pad;
+    }
     // beside him: on him, or crossing the gap from him to the menu, counts as inside too
     if (!inside && this.menuSide) {
       const r = m.getBoundingClientRect(), h = this.host.getBoundingClientRect(), k = h.width / W || 1;
@@ -477,9 +497,108 @@ export class Overlay {
     return v;
   }
 
+  private boxOf(el: HTMLElement): Box {
+    const r = el.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  }
+
+  private hookMore(el: HTMLElement, it: MenuAct) {
+    if (!it.more?.length) return;
+    el.addEventListener("pointerenter", (e) => {
+      this.subFrom = { x: e.clientX, y: e.clientY };
+      this.openSub(el, it.more!);
+    });
+    el.addEventListener("pointermove", (e) => { this.subFrom = { x: e.clientX, y: e.clientY }; });
+    el.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      this.openSub(el, it.more!);
+      this.sub.querySelector("button")?.focus();
+    });
+  }
+
+  private openSub(from: HTMLElement, acts: MenuAct[]) {
+    this.subActs = acts;
+    this.subFor = from;
+    this.sub.innerHTML = "";
+    acts.forEach((it, k) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "menuitem");
+      b.tabIndex = -1;
+      b.dataset.label = it.label;
+      b.dataset.key = `sub${k}`;
+      b.innerHTML = `${icon(it.icon)}<span>${esc(it.label)}</span>`;
+      b.onclick = (ev) => { ev.stopPropagation(); this.closeMenu(); it.fn(); };
+      this.sub.appendChild(b);
+    });
+    this.sub.classList.add("show");
+    from.setAttribute("aria-expanded", "true");
+    this.placeSub();
+  }
+
+  private placeSub() {
+    if (!this.subFor) return;
+    const v = this.visibleArea();
+    const host = this.host.getBoundingClientRect();
+    const k = this.host.offsetWidth ? host.width / this.host.offsetWidth : 1;
+    const mr = this.menu.getBoundingClientRect();
+    const ir = this.subFor.getBoundingClientRect();
+    const sw = this.sub.offsetWidth, sh = this.sub.offsetHeight;
+    const menuRight = (mr.right - host.left) / k, menuLeft = (mr.left - host.left) / k;
+    const top = (ir.top - host.top) / k;
+    if (menuRight + 6 + sw <= v.x1) {
+      this.subSide = "right";
+      this.sub.style.left = `${Math.round(menuRight + 6)}px`;
+    } else {
+      this.subSide = "left";
+      this.sub.style.left = `${Math.round(menuLeft - 6 - sw)}px`;
+    }
+    this.sub.style.top = `${Math.round(Math.min(v.y1 - sh, Math.max(v.y0, top)))}px`;
+  }
+
+  private subKey(e: KeyboardEvent) {
+    const items = [...this.sub.querySelectorAll<HTMLButtonElement>("button")];
+    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    const go = (k: number) => { e.preventDefault(); items[(k + items.length) % items.length]?.focus(); };
+    if (e.key === "ArrowDown") return go(i + 1);
+    if (e.key === "ArrowUp") return go(i < 0 ? items.length - 1 : i - 1);
+    if (e.key === "ArrowLeft" || e.key === "Escape") {
+      e.preventDefault();
+      const back = this.subFor;
+      this.closeSub();
+      if (back) this.focusItem(back);
+      if (e.key === "Escape") this.closeMenu();
+      return;
+    }
+    if ((e.key === "Enter" || e.key === " ") && i >= 0) { e.preventDefault(); items[i].click(); }
+  }
+
+  private closeSub() {
+    this.sub.classList.remove("show");
+    this.sub.innerHTML = "";
+    this.subFor?.setAttribute("aria-expanded", "false");
+    this.subFor = null;
+    this.subHold = false;
+    this.subActs = [];
+  }
+
+  /** Keep the flyout open while the pointer travels the safe triangle toward it. */
+  private guardSub(e: PointerEvent) {
+    if (!this.menuOpen || !this.sub.classList.contains("show") || !this.subFor) return;
+    const p = { x: e.clientX, y: e.clientY };
+    if (pointInBox(p.x, p.y, this.boxOf(this.subFor), 2) || pointInBox(p.x, p.y, this.boxOf(this.sub), 2) || this.subHold) {
+      if (pointInBox(p.x, p.y, this.boxOf(this.subFor), 2)) this.subFrom = p;
+      return;
+    }
+    if (inSafeTriangle(p.x, p.y, this.subFrom, this.boxOf(this.sub), this.subSide)) return;
+    this.closeSub();
+  }
+
   private render() {
     const M = this.build!();
     const m = this.menu;
+    this.closeSub();
     m.innerHTML = "";
     m.setAttribute("role", "menu");
     m.setAttribute("aria-label", "Deskbud");
@@ -528,7 +647,7 @@ export class Overlay {
         // (meeting titles, questions and repo names: text, never markup)
         const e = item(`ma-b${it.expands ? " ma-more" : ""}`, g, `${icon(it.icon)}<span>${esc(it.label)}</span>`, it.label, `alert${k}`);
         if (it.tip) { e.dataset.tip = it.tip; e.setAttribute("aria-description", it.tip); }
-        if (it.expands) { e.setAttribute("aria-expanded", "false"); e.onclick = (ev) => { ev.stopPropagation(); it.fn(); }; }
+        if (it.expands) { e.setAttribute("aria-expanded", "false"); e.setAttribute("aria-haspopup", "menu"); e.onclick = (ev) => { ev.stopPropagation(); it.fn(); }; this.hookMore(e, it); }
         else e.onclick = act(it);
       });
     }
@@ -538,7 +657,7 @@ export class Overlay {
     M.items.forEach((it, k) => {
       const e = item(`ml-b${it.expands ? " ml-more" : ""}`, list, `${icon(it.icon)}<span>${it.label}</span>`, it.label, `item${k}`);
       if (it.tip) { e.dataset.tip = it.tip; e.setAttribute("aria-description", it.tip); }
-      if (it.expands) { e.setAttribute("aria-expanded", "false"); e.onclick = (ev) => { ev.stopPropagation(); it.fn(); }; }
+      if (it.expands) { e.setAttribute("aria-expanded", "false"); e.setAttribute("aria-haspopup", "menu"); e.onclick = (ev) => { ev.stopPropagation(); it.fn(); }; this.hookMore(e, it); }
       else e.onclick = act(it);
     });
 
@@ -611,7 +730,7 @@ export class Overlay {
       f.onsubmit = (s) => {
         s.preventDefault();
         const n = Math.round(Number(inp.value));
-        if (!(n >= 1 && n <= 240)) { inp.setCustomValidity("1 to 240 minutes"); inp.reportValidity(); return; }
+        if (!(n >= 1 && n <= 240)) { inp.setCustomValidity("1 to 240 minutes"); inp.reportValidity(); f.classList.remove("shake"); void f.offsetWidth; f.classList.add("shake"); return; }
         this.closeMenu();
         c.fn(n);
       };
@@ -756,6 +875,7 @@ export class Overlay {
   interactiveRect(): DOMRect | null {
     const rs: DOMRect[] = [];
     if (this.menuOpen) rs.push(this.menu.getBoundingClientRect());
+    if (this.sub.classList.contains("show")) rs.push(this.sub.getBoundingClientRect());
     if (this.bubbleVisible && this.sticky) rs.push(this.bubble.getBoundingClientRect());
     // (quick buttons hidden under the open menu don't take clicks: the screen behind them does)
     for (const el of this.hitExtras) if (el.classList.contains("show") && !el.closest(".under-menu")) rs.push(el.getBoundingClientRect());
@@ -770,7 +890,9 @@ export class Overlay {
 
 export interface MenuAct { label: string; icon: string; fn: () => void; hint?: string; accent?: boolean; /** hover text for the compact list */ tip?: string;
   /** opens more of the menu in place ("More…"): the menu stays open */
-  expands?: boolean; }
+  expands?: boolean;
+  /** hover flyout for a More trigger: the items that wait behind it */
+  more?: MenuAct[]; }
 export interface MenuModel {
   title: string;
   status: string;
