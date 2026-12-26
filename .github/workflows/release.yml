@@ -88,3 +88,6 @@ jobs:
           identifier: nijil71.Deskbud
           installers-regex: '_x64-setup\.exe$'
           token: ${{ secrets.WINGET_TOKEN }}
+      # After winget-pkgs has accepted the first version, this job opens the update PR.
+      # The manifests under packaging/winget/ in this repo are the first-submission copy;
+      # bump them with the release (PackageVersion, InstallerUrl, InstallerSha256 from SHA256SUMS.txt).

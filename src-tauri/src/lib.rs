@@ -2,6 +2,7 @@ mod backup;
 mod beat;
 mod calendar;
 mod cc;
+mod agents;
 mod desk;
 mod ccnow;
 mod clip;
@@ -569,6 +570,59 @@ fn exe_path() -> String {
 
 pub fn cc_hook(event: &str) {
     cc::hook_main(event);
+}
+
+/// `deskbud.exe --agent <codex|cursor|claude> <event>`: record it and exit (see agents.rs).
+pub fn agent_hook(agent: &str, event: &str, extra: Option<&str>) {
+    agents::hook_main(agent, event, extra);
+}
+
+#[tauri::command]
+fn agent_hooks_status(agent: String) -> bool {
+    match agent.as_str() {
+        "codex" => agents::codex_installed(),
+        "cursor" => agents::cursor_installed(),
+        _ => false,
+    }
+}
+
+#[tauri::command]
+fn agent_hooks_set(agent: String, on: bool) -> Result<bool, String> {
+    match agent.as_str() {
+        "codex" => {
+            agents::set_codex(on)?;
+            Ok(agents::codex_installed())
+        }
+        "cursor" => {
+            agents::set_cursor(on)?;
+            Ok(agents::cursor_installed())
+        }
+        _ => Err("unknown agent".into()),
+    }
+}
+
+#[tauri::command]
+fn agent_approvals_status(agent: String) -> bool {
+    match agent.as_str() {
+        "codex" => agents::codex_approvals(),
+        "cursor" => agents::cursor_approvals(),
+        _ => false,
+    }
+}
+
+#[tauri::command]
+fn agent_approvals_set(agent: String, on: bool) -> Result<bool, String> {
+    match agent.as_str() {
+        "codex" => {
+            agents::set_codex_approvals(on)?;
+            Ok(agents::codex_approvals())
+        }
+        "cursor" => {
+            agents::set_cursor_approvals(on)?;
+            Ok(agents::cursor_approvals())
+        }
+        _ => Err("unknown agent".into()),
+    }
 }
 
 #[tauri::command]
@@ -1513,6 +1567,10 @@ pub fn run() {
             inbox_answer,
             exe_path,
             claude_hooks_set,
+            agent_hooks_status,
+            agent_hooks_set,
+            agent_approvals_status,
+            agent_approvals_set,
             local_update,
             install_local_update,
             update_can_install,

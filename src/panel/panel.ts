@@ -981,7 +981,7 @@ function fuzzy(q: string, s: string) {
   return i === q.length ? 1 : 0;
 }
 
-type LaunchRow = { name: string; target: string; i: number; kind: string; l?: Listener };
+type LaunchRow = { name: string; target: string; i: number; kind: string; l?: Listener; id?: string };
 
 function launcher() {
   let sel = 0;
@@ -990,7 +990,7 @@ function launcher() {
   let armed = "";
   const loadPorts = () => invoke<Listener[]>("ports_list").then((p) => { ports = p; draw(); }).catch(() => {});
   view.innerHTML = `
-    <input id="lq" class="search" placeholder="Type to launch an app, folder, URL, or a port like 3000…" autocomplete="off">
+    <input id="lq" class="search" placeholder="Type to launch an app, a Deskbud tool, a folder, URL, or a port like 3000…" autocomplete="off">
     <ul class="list launch" id="ll"></ul>
     <section class="card">
       <h3>Pin something</h3>
@@ -1027,14 +1027,17 @@ function launcher() {
       if (looksPath) extra.push({ name: `Open ${v}`, target: /^www\./i.test(v) ? `https://${v}` : v, i: -1, kind: "open" });
       extra.push({ name: `Search the web for “${v}”`, target: `https://www.bing.com/search?q=${encodeURIComponent(v)}`, i: -1, kind: "web" });
     }
-    return [...pins.map((p) => ({ ...p, kind: "pin" })), ...extra] as LaunchRow[];
+    const tools: LaunchRow[] = (v ? searchHelp(v) : []).slice(0, 8).map((h) => ({
+      name: h.title, target: withKeys(h.how), i: -1, kind: "tool", id: h.id,
+    }));
+    return [...tools, ...pins.map((p) => ({ ...p, kind: "pin" })), ...extra] as LaunchRow[];
   };
   const draw = () => {
     const r = results();
     sel = Math.min(sel, Math.max(0, r.length - 1));
     $("#ll").innerHTML = r.map((it, k) => `
       <li class="${k === sel ? "sel" : ""}" data-k="${k}">
-        <span class="ico">${icon(it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : iconFor(it.target))}</span>
+        <span class="ico">${icon(it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : it.kind === "tool" ? (HELP.find((h) => h.id === it.id)?.icon ?? "zap") : iconFor(it.target))}</span>
         <span class="grow"><b>${esc(it.name)}</b><small>${esc(it.target)}</small></span>
         ${it.kind === "pin" ? `<button class="mini" data-unpin="${it.i}" title="Unpin">${icon("x")}</button>` : `<kbd>${icon("enter")}</kbd>`}
       </li>`).join("") || `<li class="empty">Nothing pinned matches.</li>`;
@@ -1046,6 +1049,14 @@ function launcher() {
   };
   const go = async (it?: LaunchRow) => {
     if (!it || it.kind === "info") return;
+    if (it.kind === "tool") {
+      const h = HELP.find((x) => x.id === it.id);
+      if (!h) return;
+      if (h.try && "tab" in h.try) { show(h.try.tab); return; }
+      if (h.try && "act" in h.try) { void emit("help-try", h.try.act); void win.close(); return; }
+      helpQuery = h.title; show("help");
+      return;
+    }
     if (it.kind === "port" && it.l) {
       const key = `${it.l.pid}:${it.l.port}`;
       if (armed !== key) { armed = key; draw(); return; } // stopping takes a second Enter (or click)
@@ -1145,6 +1156,10 @@ async function settings() {
   const ccOn = await invoke<boolean>("claude_hooks_status").catch(() => false);
   const apOn = await invoke<boolean>("claude_approvals_status").catch(() => false);
   const usOn = await invoke<boolean>("claude_usage_status").catch(() => false);
+  const cxOn = await invoke<boolean>("agent_hooks_status", { agent: "codex" }).catch(() => false);
+  const cuOn = await invoke<boolean>("agent_hooks_status", { agent: "cursor" }).catch(() => false);
+  const cxAp = await invoke<boolean>("agent_approvals_status", { agent: "codex" }).catch(() => false);
+  const cuAp = await invoke<boolean>("agent_approvals_status", { agent: "cursor" }).catch(() => false);
   const exe = await invoke<string>("exe_path").catch(() => "deskbud.exe");
   const mem = await loadMemory();
   if (current !== "settings") return; // switched tabs while loading
@@ -1319,10 +1334,24 @@ async function settings() {
       ${subs("ccsubs", ccOn, `
         ${row("Act out what Claude is doing", hint("He reads, types, hammers or tests along with each session.", "A book while it reads files, typing while it edits, a hammer for builds, a flask for tests, and a \"Your turn\" sign when it's waiting. More sessions get a little helper each at his feet; click one to go to that session. Only the kind of tool is recorded, never the command or file."), sw("cshow", S.claudeShow))}
         ${row("Allow or deny Claude's requests from my bubble", hint("Allow, Deny or In terminal. I never answer on my own.", "If you're away, or already in your terminal or editor, Claude asks in the terminal as usual."), sw("cap", apOn))}
-        ${row("Show my plan usage", hint("Your 5-hour and weekly Claude use, with a heads-up at 80 % and 95 %.", "Read from Claude Code's status line (your own status line keeps working). Only the two percentages and reset times are saved."), sw("cus", usOn))}
+        ${row("Show my plan usage", hint("Your 5-hour and weekly Claude use, plus session cost and context when Claude sends them.", "Read from Claude Code's status line (your own status line keeps working). Plan percentages, reset times, session cost and context use are saved on this PC only."), sw("cus", usOn))}
         ${row("Sound when Claude is waiting", hint("Once you've been in another window for 2 minutes.", "A chime once, or soft waiting music until you go back (at most 3 minutes). Never during calls or in Quiet mode."),
           `<select id="cwait">${[["off", "Off"], ["chime", "A chime"], ["music", "Waiting music"]].map(([v, l]) => `<option value="${v}" ${S.claudeWait === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}`)}
       <p class="muted" id="cchMsg"></p>
+    </section>
+
+    <section class="card">
+      <h3>${icon("laptop")} Codex CLI</h3>
+      ${row("Tell me when Codex finishes or needs me", hint("Adds hooks to ~/.codex/hooks.json (a backup is kept). After connecting, trust them with /hooks in Codex.", "Same file-based hooks as Claude Code: no server. Codex asks you to review new hooks once."), sw("cxh", cxOn))}
+      ${subs("cxsubs", cxOn, row("Allow or deny Codex requests from my bubble", hint("Uses Codex's PermissionRequest hook. I never answer on my own."), sw("cxap", cxAp)))}
+      <p class="muted" id="cxMsg"></p>
+    </section>
+
+    <section class="card">
+      <h3>${icon("laptop")} Cursor</h3>
+      ${row("Tell me when Cursor finishes or needs me", hint("Adds hooks to ~/.cursor/hooks.json (a backup is kept).", "Activity, tool use and task-done. Cursor reloads hooks from that file."), sw("cuh", cuOn))}
+      ${subs("cusubs", cuOn, row("Allow or deny Cursor shell and MCP requests from my bubble", hint("Uses beforeShellExecution and beforeMCPExecution. Unanswered requests stay as Ask.", "This hook runs before each shell command or MCP tool, so leave it off unless you want Deskbud in that path."), sw("cuap", cuAp)))}
+      <p class="muted" id="cuMsg"></p>
     </section>
 
     <section class="card">
@@ -1338,7 +1367,8 @@ async function settings() {
       <p class="muted">Any script, build or agent on this PC can tap me on the shoulder, or ask a yes/no question and wait for your click. <button type="button" class="more-b">Show how</button><span class="more-t" hidden>
         <span class="cmd"><code id="cmdPage">${esc(`& "${exe}" --page "Build finished" --from CI`)}</code><button class="mini" data-copy="cmdPage" title="Copy">${icon("copy")}</button></span>
         <span class="cmd"><code id="cmdAsk">${esc(`$a = & "${exe}" --ask "Deploy to prod?" --yes Deploy --no Wait`)}</code><button class="mini" data-copy="cmdAsk" title="Copy">${icon("copy")}</button></span>
-        PowerShell shown. Capture the output (<code>$a = …</code>, or <code>a=$(…)</code> in bash) so the shell waits for your answer: exit code 0 for yes, 1 for no, 2 for no answer.</span></p>
+        PowerShell shown. Capture the output (<code>$a = …</code>, or <code>a=$(…)</code> in bash) so the shell waits for your answer: exit code 0 for yes, 1 for no, 2 for no answer.
+        Any CLI agent can also send activity: <code>deskbud --agent codex stop</code> or <code>deskbud --agent cursor stop</code>, with the hook JSON on stdin. Claude Code still uses <code>deskbud --cc …</code>.</span></p>
     </section>`)}
 
     ${group("app", `
@@ -1555,6 +1585,34 @@ async function settings() {
     } catch (err) { el.checked = !el.checked; msg.textContent = String(err); }
   };
   sel("#cwait", (v) => (S.claudeWait = v as Settings["claudeWait"]));
+  const bindAgent = (id: string, agent: string, msg: string, subsId: string, apId: string) => {
+    const el = document.getElementById(id) as HTMLInputElement | null;
+    if (!el) return;
+    el.onchange = async () => {
+      const m = $(msg);
+      try {
+        el.checked = await invoke<boolean>("agent_hooks_set", { agent, on: el.checked });
+        m.textContent = el.checked ? `Connected. Takes effect in new ${agent === "codex" ? "Codex" : "Cursor"} sessions.` : "Disconnected.";
+        reveal(subsId, el.checked);
+        if (!el.checked) { const ap = document.getElementById(apId) as HTMLInputElement | null; if (ap) ap.checked = false; }
+      } catch (err) { el.checked = !el.checked; m.textContent = String(err); }
+    };
+  };
+  bindAgent("cxh", "codex", "#cxMsg", "cxsubs", "cxap");
+  bindAgent("cuh", "cursor", "#cuMsg", "cusubs", "cuap");
+  const bindAp = (id: string, agent: string, msg: string) => {
+    const el = document.getElementById(id) as HTMLInputElement | null;
+    if (!el) return;
+    el.onchange = async () => {
+      const m = $(msg);
+      try {
+        el.checked = await invoke<boolean>("agent_approvals_set", { agent, on: el.checked });
+        m.textContent = el.checked ? "On. Takes effect in new sessions." : "Off.";
+      } catch (err) { el.checked = !el.checked; m.textContent = String(err); }
+    };
+  };
+  bindAp("cxap", "codex", "#cxMsg");
+  bindAp("cuap", "cursor", "#cuMsg");
   chk("#lon", (v) => { S.looseEnds.on = v; reveal("lsubs", v); });
   list("#lfold", 20, (v) => (S.looseEnds.folders = v), "Folders saved");
   bindGitHub();

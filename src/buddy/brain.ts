@@ -1279,7 +1279,7 @@ export class Brain {
   /** Plan usage in a bubble (right-click → Claude plan). */
   showUsage() {
     const { five, week } = this.usageNow, now = Date.now();
-    if (!five && !week) {
+    if (!five && !week && this.usage?.cost == null && this.usage?.context == null) {
       const est = liveEstimate(this.usageEst, now);
       if (est) { this.showEstimate(est, now); return; }
       void this.explainNoUsage();
@@ -1288,7 +1288,11 @@ export class Brain {
     const line = (label: string, w: typeof five) => !w ? "" :
       `<div class="usage-row"><span>${label}</span><b>${Math.round(w.pct)}%</b></div><div class="usage-bar"><i style="width:${Math.min(100, w.pct)}%" class="${w.pct >= 95 ? "full" : w.pct >= 80 ? "high" : ""}"></i></div>` +
       (w.resetsAt ? `<small>resets ${w.resetsAt - now < 20 * 3600_000 ? `at ${clock(w.resetsAt)}, in ${untilText(w.resetsAt, now)}` : new Date(w.resetsAt).toLocaleDateString([], { weekday: "long" })}</small>` : "<small>fresh window</small>");
-    this.ui.say(`<div class="usage">${line("5-hour window", five)}${line("This week", week)}</div>`, { html: true, ms: 9000 });
+    const extra = [
+      this.usage?.cost != null ? `<div class="usage-row"><span>This session</span><b>$${this.usage.cost < 0.01 ? this.usage.cost.toFixed(3) : this.usage.cost.toFixed(2)}</b></div>` : "",
+      this.usage?.context != null ? `<div class="usage-row"><span>Context window</span><b>${Math.round(this.usage.context)}%</b></div><div class="usage-bar"><i style="width:${Math.min(100, this.usage.context)}%" class="${this.usage.context >= 95 ? "full" : this.usage.context >= 80 ? "high" : ""}"></i></div>` : "",
+    ].join("");
+    this.ui.say(`<div class="usage">${line("5-hour window", five)}${line("This week", week)}${extra}</div>`, { html: true, ms: 9000 });
   }
 
   /** The fallback in a bubble: when the window resets for sure, how busy it is compared with your own past. */
@@ -1302,6 +1306,8 @@ export class Brain {
   get usageLabel(): string | null {
     const five = this.usageNow.five;
     if (five) return `Claude plan · ${Math.round(five.pct)}% used`;
+    if (this.usage?.context != null) return `Claude context · ${Math.round(this.usage.context)}%`;
+    if (this.usage?.cost != null) return `Claude session · $${this.usage.cost < 0.01 ? this.usage.cost.toFixed(3) : this.usage.cost.toFixed(2)}`;
     const est = liveEstimate(this.usageEst, Date.now());
     if (est) return `Claude window · resets ${clock(est.resets_at)}`;
     return this.usageOn ? "Claude plan…" : null;

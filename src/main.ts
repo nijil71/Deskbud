@@ -1038,6 +1038,9 @@ function helpTry(act: string) {
   if (act === "weather") return void brain.showWeather();
   if (act === "brief") return void brain.showBrief(true);
   if (act === "focus") return brain.focus.running ? ui.say("A focus round is already running 🎧", { ms: 2500 }) : brain.focus.cmd("start", 25);
+  if (act === "news") return void brain.showNews().catch(() => ui.say("Couldn't get the news just now", { ms: 2500 }));
+  if (act === "nap") return void buddy.play("sleep", { sitting: true }, { force: true });
+  if (act === "crazy") return void goCrazy();
 }
 
 // ------------------------------------------------------------------ smart clipboard
