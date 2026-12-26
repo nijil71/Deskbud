@@ -9,10 +9,77 @@ const notes = [
   { id: "n3", text: "Call the dentist", color: "#ffd6e0", ts: Date.now() - 600_000 },
 ];
 const clips = ["Deskbud panel preview", "npm test && npm run build", "Hold to clear recent copies"];
+
+const q = new URLSearchParams(location.search);
+const previewSettings: Record<string, unknown> = { firstRun: false };
+if (q.get("face")) previewSettings.focusFace = q.get("face");
+if (q.get("theme")) previewSettings.focusDialTheme = q.get("theme");
+
+const cbs = new Map<number, (payload: unknown) => void>();
+let cbId = 1;
+w.__TAURI_INTERNALS__.transformCallback = (cb: (payload: unknown) => void) => {
+  const id = cbId++;
+  cbs.set(id, cb);
+  return id;
+};
+
+const listeners = new Map<string, { id: number; handler: number }[]>();
+let eventId = 1;
+const fire = (event: string, payload: unknown) => {
+  for (const l of listeners.get(event) ?? []) cbs.get(l.handler)?.({ event, id: l.id, payload });
+};
+
+let focus = {
+  phase: "idle" as "idle" | "work" | "short" | "long",
+  endsAt: 0, remaining: 25 * 60_000, total: 25 * 60_000, round: 1, rounds: 4, paused: false, task: "",
+};
+if (q.get("run") === "1") {
+  const total = 25 * 60_000;
+  const left = Math.min(1, Math.max(0, Number(q.get("left") ?? "0.62")));
+  const remaining = Math.round(total * left);
+  focus = { phase: q.get("break") === "1" ? "short" : "work", endsAt: Date.now() + remaining, remaining, total, round: 1, rounds: 4, paused: q.get("paused") === "1", task: "" };
+}
+
 w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
   if (cmd === "plugin:store|get") {
     if (args?.key === "notes") return [notes, true];
+    if (args?.key === "settings") return [previewSettings, true];
     return real(cmd, args);
+  }
+  if (cmd === "plugin:store|set") {
+    if (args?.key === "settings") Object.assign(previewSettings, args.value ?? {});
+    return real(cmd, args);
+  }
+  if (cmd === "plugin:event|listen") {
+    const list = listeners.get(args.event) ?? [];
+    const id = eventId++;
+    list.push({ id, handler: args.handler });
+    listeners.set(args.event, list);
+    return id;
+  }
+  if (cmd === "plugin:event|unlisten") {
+    const list = listeners.get(args.event) ?? [];
+    listeners.set(args.event, list.filter((l) => l.id !== args.eventId && l.id !== args.id));
+    return null;
+  }
+  if (cmd === "plugin:event|emit") {
+    if (args.event === "focus-query") fire("focus-state", { ...focus, remaining: focus.paused || focus.phase === "idle" ? focus.remaining : Math.max(0, focus.endsAt - Date.now()) });
+    else if (args.event === "focus-cmd") {
+      const a = args.payload?.action;
+      if (a === "start" || a === "break") {
+        const mins = args.payload?.minutes ?? (a === "break" ? 5 : 25);
+        const total = mins * 60_000;
+        focus = { phase: a === "break" ? "short" : "work", endsAt: Date.now() + total, remaining: total, total, round: 1, rounds: 4, paused: false, task: args.payload?.task ?? "" };
+      } else if (a === "pause" && focus.phase !== "idle") {
+        focus.remaining = Math.max(0, focus.endsAt - Date.now()); focus.paused = true;
+      } else if (a === "resume" && focus.paused) {
+        focus.endsAt = Date.now() + focus.remaining; focus.paused = false;
+      } else if (a === "stop" || a === "skip") {
+        focus = { phase: "idle", endsAt: 0, remaining: 25 * 60_000, total: 25 * 60_000, round: 1, rounds: 4, paused: false, task: "" };
+      }
+      fire("focus-state", { ...focus });
+    } else fire(args.event, args.payload);
+    return null;
   }
   if (cmd === "clip_history") return clips;
   if (cmd === "clip_pins") return [];

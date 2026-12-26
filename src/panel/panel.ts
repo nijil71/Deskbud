@@ -38,6 +38,8 @@ import { devServers, portName, portQuery, type Listener } from "../services/port
 import { weekKey } from "../services/hearing";
 import { addPhoneLog, loadPhoneLog, removePhoneLog, clearPhoneLog, PHONE_LOG_EVENT } from "../shared/phonelog";
 import { bindHold, collapseAway, copySwap, flashCopied, mountPill, mountTips, shake, type PillHandle } from "./micro-ui";
+import { mountFocusDial } from "./focusdial";
+import { FOCUS_FACES, FOCUS_FACE_LABEL, normalizeFocusDialTheme, normalizeFocusFace } from "../shared/focusdial";
 
 /** " This week: 23% of the safe amount." (what the buddy has counted, same storage as his window) */
 function hearWeek(): string {
@@ -178,7 +180,6 @@ function show(route: string) {
 // ------------------------------------------------------------------ Focus
 
 async function focus() {
-  const C = 2 * Math.PI * 70;
   // recent task names from the diary (last 7 days, most focused first) for one-click reuse
   const recent = await loadActivity().then((all) => {
     const t: Record<string, number> = {};
@@ -186,11 +187,22 @@ async function focus() {
     return Object.entries(t).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k]) => k);
   }).catch(() => [] as string[]);
   if (current !== "focus") return; // switched tabs while loading
+  S.focusFace = normalizeFocusFace(S.focusFace);
+  S.focusDialTheme = normalizeFocusDialTheme(S.focusDialTheme);
   view.innerHTML = `
     <section class="center">
-      <div class="big-ring">
-        <svg viewBox="0 0 160 160"><circle cx="80" cy="80" r="70" class="bg"/><circle cx="80" cy="80" r="70" class="fg" style="stroke-dasharray:${C};stroke-dashoffset:${C}"/></svg>
-        <div class="ring-label"><b id="ft">${S.focus.work}:00</b><small id="fp">Ready</small></div>
+      <div class="focus-dial" id="fdial" data-face="${S.focusFace}" data-theme="${S.focusDialTheme}">
+        <svg viewBox="0 0 200 200"></svg>
+        <div class="fd-label"><b id="ft">${S.focus.work}:00</b><small id="fp">Ready</small><em id="fq">100%</em></div>
+      </div>
+      <div class="fd-tools">
+        <div class="fd-faces" role="radiogroup" aria-label="Timer face">
+          ${FOCUS_FACES.map((f) => `<button type="button" class="fd-face${f === S.focusFace ? " on" : ""}" data-face="${f}" role="radio" aria-checked="${f === S.focusFace}">${FOCUS_FACE_LABEL[f]}</button>`).join("")}
+        </div>
+        <div class="fd-theme" role="radiogroup" aria-label="Dial surface">
+          <button type="button" class="fd-surf${S.focusDialTheme === "dark" ? " on" : ""}" data-theme="dark" role="radio" aria-checked="${S.focusDialTheme === "dark"}">Dark</button>
+          <button type="button" class="fd-surf${S.focusDialTheme === "ink" ? " on" : ""}" data-theme="ink" role="radio" aria-checked="${S.focusDialTheme === "ink"}">Paper</button>
+        </div>
       </div>
       <input id="ftask" class="task-in" maxlength="80" placeholder="What are you working on? (optional)">
       ${recent.length ? `<div class="chips" id="frecent">${recent.map((t) => `<button class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div>` : ""}
@@ -209,15 +221,40 @@ async function focus() {
       </div>
     </section>
     <p class="muted go-set"><a href="#" id="fset">${icon("gear")} Focus guard and background noise</a></p>`;
-  const fg = $(".fg") as unknown as SVGCircleElement;
+  const dial = mountFocusDial($("#fdial"), S.focusFace, S.focusDialTheme);
+  cleanup.push(() => dial.destroy());
+  const facePill = mountPill($(".fd-faces"), ".fd-face", "fd-pill");
+  cleanup.push(() => facePill.destroy());
+  const themePill = mountPill($(".fd-theme"), ".fd-surf", "fd-pill");
+  cleanup.push(() => themePill.destroy());
+  const markFace = () => {
+    $$(".fd-face").forEach((b) => {
+      const on = b.dataset.face === S.focusFace;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+    });
+    $$(".fd-surf").forEach((b) => {
+      const on = b.dataset.theme === S.focusDialTheme;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-checked", String(on));
+    });
+    facePill.place();
+    themePill.place();
+  };
+  $$(".fd-face").forEach((b) => (b.onclick = () => {
+    S.focusFace = normalizeFocusFace(b.dataset.face);
+    dial.setFace(S.focusFace);
+    markFace();
+    save();
+  }));
+  $$(".fd-surf").forEach((b) => (b.onclick = () => {
+    S.focusDialTheme = normalizeFocusDialTheme(b.dataset.theme);
+    dial.setTheme(S.focusDialTheme);
+    markFace();
+    save();
+  }));
   const render = (st: FocusState) => {
-    const rem = st.paused || st.phase === "idle" ? st.remaining : Math.max(0, st.endsAt - Date.now());
-    const frac = st.phase === "idle" ? 0 : 1 - rem / Math.max(1, st.total);
-    fg.style.strokeDashoffset = String(C * (1 - frac));
-    fg.classList.toggle("brk", st.phase === "short" || st.phase === "long");
-    const s = Math.ceil(rem / 1000);
-    $("#ft").textContent = st.phase === "idle" ? `${S.focus.work}:00` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-    $("#fp").textContent = st.phase === "idle" ? "Ready" : st.paused ? "Paused" : st.phase === "work" ? `Focus · round ${st.round}` : st.phase === "long" ? "Long break" : "Short break";
+    dial.render(st, S.focus.work);
     // naming happens before you start; while a session runs the box shows its task
     const ti = $<HTMLInputElement>("#ftask");
     const running = st.phase !== "idle";

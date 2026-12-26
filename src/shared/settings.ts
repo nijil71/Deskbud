@@ -8,6 +8,10 @@ import type { WaitSound } from "../services/waitsound.ts";
 import { SNIPPET_DEFAULTS, type Snippet } from "../services/snippets.ts";
 import { LOOK_DEFAULTS, normalizeLook, type LookCfg } from "./look.ts";
 import { BUILTIN_CHARACTER } from "./characters.ts";
+import {
+  FOCUS_DIAL_THEME_DEFAULT, FOCUS_FACE_DEFAULT, normalizeFocusDialTheme, normalizeFocusFace,
+  type FocusDialTheme, type FocusFace,
+} from "./focusdial.ts";
 import { load, type Store } from "@tauri-apps/plugin-store";
 import { emit, listen } from "@tauri-apps/api/event";
 
@@ -58,6 +62,10 @@ export interface Settings {
   hideFromCapture: boolean;
   reminders: { water: Reminder; stretch: Reminder; eyes: Reminder; posture: Reminder };
   focus: { work: number; short: number; long: number; rounds: number };
+  /** Focus tab circular face: dotted radial, sweeping arc, liquid wave, or breathing rings */
+  focusFace: FocusFace;
+  /** Focus dial surface: matte dark (default) or warm paper / ink */
+  focusDialTheme: FocusDialTheme;
   /** end-of-day loose ends: repos with uncommitted / unpushed work (recent Claude Code folders + these) */
   looseEnds: { on: boolean; folders: string[] };
   /** text shortcuts: type an abbreviation in any app and it's replaced with its text
@@ -172,6 +180,8 @@ export const DEFAULTS: Settings = {
     posture: { on: false, every: 45 },
   },
   focus: { work: 25, short: 5, long: 15, rounds: 4 },
+  focusFace: FOCUS_FACE_DEFAULT,
+  focusDialTheme: FOCUS_DIAL_THEME_DEFAULT,
   guard: { on: true, list: [...GUARD_DEFAULTS] },
   hush: { on: true, list: [...HUSH_DEFAULTS] },
   callPause: true,
@@ -252,6 +262,8 @@ export function migrate(v: Settings, raw: any): Settings {
   if (typeof v.character !== "string" || !v.character.trim()) v.character = BUILTIN_CHARACTER;
   else v.character = v.character.trim().toLowerCase();
   v.look = normalizeLook(v.look);
+  v.focusFace = normalizeFocusFace(v.focusFace);
+  v.focusDialTheme = normalizeFocusDialTheme(v.focusDialTheme);
   return v;
 }
 

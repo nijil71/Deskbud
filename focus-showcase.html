@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Deskbud Focus faces</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #efeae2; }
+      #grid {
+        display: grid; grid-template-columns: 1fr 1fr; gap: 18px 22px;
+        width: 560px; margin: 18px auto; padding: 8px;
+      }
+      figure { margin: 0; text-align: center; }
+      figcaption { margin-top: 6px; font: 700 12px/1.2 "Segoe UI", system-ui, sans-serif; color: #6b6560; }
+    </style>
+  </head>
+  <body>
+    <!-- Dev-only: 2×2 of the four Focus faces. Not part of the app build. -->
+    <div id="grid"></div>
+    <script type="module" src="/src/dev/focus-showcase.ts"></script>
+  </body>
+</html>
