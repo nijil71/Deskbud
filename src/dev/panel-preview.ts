@@ -14,6 +14,10 @@ const q = new URLSearchParams(location.search);
 const previewSettings: Record<string, unknown> = { firstRun: false };
 if (q.get("face")) previewSettings.focusFace = q.get("face");
 if (q.get("theme")) previewSettings.focusDialTheme = q.get("theme");
+if (q.get("card")) previewSettings.agentCardTheme = q.get("card") === "paper" ? "paper" : "dark";
+if (q.get("char")) previewSettings.character = q.get("char");
+if (q.get("skin")) previewSettings.skin = q.get("skin");
+if (q.get("tab") && !location.hash) location.hash = q.get("tab")!;
 
 const cbs = new Map<number, (payload: unknown) => void>();
 let cbId = 1;
@@ -85,6 +89,21 @@ w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
   if (cmd === "clip_pins") return [];
   if (cmd === "clip_set" || cmd === "clip_remove" || cmd === "clip_pin") return true;
   if (cmd === "focus_me") return true;
+  if (cmd === "claude_hooks_status" || cmd === "agent_hooks_status") return q.get("hooks") !== "0";
+  if (cmd === "agent_events" || cmd === "agent_day_events") {
+    if (q.get("empty") === "1") return [];
+    const { previewAgentSeed } = await import("../panel/agentdesk");
+    return previewAgentSeed().events;
+  }
+  if (cmd === "inbox_pending") {
+    if (q.get("empty") === "1") return [];
+    const { previewAgentSeed } = await import("../panel/agentdesk");
+    return previewAgentSeed().perms.map((p) => ({ kind: "perm", ...p }));
+  }
+  if (cmd === "claude_usage") return q.get("empty") === "1" ? null : { cost_usd: 1.84 };
+  if (cmd === "agent_focus" || cmd === "clip_set_png") return true;
+  if (cmd === "save_day_png") return "Downloads\\\\deskbud-agents.png";
+  if (cmd === "inbox_answer") return null;
   return real(cmd, args);
 };
 

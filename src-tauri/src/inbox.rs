@@ -361,7 +361,7 @@ pub fn worker(app: AppHandle) {
                     crate::notify::inbox_item(&mut v);
                     // a reply wait is for your phone only: nothing for his bubble
                     if v["kind"] != "reply" {
-                        let _ = app.emit_to("main", "inbox", v);
+                        let _ = app.emit("inbox", v);
                     }
                 }
             }

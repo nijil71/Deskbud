@@ -1565,3 +1565,71 @@ pub fn pick_one_file(owner: isize, title: &str) -> String {
         out
     }
 }
+
+/// PNG bytes on the clipboard (CF_DIB + registered "PNG"), so Copy image pastes into chat and docs.
+pub fn set_clipboard_png(png: &[u8]) -> bool {
+    let Ok(img) = image::load_from_memory(png) else { return false };
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        return false;
+    }
+    // CF_DIB: BITMAPINFOHEADER + bottom-up BGRA
+    let mut dib = Vec::with_capacity(40 + (w * h * 4) as usize);
+    dib.extend_from_slice(&40u32.to_le_bytes());
+    dib.extend_from_slice(&(w as i32).to_le_bytes());
+    dib.extend_from_slice(&(h as i32).to_le_bytes());
+    dib.extend_from_slice(&1u16.to_le_bytes());
+    dib.extend_from_slice(&32u16.to_le_bytes());
+    dib.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+    dib.extend_from_slice(&(w * h * 4).to_le_bytes());
+    dib.extend_from_slice(&[0u8; 16]);
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let p = rgba.get_pixel(x, y).0;
+            dib.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
+        }
+    }
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        let ok = EmptyClipboard().is_ok() && clipboard_put(8, &dib);
+        let fmt = RegisterClipboardFormatW(PCWSTR(wide("PNG").as_ptr()));
+        let png_ok = fmt != 0 && clipboard_put(fmt, png);
+        let _ = CloseClipboard();
+        ok || png_ok
+    }
+}
+
+/// Native Save dialog for a PNG. Empty when cancelled.
+pub fn save_png_dialog(owner: isize, default_name: &str) -> String {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::UI::Shell::{
+        FileSaveDialog, IFileSaveDialog, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, SIGDN_FILESYSPATH,
+    };
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let run = || -> windows::core::Result<String> {
+            let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+            d.SetOptions(d.GetOptions()? | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM)?;
+            d.SetTitle(&HSTRING::from("Save day card"))?;
+            d.SetDefaultExtension(&HSTRING::from("png"))?;
+            d.SetFileName(&HSTRING::from(default_name))?;
+            d.Show((owner != 0).then(|| HWND(owner as *mut c_void)))?;
+            let item = d.GetResult()?;
+            let p = item.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let s = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0 as *const c_void));
+            Ok(s)
+        };
+        let out = run().unwrap_or_default();
+        if init.is_ok() {
+            CoUninitialize();
+        }
+        out
+    }
+}

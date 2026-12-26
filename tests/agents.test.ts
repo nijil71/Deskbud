@@ -1,0 +1,102 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  AttentionInbox, STUCK_MS, agentLabel, fmtWait, inboxFrom, sessionKey, type AgentEvent,
+} from "../src/services/agents.ts";
+
+const t0 = Date.parse("2026-12-26T10:00:00");
+const ev = (e: Partial<AgentEvent> & { event: string; ts: number }): AgentEvent => ({
+  project: "Deskbud", session: "s1", agent: "claude", ...e,
+});
+
+test("session keys keep Claude, Codex and Cursor apart", () => {
+  assert.equal(sessionKey({ agent: "claude", session: "a" }), "claude:a");
+  assert.equal(sessionKey({ agent: "codex", session: "a" }), "codex:a");
+  assert.equal(sessionKey({ agent: "cursor", project: "Deskbud" }), "cursor:Deskbud");
+  assert.equal(agentLabel("claude"), "Claude Code");
+});
+
+test("wait clock uses tabular minutes and seconds", () => {
+  assert.equal(fmtWait(9_000), "9s");
+  assert.equal(fmtWait(134_000), "2m 14s");
+  assert.equal(fmtWait(3_600_000 + 4 * 60_000), "1h 04m");
+});
+
+test("waiting beats stuck beats finished, then longest wait first", () => {
+  const now = t0 + 20 * 60_000;
+  const box = inboxFrom([
+    ev({ event: "prompt", session: "fin", ts: t0 }),
+    ev({ event: "stop", session: "fin", ts: t0 + 60_000, message: "done" }),
+    ev({ event: "prompt", session: "stuck-new", agent: "codex", ts: t0 + 10 * 60_000 }),
+    ev({ event: "prompt", session: "stuck-old", agent: "cursor", ts: t0 }),
+    ev({ event: "notify", session: "wait-new", ts: t0 + 12 * 60_000, message: "Needs permission" }),
+    ev({ event: "notify", session: "wait-old", agent: "codex", ts: t0 + 2 * 60_000, message: "Approve edit" }),
+  ]);
+  const rows = box.rows(now);
+  assert.deepEqual(rows.map((r) => r.state), ["waiting", "waiting", "stuck", "stuck", "finished"]);
+  assert.equal(rows[0].session, "wait-old");
+  assert.equal(rows[1].session, "wait-new");
+  assert.equal(rows[2].session, "stuck-old");
+  assert.equal(rows[3].session, "stuck-new");
+  assert.equal(rows[4].session, "fin");
+});
+
+test("stuck detection waits for the threshold and resets on progress", () => {
+  const box = new AttentionInbox();
+  box.handle(ev({ event: "prompt", ts: t0 }));
+  box.handle(ev({ event: "pre", ts: t0 + 30_000, act: "edit" }));
+  assert.equal(box.rows(t0 + 30_000 + STUCK_MS - 1).length, 0, "still progressing");
+  const stuck = box.rows(t0 + 30_000 + STUCK_MS);
+  assert.equal(stuck.length, 1);
+  assert.equal(stuck[0].state, "stuck");
+  assert.match(stuck[0].context, /Editing code/);
+  box.handle(ev({ event: "tool", ts: t0 + 30_000 + STUCK_MS + 5_000 }));
+  assert.equal(box.rows(t0 + 30_000 + STUCK_MS + 6_000).length, 0, "a tool call is progress");
+});
+
+test("permission handles stay on waiting rows until allow or deny", () => {
+  const box = inboxFrom(
+    [ev({ event: "prompt", ts: t0 })],
+    [{ id: "p1", agent: "claude", session: "s1", project: "Deskbud", tool: "Bash", detail: "cargo test", ts: t0 + 1000 }],
+  );
+  let rows = box.rows(t0 + 2000);
+  assert.equal(rows[0].state, "waiting");
+  assert.equal(rows[0].permId, "p1");
+  assert.equal(rows[0].context, "cargo test");
+  box.handle(ev({ event: "allow", id: "p1", ts: t0 + 3000 }));
+  rows = box.rows(t0 + 4000);
+  assert.equal(rows.length, 0, "back to work, not needing attention");
+});
+
+test("dismiss hides a finished row until the session moves again", () => {
+  const box = inboxFrom([
+    ev({ event: "prompt", ts: t0 }),
+    ev({ event: "stop", ts: t0 + 40_000 }),
+  ]);
+  assert.equal(box.rows(t0 + 41_000)[0].state, "finished");
+  box.dismiss("claude:s1", t0 + 42_000);
+  assert.equal(box.rows(t0 + 43_000).length, 0);
+  box.handle(ev({ event: "prompt", ts: t0 + 50_000 }));
+  box.handle(ev({ event: "notify", ts: t0 + 51_000, message: "Need you" }));
+  assert.equal(box.rows(t0 + 52_000)[0].state, "waiting");
+});
+
+test("the same session is one row across duplicate events", () => {
+  const events: AgentEvent[] = [
+    ev({ event: "prompt", ts: t0 }),
+    ev({ event: "prompt", ts: t0 }),
+    ev({ event: "notify", ts: t0 + 1000, message: "Need you" }),
+    ev({ event: "notify", ts: t0 + 1000, message: "Need you" }),
+  ];
+  const rows = inboxFrom(events).rows(t0 + 2000);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].key, "claude:s1");
+});
+
+test("working sessions that are still moving stay out of the inbox", () => {
+  const box = inboxFrom([
+    ev({ event: "prompt", ts: t0 }),
+    ev({ event: "pre", ts: t0 + 5_000, act: "test" }),
+  ]);
+  assert.equal(box.rows(t0 + 6_000).length, 0);
+});
