@@ -1,8 +1,8 @@
 # Character packs
 
-Deskbud can wear a custom character instead of the built-in buddy. Settings → Buddy also includes six built-in ink characters: Ronin, Kaito, Sora, Nyx, Vesper and Sumi. Walking, drag and drop, the right-click menu, speech bubbles, notifications and tools stay the same. Only the drawing changes.
+Deskbud can wear a custom character instead of the built-in buddy. Settings → Buddy also includes six built-in ink characters: Ronin, Kaito, Sora, Nyx, Vesper and Sumi. Those six ride the same live rig as Default, so head turns, hair springs, blinking, eye tracking, expressions, hats and props still work. Walking, drag and drop, the right-click menu, speech bubbles, notifications and tools stay the same.
 
-Skins and the in-app customizer still apply to the **built-in** buddy. See [SKINS.md](SKINS.md).
+Skins and the in-app customizer still apply to the **Default** buddy. Imported packs still use their own sprite drawings. See [SKINS.md](SKINS.md).
 
 ## Import a pack
 

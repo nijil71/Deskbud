@@ -5,6 +5,7 @@ import { Rig, CX, GROUND } from "./rig";
 import { SpriteView } from "./sprite";
 import type { LookCfg } from "../shared/look";
 import type { CharacterPack } from "../shared/characters";
+import { isCastId } from "./cast";
 import { Fx } from "./fx";
 import { World } from "./world";
 import { Mood } from "./mood";
@@ -152,6 +153,13 @@ export class Buddy {
   }
 
   setCharacter(pack: CharacterPack | null) {
+    if (pack && isCastId(pack.id)) {
+      this.sprite.setPack(null);
+      this.rig.svg.style.display = "";
+      this.rig.setCast(pack.id);
+      return;
+    }
+    this.rig.setCast(null);
     this.sprite.setPack(pack);
     this.rig.svg.style.display = pack ? "none" : "";
   }

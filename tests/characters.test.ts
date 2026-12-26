@@ -8,6 +8,7 @@ import { sanitizeSvg } from "../src/shared/skins.ts";
 import { migrate, DEFAULTS, type Settings } from "../src/shared/settings.ts";
 import { classifyImportPath, safeZipEntry } from "../src/shared/importpack.ts";
 import { BUILTIN_CAST, BUILTIN_CAST_IDS } from "../src/shared/builtin-chars.ts";
+import { CAST, CAST_IDS, findCast, isCastId } from "../src/buddy/cast.ts";
 
 const idle = { kind: "svg", mime: "image/svg+xml", src: `<svg><circle cx="8" cy="8" r="6" fill="#f4c38a"/></svg>` };
 
@@ -108,6 +109,31 @@ test("built-in catalog has Default plus the six ink characters", () => {
     }
     assert.equal(stateAsset(c, "missing").src, c.states.idle!.src);
   }
+});
+
+test("built-in characters are live rig definitions, not stick-figure packs", () => {
+  assert.deepEqual([...CAST_IDS], ["ronin", "kaito", "sora", "nyx", "vesper", "sumi"]);
+  assert.equal(isCastId("ronin"), true);
+  assert.equal(isCastId("pip"), false);
+  assert.equal(findCast("sora")?.name, "Sora");
+  for (const id of CAST_IDS) {
+    const c = CAST[id];
+    assert.ok(c.head.length >= 12, `${id} head`);
+    assert.ok(c.hair.hair.length >= 20, `${id} hair mass`);
+    assert.ok(c.hair.tufts.length === 3, `${id} hair springs`);
+    assert.ok(c.strands.length >= 3, `${id} hair strands`);
+    assert.ok(c.outfit.length >= 6, `${id} outfit`);
+    assert.ok(c.outfitSvg.includes("<path"), `${id} clothes`);
+    assert.ok(c.shoeSvg.includes("<path"), `${id} shoes`);
+    assert.ok(c.thumb.includes("<svg"), `${id} thumb`);
+    assert.ok(c.colors.iris.startsWith("#"), `${id} iris`);
+  }
+  assert.ok(CAST.ronin.neckSvg.includes("9b2f36"), "Ronin scarf");
+  assert.ok(CAST.sora.hatSvg.includes("rotate"), "Sora bucket hat");
+  assert.ok(CAST.sora.neckSvg.includes("ellipse"), "Sora headphones");
+  assert.equal(CAST.nyx.eyewear, "visor");
+  assert.equal(CAST.vesper.eyewear, "specs");
+  assert.ok(CAST.vesper.hatSvg.includes("rotate"), "Vesper witch hat");
 });
 
 test("character picker lists Default, built-ins, then imported packs", () => {

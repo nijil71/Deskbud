@@ -29,6 +29,11 @@
 .rig .shirt { fill: var(--shirt); stroke: var(--ink); stroke-width: 4; stroke-linejoin: round; }
 .leg { fill: none; stroke: var(--pants); stroke-width: calc(8.5px + var(--hw, 0px)); stroke-linecap: round; }
 .arm { fill: none; stroke: var(--ink); stroke-width: calc(5.5px + var(--hw, 0px)); stroke-linecap: round; }
+.rig.cast .leg { stroke-width: calc(15.5px + var(--hw, 0px)); }
+.rig.cast .arm { stroke: var(--sleeve, var(--shirt)); stroke-width: calc(12.5px + var(--hw, 0px)); }
+.rig .cast-strand { fill: none; stroke: var(--hair); stroke-width: 2.1; stroke-linecap: round; }
+.rig .cast-lash { fill: none; }
+.rig .cast-shoe, .rig .cast-pocket, .rig .cast-neck, .rig .cast-hat, .rig .cast-bangs, .rig .cast-hair-back, .rig .cast-brows, .rig .cast-eyewear { pointer-events: none; }
 /* the outline: copies of the thin dark parts, recoloured to the paper colour and a little wider
    (white for Ink/Color, dark for Night), so he stays visible on any wallpaper */
 .rig .halo { --ink: var(--paper); --pants: var(--paper); --hair: var(--paper); --halo-ink: var(--paper); --hw: 3.5px; pointer-events: none; }

@@ -13,6 +13,7 @@ import { HAND_PROPS, HATS, SCENE } from "./props";
 import { Spring, clamp, type EyeMode, type Mouth, type Pose } from "./pose";
 import { LOOK_DEFAULTS, normalizeLook, type LookCfg } from "../shared/look";
 import { extraMarkup, glassesParts, hairParts, outfitDetail, outfitPts, type HairParts } from "./parts";
+import { findCast, type CastDef } from "./cast";
 
 export const W = 280, H = 400;
 export const CX = 140, GROUND = 356;
@@ -34,6 +35,7 @@ let RIGS = 0;
 
 const LENS_L = -28, LENS_R = 28, LENS_Y = 4;
 const MOUTH_AT: [number, number] = [1, 37];
+const HEAD_DEFAULT = ellipsePts(0, 0, 62, 57, 20);
 
 const EYES: Record<EyeMode, string> = {
   normal: "", // built from outline + pupil + lid
@@ -103,6 +105,21 @@ export class Rig {
   private skinHat = "";
   private look: LookCfg = { ...LOOK_DEFAULTS, colors: {} };
   private hairNow: HairParts = hairParts("default");
+  private cast: CastDef | null = null;
+  private hairBackG!: SVGElement;
+  private bangsG!: SVGElement;
+  private strandEls: SVGElement[] = [];
+  private strandPts: Pt[][] = [];
+  private neckG!: SVGElement;
+  private castHatG!: SVGElement;
+  private browG!: SVGElement;
+  private eyewearG!: SVGElement;
+  private shoes: SVGElement[] = [];
+  private pockets: SVGElement[] = [];
+  private irisEls: SVGElement[] = [];
+  private pupilDots: SVGElement[] = [];
+  private lashEls: SVGElement[] = [];
+  private headPts: Pt[] = HEAD_DEFAULT;
   private glassSoft: Soft[] = [];
   private shirtBoil = 0;
   private sceneG!: SVGElement;
@@ -173,9 +190,13 @@ export class Rig {
     for (const [i, ox] of [-9, 9].entries()) {
       const path = el("path", { class: "leg", id: `${id}leg${i}` }, this.body);
       const foot = el("ellipse", { rx: 8.5, ry: 5.2, class: "ink-f", id: `${id}foot${i}` }, this.body);
+      const shoe = el("g", { class: "cast-shoe" }, this.body);
+      const pocket = el("g", { class: "cast-pocket" }, this.body);
       el("use", { href: `#${id}leg${i}` }, legHalo);
       el("use", { href: `#${id}foot${i}` }, legHalo);
       this.legs.push({ path, foot, ox });
+      this.shoes.push(shoe);
+      this.pockets.push(pocket);
     }
 
     this.torso = el("g", {}, this.body);
@@ -187,6 +208,7 @@ export class Rig {
     this.chinShade = el("ellipse", { cx: 0, cy: -39, rx: 15, ry: 4.5, fill: "#000", opacity: 0.16 }, this.torso);
     this.outfitG = el("g", { class: "outfit" }, this.torso);
     this.outfitG.innerHTML = outfitDetail("tee");
+    this.neckG = el("g", { class: "cast-neck" }, this.torso);
     el("path", { d: "M-22 -4 H22", class: "ln", "stroke-width": 5 }, this.torso);
     this.sceneG = el("g", { class: "scene" }, this.torso);
     this.skinAccG = el("g", { class: "skin-acc" }, this.torso);
@@ -194,6 +216,7 @@ export class Rig {
     // head
     this.armBack = el("g", {}, this.torso);
     this.head = el("g", {}, this.torso);
+    this.hairBackG = el("g", { class: "cast-hair-back", transform: `translate(0,${FACE})` }, this.head);
     const face = el("g", { transform: `translate(0,${FACE})` }, this.head);
     this.earL = el("g", {}, face);
     this.earR = el("g", {}, face);
@@ -203,7 +226,7 @@ export class Rig {
       el("path", { d: `M${sx * 58} 0 q${sx * 9} -2 ${sx * 8} 8 q${-sx * 1} 6 ${-sx * 6} 6`, class: "ln thin" }, g);
     }
     const headEl = el("path", { class: "skin head" }, face);
-    this.headSoft = this.softShape(headEl, ellipsePts(0, 0, 62, 57, 20), 0.9, 11);
+    this.headSoft = this.softShape(headEl, HEAD_DEFAULT, 0.9, 11);
 
     // soft shading, clipped to the (deforming) head
     const hc = el("clipPath", { id: `${id}head` }, defs);
@@ -235,10 +258,13 @@ export class Rig {
       el("ellipse", { rx: 12.5, ry: 10, class: "eye-w" }, lidded);
       const pg = el("g", { "clip-path": `url(#${id}eye${i})` }, lidded);
       const pupil = el("g", {}, pg);
-      el("circle", { r: 6.6, class: "ink-f" }, pupil);
-      el("circle", { r: 1.8, cx: -2.2, cy: -2.2, fill: "var(--paper)" }, pupil);
+      const iris = el("circle", { r: 6.6, class: "ink-f" }, pupil);
+      const dot = el("circle", { r: 1.8, cx: -2.2, cy: -2.2, fill: "var(--paper)" }, pupil);
       this.pupils.push(pupil);
+      this.irisEls.push(iris);
+      this.pupilDots.push(dot);
       this.lidLine.push(el("path", { class: "ln", "stroke-width": 3.2 }, normal));
+      this.lashEls.push(el("path", { class: "ln cast-lash", "stroke-width": 3.4, opacity: 0 }, normal));
       modes.normal = normal;
       const wide = el("g", {}, g);
       el("ellipse", { rx: 14, ry: 12.5, class: "eye-w" }, wide);
@@ -254,8 +280,10 @@ export class Rig {
       this.eyeModes.push(modes);
     }
 
+    this.browG = el("g", { class: "cast-brows" }, this.features);
     this.glasses = el("g", {}, this.features);
     this.glint = el("path", { d: "M-44 -8 l10 -8 M-40 0 l14 -12 M12 -8 l10 -8 M16 0 l14 -12", class: "glint" }, this.glasses);
+    this.eyewearG = el("g", { class: "cast-eyewear" }, this.features);
     this.applyGlasses();
 
     this.softShape(el("path", { class: "ln thin" }, this.features), [[-4, 18], [2, 15], [5, 20], [1, 25], [-2, 24]], 0.4, 4, "stroke");
@@ -274,7 +302,9 @@ export class Rig {
     el("use", { href: `#${id}hair`, class: "halo" }, face);
     this.hairG = el("g", { id: `${id}hair` }, face);
     this.shine = el("path", { class: "shine-ln" }, el("g", { class: "shine" }, this.hairG));
+    this.bangsG = el("g", { class: "cast-bangs" }, face);
     this.hatG = el("g", {}, face);
+    this.castHatG = el("g", { class: "cast-hat" }, face);
     this.extraG = el("g", { class: "look-extra-g" }, face);
     this.overlayG = el("g", { class: "skin-overlay" }, face);
     this.applyHair();
@@ -447,7 +477,10 @@ export class Rig {
       const hx = ex - Math.sin(t2) * 15, hy = ey + Math.cos(t2) * 15;
       const cx = ex + (ex - (sx + hx) / 2) * 0.6, cy = ey + (ey - (sy + hy) / 2) * 0.6;
       L.path.setAttribute("d", `M${f(sx)} ${f(sy)}Q${f(cx)} ${f(cy)} ${f(hx)} ${f(hy)}`);
-      L.foot.setAttribute("transform", `translate(${f(hx + 3)},${f(hy + 1)}) rotate(${f((-t2 * 180) / Math.PI * 0.4)})`);
+      const footTf = `translate(${f(hx + 3)},${f(hy + 1)}) rotate(${f((-t2 * 180) / Math.PI * 0.4)})`;
+      L.foot.setAttribute("transform", footTf);
+      this.shoes[i]?.setAttribute("transform", footTf);
+      this.pockets[i]?.setAttribute("transform", `translate(${f(sx)},${f(sy)}) rotate(${f(-a1)})`);
     });
 
     // arms: out(+) for both sides
@@ -564,6 +597,18 @@ export class Rig {
     // fringe shadow: the hair shape dropped a few px onto the forehead
     if (this.hairNow.hair.length) this.fringe.setAttribute("d", blob(this.wpts(this.hairSoft.v[this.boilI], 1, 6)));
     else this.fringe.setAttribute("d", "");
+    if (this.cast) {
+      const lagX = D.hx, lagY = D.hy;
+      this.hairBackG.setAttribute("transform", `translate(${f(lagX * 0.7)},${f(FACE + lagY * 0.7)})`);
+      this.bangsG.setAttribute("transform", `translate(${f(lagX)},${f(lagY)})`);
+      this.strandPts.forEach((pts, i) => {
+        const warped = pts.map((p) => { const [x, y] = this.warp(p[0], p[1], 1); return [x, y] as Pt; });
+        this.strandEls[i]?.setAttribute("d", stroke(warped));
+      });
+    } else {
+      this.hairBackG.setAttribute("transform", `translate(0,${FACE})`);
+      this.bangsG.removeAttribute("transform");
+    }
     // hair shine
     let sh = "";
     for (const [x1, y1, x2, y2] of this.hairNow.shine) {
@@ -600,9 +645,14 @@ export class Rig {
     }
     const [hatX, hatY] = this.warp(0, -88, 0.6);
     this.hatG.setAttribute("transform", `translate(${f(hatX)},${f(hatY + 88)})`);
+    this.castHatG.setAttribute("transform", `translate(${f(hatX)},${f(hatY + 88)})`);
+    this.castHatG.style.display = this.cast && !p.hat ? "" : "none";
     this.extraG.setAttribute("transform", `translate(${f(hatX)},${f(hatY + 88)})`);
     this.glasses.setAttribute("transform", `translate(0,${f(p.glassesY + gl)})`);
-    this.glasses.style.display = this.look.glasses === "none" ? "none" : "";
+    this.glasses.style.display = this.cast || this.look.glasses === "none" ? "none" : "";
+    const [bx, by] = this.warp(0, 0);
+    this.browG.setAttribute("transform", `translate(${f(bx)},${f(by)})`);
+    this.eyewearG.setAttribute("transform", `translate(${f(bx + D.turn * 0.35)},${f(by + p.glassesY * 0.3 + gl)})`);
     [[-42, 28], [42, 28]].forEach(([bx, by], i) => {
       const [x, y] = this.warp(bx, by);
       this.blush[i].setAttribute("transform", `translate(${f(x)},${f(y)})`);
@@ -681,6 +731,10 @@ export class Rig {
   /** Built-in character parts. Physics, expressions, hats and props stay the same. */
   setLook(raw: unknown) {
     this.look = normalizeLook(raw);
+    if (this.cast) {
+      this.applyCast();
+      return;
+    }
     this.applyHair();
     this.applyGlasses();
     this.applyOutfit();
@@ -717,6 +771,134 @@ export class Rig {
     this.hairG.appendChild(this.shine.parentElement!);
     this.hairSoft = this.softShape(hairEl, hairPts, 1.1, 21, "blob", 1);
   }
+
+  private setHeadPts(pts: Pt[]) {
+    this.headPts = pts;
+    this.headSoft.v = [0, 1, 2].map((i) => (i === 0 ? pts : jitter(pts, 0.9, 11 * 31 + i * 977)));
+  }
+
+  private clearCastPaint() {
+    this.svg.classList.remove("cast");
+    for (const k of ["hair", "skin", "shirt", "pants", "accent", "ink", "paper", "sleeve", "iris"]) {
+      this.svg.style.removeProperty(`--${k}`);
+    }
+    this.hairBackG.innerHTML = "";
+    this.bangsG.innerHTML = "";
+    this.neckG.innerHTML = "";
+    this.castHatG.innerHTML = "";
+    this.browG.innerHTML = "";
+    this.eyewearG.innerHTML = "";
+    this.strandEls = [];
+    this.strandPts = [];
+    this.hairG.querySelectorAll(":scope > path.cast-strand").forEach((n) => n.remove());
+    for (const shoe of this.shoes) shoe.innerHTML = "";
+    for (const pocket of this.pockets) pocket.innerHTML = "";
+    for (const foot of this.legs) foot.foot.style.display = "";
+    for (const iris of this.irisEls) {
+      iris.setAttribute("r", "6.6");
+      iris.setAttribute("class", "ink-f");
+      iris.removeAttribute("fill");
+    }
+    for (const dot of this.pupilDots) {
+      dot.setAttribute("r", "1.8");
+      dot.setAttribute("fill", "var(--paper)");
+    }
+    for (const lash of this.lashEls) lash.setAttribute("opacity", "0");
+    this.setHeadPts(HEAD_DEFAULT);
+    this.earL.style.display = "";
+    this.earR.style.display = "";
+    const shineG = this.shine.parentElement;
+    if (shineG) shineG.style.display = "";
+  }
+
+  private applyCast() {
+    const c = this.cast;
+    if (!c) return;
+    this.svg.classList.add("cast");
+    for (const [k, v] of Object.entries(c.colors)) this.svg.style.setProperty(`--${k}`, v);
+    this.setHeadPts(c.head);
+    this.hairNow = c.hair;
+    if (this.hairSoft) this.dropSoft([this.hairSoft]);
+    for (const g of this.tufts) g.remove();
+    this.tufts = [];
+    this.tuftEls = [];
+    this.tuftV = [];
+    this.hairG.querySelectorAll(":scope > g:not(.shine)").forEach((n) => n.remove());
+    this.hairG.querySelectorAll(":scope > path.hair, :scope > path.cast-strand").forEach((n) => n.remove());
+    this.hairG.style.display = "";
+    for (const t of c.hair.tufts) {
+      const g = el("g", {}, this.hairG);
+      const p = el("path", { class: "hair" }, g);
+      this.tuftEls.push(p);
+      this.tuftV.push([0, 1, 2].map((i) => (i === 0 ? t.pts : jitter(t.pts, 0.8, (t.at[0] + 50) * 31 + i * 977))));
+      this.tufts.push(g);
+      g.setAttribute("display", "none");
+    }
+    const hairEl = el("path", { class: "hair" }, this.hairG);
+    this.hairG.appendChild(this.shine.parentElement!);
+    this.hairSoft = this.softShape(hairEl, c.hair.hair, 1.1, 21, "blob", 1);
+    this.strandEls = [];
+    this.strandPts = c.strands;
+    for (const _ of c.strands) this.strandEls.push(el("path", { class: "cast-strand" }, this.hairG));
+    this.hairBackG.innerHTML = c.hairBack;
+    this.bangsG.innerHTML = c.bangs;
+    const shineG = this.shine.parentElement;
+    if (shineG) shineG.style.display = "none";
+    const d = boilBlob(c.outfit, 0.7, 3);
+    this.boilers[this.shirtBoil] = { el: this.shirtEl, d };
+    this.shirtEl.setAttribute("d", d[this.boilI]);
+    this.outfitG.innerHTML = c.outfitSvg;
+    this.neckG.innerHTML = c.neckSvg;
+    this.earL.style.display = "none";
+    this.earR.style.display = "none";
+    this.castHatG.innerHTML = c.hatSvg;
+    this.browG.innerHTML = c.brows;
+    this.eyewearG.innerHTML = c.eyewearSvg;
+    this.glasses.style.display = "none";
+    this.extraG.innerHTML = "";
+    for (const shoe of this.shoes) shoe.innerHTML = c.shoeSvg;
+    this.pockets[1].innerHTML = c.pocketSvg;
+    this.pockets[0].innerHTML = "";
+    for (const foot of this.legs) foot.foot.style.display = "none";
+    for (const iris of this.irisEls) {
+      iris.setAttribute("r", "5.4");
+      iris.setAttribute("class", "");
+      iris.setAttribute("fill", c.colors.iris);
+    }
+    for (const pupil of this.pupils) {
+      if (!pupil.querySelector(".cast-core")) {
+        el("circle", { r: 2.5, class: "cast-core ink-f" }, pupil);
+      }
+    }
+    for (const dot of this.pupilDots) {
+      dot.setAttribute("r", "1.5");
+      dot.setAttribute("cx", "-1.8");
+      dot.setAttribute("cy", "-2");
+      dot.setAttribute("fill", "#fff");
+    }
+    for (const lash of this.lashEls) {
+      lash.setAttribute("d", "M-12.2 1.2 Q0 -11.4 12.2 1.2");
+      lash.setAttribute("opacity", "1");
+    }
+  }
+
+  /** Built-in manga character on the live rig. `null` restores Default Deskbud. */
+  setCast(id: string | null) {
+    const next = findCast(id) ?? null;
+    if (next?.id === this.cast?.id) {
+      if (next) this.applyCast();
+      return;
+    }
+    this.cast = next;
+    if (!next) {
+      this.clearCastPaint();
+      this.setLook(this.look);
+      return;
+    }
+    this.applyCast();
+  }
+
+  getCast(): string | null { return this.cast?.id ?? null; }
 
   private applyGlasses() {
     this.dropSoft(this.glassSoft);
