@@ -120,6 +120,10 @@ export class Rig {
   private pupilDots: SVGElement[] = [];
   private lashEls: SVGElement[] = [];
   private headPts: Pt[] = HEAD_DEFAULT;
+  private noseEl!: SVGElement;
+  private beltEl!: SVGElement;
+  private restFaceG!: SVGElement;
+  private castCoreReady = false;
   private glassSoft: Soft[] = [];
   private shirtBoil = 0;
   private sceneG!: SVGElement;
@@ -209,7 +213,7 @@ export class Rig {
     this.outfitG = el("g", { class: "outfit" }, this.torso);
     this.outfitG.innerHTML = outfitDetail("tee");
     this.neckG = el("g", { class: "cast-neck" }, this.torso);
-    el("path", { d: "M-22 -4 H22", class: "ln", "stroke-width": 5 }, this.torso);
+    this.beltEl = el("path", { d: "M-22 -4 H22", class: "ln", "stroke-width": 5 }, this.torso);
     this.sceneG = el("g", { class: "scene" }, this.torso);
     this.skinAccG = el("g", { class: "skin-acc" }, this.torso);
 
@@ -286,7 +290,9 @@ export class Rig {
     this.eyewearG = el("g", { class: "cast-eyewear" }, this.features);
     this.applyGlasses();
 
-    this.softShape(el("path", { class: "ln thin" }, this.features), [[-4, 18], [2, 15], [5, 20], [1, 25], [-2, 24]], 0.4, 4, "stroke");
+    this.noseEl = el("path", { class: "ln thin" }, this.features);
+    this.softShape(this.noseEl, [[-4, 18], [2, 15], [5, 20], [1, 25], [-2, 24]], 0.4, 4, "stroke");
+    this.restFaceG = el("g", { class: "cast-rest" }, this.features);
     this.mouthG = el("g", {}, this.features);
     this.mouthLine = el("path", { class: "ln" }, this.mouthG);
     this.mouthFill = el("path", { class: "ink-f" }, this.mouthG);
@@ -320,6 +326,7 @@ export class Rig {
       const prop = el("g", {}, hand);
       this.arms.push({ path, hand, prop, propId: "", ox, oy: -36, l1: 16, l2: 15, layer: "front", halo, hpx: 0, hpy: 0 });
     }
+    this.torso.appendChild(this.neckG);
   }
 
   /** Advance the hand-drawn line boil (called ~8x/sec). */
@@ -389,7 +396,8 @@ export class Rig {
 
   /** Approximate hit box of the character (window CSS px). */
   bbox(p: Pose) {
-    const cx = CX + p.x, top = HIP_Y + p.y - 140 * p.sy;
+    const hip = this.cast ? GROUND - 52 : HIP_Y;
+    const cx = CX + p.x, top = hip + p.y - (this.cast ? 168 : 140) * p.sy;
     return { x: cx - 88, y: top, w: 176, h: GROUND + p.y - top + (p.y > 10 ? 30 : 4) };
   }
 
@@ -407,7 +415,9 @@ export class Rig {
 
   /** Screen-space (window CSS px) position of the head centre, for eye tracking. */
   headCenter(p: Pose) {
-    return { x: CX + p.x, y: HIP_Y + p.y + NECK + FACE };
+    const hip = this.cast ? GROUND - 52 : HIP_Y;
+    const face = this.cast ? FACE * 0.76 : FACE;
+    return { x: CX + p.x, y: hip + p.y + NECK + face };
   }
 
   // ------------------------------------------------------------------ the deformer
@@ -464,17 +474,19 @@ export class Rig {
     this.shadow.setAttribute("transform", `translate(${f(CX + p.x)},0) scale(${f(Math.max(0.3, 1 - air / 160))},1) translate(${-CX},0)`);
     this.shadow.setAttribute("opacity", String(f(Math.max(0, p.shadow * (1 - air / 220)))));
 
-    this.body.setAttribute("transform", `translate(${CX},${f(HIP_Y + p.hipY)})`);
+    const hip = this.cast ? GROUND - 52 : HIP_Y;
+    this.body.setAttribute("transform", `translate(${CX},${f(hip + p.hipY)})`);
     this.torso.setAttribute("transform", `rotate(${f(p.torso)})`);
 
     // legs (FK, rubber-hose curve). Forward(+) = towards facing direction.
+    const legLen = this.cast ? 23 : 15;
     const legAng = [[p.lL1, p.lL2], [p.lR1, p.lR2]];
     this.legs.forEach((L, i) => {
       const [a1, a2] = legAng[i];
       const t1 = (-a1 * Math.PI) / 180, t2 = t1 + (a2 * Math.PI) / 180;
-      const sx = L.ox, sy = -2;
-      const ex = sx - Math.sin(t1) * 15, ey = sy + Math.cos(t1) * 15;
-      const hx = ex - Math.sin(t2) * 15, hy = ey + Math.cos(t2) * 15;
+      const sx = this.cast ? (i ? 11 : -11) : L.ox, sy = -2;
+      const ex = sx - Math.sin(t1) * legLen, ey = sy + Math.cos(t1) * legLen;
+      const hx = ex - Math.sin(t2) * legLen, hy = ey + Math.cos(t2) * legLen;
       const cx = ex + (ex - (sx + hx) / 2) * 0.6, cy = ey + (ey - (sy + hy) / 2) * 0.6;
       L.path.setAttribute("d", `M${f(sx)} ${f(sy)}Q${f(cx)} ${f(cy)} ${f(hx)} ${f(hy)}`);
       const footTf = `translate(${f(hx + 3)},${f(hy + 1)}) rotate(${f((-t2 * 180) / Math.PI * 0.4)})`;
@@ -489,9 +501,10 @@ export class Rig {
     this.arms.forEach((A, i) => {
       const [a1, a2, side] = armAng[i];
       const t1 = (-side * a1 * Math.PI) / 180, t2 = t1 + (-side * a2 * Math.PI) / 180;
-      const sx = A.ox, sy = A.oy;
-      let ex = sx - Math.sin(t1) * A.l1, ey = sy + Math.cos(t1) * A.l1;
-      let hx = ex - Math.sin(t2) * A.l2, hy = ey + Math.cos(t2) * A.l2;
+      const sx = this.cast ? (i ? 20 : -20) : A.ox, sy = this.cast ? -70 : A.oy;
+      const l1 = this.cast ? 22 : A.l1, l2 = this.cast ? 20 : A.l2;
+      let ex = sx - Math.sin(t1) * l1, ey = sy + Math.cos(t1) * l1;
+      let hx = ex - Math.sin(t2) * l2, hy = ey + Math.cos(t2) * l2;
       // Chibi arms are far too short to get past the big head, so raised arms blend into a
       // rubber-hose "banzai": elbow out wide, hand popping up beside the hair.
       const r0 = Math.max(0, Math.min(1, (a1 - 80) / 35));
@@ -636,7 +649,8 @@ export class Rig {
       this.tuftEls[i].setAttribute("d", blob(pts));
     });
 
-    this.head.setAttribute("transform", `translate(0,${NECK}) rotate(${f(p.head)}) translate(${f(p.headX)},${f(p.headY)})`);
+    const hs = this.cast ? 0.76 : 1;
+    this.head.setAttribute("transform", `translate(0,${NECK}) rotate(${f(p.head)}) translate(${f(p.headX)},${f(p.headY)}) scale(${hs})`);
     this.chinShade.setAttribute("transform", `translate(${f(p.headX * 0.7 + D.turn * 0.3)},0) scale(${f(1 + sq * 0.15)},1)`);
     // ears ride the warp, and swing opposite to the turn (they're behind the head → depth)
     for (const [g, sx, sgn] of [[this.earL, -62, -1], [this.earR, 62, 1]] as const) {
@@ -652,6 +666,7 @@ export class Rig {
     this.glasses.style.display = this.cast || this.look.glasses === "none" ? "none" : "";
     const [bx, by] = this.warp(0, 0);
     this.browG.setAttribute("transform", `translate(${f(bx)},${f(by)})`);
+    this.restFaceG.setAttribute("transform", `translate(${f(bx)},${f(by)})`);
     this.eyewearG.setAttribute("transform", `translate(${f(bx + D.turn * 0.35)},${f(by + p.glassesY * 0.3 + gl)})`);
     [[-42, 28], [42, 28]].forEach(([bx, by], i) => {
       const [x, y] = this.warp(bx, by);
@@ -709,7 +724,13 @@ export class Rig {
       if (!isParam && this.mouthModes[p.mouth]) this.mouthModes[p.mouth].style.display = "";
       this.cur.mouth = p.mouth; this.cur.param = isParam;
     }
-    if (isParam) {
+    const restIdle = !!this.cast && !this.talking && (p.mouth === "flat" || p.mouth === "smile" || p.mouth === "o");
+    this.restFaceG.style.display = restIdle ? "" : "none";
+    if (restIdle) {
+      this.mouthLine.style.display = "none";
+      this.mouthFill.style.display = "none";
+      this.mouthTongue.style.display = "none";
+    } else if (isParam) {
       const m = this.mouthPath(mo, ms, mr);
       this.mouthLine.setAttribute("d", m.line || "M0 0");
       this.mouthLine.style.display = m.line ? "" : "none";
@@ -809,6 +830,11 @@ export class Rig {
     this.earR.style.display = "";
     const shineG = this.shine.parentElement;
     if (shineG) shineG.style.display = "";
+    this.noseEl.style.display = "";
+    this.beltEl.style.display = "";
+    this.restFaceG.innerHTML = "";
+    this.restFaceG.style.display = "none";
+    this.svg.querySelectorAll("path.hair").forEach((n) => n.classList.remove("cast-hair"));
   }
 
   private applyCast() {
@@ -854,6 +880,10 @@ export class Rig {
     this.castHatG.innerHTML = c.hatSvg;
     this.browG.innerHTML = c.brows;
     this.eyewearG.innerHTML = c.eyewearSvg;
+    this.restFaceG.innerHTML = c.restFace;
+    this.noseEl.style.display = "none";
+    this.beltEl.style.display = "none";
+    this.hairG.querySelectorAll("path.hair").forEach((n) => n.classList.add("cast-hair"));
     this.glasses.style.display = "none";
     this.extraG.innerHTML = "";
     for (const shoe of this.shoes) shoe.innerHTML = c.shoeSvg;

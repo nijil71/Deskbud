@@ -36,6 +36,7 @@ export interface CastDef {
   eyewear: "none" | "visor" | "specs";
   eyewearSvg: string;
   brows: string;
+  restFace: string;
   shoeSvg: string;
   pocketSvg: string;
   thumb: string;
@@ -97,14 +98,14 @@ const shoeLoafer = `
 `;
 
 const cargoPocket = `
-  <path d="M4.2 6.5 h11.5 v12.2 h-11.5z" fill="#2a2e36" stroke="${INK}" stroke-width="1.35"/>
-  <path d="M4.2 9.2 h11.5" stroke="${INK}" stroke-width="1.15"/>
-  <path d="M8.4 9.2 v2.2" stroke="${INK}" stroke-width="1.1"/>
+  <path d="M5 14 h13 v15 h-13z" fill="#2a2e36" stroke="${INK}" stroke-width="1.35"/>
+  <path d="M5 17.2 h13" stroke="${INK}" stroke-width="1.15"/>
+  <path d="M10 17.2 v2.4" stroke="${INK}" stroke-width="1.1"/>
 `;
 
 const oliveStrap = `
-  <path d="M6.5 8.2 h4.2 v16.5 h-4.2z" fill="#6b7348" stroke="${INK}" stroke-width="1.2"/>
-  <path d="M6.2 16.4 h4.8 v3.2 h-4.8z" fill="#3a3d42" stroke="${INK}" stroke-width="1.05"/>
+  <path d="M7.2 12 h4.6 v22 h-4.6z" fill="#6b7348" stroke="${INK}" stroke-width="1.2"/>
+  <path d="M6.8 22 h5.4 v3.4 h-5.4z" fill="#3a3d42" stroke="${INK}" stroke-width="1.05"/>
 `;
 
 function thumb(body: string): string {
@@ -144,11 +145,11 @@ const ronin: CastDef = {
     <path d="M18 -102 Q34 -120 22 -128" fill="none" stroke="#1a1618" stroke-width="3.8" stroke-linecap="round"/>
   `,
   bangs: `
-    <path d="M-54 -22 Q-48 -52 -18 -58 Q-6 -28 -18 6 Q-38 10 -54 -22z" fill="#1a1618" stroke="${INK}" stroke-width="1.7"/>
-    <path d="M-20 -26 Q-6 -60 20 -54 Q16 -22 4 8 Q-12 6 -20 -26z" fill="#161418" stroke="${INK}" stroke-width="1.6"/>
-    <path d="M14 -22 Q28 -54 52 -40 Q44 -8 26 10 Q14 2 14 -22z" fill="#1a1618" stroke="${INK}" stroke-width="1.6"/>
-    <path d="M-56 0 Q-68 22 -52 34" fill="none" stroke="#1a1618" stroke-width="7" stroke-linecap="round"/>
-    <path d="M52 -2 Q66 20 50 34" fill="none" stroke="#1a1618" stroke-width="6.6" stroke-linecap="round"/>
+    <path d="M-52 -24 Q-46 -50 -20 -54 Q-10 -32 -22 -8 Q-38 -6 -52 -24z" fill="#1a1618" stroke="${INK}" stroke-width="1.7"/>
+    <path d="M-16 -28 Q-4 -56 16 -50 Q12 -28 2 -6 Q-10 -8 -16 -28z" fill="#161418" stroke="${INK}" stroke-width="1.6"/>
+    <path d="M14 -24 Q28 -50 50 -38 Q42 -14 28 -2 Q16 -8 14 -24z" fill="#1a1618" stroke="${INK}" stroke-width="1.6"/>
+    <path d="M-56 -4 Q-66 16 -52 28" fill="none" stroke="#1a1618" stroke-width="6.2" stroke-linecap="round"/>
+    <path d="M52 -6 Q64 14 50 28" fill="none" stroke="#1a1618" stroke-width="5.8" stroke-linecap="round"/>
     <path d="M-10 -52 Q-2 -66 10 -54" fill="none" stroke="#3d3638" stroke-width="1.6"/>
     <path d="M-40 -28 Q-34 -48 -22 -36" fill="none" stroke="#3a3338" stroke-width="1.5"/>
     <path d="M8 -30 Q16 -50 26 -34" fill="none" stroke="#3a3338" stroke-width="1.5"/>
@@ -160,30 +161,35 @@ const ronin: CastDef = {
     [[-10, -54], [-4, -70], [8, -66]],
     [[20, -52], [28, -68], [36, -58]],
   ],
-  outfit: [[-40, -48], [40, -48], [46, -18], [44, 12], [0, 16], [-44, 12], [-46, -18]],
+  outfit: [[-36, -78], [36, -78], [42, -40], [40, 10], [0, 14], [-40, 10], [-42, -40]],
   outfitSvg: `
-    <path d="M-16 -46 Q0 -36 16 -46 L18 -4 Q0 4 -18 -4z" fill="#f3efe6" stroke="${INK}" stroke-width="2.3"/>
-    <path d="M-7 -26 Q0 -20 8 -28" fill="none" stroke="#d8d0c4" stroke-width="1.4"/>
-    <path d="M-5 -14 Q1 -10 7 -16" fill="none" stroke="#d8d0c4" stroke-width="1.3"/>
-    <path d="M-40 -46 L-16 -42 L-18 12 L-44 10 Q-48 -16 -40 -46z" fill="#2c2e34" stroke="${INK}" stroke-width="2.4"/>
-    <path d="M40 -46 L16 -42 L18 12 L44 10 Q48 -16 40 -46z" fill="#2c2e34" stroke="${INK}" stroke-width="2.4"/>
-    <path d="M-38 -4 H-20 M20 -4 H38" stroke="#c8c2b4" stroke-width="1.7"/>
-    <path d="M-37 0 H-21 M21 0 H37" stroke="#c8c2b4" stroke-width="1.3"/>
-    <path d="M-36 4 H-22 M22 4 H36" stroke="#c8c2b4" stroke-width="1.2"/>
-    <path d="M-30 -28 Q-24 -14 -28 -2" fill="none" stroke="#1a1c22" stroke-width="1.5"/>
-    <path d="M30 -26 Q24 -12 28 0" fill="none" stroke="#1a1c22" stroke-width="1.5"/>
+    <path d="M-15 -76 Q0 -64 15 -76 L17 -8 Q0 0 -17 -8z" fill="#f3efe6" stroke="${INK}" stroke-width="2.2"/>
+    <path d="M-6 -48 Q0 -40 8 -50" fill="none" stroke="#d8d0c4" stroke-width="1.4"/>
+    <path d="M-5 -28 Q1 -22 7 -30" fill="none" stroke="#d8d0c4" stroke-width="1.3"/>
+    <path d="M-4 -16 Q2 -12 6 -18" fill="none" stroke="#cfc6b8" stroke-width="1.2"/>
+    <path d="M-38 -76 L-14 -72 L-16 12 L-42 10 Q-46 -28 -38 -76z" fill="#2c2e34" stroke="${INK}" stroke-width="2.3"/>
+    <path d="M38 -76 L14 -72 L16 12 L42 10 Q46 -28 38 -76z" fill="#2c2e34" stroke="${INK}" stroke-width="2.3"/>
+    <path d="M-36 2 H-18 M18 2 H36" stroke="#c8c2b4" stroke-width="1.6"/>
+    <path d="M-35 6 H-19 M19 6 H35" stroke="#c8c2b4" stroke-width="1.25"/>
+    <path d="M-34 9.5 H-20 M20 9.5 H34" stroke="#c8c2b4" stroke-width="1.15"/>
+    <path d="M-28 -50 Q-22 -28 -26 -8" fill="none" stroke="#1a1c22" stroke-width="1.45"/>
+    <path d="M28 -48 Q22 -26 26 -6" fill="none" stroke="#1a1c22" stroke-width="1.45"/>
+    <path d="M-34 -60 Q-20 -52 -16 -68" fill="#24262c" opacity=".55"/>
+    <path d="M34 -60 Q20 -52 16 -68" fill="#24262c" opacity=".55"/>
   `,
   neckSvg: `
-    <path d="M-26 -50 Q-32 -32 -20 -24 Q0 -16 20 -24 Q32 -32 26 -50 Q10 -40 -10 -40 Q-20 -42 -26 -50z" fill="#9b2f36" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M-18 -26 Q-26 2 -20 22 L-8 24 Q-12 2 -8 -24z" fill="#8e2a32" stroke="${INK}" stroke-width="1.9"/>
-    <path d="M10 -24 Q18 4 14 24 L24 22 Q22 2 16 -26z" fill="#8e2a32" stroke="${INK}" stroke-width="1.9"/>
-    <path d="M-19 16 h10 M15 16 h9" stroke="#6e2028" stroke-width="1.3"/>
-    <path d="M-18 20 h9 M16 20 h8" stroke="#6e2028" stroke-width="1.2"/>
+    <path d="M-22 -52 Q-30 -38 -16 -30 Q0 -24 16 -30 Q30 -38 22 -52 Q8 -44 -8 -44 Q-16 -46 -22 -52z" fill="#9b2f36" stroke="${INK}" stroke-width="2.2"/>
+    <path d="M-14 -32 Q-24 -4 -16 22 L-4 24 Q-8 0 -4 -30z" fill="#8e2a32" stroke="${INK}" stroke-width="1.9"/>
+    <path d="M6 -30 Q16 -2 10 24 L22 22 Q20 -2 12 -32z" fill="#8e2a32" stroke="${INK}" stroke-width="1.9"/>
+    <path d="M-15 14 h10 M11 14 h10" stroke="#6e2028" stroke-width="1.3"/>
+    <path d="M-14 18 h9 M12 18 h9" stroke="#6e2028" stroke-width="1.2"/>
+    <path d="M-13 22 h8 M13 22 h8" stroke="#6e2028" stroke-width="1.1"/>
   `,
   hatSvg: "",
   eyewear: "none",
   eyewearSvg: "",
-  brows: `<path d="M-40 -8 Q-28 -14 -18 -8" fill="none" stroke="${INK}" stroke-width="2.3" stroke-linecap="round"/><path d="M18 -8 Q28 -14 40 -8" fill="none" stroke="${INK}" stroke-width="2.3" stroke-linecap="round"/>`,
+  brows: `<path d="M-40 -9 Q-28 -13 -18 -9" fill="none" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/><path d="M18 -9 Q28 -13 40 -9" fill="none" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/>`,
+  restFace: `<path d="M-1 20 Q2 24 0 28" fill="none" stroke="${INK}" stroke-width="1.7" stroke-linecap="round"/><path d="M-7 37 H7" fill="none" stroke="${INK}" stroke-width="2.1" stroke-linecap="round"/>`,
   shoeSvg: shoeSneaker("#f4f1ea", "#2c2e34", "#1e2128"),
   pocketSvg: cargoPocket,
   thumb: thumb(`
@@ -237,49 +243,53 @@ const sora: CastDef = {
     <path d="M44 -6 Q54 18 38 30" fill="none" stroke="#242228" stroke-width="6.5" stroke-linecap="round"/>
   `,
   bangs: `
-    <path d="M-50 -18 Q-42 -46 -12 -50 Q-8 -22 -22 8 Q-40 10 -50 -18z" fill="#242228" stroke="${INK}" stroke-width="1.6"/>
-    <path d="M-12 -20 Q4 -52 30 -42 Q22 -14 8 10 Q-6 6 -12 -20z" fill="#201e24" stroke="${INK}" stroke-width="1.5"/>
-    <path d="M20 -16 Q36 -42 54 -28 Q46 -4 30 12 Q20 4 20 -16z" fill="#242228" stroke="${INK}" stroke-width="1.5"/>
-    <path d="M-54 2 Q-66 22 -50 34" fill="none" stroke="#242228" stroke-width="6.4" stroke-linecap="round"/>
-    <path d="M50 0 Q62 20 48 32" fill="none" stroke="#242228" stroke-width="6" stroke-linecap="round"/>
+    <path d="M-48 -22 Q-40 -46 -14 -48 Q-12 -28 -24 -10 Q-38 -10 -48 -22z" fill="#242228" stroke="${INK}" stroke-width="1.5"/>
+    <path d="M-8 -24 Q6 -48 26 -40 Q18 -22 8 -8 Q-2 -12 -8 -24z" fill="#201e24" stroke="${INK}" stroke-width="1.4"/>
+    <path d="M22 -18 Q36 -40 50 -28 Q42 -12 30 -4 Q22 -8 22 -18z" fill="#242228" stroke="${INK}" stroke-width="1.4"/>
+    <path d="M-54 -2 Q-64 16 -50 28" fill="none" stroke="#242228" stroke-width="5.6" stroke-linecap="round"/>
+    <path d="M50 -4 Q60 14 48 26" fill="none" stroke="#242228" stroke-width="5.2" stroke-linecap="round"/>
   `,
   strands: [
     [[-52, -18], [-60, -32], [-54, -48]],
     [[40, -16], [52, -30], [46, -46]],
     [[-6, -46], [2, -60], [12, -52]],
   ],
-  outfit: [[-42, -48], [42, -48], [48, -16], [46, 14], [0, 18], [-46, 14], [-48, -16]],
+  outfit: [[-40, -78], [40, -78], [46, -36], [44, 12], [0, 16], [-44, 12], [-46, -36]],
   outfitSvg: `
-    <path d="M-32 -46 Q-38 -68 0 -74 Q38 -68 32 -46" fill="#e7dcc8" stroke="${INK}" stroke-width="2.3"/>
-    <path d="M-20 -44 Q0 -28 20 -44" fill="none" stroke="${INK}" stroke-width="1.9"/>
-    <path d="M-8 -42 Q-9 -20 -7 -4" fill="none" stroke="#2a2c30" stroke-width="1.8"/>
-    <path d="M8 -42 Q9 -20 7 -4" fill="none" stroke="#2a2c30" stroke-width="1.8"/>
-    <circle cx="-7" cy="-2" r="1.8" fill="#2a2c30"/><circle cx="7" cy="-2" r="1.8" fill="#2a2c30"/>
-    <path d="M-26 -4 Q0 8 26 -4 L24 12 Q0 18 -24 12z" fill="#e4d8c4" stroke="${INK}" stroke-width="1.9"/>
-    <path d="M-34 -26 Q-26 -12 -30 2" fill="none" stroke="#d4c8b4" stroke-width="1.6"/>
-    <path d="M34 -24 Q26 -10 30 2" fill="none" stroke="#d4c8b4" stroke-width="1.6"/>
-    <path d="M-40 -2 H-24 M24 -2 H40" stroke="#d8ccb8" stroke-width="2.4"/>
+    <path d="M-30 -76 Q-38 -98 0 -104 Q38 -98 30 -76" fill="#e7dcc8" stroke="${INK}" stroke-width="2.3"/>
+    <path d="M-20 -74 Q0 -56 20 -74" fill="none" stroke="${INK}" stroke-width="1.9"/>
+    <path d="M-8 -70 Q-10 -42 -7 -18" fill="none" stroke="#2a2c30" stroke-width="1.8"/>
+    <path d="M8 -70 Q10 -42 7 -18" fill="none" stroke="#2a2c30" stroke-width="1.8"/>
+    <circle cx="-7" cy="-16" r="1.8" fill="#2a2c30"/><circle cx="7" cy="-16" r="1.8" fill="#2a2c30"/>
+    <path d="M-26 -8 Q0 6 26 -8 L24 10 Q0 16 -24 10z" fill="#e4d8c4" stroke="${INK}" stroke-width="1.9"/>
+    <path d="M-34 -48 Q-26 -28 -30 -8" fill="none" stroke="#d4c8b4" stroke-width="1.6"/>
+    <path d="M34 -46 Q26 -26 30 -6" fill="none" stroke="#d4c8b4" stroke-width="1.6"/>
+    <path d="M-38 2 H-22 M22 2 H38" stroke="#d8ccb8" stroke-width="2.3"/>
+    <path d="M-36 -62 Q-22 -54 -18 -70" fill="#d9cdb8" opacity=".7"/>
   `,
   neckSvg: `
-    <path d="M-30 -38 Q-36 -20 -20 -16" fill="none" stroke="#2a2c30" stroke-width="6" stroke-linecap="round"/>
-    <path d="M30 -38 Q36 -20 20 -16" fill="none" stroke="#2a2c30" stroke-width="6" stroke-linecap="round"/>
-    <ellipse cx="-28" cy="-26" rx="10" ry="12" fill="#3a3d42" stroke="${INK}" stroke-width="1.9"/>
-    <ellipse cx="28" cy="-26" rx="10" ry="12" fill="#3a3d42" stroke="${INK}" stroke-width="1.9"/>
-    <ellipse cx="-28" cy="-26" rx="5" ry="6.4" fill="#1c1e22"/>
-    <ellipse cx="28" cy="-26" rx="5" ry="6.4" fill="#1c1e22"/>
-    <path d="M-18 -34 Q0 -26 18 -34" fill="none" stroke="#2a2c30" stroke-width="3.4"/>
+    <path d="M-28 -54 Q-34 -42 -20 -36" fill="none" stroke="#2a2c30" stroke-width="5.6" stroke-linecap="round"/>
+    <path d="M28 -54 Q34 -42 20 -36" fill="none" stroke="#2a2c30" stroke-width="5.6" stroke-linecap="round"/>
+    <ellipse cx="-28" cy="-44" rx="13" ry="15" fill="#2f3238" stroke="${INK}" stroke-width="2.1"/>
+    <ellipse cx="28" cy="-44" rx="13" ry="15" fill="#2f3238" stroke="${INK}" stroke-width="2.1"/>
+    <ellipse cx="-28" cy="-44" rx="6.4" ry="8" fill="#1c1e22"/>
+    <ellipse cx="28" cy="-44" rx="6.4" ry="8" fill="#1c1e22"/>
+    <path d="M-28 -52 Q-28 -40 -28 -36" stroke="#6a6e76" stroke-width="1.4"/>
+    <path d="M28 -52 Q28 -40 28 -36" stroke="#6a6e76" stroke-width="1.4"/>
+    <path d="M-14 -52 Q0 -44 14 -52" fill="none" stroke="#2a2c30" stroke-width="3.8"/>
   `,
   hatSvg: `
-    <g transform="rotate(-14) translate(0,-8)">
-      <path d="M-70 -8 Q-66 -58 0 -66 Q66 -58 70 -8 Q44 -22 0 -20 Q-44 -22 -70 -8z" fill="#3a3d42" stroke="${INK}" stroke-width="2.5"/>
-      <ellipse cx="0" cy="-4" rx="82" ry="16" fill="#34373c" stroke="${INK}" stroke-width="2.4"/>
-      <path d="M-56 -10 Q0 -22 56 -10" fill="none" stroke="#2a2c30" stroke-width="1.5" stroke-dasharray="3.2 2.4"/>
-      <rect x="30" y="-42" width="18" height="9" rx="1.6" fill="#c4b48a" stroke="${INK}" stroke-width="1.3"/>
+    <g transform="rotate(-12) translate(0,-26)">
+      <path d="M-68 -6 Q-64 -54 0 -62 Q64 -54 68 -6 Q42 -20 0 -18 Q-42 -20 -68 -6z" fill="#3a3d42" stroke="${INK}" stroke-width="2.5"/>
+      <ellipse cx="0" cy="-2" rx="80" ry="14" fill="#34373c" stroke="${INK}" stroke-width="2.4"/>
+      <path d="M-54 -8 Q0 -20 54 -8" fill="none" stroke="#2a2c30" stroke-width="1.5" stroke-dasharray="3.2 2.4"/>
+      <rect x="28" y="-40" width="18" height="9" rx="1.6" fill="#c4b48a" stroke="${INK}" stroke-width="1.3"/>
     </g>
   `,
   eyewear: "none",
   eyewearSvg: "",
-  brows: `<path d="M-40 -7 Q-28 -12 -18 -8" fill="none" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/><path d="M18 -8 Q28 -13 40 -7" fill="none" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/>`,
+  brows: `<path d="M-40 -6 Q-28 -11 -18 -7" fill="none" stroke="${INK}" stroke-width="2.1" stroke-linecap="round"/><path d="M18 -7 Q28 -12 40 -6" fill="none" stroke="${INK}" stroke-width="2.1" stroke-linecap="round"/>`,
+  restFace: `<path d="M0 20 Q3 24 1 28" fill="none" stroke="${INK}" stroke-width="1.6" stroke-linecap="round"/><path d="M-8 36 Q2 42 10 35" fill="none" stroke="${INK}" stroke-width="2.1" stroke-linecap="round"/>`,
   shoeSvg: shoeChunky,
   pocketSvg: oliveStrap,
   thumb: thumb(`
@@ -310,11 +320,12 @@ const sora: CastDef = {
 
 const KAITO_HAIR = hair(
   [
-    [-68, 6], [-76, -14], [-84, -34], [-74, -54], [-78, -72], [-54, -78],
-    [-44, -96], [-22, -86], [-10, -104], [10, -90], [22, -106], [40, -86],
-    [58, -94], [62, -72], [78, -62], [74, -40], [82, -18], [72, 2],
-    [68, 10], [52, -14], [36, -28], [16, -38], [-2, -36], [-20, -40],
-    [-38, -30], [-52, -16], [-60, 0],
+    [-66, 4, 1], [-74, -14], [-86, -28, 1], [-70, -40], [-90, -58, 1], [-62, -64],
+    [-78, -86, 1], [-48, -74], [-58, -108, 1], [-28, -84], [-22, -118, 1], [2, -90],
+    [12, -124, 1], [28, -92], [46, -116, 1], [44, -82], [74, -100, 1], [62, -70],
+    [90, -72, 1], [70, -46], [86, -26, 1], [66, -12], [70, 6, 1], [52, -8],
+    [42, -24], [28, -18, 1], [16, -34], [2, -28, 1], [-12, -38], [-28, -24],
+    [-40, -30], [-48, -10, 1], [-58, -20], [-62, 2],
   ],
   [
     { at: [-40, -82], pts: [[-16, 12], [-22, -8], [-26, -40, 1], [6, -14], [18, 12]] },
@@ -332,16 +343,14 @@ const kaito: CastDef = {
   head: HEAD_ANIME,
   hair: KAITO_HAIR,
   hairBack: `
-    <path d="M-64 4 Q-82 -24 -70 -56 Q-48 -88 -8 -98 Q34 -96 64 -64 Q82 -32 68 6 Q50 -22 16 -20 Q-20 -18 -64 4z" fill="#e4e0d8" stroke="${INK}" stroke-width="2.3"/>
+    <path d="M-62 2 L-78 -28 L-70 -52 L-86 -70 L-58 -78 L-68 -104 L-36 -88 L-28 -116 L-4 -92 L8 -120 L24 -90 L48 -112 L46 -80 L78 -92 L66 -62 L88 -48 L70 -24 L76 4 L54 -16 L28 -22 L4 -18 L-22 -24 L-46 -12 Z" fill="#e8e4dc" stroke="${INK}" stroke-width="2.6" stroke-linejoin="round"/>
   `,
   bangs: `
-    <path d="M-52 -28 Q-44 -52 -16 -56 Q-10 -34 -22 -12 Q-40 -10 -52 -28z" fill="#ece8e0" stroke="${INK}" stroke-width="1.6"/>
-    <path d="M-16 -30 Q-2 -58 18 -52 Q14 -30 4 -10 Q-10 -12 -16 -30z" fill="#e6e2da" stroke="${INK}" stroke-width="1.5"/>
-    <path d="M16 -28 Q30 -52 52 -38 Q44 -14 28 -8 Q18 -14 16 -28z" fill="#ece8e0" stroke="${INK}" stroke-width="1.5"/>
-    <path d="M-60 2 Q-72 22 -54 34" fill="none" stroke="#ece8e0" stroke-width="6.4" stroke-linecap="round"/>
-    <path d="M56 -2 Q68 18 52 32" fill="none" stroke="#ece8e0" stroke-width="6" stroke-linecap="round"/>
-    <path d="M-28 -28 Q-20 -46 -10 -32" fill="none" stroke="#c8c2b4" stroke-width="1.4"/>
-    <path d="M18 -26 Q28 -44 36 -28" fill="none" stroke="#c8c2b4" stroke-width="1.4"/>
+    <path d="M-48 -38 Q-34 -58 -12 -52 Q-8 -34 -20 -18 Q-36 -20 -48 -38z" fill="#ece8e0" stroke="${INK}" stroke-width="1.7"/>
+    <path d="M-10 -40 Q4 -62 20 -50 Q16 -30 6 -16 Q-6 -20 -10 -40z" fill="#e4e0d8" stroke="${INK}" stroke-width="1.6"/>
+    <path d="M16 -36 Q30 -56 48 -42 Q40 -22 26 -14 Q16 -20 16 -36z" fill="#ece8e0" stroke="${INK}" stroke-width="1.6"/>
+    <path d="M-56 -6 Q-66 14 -52 26" fill="none" stroke="#ece8e0" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M52 -8 Q64 12 50 24" fill="none" stroke="#ece8e0" stroke-width="4.8" stroke-linecap="round"/>
   `,
   strands: [
     [[-60, -24], [-72, -42], [-64, -62]],
@@ -349,21 +358,24 @@ const kaito: CastDef = {
     [[-8, -58], [-2, -78], [10, -70]],
     [[18, -56], [26, -76], [36, -64]],
   ],
-  outfit: [[-34, -48], [34, -48], [40, -20], [38, 8], [0, 12], [-38, 8], [-40, -20]],
+  outfit: [[-34, -80], [34, -80], [40, -40], [36, 10], [0, 14], [-36, 10], [-40, -40]],
   outfitSvg: `
-    <path d="M-16 -48 Q0 -58 16 -48 L14 -36 Q0 -42 -14 -36z" fill="#141418" stroke="${INK}" stroke-width="2"/>
-    <path d="M-28 -44 L-8 -36 L-10 8 L-36 6 Q-40 -18 -28 -44z" fill="#1c1c22" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M28 -44 L8 -36 L10 8 L36 6 Q40 -18 28 -44z" fill="#1c1c22" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M-8 -34 L0 -26 L8 -34" fill="none" stroke="#c8c2b4" stroke-width="1.5"/>
-    <circle cx="0" cy="-18" r="1.7" fill="#c8c2b4"/><circle cx="0" cy="-8" r="1.7" fill="#c8c2b4"/><circle cx="0" cy="2" r="1.7" fill="#c8c2b4"/>
-    <path d="M-26 -24 Q-20 -12 -24 -2" fill="none" stroke="#2a2a32" stroke-width="1.4"/>
-    <path d="M26 -22 Q20 -10 24 0" fill="none" stroke="#2a2a32" stroke-width="1.4"/>
+    <path d="M-16 -80 Q0 -92 16 -80 L14 -62 Q0 -70 -14 -62z" fill="#141418" stroke="${INK}" stroke-width="2.1"/>
+    <path d="M-30 -76 L-8 -64 L-10 12 L-38 10 Q-42 -28 -30 -76z" fill="#1c1c22" stroke="${INK}" stroke-width="2.2"/>
+    <path d="M30 -76 L8 -64 L10 12 L38 10 Q42 -28 30 -76z" fill="#1c1c22" stroke="${INK}" stroke-width="2.2"/>
+    <path d="M-8 -60 L0 -50 L8 -60" fill="none" stroke="#c8c2b4" stroke-width="1.6"/>
+    <circle cx="0" cy="-40" r="1.8" fill="#d8d2c6"/><circle cx="0" cy="-26" r="1.8" fill="#d8d2c6"/><circle cx="0" cy="-12" r="1.8" fill="#d8d2c6"/><circle cx="0" cy="2" r="1.8" fill="#d8d2c6"/>
+    <path d="M-26 -48 Q-20 -28 -24 -8" fill="none" stroke="#2a2a32" stroke-width="1.4"/>
+    <path d="M26 -46 Q20 -26 24 -6" fill="none" stroke="#2a2a32" stroke-width="1.4"/>
+    <path d="M-28 -68 L-16 -62" stroke="#3a3a44" stroke-width="1.5"/>
+    <path d="M28 -68 L16 -62" stroke="#3a3a44" stroke-width="1.5"/>
   `,
   neckSvg: "",
   hatSvg: "",
   eyewear: "none",
   eyewearSvg: "",
-  brows: `<path d="M-40 -9 Q-28 -15 -17 -9" fill="none" stroke="${INK}" stroke-width="2.4" stroke-linecap="round"/><path d="M17 -9 Q28 -15 40 -9" fill="none" stroke="${INK}" stroke-width="2.4" stroke-linecap="round"/>`,
+  brows: `<path d="M-42 -8 L-28 -16 L-16 -10" fill="none" stroke="${INK}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M16 -10 L28 -16 L42 -8" fill="none" stroke="${INK}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`,
+  restFace: `<path d="M1 20 Q4 25 1 29" fill="none" stroke="${INK}" stroke-width="1.6" stroke-linecap="round"/><path d="M-8 36 Q2 40 11 34" fill="none" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/>`,
   shoeSvg: shoeBoot,
   pocketSvg: "",
   thumb: thumb(`
@@ -411,35 +423,37 @@ const nyx: CastDef = {
     <path d="M-58 10 Q-70 36 -52 48" fill="none" stroke="#1c1824" stroke-width="8" stroke-linecap="round"/>
   `,
   bangs: `
-    <path d="M-54 -8 Q-48 -44 -10 -48 Q-18 -18 -36 0 Q-48 -2 -54 -8z" fill="#1c1824"/>
-    <path d="M-6 -14 Q10 -46 40 -36 Q28 -12 12 0 Q2 -4 -6 -14z" fill="#18141f"/>
-    <path d="M28 -8 Q46 -28 58 -10 Q50 10 36 16 Q30 4 28 -8z" fill="#1c1824"/>
-    <path d="M-60 4 Q-68 24 -52 34" fill="none" stroke="#1c1824" stroke-width="6" stroke-linecap="round"/>
+    <path d="M-56 -16 Q-50 -46 -12 -50 Q-20 -24 -36 -6 Q-50 -6 -56 -16z" fill="#1c1824" stroke="${INK}" stroke-width="1.6"/>
+    <path d="M-4 -20 Q12 -48 38 -36 Q26 -16 12 -4 Q2 -8 -4 -20z" fill="#18141f" stroke="${INK}" stroke-width="1.5"/>
+    <path d="M30 -12 Q48 -30 58 -12 Q50 6 36 12 Q30 2 30 -12z" fill="#1c1824" stroke="${INK}" stroke-width="1.5"/>
+    <path d="M-60 2 Q-70 22 -54 34" fill="none" stroke="#1c1824" stroke-width="6.2" stroke-linecap="round"/>
   `,
   strands: [
     [[-56, -16], [-66, -30], [-58, -48]],
     [[42, -14], [56, -28], [48, -44]],
     [[-4, -48], [6, -62], [16, -52]],
   ],
-  outfit: [[-34, -48], [34, -48], [40, -20], [36, 8], [0, 12], [-36, 8], [-40, -20]],
+  outfit: [[-34, -80], [34, -80], [40, -40], [34, 10], [0, 14], [-34, 10], [-40, -40]],
   outfitSvg: `
-    <path d="M-14 -48 Q0 -56 14 -48 L12 -34 Q0 -40 -12 -34z" fill="#141a24" stroke="${INK}" stroke-width="2"/>
-    <path d="M0 -34 V8" stroke="#5ce1ff" stroke-width="1.6"/>
-    <path d="M-30 -40 L-18 -36" stroke="#3a4658" stroke-width="2.2"/>
-    <path d="M30 -40 L18 -36" stroke="#3a4658" stroke-width="2.2"/>
-    <path d="M-28 -22 H-16 M16 -22 H28" stroke="#2c3848" stroke-width="1.5"/>
-    <path d="M-26 -8 Q-20 0 -24 8" fill="none" stroke="#243044" stroke-width="1.4"/>
-    <path d="M26 -6 Q20 2 24 8" fill="none" stroke="#243044" stroke-width="1.4"/>
-    <rect x="-22" y="-16" width="8" height="3" rx="1" fill="#5ce1ff" opacity=".8"/>
+    <path d="M-18 -80 L-8 -68 L8 -80 L16 -64 L-16 -62 Z" fill="#141a24" stroke="${INK}" stroke-width="2"/>
+    <path d="M-2 -62 V12" stroke="#5ce1ff" stroke-width="1.7"/>
+    <path d="M-32 -70 L-16 -62" stroke="#3a4658" stroke-width="2.4"/>
+    <path d="M32 -68 L16 -60" stroke="#3a4658" stroke-width="2.4"/>
+    <path d="M-30 -36 H-14 M14 -36 H30" stroke="#2c3848" stroke-width="1.5"/>
+    <path d="M-18 -48 L16 -28" stroke="#5ce1ff" stroke-width="2.2"/>
+    <rect x="10" y="-34" width="10" height="6" rx="1.2" fill="#243044" stroke="${INK}" stroke-width="1.1"/>
+    <path d="M-26 -20 Q-20 -4 -24 10" fill="none" stroke="#243044" stroke-width="1.4"/>
+    <path d="M26 -18 Q20 -2 24 10" fill="none" stroke="#243044" stroke-width="1.4"/>
   `,
   neckSvg: "",
   hatSvg: "",
   eyewear: "visor",
   eyewearSvg: `
-    <path d="M-46 0 Q-40 -12 0 -14 Q40 -12 46 0 Q40 12 0 14 Q-40 12 -46 0z" fill="#5ce1ff" fill-opacity=".42" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M-34 -4 L-18 -8 M8 -8 L28 -3" stroke="#e8fbff" stroke-width="1.6" stroke-linecap="round" opacity=".9"/>
+    <path d="M-46 0 Q-40 -12 0 -14 Q40 -12 46 0 Q40 12 0 14 Q-40 12 -46 0z" fill="#5ce1ff" fill-opacity=".38" stroke="${INK}" stroke-width="2.2"/>
+    <path d="M-32 -5 L-14 -9 M10 -8 L30 -2" stroke="#e8fbff" stroke-width="1.7" stroke-linecap="round" opacity=".95"/>
   `,
-  brows: `<path d="M-40 -8 Q-28 -13 -18 -8" fill="none" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/><path d="M18 -8 Q28 -13 40 -8" fill="none" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/>`,
+  brows: `<path d="M-40 -8 L-28 -13 L-18 -9" fill="none" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/><path d="M18 -9 L28 -13 L40 -8" fill="none" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/>`,
+  restFace: `<path d="M0 20 L2 26" fill="none" stroke="${INK}" stroke-width="1.6" stroke-linecap="round"/><path d="M-6 37 H6" fill="none" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>`,
   shoeSvg: shoeTech,
   pocketSvg: "",
   thumb: thumb(`
@@ -497,22 +511,24 @@ const vesper: CastDef = {
     [[44, -12], [58, -26], [50, -44]],
     [[-8, -46], [0, -60], [12, -52]],
   ],
-  outfit: [[-40, -46], [40, -46], [46, -16], [42, 10], [0, 14], [-42, 10], [-46, -16]],
+  outfit: [[-40, -78], [40, -78], [48, -36], [42, 12], [0, 16], [-42, 12], [-48, -36]],
   outfitSvg: `
-    <path d="M-40 -42 Q0 -28 40 -42 L46 -8 Q0 6 -46 -8z" fill="#3d3148" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M-12 -40 Q0 -32 12 -40" fill="none" stroke="#c4a46a" stroke-width="1.8"/>
-    <circle cx="0" cy="-34" r="2.4" fill="#c4a46a" stroke="${INK}" stroke-width="1.1"/>
-    <path d="M-16 -28 Q0 -18 16 -28 L14 6 Q0 10 -14 6z" fill="#4a3d56" stroke="${INK}" stroke-width="1.7"/>
-    <path d="M-30 -20 Q-24 -8 -28 4" fill="none" stroke="#2e2438" stroke-width="1.4"/>
-    <path d="M30 -18 Q24 -6 28 4" fill="none" stroke="#2e2438" stroke-width="1.4"/>
+    <path d="M-42 -74 Q0 -52 42 -74 L50 -8 Q0 10 -50 -8z" fill="#3d3148" stroke="${INK}" stroke-width="2.2"/>
+    <path d="M-14 -72 Q0 -62 14 -72" fill="none" stroke="#c4a46a" stroke-width="1.8"/>
+    <circle cx="0" cy="-64" r="3" fill="#c4a46a" stroke="${INK}" stroke-width="1.1"/>
+    <path d="M-4 -66 Q0 -70 4 -66 Q0 -62 -4 -66z" fill="#efe6c8"/>
+    <path d="M-16 -48 Q0 -34 16 -48 L14 8 Q0 12 -14 8z" fill="#4a3d56" stroke="${INK}" stroke-width="1.7"/>
+    <path d="M-32 -40 Q-24 -18 -28 6" fill="none" stroke="#2e2438" stroke-width="1.4"/>
+    <path d="M32 -38 Q24 -16 28 6" fill="none" stroke="#2e2438" stroke-width="1.4"/>
+    <path d="M-36 -20 Q-20 -12 -8 -22" fill="none" stroke="#2a2234" stroke-width="1.3"/>
   `,
   neckSvg: "",
   hatSvg: `
-    <g transform="rotate(-10) translate(0,-6)">
-      <path d="M-6 -128 Q14 -96 8 -48 L-22 -46 Q-8 -96 -6 -128z" fill="#3a2a4a" stroke="${INK}" stroke-width="2.3"/>
-      <path d="M-78 -40 Q0 -58 78 -40 Q52 -26 0 -30 Q-52 -26 -78 -40z" fill="#342644" stroke="${INK}" stroke-width="2.3"/>
-      <path d="M-28 -52 H28" stroke="#c4a46a" stroke-width="3.6"/>
-      <rect x="-6" y="-57" width="12" height="10" rx="1.5" fill="#c4a46a" stroke="${INK}" stroke-width="1.3"/>
+    <g transform="rotate(-8) translate(0,-10)">
+      <path d="M-4 -136 Q18 -100 10 -50 Q-2 -46 -20 -50 Q-8 -100 -4 -136z" fill="#3a2a4a" stroke="${INK}" stroke-width="2.3" stroke-linejoin="round"/>
+      <path d="M-82 -38 Q-40 -58 0 -52 Q40 -58 82 -38 Q48 -24 0 -28 Q-48 -24 -82 -38z" fill="#342644" stroke="${INK}" stroke-width="2.3"/>
+      <path d="M-30 -54 Q0 -60 30 -54" fill="none" stroke="#c4a46a" stroke-width="3.4"/>
+      <rect x="-6" y="-60" width="12" height="10" rx="1.5" fill="#c4a46a" stroke="${INK}" stroke-width="1.3"/>
     </g>
   `,
   eyewear: "specs",
@@ -522,7 +538,8 @@ const vesper: CastDef = {
     <path d="M-15 4 H15" stroke="${INK}" stroke-width="2"/>
     <path d="M-41 2 L-52 0 M41 2 L52 0" stroke="${INK}" stroke-width="2"/>
   `,
-  brows: `<path d="M-40 -8 Q-28 -13 -18 -8" fill="none" stroke="${INK}" stroke-width="2.1" stroke-linecap="round"/><path d="M18 -8 Q28 -13 40 -8" fill="none" stroke="${INK}" stroke-width="2.1" stroke-linecap="round"/>`,
+  brows: `<path d="M-40 -7 Q-28 -12 -18 -8" fill="none" stroke="${INK}" stroke-width="2.1" stroke-linecap="round"/><path d="M18 -8 Q28 -12 40 -7" fill="none" stroke="${INK}" stroke-width="2.1" stroke-linecap="round"/>`,
+  restFace: `<path d="M-1 20 Q2 24 0 28" fill="none" stroke="${INK}" stroke-width="1.6" stroke-linecap="round"/><path d="M-8 36 Q0 42 8 36" fill="none" stroke="${INK}" stroke-width="2.1" stroke-linecap="round"/>`,
   shoeSvg: shoeBoot,
   pocketSvg: "",
   thumb: thumb(`
@@ -570,31 +587,35 @@ const sumi: CastDef = {
     <path d="M-60 8 Q-72 -18 -58 -48 Q-36 -72 0 -76 Q38 -72 58 -46 Q70 -18 56 10 Q40 -16 8 -14 Q-24 -12 -60 8z" fill="#2a2420" stroke="${INK}" stroke-width="2.6"/>
   `,
   bangs: `
-    <path d="M-46 -14 Q-28 -46 6 -44 Q-4 -18 -22 -4 Q-36 -4 -46 -14z" fill="#2a2420"/>
-    <path d="M4 -16 Q22 -44 44 -32 Q34 -10 18 0 Q8 -6 4 -16z" fill="#241e1c"/>
-    <path d="M-52 -2 Q-60 16 -46 26" fill="none" stroke="#2a2420" stroke-width="5.2" stroke-linecap="round"/>
-    <path d="M48 -4 Q58 14 44 26" fill="none" stroke="#2a2420" stroke-width="4.8" stroke-linecap="round"/>
+    <path d="M-48 -20 Q-30 -48 2 -46 Q-6 -26 -22 -10 Q-38 -10 -48 -20z" fill="#2a2420" stroke="${INK}" stroke-width="1.6"/>
+    <path d="M14 -34 Q28 -46 42 -36 Q36 -24 24 -20 Q16 -24 14 -34z" fill="#241e1c" stroke="${INK}" stroke-width="1.5"/>
+    <path d="M-52 -4 Q-60 14 -46 26" fill="none" stroke="#2a2420" stroke-width="5" stroke-linecap="round"/>
+    <path d="M48 -6 Q56 12 44 24" fill="none" stroke="#2a2420" stroke-width="4.6" stroke-linecap="round"/>
+    <path d="M-18 -28 Q-8 -42 4 -30" fill="none" stroke="#3a342e" stroke-width="1.4"/>
   `,
   strands: [
     [[-50, -16], [-58, -30], [-50, -46]],
     [[40, -14], [52, -28], [44, -44]],
     [[-2, -46], [8, -60], [18, -50]],
   ],
-  outfit: [[-38, -46], [38, -46], [44, -18], [40, 10], [0, 14], [-40, 10], [-44, -18]],
+  outfit: [[-36, -78], [36, -78], [42, -38], [38, 12], [0, 16], [-38, 12], [-42, -38]],
   outfitSvg: `
-    <path d="M-12 -46 Q0 -40 12 -46 L10 -28 Q0 -32 -10 -28z" fill="#2a2420" stroke="${INK}" stroke-width="1.8"/>
-    <path d="M-30 -42 L-10 -34 L-12 8 L-38 6 Q-42 -16 -30 -42z" fill="#efe6d6" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M30 -42 L10 -34 L12 8 L38 6 Q42 -16 30 -42z" fill="#efe6d6" stroke="${INK}" stroke-width="2.2"/>
+    <path d="M-12 -78 Q0 -70 12 -78 L10 -56 Q0 -62 -10 -56z" fill="#2a2420" stroke="${INK}" stroke-width="1.8"/>
+    <path d="M-32 -74 L-10 -62 L-12 12 L-40 10 Q-44 -28 -32 -74z" fill="#efe6d6" stroke="${INK}" stroke-width="2.2"/>
+    <path d="M32 -74 L10 -62 L12 12 L40 10 Q44 -28 32 -74z" fill="#efe6d6" stroke="${INK}" stroke-width="2.2"/>
+    <path d="M-28 -70 L-12 -58 L-8 -72" fill="#e4d8c4" stroke="${INK}" stroke-width="1.5"/>
+    <path d="M28 -70 L12 -58 L8 -72" fill="#e4d8c4" stroke="${INK}" stroke-width="1.5"/>
     <path d="M-36 0 H36" stroke="#8a7a62" stroke-width="3.2"/>
-    <rect x="-5" y="-3" width="10" height="7" rx="1.2" fill="#c4b48a" stroke="${INK}" stroke-width="1.2"/>
-    <path d="M-28 -24 Q-22 -12 -26 -2" fill="none" stroke="#d8ccb8" stroke-width="1.4"/>
-    <path d="M28 -22 Q22 -10 26 0" fill="none" stroke="#d8ccb8" stroke-width="1.4"/>
+    <rect x="-5" y="-3.5" width="10" height="7" rx="1.2" fill="#c4b48a" stroke="${INK}" stroke-width="1.2"/>
+    <path d="M-28 -40 Q-22 -20 -26 -2" fill="none" stroke="#d8ccb8" stroke-width="1.4"/>
+    <path d="M28 -38 Q22 -18 26 0" fill="none" stroke="#d8ccb8" stroke-width="1.4"/>
   `,
   neckSvg: "",
   hatSvg: "",
   eyewear: "none",
   eyewearSvg: "",
-  brows: `<path d="M-40 -6 H-18" fill="none" stroke="${INK}" stroke-width="2.4" stroke-linecap="round"/><path d="M18 -6 H40" fill="none" stroke="${INK}" stroke-width="2.4" stroke-linecap="round"/>`,
+  brows: `<path d="M-40 -6 H-18" fill="none" stroke="${INK}" stroke-width="2.3" stroke-linecap="round"/><path d="M18 -6 H40" fill="none" stroke="${INK}" stroke-width="2.3" stroke-linecap="round"/>`,
+  restFace: `<path d="M0 21 V28" fill="none" stroke="${INK}" stroke-width="1.7" stroke-linecap="round"/><path d="M-7 37 H7" fill="none" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/>`,
   shoeSvg: shoeLoafer,
   pocketSvg: "",
   thumb: thumb(`

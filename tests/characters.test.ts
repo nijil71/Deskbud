@@ -127,6 +127,7 @@ test("built-in characters are live rig definitions, not stick-figure packs", () 
     assert.ok(c.shoeSvg.includes("<path"), `${id} shoes`);
     assert.ok(c.thumb.includes("<svg"), `${id} thumb`);
     assert.ok(c.colors.iris.startsWith("#"), `${id} iris`);
+    assert.ok(c.restFace.includes("<path"), `${id} rest face`);
   }
   assert.ok(CAST.ronin.neckSvg.includes("9b2f36"), "Ronin scarf");
   assert.ok(CAST.sora.hatSvg.includes("rotate"), "Sora bucket hat");
