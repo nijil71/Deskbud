@@ -3,6 +3,7 @@ mod beat;
 mod calendar;
 mod cc;
 mod agents;
+mod agentdesk;
 mod desk;
 mod ccnow;
 mod clip;
@@ -863,6 +864,64 @@ fn window_focus(id: isize) -> bool {
     locks::focus_window(id)
 }
 
+/// Recent Claude / Codex / Cursor hook events for the attention inbox.
+#[tauri::command]
+fn agent_events() -> Vec<serde_json::Value> {
+    agentdesk::read_events()
+}
+
+/// Compact day log for the agent day card (survives events-file truncation).
+#[tauri::command]
+fn agent_day_events() -> Vec<serde_json::Value> {
+    agentdesk::read_day_events()
+}
+
+/// Permission requests still waiting for Allow / Deny.
+#[tauri::command]
+fn inbox_pending() -> Vec<serde_json::Value> {
+    agentdesk::pending_perms()
+}
+
+/// Focus the terminal or editor for a Claude / Codex / Cursor session.
+#[tauri::command]
+fn agent_focus(win: isize, project: String, agent: String) -> bool {
+    agentdesk::focus_agent(win, &project, &agent)
+}
+
+/// Copy a PNG (the day card) to the clipboard.
+#[tauri::command]
+fn clip_set_png(st: St, bytes: Vec<u8>) -> bool {
+    let ok = win::set_clipboard_png(&bytes);
+    if ok {
+        st.clip_skip_seq.store(win::clipboard_seq(), Ordering::Relaxed);
+    }
+    ok
+}
+
+/// Save the day card: native dialog, or Downloads if the dialog can't open.
+#[tauri::command]
+async fn save_day_png(app: AppHandle, name: String, bytes: Vec<u8>) -> Result<String, String> {
+    let owner = app.get_webview_window("panel").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(60).collect();
+    let file = format!("{}.png", if safe.is_empty() { "deskbud-agents".into() } else { safe });
+    let (tx, rx) = std::sync::mpsc::channel();
+    let file2 = file.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(win::save_png_dialog(owner, &file2));
+    });
+    let picked = tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or_default()).await.unwrap_or_default();
+    let path = if picked.is_empty() {
+        win::downloads_dir().join(&file)
+    } else {
+        std::path::PathBuf::from(picked)
+    };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// Drag files off the shelf into another app. Resolves when you let go: true if they were dropped
 /// somewhere. The drag has to run on the UI thread: that's the thread whose window you pressed
 /// the mouse on, so it's the one Windows sends the mouse moves to while you drag. (On a thread of
@@ -1574,6 +1633,12 @@ pub fn run() {
             file_lockers,
             app_focus,
             window_focus,
+            agent_events,
+            agent_day_events,
+            inbox_pending,
+            agent_focus,
+            clip_set_png,
+            save_day_png,
             menu_focus,
             shelf_drag,
             paths_exist,

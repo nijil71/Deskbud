@@ -66,6 +66,8 @@ export interface Settings {
   focusFace: FocusFace;
   /** Focus dial surface: matte dark (default) or warm paper / ink */
   focusDialTheme: FocusDialTheme;
+  /** Agent day card surface: Dark or Paper, same pair as the Focus dial */
+  agentCardTheme: "dark" | "paper";
   /** end-of-day loose ends: repos with uncommitted / unpushed work (recent Claude Code folders + these) */
   looseEnds: { on: boolean; folders: string[] };
   /** text shortcuts: type an abbreviation in any app and it's replaced with its text
@@ -182,6 +184,7 @@ export const DEFAULTS: Settings = {
   focus: { work: 25, short: 5, long: 15, rounds: 4 },
   focusFace: FOCUS_FACE_DEFAULT,
   focusDialTheme: FOCUS_DIAL_THEME_DEFAULT,
+  agentCardTheme: "dark",
   guard: { on: true, list: [...GUARD_DEFAULTS] },
   hush: { on: true, list: [...HUSH_DEFAULTS] },
   callPause: true,
@@ -264,6 +267,7 @@ export function migrate(v: Settings, raw: any): Settings {
   v.look = normalizeLook(v.look);
   v.focusFace = normalizeFocusFace(v.focusFace);
   v.focusDialTheme = normalizeFocusDialTheme(v.focusDialTheme);
+  v.agentCardTheme = v.agentCardTheme === "paper" ? "paper" : "dark";
   return v;
 }
 

@@ -80,6 +80,7 @@ pub(crate) fn append_event(line: &Value) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = f.write_all(format!("{line}\n").as_bytes());
     }
+    crate::agentdesk::remember_day(line);
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -450,12 +451,25 @@ pub(crate) fn perm_hook_for(input: &str, agent: &str) {
         return;
     }
     let id = format!("p{:x}{:04x}", now_ms(), std::process::id() & 0xffff);
-    if crate::inbox::post(&perm_request_for(input, &id, now_ms(), agent)).is_err() {
+    let req = perm_request_for(input, &id, now_ms(), agent);
+    if crate::inbox::post(&req).is_err() {
         return;
     }
+    append_event(&json!({
+        "event": "perm", "id": id, "agent": agent, "project": req["project"], "session": req["session"],
+        "tool": req["tool"], "detail": req["detail"], "cut": req["cut"], "ts": req["ts"], "win": 0,
+    }));
     let got = crate::inbox::wait_answer_or_phone(&id, PERM_WAIT, PERM_PHONE_WAIT);
     if got.is_none() {
         let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": id, "ts": now_ms() }));
+    }
+    if let Some(ans) = got.as_deref() {
+        if ans == "yes" || ans == "no" {
+            append_event(&json!({
+                "event": if ans == "yes" { "allow" } else { "deny" },
+                "id": id, "agent": agent, "project": req["project"], "session": req["session"], "ts": now_ms(),
+            }));
+        }
     }
     if let Some(out) = perm_output(got.as_deref()) {
         println!("{out}");
@@ -470,13 +484,26 @@ pub(crate) fn cursor_perm_hook(input: &str) {
         return;
     }
     let id = format!("p{:x}{:04x}", now_ms(), std::process::id() & 0xffff);
-    if crate::inbox::post(&perm_request_for(input, &id, now_ms(), "cursor")).is_err() {
+    let req = perm_request_for(input, &id, now_ms(), "cursor");
+    if crate::inbox::post(&req).is_err() {
         println!("{ask}");
         return;
     }
+    append_event(&json!({
+        "event": "perm", "id": id, "agent": "cursor", "project": req["project"], "session": req["session"],
+        "tool": req["tool"], "detail": req["detail"], "cut": req["cut"], "ts": req["ts"], "win": 0,
+    }));
     let got = crate::inbox::wait_answer_or_phone(&id, PERM_WAIT, PERM_PHONE_WAIT);
     if got.is_none() {
         let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": id, "ts": now_ms() }));
+    }
+    if let Some(ans) = got.as_deref() {
+        if ans == "yes" || ans == "no" {
+            append_event(&json!({
+                "event": if ans == "yes" { "allow" } else { "deny" },
+                "id": id, "agent": "cursor", "project": req["project"], "session": req["session"], "ts": now_ms(),
+            }));
+        }
     }
     let out = match got.as_deref() {
         Some("yes") => json!({ "permission": "allow" }),
@@ -587,6 +614,7 @@ fn record_event(event: &str, input: &str) {
         // interleave their lines; `writeln!` writes in pieces
         let _ = f.write_all(format!("{line}\n").as_bytes());
     }
+    crate::agentdesk::remember_day(&line);
     // what it's doing, in words, for "/claude" on your phone (only while that's switched on)
     crate::ccnow::record(event, input);
 }
@@ -645,7 +673,7 @@ pub fn pick_window(c: &[Candidate], project: &str, at_prompt: bool) -> isize {
 /// The window Claude Code runs in: walk up from this hook process (hook → shell → claude → shell
 /// → terminal / editor) to the first ancestor that owns visible windows. Falls back to the console
 /// window (a classic console's window belongs to conhost, which isn't an ancestor).
-fn host_window(project: &str, at_prompt: bool) -> isize {
+pub(crate) fn host_window(project: &str, at_prompt: bool) -> isize {
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
     };
@@ -858,7 +886,7 @@ pub fn worker(app: AppHandle) {
                 } else {
                     let _ = tasks.step(&v); // Codex / Cursor "done" is shown by the buddy window
                 }
-                let _ = app.emit_to("main", "claude-event", v);
+                let _ = app.emit("claude-event", v);
             }
             if done > 0 {
                 pos += done as u64;

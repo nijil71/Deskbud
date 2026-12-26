@@ -1,0 +1,317 @@
+// Cross-agent attention inbox: one live queue of Claude Code, Codex and Cursor sessions
+// that need you. Built only from hook events Deskbud already stores (no network).
+
+export type AgentId = "claude" | "codex" | "cursor";
+export type Attention = "waiting" | "stuck" | "finished";
+
+export interface AgentEvent {
+  event: string;
+  project?: string;
+  session?: string;
+  message?: string;
+  ts: number;
+  win?: number;
+  act?: string;
+  agent?: string;
+  id?: string;
+  tool?: string;
+  detail?: string;
+  cut?: boolean;
+}
+
+export interface PermHint {
+  id: string;
+  agent?: string;
+  session?: string;
+  project?: string;
+  tool?: string;
+  detail?: string;
+  preview?: string;
+  cut?: boolean;
+  ts: number;
+}
+
+export interface AttentionRow {
+  key: string;
+  agent: AgentId;
+  project: string;
+  session: string;
+  state: Attention;
+  /** when this attention state began (wait / stuck / finished clock) */
+  since: number;
+  seen: number;
+  win: number;
+  context: string;
+  permId?: string;
+  permCut?: boolean;
+}
+
+interface Session {
+  key: string;
+  agent: AgentId;
+  project: string;
+  session: string;
+  win: number;
+  seen: number;
+  /** working | waiting | finished | gone */
+  phase: "working" | "waiting" | "finished";
+  since: number;
+  progressAt: number;
+  started: number;
+  act: string;
+  message: string;
+  permId?: string;
+  permCut?: boolean;
+  permDetail?: string;
+}
+
+/** No tool / prompt / stop for this long while a task is open → Stuck. */
+export const STUCK_MS = 8 * 60_000;
+/** Finished rows stay until dismissed, or this long. */
+export const FINISHED_KEEP_MS = 45 * 60_000;
+/** Silent sessions drop off, matching the buddy's own stale window. */
+export const STALE_MS = 3 * 3600_000;
+
+const RANK: Record<Attention, number> = { waiting: 0, stuck: 1, finished: 2 };
+
+export function agentId(a?: string): AgentId {
+  return a === "codex" || a === "cursor" ? a : "claude";
+}
+
+export function agentLabel(a: AgentId): string {
+  return a === "codex" ? "Codex" : a === "cursor" ? "Cursor" : "Claude Code";
+}
+
+export function sessionKey(e: { agent?: string; session?: string; project?: string }): string {
+  const agent = agentId(e.agent);
+  const id = (e.session || e.project || "").trim();
+  return `${agent}:${id || "session"}`;
+}
+
+/** Live wait clock: `2m 14s`, `9s`, `1h 04m`. */
+export function fmtWait(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
+}
+
+const ACT_LINE: Record<string, string> = {
+  think: "Thinking", read: "Reading files", search: "Searching the code", edit: "Editing code",
+  plan: "Planning", web: "Reading the web", agent: "Briefing a helper", test: "Running tests",
+  build: "Building", install: "Installing packages", git: "Using git", run: "Running a command", tool: "Using a tool",
+};
+
+function clip(s: string, n: number) {
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length > n ? t.slice(0, n - 1) + "…" : t;
+}
+
+function contextOf(s: Session, state: Attention): string {
+  if (state === "waiting") {
+    if (s.permDetail) return clip(s.permDetail, 72);
+    if (s.message && !/waiting for your input/i.test(s.message)) return clip(s.message, 72);
+    return "Waiting for you";
+  }
+  if (state === "stuck") {
+    const act = ACT_LINE[s.act] ?? "Working";
+    return `${act} · no progress`;
+  }
+  if (s.message && s.message !== "completed" && s.message !== "ok") return clip(s.message, 72);
+  if (s.started && s.seen > s.started) return `Finished · ${fmtWait(s.seen - s.started)}`;
+  return "Finished · ready to check";
+}
+
+/** Pure inbox: feed hook events (and pending permission handles), then read sorted rows. */
+export class AttentionInbox {
+  private live = new Map<string, Session>();
+  private dismissed = new Map<string, number>();
+  stuckMs = STUCK_MS;
+
+  handle(e: AgentEvent) {
+    if (!e || typeof e.ts !== "number") return;
+    const agent = agentId(e.agent);
+    const key = sessionKey({ ...e, agent });
+    if (e.event === "allow" || e.event === "deny") {
+      const s = (e.id && [...this.live.values()].find((x) => x.permId === e.id)) || this.live.get(key);
+      if (s?.permId && (!e.id || s.permId === e.id)) {
+        s.permId = undefined;
+        s.permCut = undefined;
+        s.permDetail = undefined;
+        if (s.phase === "waiting") { s.phase = "working"; s.since = e.ts; }
+        s.progressAt = e.ts;
+        s.seen = e.ts;
+      }
+      return;
+    }
+    if (e.event === "perm") {
+      this.touch(key, agent, e);
+      const s = this.live.get(key)!;
+      s.phase = "waiting";
+      s.since = e.ts;
+      s.permId = e.id;
+      s.permCut = !!e.cut;
+      s.permDetail = e.detail || e.tool || "Permission request";
+      this.undismiss(key, e.ts);
+      return;
+    }
+    if (e.event === "end") {
+      this.live.delete(key);
+      this.dismissed.delete(key);
+      return;
+    }
+    this.touch(key, agent, e);
+    const s = this.live.get(key)!;
+    if (e.win) s.win = e.win;
+    if (e.project) s.project = e.project;
+    s.seen = e.ts;
+    if (e.act) s.act = e.act;
+    if (e.message) s.message = e.message;
+
+    if (e.event === "prompt") {
+      s.phase = "working";
+      s.since = e.ts;
+      s.progressAt = e.ts;
+      s.started = e.ts;
+      s.act = "think";
+      s.permId = undefined;
+      this.undismiss(key, e.ts);
+      return;
+    }
+    if (e.event === "pre" || e.event === "tool") {
+      if (s.phase === "waiting" && e.ts >= s.since) {
+        s.phase = "working";
+        s.since = e.ts;
+        s.permId = undefined;
+      } else if (s.phase === "finished") {
+        s.phase = "working";
+        s.since = e.ts;
+        s.started = s.started || e.ts;
+      }
+      s.progressAt = e.ts;
+      if (e.event === "pre" && e.act) s.act = e.act;
+      if (e.event === "tool") s.act = "think";
+      this.undismiss(key, e.ts);
+      return;
+    }
+    if (e.event === "notify") {
+      const idle = /waiting for your input/i.test(e.message ?? "");
+      if (idle && s.phase === "finished" && e.ts - s.since < 5 * 60_000) return;
+      s.phase = "waiting";
+      s.since = e.ts;
+      this.undismiss(key, e.ts);
+      return;
+    }
+    if (e.event === "stop") {
+      s.phase = "finished";
+      s.since = e.ts;
+      s.progressAt = e.ts;
+      s.permId = undefined;
+      this.undismiss(key, e.ts);
+    }
+  }
+
+  /** Pending permission from the buddy inbox (has an Allow / Deny handle). */
+  applyPerm(p: PermHint) {
+    this.handle({
+      event: "perm",
+      agent: p.agent,
+      session: p.session,
+      project: p.project,
+      ts: p.ts,
+      id: p.id,
+      tool: p.tool,
+      detail: p.detail || p.tool,
+      cut: p.cut,
+    });
+  }
+
+  dropPerm(id: string) {
+    for (const s of this.live.values()) {
+      if (s.permId === id) {
+        s.permId = undefined;
+        s.permCut = undefined;
+        s.permDetail = undefined;
+      }
+    }
+  }
+
+  dismiss(key: string, at = Date.now()) {
+    this.dismissed.set(key, at);
+  }
+
+  rows(now = Date.now()): AttentionRow[] {
+    this.gc(now);
+    const out: AttentionRow[] = [];
+    for (const s of this.live.values()) {
+      const state = this.stateOf(s, now);
+      if (!state) continue;
+      const gone = this.dismissed.get(s.key);
+      if (gone !== undefined && gone >= s.since) continue;
+      out.push({
+        key: s.key,
+        agent: s.agent,
+        project: s.project,
+        session: s.session,
+        state,
+        since: state === "stuck" ? s.progressAt : s.since,
+        seen: s.seen,
+        win: s.win,
+        context: contextOf(s, state),
+        permId: state === "waiting" ? s.permId : undefined,
+        permCut: state === "waiting" ? s.permCut : undefined,
+      });
+    }
+    return out.sort((a, b) => {
+      const d = RANK[a.state] - RANK[b.state];
+      return d !== 0 ? d : a.since - b.since;
+    });
+  }
+
+  private stateOf(s: Session, now: number): Attention | null {
+    if (s.phase === "waiting") return "waiting";
+    if (s.phase === "finished") return now - s.since <= FINISHED_KEEP_MS ? "finished" : null;
+    if (s.phase === "working" && now - s.progressAt >= this.stuckMs) return "stuck";
+    return null;
+  }
+
+  private touch(key: string, agent: AgentId, e: AgentEvent) {
+    let s = this.live.get(key);
+    if (!s) {
+      s = {
+        key, agent, project: e.project ?? "", session: e.session ?? "", win: e.win ?? 0,
+        seen: e.ts, phase: "working", since: e.ts, progressAt: e.ts, started: 0, act: "think", message: "",
+      };
+      this.live.set(key, s);
+    }
+  }
+
+  private undismiss(key: string, ts: number) {
+    const d = this.dismissed.get(key);
+    if (d !== undefined && ts > d) this.dismissed.delete(key);
+  }
+
+  private gc(now: number) {
+    for (const [k, s] of this.live) {
+      if (now - s.seen > STALE_MS) this.live.delete(k);
+    }
+    for (const [k, t] of this.dismissed) {
+      if (now - t > STALE_MS) this.dismissed.delete(k);
+    }
+  }
+}
+
+/** Replay a log into a fresh inbox (panel load, tests). Later events win. */
+export function inboxFrom(events: AgentEvent[], perms: PermHint[] = [], stuckMs = STUCK_MS): AttentionInbox {
+  const box = new AttentionInbox();
+  box.stuckMs = stuckMs;
+  const seen = new Set<string>();
+  for (const e of events) {
+    const id = `${e.ts}|${e.event}|${e.agent ?? ""}|${e.session ?? ""}|${e.project ?? ""}|${e.id ?? ""}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    box.handle(e);
+  }
+  for (const p of perms) box.applyPerm(p);
+  return box;
+}
