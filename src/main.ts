@@ -435,7 +435,7 @@ function menuAlerts(meetingOnTop: boolean): MenuAct[] {
   const rest = list.slice(2);
   return [...list.slice(0, 2), {
     label: `${rest.length} more`, icon: "dots", expands: true, tip: rest.map((a) => a.label.replace(/…$/, "")).join(", "),
-    fn: () => { alertsMore = true; ui.refreshMenu(); },
+    more: rest, fn: () => { alertsMore = true; ui.refreshMenu(); },
   }];
 }
 
@@ -474,7 +474,7 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
   if (menuMore || !rest.length) return [...top.map(([, it]) => it), ...ai, ...[...last, ...rest].map(([, it]) => it)];
   return [...top.map(([, it]) => it), ...ai, {
     label: `More (${rest.length})…`, icon: "dots", expands: true, tip: rest.map(([, it]) => it.label.replace(/…$/, "")).join(", "),
-    fn: () => { menuMore = true; ui.refreshMenu(); },
+    more: rest.map(([, it]) => it), fn: () => { menuMore = true; ui.refreshMenu(); },
   }];
 }
 

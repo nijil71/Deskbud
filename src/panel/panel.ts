@@ -37,6 +37,7 @@ import { abbrProblem, hiddenShortcuts } from "../services/snippets";
 import { devServers, portName, portQuery, type Listener } from "../services/ports";
 import { weekKey } from "../services/hearing";
 import { addPhoneLog, loadPhoneLog, removePhoneLog, clearPhoneLog, PHONE_LOG_EVENT } from "../shared/phonelog";
+import { bindHold, collapseAway, copySwap, flashCopied, mountPill, mountTips, shake, type PillHandle } from "./micro-ui";
 
 /** " This week: 23% of the safe amount." (what the buddy has counted, same storage as his window) */
 function hearWeek(): string {
@@ -67,6 +68,9 @@ function nameFields(root: ParentNode) {
 }
 new MutationObserver(() => nameFields(view)).observe(view, { childList: true, subtree: true });
 const tabsEl = document.getElementById("tabs")!;
+const tabPill = mountPill(tabsEl, "button");
+mountTips(document);
+let setPill: PillHandle | null = null;
 document.getElementById("close")!.innerHTML = icon("x");
 document.getElementById("min")!.innerHTML = icon("minimize");
 document.getElementById("close")!.onclick = () => win.close();
@@ -139,7 +143,18 @@ function renderTabs() {
   tabsEl.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = () => show(b.dataset.tab as Tab)));
   // a narrow window scrolls the tabs: keep the open one in sight
   tabsEl.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  tabPill.place();
 }
+tabsEl.addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+  const btns = [...tabsEl.querySelectorAll<HTMLButtonElement>("button")];
+  const i = btns.indexOf(document.activeElement as HTMLButtonElement);
+  if (i < 0) return;
+  e.preventDefault();
+  const n = e.key === "Home" ? 0 : e.key === "End" ? btns.length - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + btns.length) % btns.length;
+  btns[n].focus();
+  show(btns[n].dataset.tab as Tab);
+});
 
 /** where links that predate a tab's move land now (the tray, his menu, tips and the tour still say "reminders") */
 const MOVED: Record<string, string> = { reminders: "settings:day" };
@@ -286,7 +301,13 @@ function drawMeetings() {
   if (!el) return;
   const meetings = S.meetings.filter((m) => m.date >= today()).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
   el.innerHTML = meetings.map((m) => `<li><b>${m.time}</b><span class="grow">${esc(m.title)}</span><small>${m.date === today() ? "today" : m.date}</small><button class="mini" data-mdel="${m.id}" title="Remove">${icon("x")}</button></li>`).join("");
-  el.querySelectorAll<HTMLElement>("[data-mdel]").forEach((b) => (b.onclick = () => { S.meetings = S.meetings.filter((m) => m.id !== b.dataset.mdel); save().then(drawMeetings); }));
+  el.querySelectorAll<HTMLElement>("[data-mdel]").forEach((b) => (b.onclick = async () => {
+    const li = b.closest("li");
+    if (li) await collapseAway(li);
+    S.meetings = S.meetings.filter((m) => m.id !== b.dataset.mdel);
+    await save();
+    drawMeetings();
+  }));
 }
 
 function bindWorkday() {
@@ -298,7 +319,7 @@ function bindWorkday() {
   $<HTMLInputElement>("#brff").onchange = (e) => { S.briefFact = (e.target as HTMLInputElement).checked; save(); };
   $("#madd").onclick = () => {
     const t = $<HTMLInputElement>("#mt").value, n = $<HTMLInputElement>("#mn").value.trim() || "Meeting";
-    if (!t) return;
+    if (!t) { shake($("#mt")); return; }
     const now = new Date(), [hh, mm] = t.split(":").map(Number);
     const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm);
     const d = at.getTime() < now.getTime() - 60000 ? new Date(at.getTime() + 86400000) : at;
@@ -331,7 +352,13 @@ function bindCalendar() {
       rows.push(`<li><span class="ico">${icon("link")}</span><span class="grow">${esc(linkName(u))}<small>${o ? (o.ok ? count(o.count) : esc(o.note)) : "Checking…"}</small></span><button class="mini" data-cdel="${i}" title="Remove">${icon("x")}</button></li>`);
     });
     src.innerHTML = rows.join("");
-    $$("[data-cdel]").forEach((b) => (b.onclick = () => { C.links = C.links.filter((_, i) => i !== +b.dataset.cdel!); void save(); render(null); }));
+    $$("[data-cdel]").forEach((b) => (b.onclick = async () => {
+      const li = b.closest("li");
+      if (li) await collapseAway(li);
+      C.links = C.links.filter((_, i) => i !== +b.dataset.cdel!);
+      void save();
+      render(null);
+    }));
     if (!C.outlook && !C.links.length) { list.innerHTML = `<li class="empty">No calendar connected. Turn on Outlook or add a link.</li>`; return; }
     const d = new Date(); d.setHours(0, 0, 0, 0);
     const from = d.getTime(), to = from + 86_400_000;
@@ -347,9 +374,9 @@ function bindCalendar() {
   $("#calhow").onclick = (e) => { e.preventDefault(); $("#chow").classList.toggle("hidden"); };
   const add = async () => {
     const i = $<HTMLInputElement>("#curl"), v = i.value.trim();
-    if (!v) return;
-    if (!/^(https|webcal):\/\//i.test(v)) return toast("Paste the https:// or webcal:// link");
-    if (C.links.includes(v)) return toast("Already added");
+    if (!v) { shake(i); return; }
+    if (!/^(https|webcal):\/\//i.test(v)) { shake(i); return toast("Paste the https:// or webcal:// link"); }
+    if (C.links.includes(v)) { shake(i); return toast("Already added"); }
     const btn = $<HTMLButtonElement>("#cadd");
     btn.disabled = true; btn.textContent = "Checking…";
     try {
@@ -388,13 +415,14 @@ async function notes() {
         <article class="note" style="background:${n.color}" data-id="${n.id}">
           <div contenteditable="true" spellcheck="false">${esc(n.text)}</div>
           <footer><small>${new Date(n.ts).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</small>
-          <span class="grow"></span><button class="mini" data-show title="Buddy holds it up">${icon("hand")}</button><button class="mini" data-copy title="Copy">${icon("copy")}</button><button class="mini" data-del title="Delete">${icon("x")}</button></footer>
+          <span class="grow"></span><button class="mini" data-show title="Buddy holds it up">${icon("hand")}</button><button class="mini" data-copy title="Copy">${copySwap()}</button><button class="mini" data-del title="Delete">${icon("x")}</button></footer>
         </article>`).join("") : `<p class="muted center">No notes yet.</p>`}</div>`;
     let color = COLORS[0];
     $$(".sw").forEach((b) => (b.onclick = () => { $$(".sw").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); color = b.dataset.c!; }));
     const add = async () => {
-      const t = $<HTMLTextAreaElement>("#nt").value.trim();
-      if (!t) return;
+      const box = $<HTMLTextAreaElement>("#nt");
+      const t = box.value.trim();
+      if (!t) { shake(box); return; }
       list = [{ id: uid(), text: t, color, ts: Date.now() }, ...list];
       await saveNotes(list); draw();
     };
@@ -406,8 +434,17 @@ async function notes() {
       const n = list.find((x) => x.id === id) as Note;
       const body = card.querySelector("[contenteditable]") as HTMLElement;
       body.onblur = async () => { n.text = body.innerText.trim(); await saveNotes(list); };
-      (card.querySelector("[data-del]") as HTMLElement).onclick = async () => { list = list.filter((x) => x.id !== id); await saveNotes(list); draw(); };
-      (card.querySelector("[data-copy]") as HTMLElement).onclick = async () => { await invoke("clip_set", { text: n.text }); toast("Copied"); };
+      (card.querySelector("[data-del]") as HTMLElement).onclick = async () => {
+        await collapseAway(card);
+        list = list.filter((x) => x.id !== id);
+        await saveNotes(list);
+        if (!list.length) draw();
+      };
+      (card.querySelector("[data-copy]") as HTMLElement).onclick = async () => {
+        await invoke("clip_set", { text: n.text });
+        flashCopied(card.querySelector("[data-copy]") as HTMLElement);
+        toast("Copied");
+      };
       (card.querySelector("[data-show]") as HTMLElement).onclick = () => lab("holdNote", { text: n.text.slice(0, 120) });
     });
   };
@@ -421,6 +458,7 @@ async function clipboard() {
   const row = (t: string, i: number, pinned: boolean) => `
       <li class="clip${pinned ? " pinned" : ""}" data-i="${i}" tabindex="0" title="Click to copy">
         <pre>${esc(t.length > 400 ? t.slice(0, 400) + "…" : t)}</pre>
+        <button class="mini" data-copy title="Copy">${copySwap()}</button>
         <button class="mini pin" data-pin="${i}" title="${pinned ? "Unpin" : "Pin: keep it, even after a restart"}" aria-pressed="${pinned}">${icon("star")}</button>
         ${pinned ? "" : `<button class="mini" data-del="${i}" title="Remove">${icon("x")}</button>`}
       </li>`;
@@ -435,10 +473,20 @@ async function clipboard() {
     const clips = $$("#cl .clip");
     clips.forEach((li, k) => {
       const t = all[+li.dataset.i!];
-      const copy = async () => { await invoke("clip_set", { text: t }); toast("Copied to clipboard"); draw(); };
+      const copyBtn = li.querySelector<HTMLElement>("[data-copy]");
+      const copy = async () => {
+        await invoke("clip_set", { text: t });
+        if (copyBtn) flashCopied(copyBtn);
+        toast("Copied to clipboard");
+      };
       li.onclick = async (e) => {
         const el = e.target as HTMLElement;
-        if (el.closest("[data-del]")) { await invoke("clip_remove", { text: t }); draw(); return; }
+        if (el.closest("[data-del]")) {
+          await collapseAway(li);
+          await invoke("clip_remove", { text: t });
+          draw();
+          return;
+        }
         if (el.closest("[data-pin]")) {
           const on = !pins.includes(t);
           try { await invoke("clip_pin", { text: t, on }); toast(on ? "Pinned. It's kept, encrypted, on this PC" : "Unpinned"); } catch (err) { toast(String(err)); }
@@ -457,7 +505,7 @@ async function clipboard() {
     });
   };
   view.innerHTML = `
-    <div class="row gap"><input id="cq" class="grow" placeholder="Search clipboard history…"><button class="btn" id="cc" title="Clears recent copies; pinned clips stay">Clear recent</button></div>
+    <div class="row gap"><input id="cq" class="grow" placeholder="Search clipboard history…"><button class="btn" id="cc" title="Hold to clear recent copies; pinned clips stay">Clear recent</button></div>
     <ul class="list clips" id="cl"></ul>
     <div class="setting"><span class="grow">${keyCaps(keysOf("paste"))} pastes as plain text<small>Without fonts, colours or links. <a href="#" data-go="settings:keys">Change the keys</a></small></span><label class="switch"><input type="checkbox" id="pp" ${S.plainPaste ? "checked" : ""}><i></i></label></div>
     <div class="setting"><span class="grow">Smart clipboard<small>When you copy a token, a timestamp, a colour, JSON or encoded text, I say what it is: when a token expires, what time a timestamp is here, the colour as a swatch, with buttons to prettify JSON or decode text. It all happens on this PC; a token itself is never shown or stored. Click a note away twice and that kind stops.</small></span><label class="switch"><input type="checkbox" id="scl" ${S.smartClip ? "checked" : ""}><i></i></label></div>`;
@@ -467,7 +515,7 @@ async function clipboard() {
   $<HTMLInputElement>("#cq").onkeydown = (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); $<HTMLElement>("#cl .clip")?.focus(); }
   };
-  $("#cc").onclick = async () => { await invoke("clip_remove", { text: null }); draw(); };
+  bindHold($<HTMLButtonElement>("#cc"), () => { void invoke("clip_remove", { text: null }).then(() => draw()); }, "Hold to clear recent copies. Pinned clips stay.");
   $<HTMLInputElement>("#cq").focus();
   listen("clipboard", () => draw()).then((u) => cleanup.push(u));
   draw();
@@ -517,6 +565,7 @@ async function phoneQueue(paths: string[]) {
     else if (i.size === 0) Object.assign(f, { state: "skip", note: "Empty file: nothing to send" });
     else if (i.size > PHONE_MAX_OUT) Object.assign(f, { state: "skip", note: `Too big: Telegram lets a bot send files up to 50 MB` });
     phoneFiles.push(f);
+    if (f.state === "skip") shake(document.getElementById("phdrop"));
   }
   phoneDrawFiles?.();
 }
@@ -703,7 +752,7 @@ async function phone() {
         ? `<span class="ph-name" title="${esc(it.path ?? "")}">${esc(it.name ?? "File")}</span>${it.text ? `<span class="ph-text">“${esc(it.text)}”</span>` : ""}`
         : `<span class="ph-text${link ? " link" : ""}">${esc((it.text ?? "").slice(0, 600))}</span>`;
       const acts = it.kind === "text"
-        ? [`<button class="mini" data-act="copy" title="Copy">${icon("copy")}</button>`,
+        ? [`<button class="mini" data-act="copy" title="Copy">${copySwap()}</button>`,
           link ? `<button class="mini" data-act="open" title="Open">${icon("external")}</button>` : "",
           out ? `<button class="mini" data-act="again" title="Put it back in the box above to send again">${icon("repeat")}</button>` : ""]
         : [!out ? `<button class="mini" data-act="open" title="Open">${icon("external")}</button>` : "",
@@ -720,7 +769,7 @@ async function phone() {
       const it = list.find((x) => x.id === b.closest<HTMLElement>("li")!.dataset.id);
       if (!it) return;
       switch (b.dataset.act) {
-        case "copy": await invoke("clip_set", { text: it.text ?? "" }).catch(() => {}); toast("Copied"); break;
+        case "copy": await invoke("clip_set", { text: it.text ?? "" }).catch(() => {}); flashCopied(b); toast("Copied"); break;
         case "open": {
           const ok = await invoke<boolean>("shell_open", { target: it.kind === "file" ? it.path : it.text?.trim() }).catch(() => false);
           if (!ok) toast(it.kind === "file" ? "Can't open it: was it moved or deleted?" : "Couldn't open that");
@@ -740,11 +789,16 @@ async function phone() {
             drop.scrollIntoView({ block: "center", behavior: "smooth" });
           }
           break;
-        case "rm": removePhoneLog(it.id); drawLog(); break;
+        case "rm": {
+          const li = b.closest("li");
+          if (li) await collapseAway(li);
+          removePhoneLog(it.id); drawLog();
+          break;
+        }
       }
     }));
   };
-  $("#phlclear").onclick = () => { clearPhoneLog(); drawLog(); };
+  bindHold($<HTMLButtonElement>("#phlclear"), () => { clearPhoneLog(); drawLog(); }, "Hold to clear the phone history.");
   drawLog();
   // this window's sends, what arrives from your phone (written by his window), and the times going stale
   const redraw = () => drawLog();
@@ -831,7 +885,7 @@ async function day() {
     <section class="card">
       <h3>${icon("note")} Standup notes</h3>
       <textarea id="sup" rows="8" spellcheck="false" aria-label="Standup notes">${esc(standup(d, isToday ? "Today so far" : label === "Yesterday" ? label : "Worked on"))}</textarea>
-      <div class="row-btns"><button class="btn primary" id="scopy">${icon("copy")} Copy</button></div>
+      <div class="row-btns"><button class="btn primary" id="scopy">${copySwap()} Copy</button></div>
     </section>
     ${privacyCard(A, d.day)}`;
 
@@ -849,7 +903,7 @@ async function day() {
     } catch (e) { console.error(e); toast("Couldn't save the image"); }
   };
   $("#copen").onclick = () => invoke("shell_open", { target: lastSaved ? lastSaved.replace(/[\\/][^\\/]+$/, "") : "shell:My Pictures" });
-  $("#scopy").onclick = () => invoke("clip_set", { text: $<HTMLTextAreaElement>("#sup").value }).then(() => toast("Copied — paste it in your standup"));
+  $("#scopy").onclick = () => invoke("clip_set", { text: $<HTMLTextAreaElement>("#sup").value }).then(() => { flashCopied($("#scopy")); toast("Copied — paste it in your standup"); });
   bindPrivacy(d.day);
 }
 let lastSaved = "";
@@ -911,7 +965,7 @@ function week(H: History) {
       <h3>${icon("note")} Timesheet</h3>
       ${detailed ? `<p class="muted">Hours per day for each project, document and site. The rest of your desk time is "Other".</p>
       <div class="row-btns">
-        <button class="btn primary" id="tcopy">${icon("copy")} Copy as table</button>
+        <button class="btn primary" id="tcopy">${copySwap()} Copy as table</button>
         <button class="btn" id="tcsv">${icon("download")} Save CSV</button>
       </div>` : `<p class="muted">Daily detail is kept for 90 days, so only this week's totals are left.</p>`}
     </section>
@@ -927,7 +981,7 @@ function week(H: History) {
   }));
   if (detailed) {
     const ts = timesheet(mon, H.days);
-    $("#tcopy").onclick = () => invoke("clip_set", { text: timesheetMarkdown(ts) }).then(() => toast("Copied. Paste it into Teams, Word or a ticket"));
+    $("#tcopy").onclick = () => invoke("clip_set", { text: timesheetMarkdown(ts) }).then(() => { flashCopied($("#tcopy")); toast("Copied. Paste it into Teams, Word or a ticket"); });
     $("#tcsv").onclick = async () => {
       try {
         const path = await invoke<string>("save_text", { name: `deskbud-timesheet-${mon}`, ext: "csv", text: timesheetCsv(ts) });
@@ -971,7 +1025,7 @@ async function forgetDiary(k: string | null) {
 
 function bindPrivacy(dayKey?: string) {
   const f = document.getElementById("aforget");
-  if (f && dayKey) f.onclick = () => void forgetDiary(dayKey);
+  if (f && dayKey) bindHold(f as HTMLButtonElement, () => void forgetDiary(dayKey), "Hold to forget this day's diary.");
   const t = document.getElementById("aturn");
   if (t) t.onclick = () => { S.activity.on = true; save(); toast("Diary on"); day(); };
   $("#aset").onclick = () => show("settings:app");
@@ -1480,8 +1534,8 @@ async function settings() {
     <section class="card">
       <h3>${icon("terminal")} Scripts</h3>
       <p class="muted">Any script, build or agent on this PC can tap me on the shoulder, or ask a yes/no question and wait for your click. <button type="button" class="more-b">Show how</button><span class="more-t" hidden>
-        <span class="cmd"><code id="cmdPage">${esc(`& "${exe}" --page "Build finished" --from CI`)}</code><button class="mini" data-copy="cmdPage" title="Copy">${icon("copy")}</button></span>
-        <span class="cmd"><code id="cmdAsk">${esc(`$a = & "${exe}" --ask "Deploy to prod?" --yes Deploy --no Wait`)}</code><button class="mini" data-copy="cmdAsk" title="Copy">${icon("copy")}</button></span>
+        <span class="cmd"><code id="cmdPage">${esc(`& "${exe}" --page "Build finished" --from CI`)}</code><button class="mini" data-copy="cmdPage" title="Copy">${copySwap()}</button></span>
+        <span class="cmd"><code id="cmdAsk">${esc(`$a = & "${exe}" --ask "Deploy to prod?" --yes Deploy --no Wait`)}</code><button class="mini" data-copy="cmdAsk" title="Copy">${copySwap()}</button></span>
         PowerShell shown. Capture the output (<code>$a = …</code>, or <code>a=$(…)</code> in bash) so the shell waits for your answer: exit code 0 for yes, 1 for no, 2 for no answer.
         Any CLI agent can also send activity: <code>deskbud --agent codex stop</code> or <code>deskbud --agent cursor stop</code>, with the hook JSON on stdin. Claude Code still uses <code>deskbud --cc …</code>.</span></p>
     </section>`)}
@@ -1514,13 +1568,27 @@ async function settings() {
       b.classList.toggle("on", on);
       if (on) { b.setAttribute("aria-current", "page"); b.scrollIntoView({ block: "nearest", inline: "nearest" }); } else b.removeAttribute("aria-current");
     });
+    setPill?.place();
     body.scrollTop = 0;
     tryOn();
   };
+  setPill?.destroy();
+  setPill = mountPill($(".sjump"), ".sj", "sj-pill");
+  cleanup.push(() => { setPill?.destroy(); setPill = null; });
   $$(".sj").forEach((b) => (b.onclick = () => {
     if (sq.value) { sq.value = ""; sq.dispatchEvent(new Event("input")); } // a click in the list ends the search
     open(b.dataset.j!);
   }));
+  $(".sjump").addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown" && e.key !== "Home" && e.key !== "End") return;
+    const btns = $$(".sj").filter((b) => !b.classList.contains("none"));
+    const i = btns.indexOf(document.activeElement as HTMLElement);
+    if (i < 0) return;
+    e.preventDefault();
+    const n = e.key === "Home" ? 0 : e.key === "End" ? btns.length - 1 : (i + (e.key === "ArrowDown" ? 1 : -1) + btns.length) % btns.length;
+    btns[n].focus();
+    btns[n].click();
+  });
   $$<HTMLAnchorElement>("[data-go]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); show(a.dataset.go!); }));
 
   /** he's only loaded, and only moves, while his section is on screen */
@@ -1628,6 +1696,7 @@ async function settings() {
     el.hidden = false;
     el.textContent = text;
     el.classList.toggle("bad", bad);
+    if (bad) shake(document.getElementById("ch-drop"));
   };
   const importPath = async (path: string) => {
     try {
@@ -1680,7 +1749,7 @@ async function settings() {
     };
     (inp as HTMLInputElement).onchange = () => { S.look = normalizeLook(S.look); save(); };
   });
-  $("#lk-reset").onclick = () => { S.look = resetLookColors(S.look); lookNow("skin"); save(); settings(); };
+  bindHold($<HTMLButtonElement>("#lk-reset"), () => { S.look = resetLookColors(S.look); lookNow("skin"); save(); settings(); }, "Hold to reset the custom colours.");
   $("#lk-save").onclick = async () => {
     const id = `look-${Date.now().toString(36)}`;
     try {
@@ -1831,17 +1900,12 @@ async function settings() {
   chk("#lon", (v) => { S.looseEnds.on = v; reveal("lsubs", v); });
   list("#lfold", 20, (v) => (S.looseEnds.folders = v), "Folders saved");
   bindGitHub();
-  $$("[data-copy]").forEach((b) => (b.onclick = () => invoke("clip_set", { text: document.getElementById(b.dataset.copy!)!.textContent }).then(() => toast("Copied"))));
+  $$("[data-copy]").forEach((b) => (b.onclick = () => invoke("clip_set", { text: document.getElementById(b.dataset.copy!)!.textContent }).then(() => { flashCopied(b); toast("Copied"); })));
 
   // ---- App
   $<HTMLInputElement>("#aon").onchange = (e) => { S.activity.on = (e.target as HTMLInputElement).checked; save(); toast(S.activity.on ? "Diary on" : "Diary paused"); };
   list("#aig", 30, (v) => (S.activity.ignore = v));
-  const c = $("#aclear");
-  c.onclick = () => {
-    if (c.dataset.sure) return void forgetDiary(null);
-    c.dataset.sure = "1"; c.innerHTML = `${icon("trash")} Really clear it all?`;
-    setTimeout(() => { delete c.dataset.sure; c.innerHTML = `${icon("trash")} Clear the diary`; }, 3000);
-  };
+  bindHold($<HTMLButtonElement>("#aclear"), () => void forgetDiary(null), "Hold to clear the activity diary.");
   chk("#upd", (v) => { S.updates.check = v; reveal("usubs", v); });
   chk("#updAuto", (v) => (S.updates.auto = v));
   $("#summon").onclick = () => emit("tray", "summon");
@@ -1901,15 +1965,15 @@ function bindHotkeys() {
       const gr = e.getModifierState("AltGraph"); // AltGr is Ctrl+Alt, but the browser reports it on its own
       const c = comboFrom({ ctrl: e.ctrlKey || gr, alt: e.altKey || gr, shift: e.shiftKey, meta: e.metaKey, code: e.keyCode });
       if ("holding" in c) { if (c.holding) b.innerHTML = `${keyCaps(c.holding)} + …`; return; }
-      if ("error" in c) { say(h.id, c.error, true); return; }
+      if ("error" in c) { say(h.id, c.error, true); shake(b); return; }
       b.innerHTML = keyCaps(c.keys);
       const mine = owner(c.keys, h.id);
-      if (mine) { say(h.id, `That's already “${mine.label}”. Pick another.`, true); return; }
+      if (mine) { say(h.id, `That's already “${mine.label}”. Pick another.`, true); shake(b); return; }
       busy = true;
       const k = await invoke<{ ok: boolean; free: boolean }>("hotkey_check", { keys: c.keys }).catch(() => null);
       busy = false;
       if (!stop) return; // left meanwhile
-      if (k && !k.free) { say(h.id, "Another app has those. Pick others.", true); return; }
+      if (k && !k.free) { say(h.id, "Another app has those. Pick others.", true); shake(b); return; }
       if (c.keys !== S.hotkeys[h.id]) { await set(h.id, c.keys); toast(`${h.label}: ${c.keys}`); }
       stop?.();
     };
@@ -2002,7 +2066,7 @@ function bindMenuEditor() {
       save(); draw(); mark(id);
     };
   });
-  $("#mreset").onclick = () => { S.menu = { ...MENU_DEFAULTS }; S.menuFirst = { ...MENU_FIRST_DEFAULTS }; save(); draw(); toast("Back to the usual menu"); };
+  bindHold($<HTMLButtonElement>("#mreset"), () => { S.menu = { ...MENU_DEFAULTS }; S.menuFirst = { ...MENU_FIRST_DEFAULTS }; save(); draw(); toast("Back to the usual menu"); }, "Hold to reset the right-click menu.");
   // a mode picked under Basics shows in the small menu too
   $$(".segb[data-mode]").forEach((b) => b.addEventListener("click", draw));
   draw();
@@ -2024,18 +2088,22 @@ function bindSnippets() {
     $$<HTMLInputElement>(".snab").forEach((el) => (el.onchange = () => {
       const i = +el.dataset.i!;
       const p = abbrProblem(el.value);
-      if (p) { toast(p); el.value = SN.list[i].abbr; return; }
-      if (SN.list.some((s, j) => j !== i && s.abbr === el.value.trim())) { toast("You already have that one"); el.value = SN.list[i].abbr; return; }
+      if (p) { toast(p); shake(el); el.value = SN.list[i].abbr; return; }
+      if (SN.list.some((s, j) => j !== i && s.abbr === el.value.trim())) { toast("You already have that one"); shake(el); el.value = SN.list[i].abbr; return; }
       SN.list[i].abbr = el.value.trim();
       save(); draw();
     }));
     $$<HTMLTextAreaElement>(".sntx").forEach((el) => (el.onchange = () => {
       const i = +el.dataset.i!;
-      if (!el.value) { toast("Give it some text"); el.value = SN.list[i].text; return; }
+      if (!el.value) { toast("Give it some text"); shake(el); el.value = SN.list[i].text; return; }
       SN.list[i].text = el.value.slice(0, 4000);
       save();
     }));
-    $$<HTMLButtonElement>("[data-del]").forEach((b) => (b.onclick = () => { SN.list.splice(+b.dataset.del!, 1); save(); draw(); }));
+    $$<HTMLButtonElement>("[data-del]").forEach((b) => (b.onclick = async () => {
+      const row = b.closest<HTMLElement>(".snip-row");
+      if (row) await collapseAway(row);
+      SN.list.splice(+b.dataset.del!, 1); save(); draw();
+    }));
   };
   $<HTMLInputElement>("#snon").onchange = (e) => { SN.on = (e.target as HTMLInputElement).checked; save(); toast(SN.on ? "Shortcuts on. Try typing ;date" : "Shortcuts off"); };
   $("#snadd").onclick = () => {
@@ -2133,11 +2201,11 @@ function bindTelegram() {
   const wait = (c: { bot: string; url: string }) => {
     box.innerHTML = `
       <div class="setting"><span class="grow">Now open <b>@${esc(c.bot)}</b> and press Start<small>Waiting for you… This link works once, for 10 minutes. Open it in Telegram on this PC, or scan the code below with your phone.</small></span></div>
-      <div class="cmd"><code id="tglink">${esc(c.url)}</code><button class="mini" id="tgcopy" title="Copy">${icon("copy")}</button></div>
+      <div class="cmd"><code id="tglink">${esc(c.url)}</code><button class="mini" id="tgcopy" title="Copy">${copySwap()}</button></div>
       <div class="tgqr">${qrSvg(c.url)}<small>Point your phone's camera here, open the link, then press Start in Telegram.</small></div>
       <div class="row gap"><button class="btn primary" id="tgopen">Open in Telegram</button><button class="btn" id="tgcancel">Cancel</button></div>`;
     $("#tgopen").onclick = () => void invoke("shell_open", { target: c.url });
-    $("#tgcopy").onclick = () => invoke("clip_set", { text: c.url }).then(() => toast("Copied"));
+    $("#tgcopy").onclick = () => invoke("clip_set", { text: c.url }).then(() => { flashCopied($("#tgcopy")); toast("Copied"); });
     $("#tgcancel").onclick = () => { void invoke("tg_cancel"); void render(); };
     invoke<string>("tg_link_wait")
       .then((bot) => { toast(`Linked to @${bot}`); void render(); })
@@ -2280,7 +2348,7 @@ function workCard() {
     <div class="ws-meter" title="How OK it is to interrupt you"><i id="ws-score"></i></div>
     <p class="muted" id="ws-why">Waiting for the buddy…</p>
     <div class="stats" id="ws-f"></div>
-    <div class="row gap"><b class="grow" style="font-size:12px">Recent changes</b><button class="mini" id="ws-copy">${icon("clipboard")} Copy log</button></div>
+    <div class="row gap"><b class="grow" style="font-size:12px">Recent changes</b><button class="mini" id="ws-copy" title="Copy log">${copySwap()} Copy log</button></div>
     <ol class="ws-log" id="ws-log"></ol>
   </section>`;
 }
@@ -2309,7 +2377,7 @@ function watchWork() {
   });
   $("#ws-copy").onclick = () => {
     const txt = lastLog.map((l) => `${new Date(l.t).toISOString()}\t${l.from} -> ${l.to}\t${l.why}`).join("\n");
-    navigator.clipboard.writeText(txt).then(() => toast("Log copied"), () => toast("Couldn't copy"));
+    navigator.clipboard.writeText(txt).then(() => { flashCopied($("#ws-copy")); toast("Log copied"); }, () => { shake($("#ws-copy")); toast("Couldn't copy"); });
   };
   cleanup.push(() => { clearInterval(hb); un.then((f) => f()); });
 }
