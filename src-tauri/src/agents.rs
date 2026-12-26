@@ -130,7 +130,7 @@ fn event_line(agent: &str, event: &str, input: &str, ts: u64) -> Value {
         "event": short,
         "project": project,
         "session": session_of(&v),
-        "message": v["message"].as_str().or_else(|| v["last_assistant_message"].as_str()).or_else(|| v["prompt"].as_str()).unwrap_or(""),
+        "message": v["message"].as_str().unwrap_or(""),
         "ts": ts,
         "win": 0,
         "agent": agent,
@@ -354,9 +354,10 @@ mod tests {
         assert_eq!(v["act"], "test");
         assert_eq!(v["project"], "demo");
         assert!(!v.to_string().contains("SECRET"));
-        let stop = event_line("codex", "Stop", r#"{"session_id":"t","cwd":"C:\\x\\demo","last_assistant_message":"Done."}"#, 3);
+        let stop = event_line("codex", "Stop", r#"{"session_id":"t","cwd":"C:\\x\\demo","last_assistant_message":"SECRET DONE"}"#, 3);
         assert_eq!(stop["event"], "stop");
         assert_eq!(stop["agent"], "codex");
+        assert!(!stop.to_string().contains("SECRET"));
     }
 
     #[test]
