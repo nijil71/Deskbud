@@ -27,6 +27,7 @@ serde_json = "1"
 winreg = "0.56"
 webview2-com = "0.39"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tga", "qoi", "pnm"] }
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 rqrr = { version = "0.11.0", default-features = false }
 
 [dependencies.windows]

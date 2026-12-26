@@ -2,6 +2,7 @@ mod backup;
 mod beat;
 mod calendar;
 mod cc;
+mod agents;
 mod desk;
 mod ccnow;
 mod clip;
@@ -30,6 +31,8 @@ mod shelf;
 mod trash;
 mod update;
 mod win;
+mod skins;
+mod characters;
 mod ai;
 
 use serde::{Deserialize, Serialize};
@@ -407,6 +410,77 @@ async fn install_tool(tool: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || { let _awake = win::KeepAwake::new(); convert::install_tool(&tool) }).await.map_err(|e| e.to_string())?
 }
 
+/// User skins in the data folder's skins\ directory (sanitised packs only).
+#[tauri::command]
+fn skins_list() -> Vec<skins::SkinPack> {
+    skins::list_skins()
+}
+
+/// Create the skins folder if needed and open it in Explorer.
+#[tauri::command]
+fn skins_open_folder() -> Result<bool, String> {
+    let dir = skins::ensure_skins_dir()?;
+    Ok(win::shell_open(&dir.to_string_lossy()))
+}
+
+/// Drop a documented example pack into skins\my-first-skin\ (kept if it is already there).
+#[tauri::command]
+fn skins_create_template() -> Result<String, String> {
+    let dir = skins::create_starter()?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+/// Write a customizer look into the skins folder so it can be shared.
+#[tauri::command]
+fn skins_save_pack(id: String, name: String, palette: serde_json::Value) -> Result<String, String> {
+    let dir = skins::save_pack(&id, &name, &palette)?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+/// User character packs in the data folder's characters\ directory.
+#[tauri::command]
+fn characters_list() -> Vec<characters::CharacterPack> {
+    characters::list_characters()
+}
+
+#[tauri::command]
+fn characters_open_folder() -> Result<bool, String> {
+    let dir = characters::ensure_characters_dir()?;
+    Ok(win::shell_open(&dir.to_string_lossy()))
+}
+
+#[tauri::command]
+fn characters_create_starter() -> Result<String, String> {
+    let dir = characters::create_starter()?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+/// Import a dropped or picked folder, .zip, or skin .json.
+#[tauri::command]
+fn characters_import(path: String) -> Result<characters::ImportResult, String> {
+    characters::import_path(std::path::Path::new(&path))
+}
+
+#[tauri::command]
+async fn characters_pick_folder(app: AppHandle) -> String {
+    let owner = app.get_webview_window("panel").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(win::pick_folder(owner, "Import a character folder"));
+    });
+    tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or_default()).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn characters_pick_zip(app: AppHandle) -> String {
+    let owner = app.get_webview_window("panel").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(win::pick_one_file(owner, "Import a character .zip or skin .json"));
+    });
+    tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or_default()).await.unwrap_or_default()
+}
+
 /// A newer installer built locally by `npm run release`, if there is one.
 #[tauri::command]
 fn local_update(app: AppHandle) -> Option<update::LocalUpdate> {
@@ -569,6 +643,59 @@ fn exe_path() -> String {
 
 pub fn cc_hook(event: &str) {
     cc::hook_main(event);
+}
+
+/// `deskbud.exe --agent <codex|cursor|claude> <event>`: record it and exit (see agents.rs).
+pub fn agent_hook(agent: &str, event: &str, extra: Option<&str>) {
+    agents::hook_main(agent, event, extra);
+}
+
+#[tauri::command]
+fn agent_hooks_status(agent: String) -> bool {
+    match agent.as_str() {
+        "codex" => agents::codex_installed(),
+        "cursor" => agents::cursor_installed(),
+        _ => false,
+    }
+}
+
+#[tauri::command]
+fn agent_hooks_set(agent: String, on: bool) -> Result<bool, String> {
+    match agent.as_str() {
+        "codex" => {
+            agents::set_codex(on)?;
+            Ok(agents::codex_installed())
+        }
+        "cursor" => {
+            agents::set_cursor(on)?;
+            Ok(agents::cursor_installed())
+        }
+        _ => Err("unknown agent".into()),
+    }
+}
+
+#[tauri::command]
+fn agent_approvals_status(agent: String) -> bool {
+    match agent.as_str() {
+        "codex" => agents::codex_approvals(),
+        "cursor" => agents::cursor_approvals(),
+        _ => false,
+    }
+}
+
+#[tauri::command]
+fn agent_approvals_set(agent: String, on: bool) -> Result<bool, String> {
+    match agent.as_str() {
+        "codex" => {
+            agents::set_codex_approvals(on)?;
+            Ok(agents::codex_approvals())
+        }
+        "cursor" => {
+            agents::set_cursor_approvals(on)?;
+            Ok(agents::cursor_approvals())
+        }
+        _ => Err("unknown agent".into()),
+    }
 }
 
 #[tauri::command]
@@ -1513,6 +1640,20 @@ pub fn run() {
             inbox_answer,
             exe_path,
             claude_hooks_set,
+            agent_hooks_status,
+            agent_hooks_set,
+            agent_approvals_status,
+            agent_approvals_set,
+            skins_list,
+            skins_open_folder,
+            skins_create_template,
+            skins_save_pack,
+            characters_list,
+            characters_open_folder,
+            characters_create_starter,
+            characters_import,
+            characters_pick_folder,
+            characters_pick_zip,
             local_update,
             install_local_update,
             update_can_install,

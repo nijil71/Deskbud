@@ -4,7 +4,7 @@
 
 # Deskbud
 
-**A hand-drawn little buddy who lives on your Windows taskbar.**
+**A hand-drawn little buddy who lives on your Windows taskbar.** Built with **Rust** and **Tauri 2**, with **49 tools** and a **Claude Code** companion.
 
 He keeps you showing as Available while you grab a coffee, reminds you to drink water and rest your eyes,<br>
 runs your focus timer, converts files you drop on him, and has a personality of his own.
@@ -14,11 +14,11 @@ runs your focus timer, converts files you drop on him, and has a personality of 
 [![Platform: Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)](#install)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[**Download**](https://github.com/nijil71/Deskbud/releases/latest) · [Features](#what-he-does) · [Privacy](#privacy) · [FAQ](#faq) · [Contributing](CONTRIBUTING.md)
+[**Download**](https://github.com/nijil71/Deskbud/releases/latest) · [Live site](https://deskbud-nine.vercel.app/) · [Features](#what-he-does) · [Privacy](#privacy) · [FAQ](#faq) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
-<p align="center"><b>Free and open source.</b> No account, no tracking, no ads, no subscription. About 2 MB to download.</p>
+<p align="center"><b>Free and open source.</b> No account, no tracking, no ads, no subscription. About 3 MB to download.</p>
 
 ---
 
@@ -29,6 +29,14 @@ runs your focus timer, converts files you drop on him, and has a personality of 
 3. **Say hi.** Your buddy drops onto the taskbar, waves, and asks a few quick questions (about a minute, or Skip). Then right-click him for everything else.
 
 That's it. He starts with Windows from now on (you can turn that off in Settings).
+
+**winget:** once the package is accepted in the Windows Package Manager catalogue, `winget install nijil71.Deskbud`. Until then, use the installer above or Scoop.
+
+**Scoop:**
+
+```powershell
+scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/scoop/deskbud.json
+```
 
 **Requirements:** Windows 10 or 11, 64-bit. Nothing else. The installer adds Microsoft WebView2 if your PC is missing it.
 
@@ -77,6 +85,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 - **GitHub alerts.** Optional: he tells you when your pull request is approved or merged, when checks fail, and when someone asks for your review. Through the GitHub CLI with your own sign-in.
 - **Loose ends.** At the end of the day he lists repos with uncommitted or unpushed work, so nothing is stranded on this PC overnight.
 - **Page me from scripts.** `deskbud --page "Build finished"` makes him hold up a sign; `deskbud --ask "Deploy?"` waits for your answer. Handy for builds, scheduled tasks and AI agents.
+- **Codex and Cursor.** Optional: the same one-click hooks as Claude Code, for activity and task-done alerts. Approvals from the bubble where the agent's hook protocol supports it.
 
 **Companion**
 
@@ -86,7 +95,9 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 - **Dances to your music.** Play a song in Spotify, Apple Music, YouTube or anything else and he dances on its beat, in a style that fits: a sway for ballads, a head-nod groove for hip-hop, a bounce for pop and house, disco points, a headbang for fast rock. A drop gets a big jump.
 - **Reacts to your day.** The weather, your CPU and battery, the time of day, and your birthday.
 - **A personality.** Hobbies, moods and outfits. Blinks, breathes and watches your cursor.
-- **Light on your PC.** An installer of about 2 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
+- **Skins.** Default, Night, Color, Neon, Paper, or a pack you drop in the skins folder. Settings → Buddy. [Make a skin →](docs/SKINS.md)
+- **Looks.** Change his hair, glasses, outfit, extras and colours in Settings → Buddy, or switch to Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Drop a character folder or `.zip` there, or press **Import folder** / **Import .zip**. [Make a character →](docs/CHARACTERS.md)
+- **Light on your PC.** An installer of about 3 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
 
 **AI helpers (optional, off until you turn them on)**
 
@@ -119,7 +130,7 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 | Update check | About twice a day | GitHub (asks for the latest release) | Settings → App → Check for updates |
 | Update download | When there's a new version | GitHub (the release's installer and checksum file) | Settings → App → Install updates automatically |
 | Calendar link | Every 15 minutes, only if you add one | The calendar service the link is from (Outlook, Google, iCloud) | Settings → Work day → Meetings (remove the link) |
-| Sing along | Once per song, only if you switch it on | [LRCLIB](https://lrclib.net) (the song's title and artist) | Settings → What he gets up to → Sing along |
+| Sing along | Once per song, only if you switch it on | [LRCLIB](https://lrclib.net) (the song's title and artist) | Settings → Behavior → Sing along |
 | App updates | A few minutes after start, then every 6 hours | Microsoft's winget catalogue, through winget itself (the same check `winget upgrade` makes); updates download only when you click Update | Settings → Right-click menu → App updates |
 | Video downloads | Only when you click Video or MP3 | The video site, through yt-dlp | Don't click it |
 | AI model downloads | Once, when you switch on an AI helper that needs a model you don't have | GitHub and Hugging Face (the pinned files listed in [docs/AI.md](docs/AI.md)) | Leave the AI helpers off |

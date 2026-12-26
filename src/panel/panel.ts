@@ -11,6 +11,14 @@ import {
   loadSettings, saveSettings, loadNotes, saveNotes, uid, today, onSettings, loadMemory, saveMemory, assignDeep, HUSH_DEFAULTS,
   type Settings, type Note,
 } from "../shared/settings";
+import { allSkins, refreshCustomSkins, resolveSkinId } from "../shared/skins";
+import {
+  COLOR_LABELS, EXTRA_LABELS, EXTRAS, GLASSES_LABELS, GLASSES_STYLES, HAIR_LABELS, HAIR_STYLES,
+  LOOK_COLORS, OUTFIT_LABELS, OUTFITS, lookAsSkin, normalizeLook, paletteWithLook, resetLookColors,
+} from "../shared/look";
+import {
+  BUILTIN_CHARACTER, allCharacters, refreshCustomCharacters, resolveCharacterId,
+} from "../shared/characters";
 import { geocode } from "../services/weather";
 import { fetchNews, matches, hnThread, ago, type Feed, type Story } from "../services/news";
 import { loadActivity, loadHistory, standup, appBreakdown, fmtDur, fmtMin, type DayLog } from "../services/activity";
@@ -86,6 +94,30 @@ let current: Tab = "focus";
 let cleanup: (() => void)[] = [];
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+/** Give SVG thumbs an intrinsic size and viewBox so object-fit can center imported packs. */
+function charThumbSrc(thumb: string): string {
+  let svg = thumb.trim();
+  if (svg.startsWith("data:image/svg+xml")) {
+    const comma = svg.indexOf(",");
+    if (comma < 0) return thumb;
+    const payload = svg.slice(comma + 1);
+    svg = svg.includes(";base64,") ? atob(payload) : decodeURIComponent(payload);
+  } else if (svg.startsWith("data:")) {
+    return thumb;
+  }
+  if (svg.startsWith("<svg")) {
+    if (!/\sviewBox=/i.test(svg)) {
+      const w = svg.match(/\swidth=["']?([\d.]+)/i)?.[1];
+      const h = svg.match(/\sheight=["']?([\d.]+)/i)?.[1];
+      svg = svg.replace("<svg", `<svg viewBox="0 0 ${w && h ? `${w} ${h}` : "160 200"}"`);
+    }
+    if (!/\swidth=/i.test(svg)) svg = svg.replace("<svg", '<svg width="160" height="200"');
+    if (!/\sheight=/i.test(svg)) svg = svg.replace("<svg", '<svg height="200"');
+  } else {
+    return thumb;
+  }
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => view.querySelector(sel) as T;
 const $$ = <T extends HTMLElement = HTMLElement>(sel: string) => Array.from(view.querySelectorAll(sel)) as T[];
 const save = async () => { await saveSettings(S); };
@@ -147,20 +179,19 @@ async function focus() {
       </div>
       <input id="ftask" class="task-in" maxlength="80" placeholder="What are you working on? (optional)">
       ${recent.length ? `<div class="chips" id="frecent">${recent.map((t) => `<button class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div>` : ""}
-      <div class="row gap" id="fbtns"></div>
+      <div id="fbtns"></div>
       <div class="chips" id="presets">
         ${[10, 15, 25, 45, 60].map((m) => `<button class="chip" data-m="${m}">${m} min</button>`).join("")}
       </div>
     </section>
     <section class="card">
-      <h3>Session setup</h3>
+      <h3>Timer lengths</h3>
       <div class="grid2">
         <label>Focus <span><input type="number" id="fw" min="5" max="180" value="${S.focus.work}"> min</span></label>
         <label>Short break <span><input type="number" id="fs" min="1" max="30" value="${S.focus.short}"> min</span></label>
         <label>Long break <span><input type="number" id="fl" min="5" max="60" value="${S.focus.long}"> min</span></label>
         <label>Rounds before long <span><input type="number" id="fr" min="2" max="8" value="${S.focus.rounds}"></span></label>
       </div>
-      <p class="muted">During focus your buddy sits with a laptop & headphones, stays quiet and holds reminders until the break.</p>
     </section>
     <p class="muted go-set"><a href="#" id="fset">${icon("gear")} Focus guard and background noise</a></p>`;
   const fg = $(".fg") as unknown as SVGCircleElement;
@@ -179,6 +210,7 @@ async function focus() {
     if (running) ti.value = st.task ?? "";
     $("#frecent")?.classList.toggle("dim", running);
     const btn = (a: string, l: string, cls = "") => `<button class="btn ${cls}" data-a="${a}">${l}</button>`;
+    $("#fbtns").classList.toggle("run", st.phase !== "idle");
     $("#fbtns").innerHTML = st.phase === "idle"
       ? btn("start", `${icon("play")} Start focus`, "primary") + btn("break", `${icon("coffee")} Take a break`)
       : (st.paused ? btn("resume", `${icon("play")} Resume`, "primary") : btn("pause", `${icon("pause")} Pause`, "primary")) + btn("skip", `${icon("skip")} Skip`) + btn("stop", `${icon("stop")} Stop`);
@@ -387,7 +419,7 @@ async function notes() {
 async function clipboard() {
   let q = "";
   const row = (t: string, i: number, pinned: boolean) => `
-      <li class="clip${pinned ? " pinned" : ""}" data-i="${i}" title="Click to copy">
+      <li class="clip${pinned ? " pinned" : ""}" data-i="${i}" tabindex="0" title="Click to copy">
         <pre>${esc(t.length > 400 ? t.slice(0, 400) + "…" : t)}</pre>
         <button class="mini pin" data-pin="${i}" title="${pinned ? "Unpin" : "Pin: keep it, even after a restart"}" aria-pressed="${pinned}">${icon("star")}</button>
         ${pinned ? "" : `<button class="mini" data-del="${i}" title="Remove">${icon("x")}</button>`}
@@ -400,8 +432,10 @@ async function clipboard() {
     $("#cl").innerHTML = (p.length ? `<li class="clip-h">${icon("star")} Pinned</li>` + p.map((t, i) => row(t, i, true)).join("") + (f.length ? `<li class="clip-h">Recent</li>` : "") : "")
       + (f.length ? f.map((t, i) => row(t, p.length + i, false)).join("")
         : p.length ? "" : `<li class="empty">${items.length ? "Nothing matches." : "Copy some text and it'll show up here (last 30, kept in memory only). Star one to keep it."}</li>`);
-    $$("#cl .clip").forEach((li) => {
+    const clips = $$("#cl .clip");
+    clips.forEach((li, k) => {
       const t = all[+li.dataset.i!];
+      const copy = async () => { await invoke("clip_set", { text: t }); toast("Copied to clipboard"); draw(); };
       li.onclick = async (e) => {
         const el = e.target as HTMLElement;
         if (el.closest("[data-del]")) { await invoke("clip_remove", { text: t }); draw(); return; }
@@ -410,7 +444,15 @@ async function clipboard() {
           try { await invoke("clip_pin", { text: t, on }); toast(on ? "Pinned. It's kept, encrypted, on this PC" : "Unpinned"); } catch (err) { toast(String(err)); }
           draw(); return;
         }
-        await invoke("clip_set", { text: t }); toast("Copied to clipboard"); draw();
+        await copy();
+      };
+      li.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); void copy(); }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const next = clips[k + (e.key === "ArrowDown" ? 1 : -1)];
+          next?.focus();
+        }
       };
     });
   };
@@ -422,6 +464,9 @@ async function clipboard() {
   $<HTMLInputElement>("#pp").onchange = (e) => { S.plainPaste = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#scl").onchange = (e) => { S.smartClip = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#cq").oninput = (e) => { q = (e.target as HTMLInputElement).value; draw(); };
+  $<HTMLInputElement>("#cq").onkeydown = (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); $<HTMLElement>("#cl .clip")?.focus(); }
+  };
   $("#cc").onclick = async () => { await invoke("clip_remove", { text: null }); draw(); };
   $<HTMLInputElement>("#cq").focus();
   listen("clipboard", () => draw()).then((u) => cleanup.push(u));
@@ -444,6 +489,9 @@ let phoneRedrawText: (() => void) | null = null;
 let phoneDrawFiles: (() => void) | null = null;
 let phoneTake: ((paths: string[]) => void) | null = null;
 let phoneDragging: ((on: boolean) => void) | null = null;
+/** set while Settings → Buddy is open: import a dropped pack path */
+let packTake: ((paths: string[]) => void) | null = null;
+let packDragging: ((on: boolean) => void) | null = null;
 
 const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 const isUrl = (t: string) => /^https?:\/\/\S+$/i.test(t.trim());
@@ -787,7 +835,7 @@ async function day() {
     </section>
     ${privacyCard(A, d.day)}`;
 
-  const svg = comicSvg(d, { name: S.userName, isToday, shift: { start: S.keep.startMin, end: S.keep.endMin } });
+  const svg = comicSvg(d, { name: S.userName, skin: S.skin, look: S.look, isToday, shift: { start: S.keep.startMin, end: S.keep.endMin } });
   $("#comic").innerHTML = svg;
   bindModeSwitch();
   $("#dprev").onclick = () => { dayIdx++; day(); };
@@ -931,6 +979,12 @@ function bindPrivacy(dayKey?: string) {
 
 // ------------------------------------------------------------------ News (Hacker News)
 
+/** Story-shaped placeholders while Hacker News loads, matching the loaded row layout. */
+function newsSkeleton() {
+  return `<li class="sr-only">Loading Hacker News…</li>` + Array.from({ length: 8 }, () =>
+    `<li class="story skel" aria-hidden="true"><span class="rank"></span><div class="grow"><span class="sk-line sk-title"></span><span class="sk-line sk-meta"></span></div></li>`).join("");
+}
+
 function news() {
   const N = S.news;
   const FEEDS: [Feed, string][] = [["top", "Top"], ["best", "Best"], ["new", "New"], ["show", "Show"], ["ask", "Ask"]];
@@ -940,24 +994,41 @@ function news() {
       <span class="seg">${FEEDS.map(([f, l]) => `<button class="segb ${N.feed === f ? "on" : ""}" data-feed="${f}">${l}</button>`).join("")}</span>
       <button class="mini" id="nrf" title="Refresh">${icon("refresh")}</button>
     </div>
-    <ol class="stories" id="stories"><li class="muted">Loading Hacker News…</li></ol>
+    <ol class="stories" id="stories" aria-busy="true" aria-label="Hacker News stories">${newsSkeleton()}</ol>
     <p class="muted go-set"><a href="#" id="nset">${icon("gear")} Stories he shares, and your interests</a></p>`;
   const list = $("#stories");
   const load = async (fresh = false) => {
-    list.innerHTML = `<li class="muted">Loading Hacker News…</li>`;
+    list.setAttribute("aria-busy", "true");
+    list.innerHTML = newsSkeleton();
     let items: Story[] = [];
     try { items = await fetchNews(S.news.feed, 30, fresh); } catch { /* offline */ }
+    list.removeAttribute("aria-busy");
     if (!items.length) { list.innerHTML = `<li class="muted">Couldn't reach Hacker News. Check your connection and hit refresh.</li>`; return; }
     list.innerHTML = items.map((st, i) => {
       const kw = matches(st.title, S.news.keywords);
-      return `<li class="story ${kw ? "hot" : ""}">
+      return `<li class="story ${kw ? "hot" : ""}" tabindex="0" role="link" data-u="${esc(st.url)}" aria-label="${esc(st.title)}">
         <span class="rank">${i + 1}</span>
         <div class="grow">
-          <a data-u="${esc(st.url)}">${esc(st.title)}</a>${st.domain ? ` <small class="dom">${esc(st.domain)}</small>` : ""}
-          <div class="meta">${icon("arrowUp")}${st.score} · <a data-u="${esc(hnThread(st.id))}">${icon("chat")}${st.comments}</a> · ${ago(st.time)} · ${esc(st.by)}${kw ? ` · <b class="tag">${esc(kw)}</b>` : ""}</div>
+          <span class="story-title">${esc(st.title)}</span>${st.domain ? ` <small class="dom">${esc(st.domain)}</small>` : ""}
+          <div class="meta">${icon("arrowUp")}${st.score} · <a data-thread="${esc(hnThread(st.id))}">${icon("chat")}${st.comments}</a> · ${ago(st.time)} · ${esc(st.by)}${kw ? ` · <b class="tag">${esc(kw)}</b>` : ""}</div>
         </div></li>`;
     }).join("");
-    list.querySelectorAll<HTMLElement>("[data-u]").forEach((a) => (a.onclick = () => open(a.dataset.u!)));
+    const stories = $$("#stories .story");
+    stories.forEach((row, k) => {
+      const go = () => open(row.dataset.u!);
+      row.onclick = (e) => {
+        const thread = (e.target as HTMLElement).closest<HTMLElement>("[data-thread]");
+        if (thread) { e.preventDefault(); open(thread.dataset.thread!); return; }
+        go();
+      };
+      row.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          stories[k + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+        }
+      };
+    });
   };
   $$("[data-feed]").forEach((b) => (b.onclick = () => {
     S.news.feed = b.dataset.feed as Feed; save();
@@ -981,7 +1052,7 @@ function fuzzy(q: string, s: string) {
   return i === q.length ? 1 : 0;
 }
 
-type LaunchRow = { name: string; target: string; i: number; kind: string; l?: Listener };
+type LaunchRow = { name: string; target: string; i: number; kind: string; l?: Listener; id?: string };
 
 function launcher() {
   let sel = 0;
@@ -990,12 +1061,11 @@ function launcher() {
   let armed = "";
   const loadPorts = () => invoke<Listener[]>("ports_list").then((p) => { ports = p; draw(); }).catch(() => {});
   view.innerHTML = `
-    <input id="lq" class="search" placeholder="Type to launch an app, folder, URL, or a port like 3000…" autocomplete="off">
+    <input id="lq" class="search" placeholder="Type to launch an app, a Deskbud tool, a folder, URL, or a port like 3000…" autocomplete="off">
     <ul class="list launch" id="ll"></ul>
     <section class="card">
       <h3>Pin something</h3>
       <div class="row gap"><input id="pn" placeholder="Name" style="width:34%"><input id="pt" class="grow" placeholder="Path, app.exe, URL or shell:…"><button class="btn primary" id="padd">Pin</button></div>
-      <p class="muted">Tip: press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> anywhere to open this.</p>
     </section>`;
   const q = $<HTMLInputElement>("#lq");
   const results = () => {
@@ -1027,14 +1097,17 @@ function launcher() {
       if (looksPath) extra.push({ name: `Open ${v}`, target: /^www\./i.test(v) ? `https://${v}` : v, i: -1, kind: "open" });
       extra.push({ name: `Search the web for “${v}”`, target: `https://www.bing.com/search?q=${encodeURIComponent(v)}`, i: -1, kind: "web" });
     }
-    return [...pins.map((p) => ({ ...p, kind: "pin" })), ...extra] as LaunchRow[];
+    const tools: LaunchRow[] = (v ? searchHelp(v) : []).slice(0, 8).map((h) => ({
+      name: h.title, target: withKeys(h.how), i: -1, kind: "tool", id: h.id,
+    }));
+    return [...tools, ...pins.map((p) => ({ ...p, kind: "pin" })), ...extra] as LaunchRow[];
   };
   const draw = () => {
     const r = results();
     sel = Math.min(sel, Math.max(0, r.length - 1));
     $("#ll").innerHTML = r.map((it, k) => `
-      <li class="${k === sel ? "sel" : ""}" data-k="${k}">
-        <span class="ico">${icon(it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : iconFor(it.target))}</span>
+      <li class="${k === sel ? "sel" : ""}" data-k="${k}" tabindex="-1">
+        <span class="ico">${icon(it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : it.kind === "tool" ? (HELP.find((h) => h.id === it.id)?.icon ?? "zap") : iconFor(it.target))}</span>
         <span class="grow"><b>${esc(it.name)}</b><small>${esc(it.target)}</small></span>
         ${it.kind === "pin" ? `<button class="mini" data-unpin="${it.i}" title="Unpin">${icon("x")}</button>` : `<kbd>${icon("enter")}</kbd>`}
       </li>`).join("") || `<li class="empty">Nothing pinned matches.</li>`;
@@ -1043,9 +1116,18 @@ function launcher() {
       if (un) { S.launcher.splice(+un.dataset.unpin!, 1); save().then(draw); return; }
       go(r[+li.dataset.k!]);
     }));
+    $$("#ll li.sel")[0]?.scrollIntoView({ block: "nearest" });
   };
   const go = async (it?: LaunchRow) => {
     if (!it || it.kind === "info") return;
+    if (it.kind === "tool") {
+      const h = HELP.find((x) => x.id === it.id);
+      if (!h) return;
+      if (h.try && "tab" in h.try) { show(h.try.tab); return; }
+      if (h.try && "act" in h.try) { void emit("help-try", h.try.act); void win.close(); return; }
+      helpQuery = h.title; show("help");
+      return;
+    }
     if (it.kind === "port" && it.l) {
       const key = `${it.l.pid}:${it.l.port}`;
       if (armed !== key) { armed = key; draw(); return; } // stopping takes a second Enter (or click)
@@ -1142,9 +1224,20 @@ async function settings() {
   const tm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
   let auto = false;
   try { auto = await autoIs(); } catch { /* dev mode */ }
+  await refreshCustomSkins();
+  await refreshCustomCharacters();
+  const skinId = resolveSkinId(S.skin);
+  if (skinId !== S.skin) { S.skin = skinId; void saveSettings(S); }
+  const charId = resolveCharacterId(S.character);
+  if (charId !== S.character) { S.character = charId; void saveSettings(S); }
+  S.look = normalizeLook(S.look);
   const ccOn = await invoke<boolean>("claude_hooks_status").catch(() => false);
   const apOn = await invoke<boolean>("claude_approvals_status").catch(() => false);
   const usOn = await invoke<boolean>("claude_usage_status").catch(() => false);
+  const cxOn = await invoke<boolean>("agent_hooks_status", { agent: "codex" }).catch(() => false);
+  const cuOn = await invoke<boolean>("agent_hooks_status", { agent: "cursor" }).catch(() => false);
+  const cxAp = await invoke<boolean>("agent_approvals_status", { agent: "codex" }).catch(() => false);
+  const cuAp = await invoke<boolean>("agent_approvals_status", { agent: "cursor" }).catch(() => false);
   const exe = await invoke<string>("exe_path").catch(() => "deskbud.exe");
   const mem = await loadMemory();
   if (current !== "settings") return; // switched tabs while loading
@@ -1155,8 +1248,8 @@ async function settings() {
   const mutedN = Object.keys(mem.muted).length;
   const bday = S.birthday && /^\d{2}-\d{2}$/.test(S.birthday) ? `${new Date().getFullYear()}-${S.birthday}` : "";
   const group = (g: string, body: string) => {
-    const [, name, , about] = SGROUPS.find((x) => x[0] === g)!;
-    return `<div class="sgroup" data-g="${g}"><h2 class="sg-h">${name}</h2><p class="sg-p">${about}</p>${body}</div>`;
+    const [, name] = SGROUPS.find((x) => x[0] === g)!;
+    return `<div class="sgroup" data-g="${g}"><h2 class="sg-h">${name}</h2>${body}</div>`;
   };
 
   preview?.destroy(); preview = null;
@@ -1184,11 +1277,48 @@ async function settings() {
     <section class="card look-card">
       <div class="try-on" id="tryon" aria-hidden="true"><i class="try-bar"></i></div>
       <div class="look-opts">
-        <h3>${icon("palette")} His look</h3>
-        <div class="looks">
-          ${(["ink", "night", "color"] as const).map((s) => `<button class="look ${S.skin === s ? "on" : ""}" data-skin="${s}" aria-pressed="${S.skin === s}"><i class="sk-${s}"></i>${s === "ink" ? "Ink" : s === "night" ? "Night" : "Color"}</button>`).join("")}
+        <h3>${icon("palette")} Appearance</h3>
+        <h4 class="look-subhead">Character</h4>
+        <div class="looks" id="chars">
+          ${allCharacters().map((c) => `<button class="look ${S.character === c.id ? "on" : ""}" data-char="${esc(c.id)}" aria-pressed="${S.character === c.id}">${c.thumb ? `<img class="char-thumb" alt="" src="${charThumbSrc(c.thumb)}">` : ""}<span>${esc(c.name)}</span></button>`).join("")}
+        </div>
+        <div class="pack-drop" id="ch-drop">
+          <span>${icon("upload")} Drop a folder, .zip, or skin .json</span>
+          <div class="skin-acts">
+            <button type="button" class="btn" id="ch-folder">Import folder</button>
+            <button type="button" class="btn" id="ch-zip">Import .zip</button>
+            <button type="button" class="btn subtle" id="ch-open">Open folder</button>
+          </div>
+          <p class="muted" id="ch-msg" hidden></p>
+        </div>
+        <div class="skin-acts">
+          <button type="button" class="btn" id="ch-reload">Reload</button>
+          <button type="button" class="btn" id="ch-tmpl">Create starter character</button>
+        </div>
+        <div id="builtin-look" ${S.character !== BUILTIN_CHARACTER ? "hidden" : ""}>
+        <h4 class="look-subhead">Skin</h4>
+        <div class="looks" id="skins">
+          ${allSkins().map((s) => `<button class="look ${S.skin === s.id ? "on" : ""}" data-skin="${esc(s.id)}" aria-pressed="${S.skin === s.id}" title="${esc(s.author ? `${s.name} · ${s.author}` : s.name)}"><i style="background:${s.palette.skin};border-color:${s.palette.ink}"><b style="background:${s.palette.hair}"></b></i>${esc(s.name)}</button>`).join("")}
+        </div>
+        <div class="skin-acts">
+          <button type="button" class="btn" id="sk-open">Open skins folder</button>
+          <button type="button" class="btn" id="sk-reload">Reload</button>
+          <button type="button" class="btn" id="sk-tmpl">Create starter template</button>
+        </div>
+        ${row("Hairstyle", "", `<select id="lk-hair" aria-label="Hairstyle">${HAIR_STYLES.map((v) => `<option value="${v}" ${S.look.hair === v ? "selected" : ""}>${HAIR_LABELS[v]}</option>`).join("")}</select>`)}
+        ${row("Glasses", "", `<select id="lk-glass" aria-label="Glasses">${GLASSES_STYLES.map((v) => `<option value="${v}" ${S.look.glasses === v ? "selected" : ""}>${GLASSES_LABELS[v]}</option>`).join("")}</select>`)}
+        ${row("Outfit", "", `<select id="lk-fit" aria-label="Outfit">${OUTFITS.map((v) => `<option value="${v}" ${S.look.outfit === v ? "selected" : ""}>${OUTFIT_LABELS[v]}</option>`).join("")}</select>`)}
+        ${row("Extras", "", `<select id="lk-extra" aria-label="Extras">${EXTRAS.map((v) => `<option value="${v}" ${S.look.extra === v ? "selected" : ""}>${EXTRA_LABELS[v]}</option>`).join("")}</select>`)}
+        <div class="look-colors" id="lk-colors">
+          ${LOOK_COLORS.map((k) => {
+            const pal = paletteWithLook(S.skin, S.look);
+            return `<label class="swatch"><input type="color" data-col="${k}" value="${pal[k]}" aria-label="${COLOR_LABELS[k]}"><span>${COLOR_LABELS[k]}</span></label>`;
+          }).join("")}
+          <button type="button" class="btn" id="lk-reset">Reset</button>
+          <button type="button" class="btn" id="lk-save">Save as skin</button>
         </div>
         ${row("Accessory", "", `<select id="acc" aria-label="Accessory">${[["auto", "Automatic"], ["none", "None"], ["cap", "Cap"], ["headphones", "Headphones"], ["sunglasses", "Sunglasses"], ["crown", "Crown"], ["party", "Party hat"]].map(([v, l]) => `<option value="${v}" ${S.accessory === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
+        </div>
         ${row("Size", "", `<input type="range" id="sz" aria-label="Size" min="0.7" max="1.4" step="0.05" value="${S.size}">`)}
         ${row("Outline", hint("A light edge, so dark wallpapers don't swallow him."), sw("outl", S.outline))}
       </div>
@@ -1202,21 +1332,21 @@ async function settings() {
         <div><b>${lunch}</b><small>your usual lunch</small></div>
       </div>
       ${row("Your name", hint("Used in greetings. Stays on this PC."), `<input id="un" placeholder="optional" value="${esc(S.userName)}" style="width:150px">`)}
-      ${row("Birthday", hint("Expect a party"), `<input type="date" id="bd" value="${bday}">`)}
+      ${row("Birthday", "", `<input type="date" id="bd" value="${bday}">`)}
       ${mutedN ? row("Muted suggestions", hint(`${mutedN} kind${mutedN > 1 ? "s" : ""} of suggestion you waved away twice`), `<button class="btn" id="unmute">Unmute all</button>`) : ""}
     </section>
 
     <section class="card">
-      <h3>${icon("hand")} What he gets up to</h3>
+      <h3>${icon("hand")} Behavior</h3>
       ${row("Roam around & climb windows", "", sw("ro", S.roam))}
-      ${row("Smooth movement", hint("Smoother walking and climbing. Turn off if anything looks odd.", "He moves inside a see-through window that covers his screen, instead of the window moving with him."), sw("smv", S.smoothMove))}
+      ${row("Smooth movement", hint("Turn off if walking or climbing looks odd.", "He moves inside a see-through window that covers his screen, instead of the window moving with him."), sw("smv", S.smoothMove))}
       ${row("React to my desktop", hint("He grabs files you copy, catches downloads and screenshots, holds up a USB stick when you plug it in.", "Plus: sweeps up when you empty the Recycle Bin, warns when your drive is nearly full or the internet drops, and points out Caps Lock. Each comes with buttons: zip what you copied, eject the drive, open the download."), sw("desk", S.deskReact))}
       ${row("Stay on one screen", hint("With more than one monitor, he stays where you put him.", "No wandering over and no following you. Drag him to another screen and he stays there instead."), sw("one", S.oneScreen))}
       ${row("Daily life", hint("He gets bored, curious or tired, and does something about it.", "A coffee by the clock, a book in his favourite spot (where you pet him most), a wander, a visit to your window, a nap. Off: he just picks little things at random."), sw("life", S.life))}
-      ${row("Dance to music", hint("Dances to the beat of whatever's playing.", "To find the beat he listens to your PC's sound output while music plays; it's analysed in memory and never recorded, stored or sent. Never during calls."), sw("dnc", S.dance))}
+      ${row("Dance to music", hint("Listens to this PC's sound output. Nothing is recorded or sent.", "The beat is analysed in memory only. Never during calls."), sw("dnc", S.dance))}
       ${row("Sing along", hint("Shows the song's words, line by line, in time.", "The lyrics come from LRCLIB, a free lyrics site, so the song's title and artist are sent there. Not during calls, focus rounds or Quiet mode, and never over something he's telling you."), sw("sing", S.singAlong))}
       ${row("Cursor games", hint("Wiggle the cursor near him and he chases it.", "Rest it above his head and he jumps for it; high fives when you come back."), sw("pcur", S.play.cursor))}
-      ${row("Type along with me", hint("He types on his little laptop in rhythm with you.", "Only counts keystrokes, never which keys, and nothing is stored."), sw("ptyp", S.play.typing))}
+      ${row("Type along with me", hint("Counts keystrokes only, never which keys. Nothing is stored."), sw("ptyp", S.play.typing))}
       <p class="muted">Also try: click his hair, glasses, nose, tummy or feet · drop a file, folder, link or text on him.</p>
     </section>
 
@@ -1268,7 +1398,7 @@ async function settings() {
 
     <section class="card">
       <h3>${icon("sparkles")} During calls</h3>
-      ${row("Pause music and videos", hint("Paused when a call starts, played again when it ends.", "Spotify, a YouTube tab, any player that shows in Windows' media controls. Things you paused yourself stay paused."), sw("cpau", S.callPause))}
+      ${row("Pause music and videos", hint("Things you paused yourself stay paused.", "Spotify, a YouTube tab, any player that shows in Windows' media controls."), sw("cpau", S.callPause))}
       ${row("Turn down background apps", hint("Slows the apps below, so your call gets the CPU first.", "They go into Windows' Efficiency mode (the green leaf in Task Manager) while your microphone is in use: they keep working, just slower, and get their speed back when the call ends. Call apps, browsers and Windows itself are never touched."), sw("hon", S.hush.on))}
       ${subs("hsubs", S.hush.on, `
         ${row("Programs to turn down", hint("File names, comma separated."), `<button class="btn" id="hdef">Reset</button>`)}
@@ -1319,10 +1449,24 @@ async function settings() {
       ${subs("ccsubs", ccOn, `
         ${row("Act out what Claude is doing", hint("He reads, types, hammers or tests along with each session.", "A book while it reads files, typing while it edits, a hammer for builds, a flask for tests, and a \"Your turn\" sign when it's waiting. More sessions get a little helper each at his feet; click one to go to that session. Only the kind of tool is recorded, never the command or file."), sw("cshow", S.claudeShow))}
         ${row("Allow or deny Claude's requests from my bubble", hint("Allow, Deny or In terminal. I never answer on my own.", "If you're away, or already in your terminal or editor, Claude asks in the terminal as usual."), sw("cap", apOn))}
-        ${row("Show my plan usage", hint("Your 5-hour and weekly Claude use, with a heads-up at 80 % and 95 %.", "Read from Claude Code's status line (your own status line keeps working). Only the two percentages and reset times are saved."), sw("cus", usOn))}
+        ${row("Show my plan usage", hint("Your 5-hour and weekly Claude use, plus session cost and context when Claude sends them.", "Read from Claude Code's status line (your own status line keeps working). Plan percentages, reset times, session cost and context use are saved on this PC only."), sw("cus", usOn))}
         ${row("Sound when Claude is waiting", hint("Once you've been in another window for 2 minutes.", "A chime once, or soft waiting music until you go back (at most 3 minutes). Never during calls or in Quiet mode."),
           `<select id="cwait">${[["off", "Off"], ["chime", "A chime"], ["music", "Waiting music"]].map(([v, l]) => `<option value="${v}" ${S.claudeWait === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}`)}
       <p class="muted" id="cchMsg"></p>
+    </section>
+
+    <section class="card">
+      <h3>${icon("laptop")} Codex CLI</h3>
+      ${row("Tell me when Codex finishes or needs me", hint("Adds hooks to ~/.codex/hooks.json (a backup is kept). After connecting, trust them with /hooks in Codex.", "Same file-based hooks as Claude Code: no server. Codex asks you to review new hooks once."), sw("cxh", cxOn))}
+      ${subs("cxsubs", cxOn, row("Allow or deny Codex requests from my bubble", hint("Uses Codex's PermissionRequest hook. I never answer on my own."), sw("cxap", cxAp)))}
+      <p class="muted" id="cxMsg"></p>
+    </section>
+
+    <section class="card">
+      <h3>${icon("laptop")} Cursor</h3>
+      ${row("Tell me when Cursor finishes or needs me", hint("Adds hooks to ~/.cursor/hooks.json (a backup is kept).", "Activity, tool use and task-done. Cursor reloads hooks from that file."), sw("cuh", cuOn))}
+      ${subs("cusubs", cuOn, row("Allow or deny Cursor shell and MCP requests from my bubble", hint("Uses beforeShellExecution and beforeMCPExecution. Unanswered requests stay as Ask.", "This hook runs before each shell command or MCP tool, so leave it off unless you want Deskbud in that path."), sw("cuap", cuAp)))}
+      <p class="muted" id="cuMsg"></p>
     </section>
 
     <section class="card">
@@ -1334,11 +1478,12 @@ async function settings() {
     </section>
 
     <section class="card">
-      <h3>${icon("terminal")} Page me from scripts</h3>
+      <h3>${icon("terminal")} Scripts</h3>
       <p class="muted">Any script, build or agent on this PC can tap me on the shoulder, or ask a yes/no question and wait for your click. <button type="button" class="more-b">Show how</button><span class="more-t" hidden>
         <span class="cmd"><code id="cmdPage">${esc(`& "${exe}" --page "Build finished" --from CI`)}</code><button class="mini" data-copy="cmdPage" title="Copy">${icon("copy")}</button></span>
         <span class="cmd"><code id="cmdAsk">${esc(`$a = & "${exe}" --ask "Deploy to prod?" --yes Deploy --no Wait`)}</code><button class="mini" data-copy="cmdAsk" title="Copy">${icon("copy")}</button></span>
-        PowerShell shown. Capture the output (<code>$a = …</code>, or <code>a=$(…)</code> in bash) so the shell waits for your answer: exit code 0 for yes, 1 for no, 2 for no answer.</span></p>
+        PowerShell shown. Capture the output (<code>$a = …</code>, or <code>a=$(…)</code> in bash) so the shell waits for your answer: exit code 0 for yes, 1 for no, 2 for no answer.
+        Any CLI agent can also send activity: <code>deskbud --agent codex stop</code> or <code>deskbud --agent cursor stop</code>, with the hook JSON on stdin. Claude Code still uses <code>deskbud --cc …</code>.</span></p>
     </section>`)}
 
     ${group("app", `
@@ -1380,7 +1525,7 @@ async function settings() {
 
   /** he's only loaded, and only moves, while his section is on screen */
   let previewLoad = false;
-  const lookNow = (react?: "skin" | "hat" | "size") => preview?.look({ skin: S.skin, accessory: S.accessory, outline: S.outline, size: +$<HTMLInputElement>("#sz").value }, react);
+  const lookNow = (react?: "skin" | "hat" | "size") => preview?.look({ skin: S.skin, accessory: S.accessory, outline: S.outline, size: +($<HTMLInputElement>("#sz")?.value ?? S.size), look: S.look, character: S.character }, react);
   const tryOn = () => {
     const box = $("#tryon"), seen = box.offsetParent !== null;
     if (preview) { preview.show(seen); return; }
@@ -1393,7 +1538,7 @@ async function settings() {
       preview.show(box.offsetParent !== null);
     }).catch((e) => console.warn("preview:", e));
   };
-  cleanup.push(() => { preview?.destroy(); preview = null; });
+  cleanup.push(() => { preview?.destroy(); preview = null; packTake = null; packDragging = null; });
   for (const g of EXTRA_GROUPS) { const off = g.bind(view, GH); if (off) cleanup.push(off); }
   // ---- search: every word has to appear in a card's title or in one of its rows (hints included);
   // a card whose title matches shows whole, otherwise only its matching rows
@@ -1457,11 +1602,111 @@ async function settings() {
   $<HTMLInputElement>("#bd").onchange = (e) => { const v = (e.target as HTMLInputElement).value; S.birthday = v ? v.slice(5) : ""; save(); };
   const um = document.getElementById("unmute");
   if (um) um.onclick = async () => { const m = await loadMemory(); m.muted = {}; m.dismissed = {}; await saveMemory(m); toast("All suggestions unmuted"); settings(); };
-  $$(".look").forEach((b) => (b.onclick = () => {
-    S.skin = b.dataset.skin as Settings["skin"];
-    $$(".look").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+  $$("#chars .look").forEach((b) => (b.onclick = () => {
+    S.character = b.dataset.char || BUILTIN_CHARACTER;
+    $$("#chars .look").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+    const box = document.getElementById("builtin-look");
+    if (box) box.hidden = S.character !== BUILTIN_CHARACTER;
     lookNow("skin"); save();
   }));
+  $$("#skins .look").forEach((b) => (b.onclick = () => {
+    S.skin = b.dataset.skin || "ink";
+    $$("#skins .look").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+    lookNow("skin"); save();
+  }));
+  const reloadChars = async (note?: string) => {
+    await refreshCustomCharacters();
+    const id = resolveCharacterId(S.character);
+    if (id !== S.character) { S.character = id; await save(); }
+    await emit("characters-changed");
+    if (note) toast(note);
+    settings();
+  };
+  const sayImport = (text: string, bad = false) => {
+    const el = document.getElementById("ch-msg");
+    if (!el) { toast(text); return; }
+    el.hidden = false;
+    el.textContent = text;
+    el.classList.toggle("bad", bad);
+  };
+  const importPath = async (path: string) => {
+    try {
+      const got = await invoke<{ kind: string; id: string; name: string }>("characters_import", { path });
+      if (got.kind === "skin") {
+        await refreshCustomSkins();
+        S.skin = got.id;
+        S.character = BUILTIN_CHARACTER;
+        await save();
+        await emit("skins-changed");
+        sayImport(`Imported skin ${got.name}`);
+      } else {
+        await refreshCustomCharacters();
+        S.character = got.id;
+        await save();
+        await emit("characters-changed");
+        sayImport(`Imported ${got.name}`);
+      }
+      settings();
+    } catch (e) {
+      sayImport(String(e).replace(/^Error:\s*/, "") || "That isn't a character pack.", true);
+    }
+  };
+  packTake = (paths) => { if (paths[0]) void importPath(paths[0]); };
+  packDragging = (on) => document.getElementById("ch-drop")?.classList.toggle("over", on);
+  $("#ch-folder").onclick = async () => {
+    const path = await invoke<string>("characters_pick_folder").catch(() => "");
+    if (path) void importPath(path);
+  };
+  $("#ch-zip").onclick = async () => {
+    const path = await invoke<string>("characters_pick_zip").catch(() => "");
+    if (path) void importPath(path);
+  };
+  $("#ch-open").onclick = () => invoke("characters_open_folder").catch(() => toast("Couldn't open the characters folder"));
+  $("#ch-reload").onclick = () => void reloadChars("Characters reloaded");
+  $("#ch-tmpl").onclick = async () => {
+    try { await invoke("characters_create_starter"); await reloadChars("Starter character added"); }
+    catch { toast("Couldn't create the starter character"); }
+  };
+  const patchLook = (fn: (l: typeof S.look) => void) => { fn(S.look); S.look = normalizeLook(S.look); lookNow("skin"); save(); };
+  sel("#lk-hair", (v) => patchLook((l) => { l.hair = v as typeof l.hair; }));
+  sel("#lk-glass", (v) => patchLook((l) => { l.glasses = v as typeof l.glasses; }));
+  sel("#lk-fit", (v) => patchLook((l) => { l.outfit = v as typeof l.outfit; }));
+  sel("#lk-extra", (v) => patchLook((l) => { l.extra = v as typeof l.extra; }));
+  $$("#lk-colors input[data-col]").forEach((inp) => {
+    (inp as HTMLInputElement).oninput = () => {
+      const k = (inp as HTMLInputElement).dataset.col as keyof typeof S.look.colors;
+      S.look.colors[k] = (inp as HTMLInputElement).value;
+      lookNow();
+    };
+    (inp as HTMLInputElement).onchange = () => { S.look = normalizeLook(S.look); save(); };
+  });
+  $("#lk-reset").onclick = () => { S.look = resetLookColors(S.look); lookNow("skin"); save(); settings(); };
+  $("#lk-save").onclick = async () => {
+    const id = `look-${Date.now().toString(36)}`;
+    try {
+      await invoke("skins_save_pack", { id, name: "My look", palette: lookAsSkin(id, "My look", S.skin, S.look).palette });
+      await refreshCustomSkins();
+      S.skin = id;
+      await save();
+      await emit("skins-changed");
+      toast("Saved as a skin");
+      settings();
+    } catch { toast("Couldn't save the skin"); }
+  };
+  const reloadSkins = async (note?: string) => {
+    await refreshCustomSkins();
+    const id = resolveSkinId(S.skin);
+    if (id !== S.skin) { S.skin = id; await save(); }
+    await emit("skins-changed");
+    if (note) toast(note);
+    settings();
+  };
+  $("#sk-open").onclick = () => invoke("skins_open_folder").catch(() => toast("Couldn't open the skins folder"));
+  $("#sk-reload").onclick = () => void reloadSkins("Skins reloaded");
+  $("#sk-tmpl").onclick = async () => {
+    try { await invoke("skins_create_template"); await reloadSkins("Starter skin added"); }
+    catch { toast("Couldn't create the starter skin"); }
+  };
   sel("#acc", (v) => { S.accessory = v as Settings["accessory"]; lookNow("hat"); });
   $<HTMLInputElement>("#sz").oninput = () => lookNow(); // here as you drag; the one on your desktop when you let go
   $<HTMLInputElement>("#sz").onchange = (e) => { S.size = +(e.target as HTMLInputElement).value; lookNow("size"); save(); };
@@ -1555,6 +1800,34 @@ async function settings() {
     } catch (err) { el.checked = !el.checked; msg.textContent = String(err); }
   };
   sel("#cwait", (v) => (S.claudeWait = v as Settings["claudeWait"]));
+  const bindAgent = (id: string, agent: string, msg: string, subsId: string, apId: string) => {
+    const el = document.getElementById(id) as HTMLInputElement | null;
+    if (!el) return;
+    el.onchange = async () => {
+      const m = $(msg);
+      try {
+        el.checked = await invoke<boolean>("agent_hooks_set", { agent, on: el.checked });
+        m.textContent = el.checked ? `Connected. Takes effect in new ${agent === "codex" ? "Codex" : "Cursor"} sessions.` : "Disconnected.";
+        reveal(subsId, el.checked);
+        if (!el.checked) { const ap = document.getElementById(apId) as HTMLInputElement | null; if (ap) ap.checked = false; }
+      } catch (err) { el.checked = !el.checked; m.textContent = String(err); }
+    };
+  };
+  bindAgent("cxh", "codex", "#cxMsg", "cxsubs", "cxap");
+  bindAgent("cuh", "cursor", "#cuMsg", "cusubs", "cuap");
+  const bindAp = (id: string, agent: string, msg: string) => {
+    const el = document.getElementById(id) as HTMLInputElement | null;
+    if (!el) return;
+    el.onchange = async () => {
+      const m = $(msg);
+      try {
+        el.checked = await invoke<boolean>("agent_approvals_set", { agent, on: el.checked });
+        m.textContent = el.checked ? "On. Takes effect in new sessions." : "Off.";
+      } catch (err) { el.checked = !el.checked; m.textContent = String(err); }
+    };
+  };
+  bindAp("cxap", "codex", "#cxMsg");
+  bindAp("cuap", "cursor", "#cuMsg");
   chk("#lon", (v) => { S.looseEnds.on = v; reveal("lsubs", v); });
   list("#lfold", 20, (v) => (S.looseEnds.folders = v), "Folders saved");
   bindGitHub();
@@ -1686,7 +1959,7 @@ function menuEditorHtml() {
       <div class="med-see"><div id="mprev"></div></div>
       <section class="card med-list">
         <p class="muted med-p"><b>Menu</b> shows it straight away. <b>More</b> keeps it one click further, so the menu stays short.</p>
-        ${MENU_ITEMS.map((m) => `<div class="setting" data-mi="${m.id}"><span class="ico">${icon(m.icon)}</span><span class="grow">${m.label}<small>${m.hint}</small></span>${choice(m)}</div>`).join("")}
+        ${MENU_ITEMS.map((m) => `<div class="setting" data-mi="${m.id}"><span class="ico">${icon(m.icon)}</span><span class="grow">${m.label}</span>${choice(m)}</div>`).join("")}
         <div class="row-btns"><button class="btn" id="mreset">Back to the usual menu</button></div>
       </section>
     </div>`;
@@ -1828,7 +2101,7 @@ function bindTelegram() {
       <div class="setting"><span class="grow">Pages and questions from scripts${hint("Questions come with their two buttons; your tap answers the script.", "<code>deskbud --page</code> arrives as a message; <code>deskbud --ask</code> comes with its two buttons.")}</span>${sw("tginb", t.inbox)}</div>
       ${ccOn ? "" : `<p class="muted">Using Claude Code? <a href="#" data-j2="dev">Connect it</a> and Claude can reach you here too.</p>`}
       <div class="subs ${ccOn ? "" : "off"}">
-        <div class="setting"><span class="grow">Claude Code finished or needs me${hint("Long tasks finishing, and Claude waiting for you.")}</span>${sw("tgcl", t.claude)}</div>
+        <div class="setting"><span class="grow">Claude Code finished or needs me</span>${sw("tgcl", t.claude)}</div>
         <div class="setting ${apOn ? "" : "dim"}"><span class="grow">Allow or deny Claude's requests from my phone${hint(apOn ? "The whole command, with Allow, Deny and In terminal." : "Needs \"Allow or deny Claude's requests from my bubble\" (Developers) first.", "Only taps from your own Telegram chat count. Claude waits up to 10 minutes for you, then asks in the terminal as usual; if you come back first, the request moves to his bubble.")}</span>${sw("tgap", t.approvals)}</div>
         <div class="setting"><span class="grow">Reply to Claude from my phone${hint("Reply to its last message and Claude carries on, as if you'd typed it.", "When Claude finishes, you get the last thing it said. Reply to that message (or just send one, if only one session is waiting) and Claude carries on in the same session. While it waits, the session looks busy on the PC. It stops waiting when you come back to the desk, when you tap <b>Let it stop</b>, or after 8 hours. Only messages from your own Telegram chat count. A session that was already open before you turned this on may need restarting first.")}</span>${sw("tgrp", t.reply)}</div>
         <div class="setting"><span class="grow">Answer /claude with what Claude is doing${hint(`Send <b>@${esc(t.bot)}</b> <code>/claude</code> for each session's task, step and plan.`, "The command it's running, the file it's editing, what it's searching for, its plan and the last thing it said, with a Refresh button. Commands go with passwords and tokens masked as best I can. The details are kept on this PC only while this is on, and go through Telegram only when you ask.")}</span>${sw("tgcs", t.status)}</div>
@@ -1922,7 +2195,7 @@ let helpQuery = "";
 function help() {
   view.innerHTML = `
     <section class="card help-top">
-      <div class="row gap"><input id="hq" class="grow" placeholder="What do you want to do? e.g. mute, pdf, meeting" value="${esc(helpQuery)}" autocomplete="off"><button class="btn primary" id="htour">${icon("sparkles")} Set me up again</button></div>
+      <div class="row gap"><input id="hq" class="grow" placeholder="Search help, e.g. mute, pdf" value="${esc(helpQuery)}" autocomplete="off"><button class="btn primary" id="htour">${icon("sparkles")} Set me up again</button></div>
     </section>
     <div id="hlist"></div>`;
   const list = $("#hlist");
@@ -1933,19 +2206,29 @@ function help() {
     list.innerHTML = groups.map((g) => `
       <section class="card">
         <h3>${esc(g)}</h3>
-        ${found.filter((h) => h.group === g).map((h) => `
-          <div class="help-it">
+        ${found.filter((h) => h.group === g).map((h) => {
+          const nav = !!(h.try && "tab" in h.try);
+          return `
+          <div class="help-it${nav ? " help-go" : ""}"${nav ? ` role="button" tabindex="0" data-try="${h.id}"` : ""}>
             <span class="ico">${icon(h.icon)}</span>
             <span class="grow"><b>${esc(h.title)}</b><span class="help-tx">${esc(withKeys(h.text))}</span><small>${esc(withKeys(h.how))}</small></span>
-            ${h.try ? `<button class="btn" data-try="${h.id}">${esc(h.try.label ?? "Open")}</button>` : ""}
-          </div>`).join("")}
+            ${h.try ? (nav ? `<span class="help-chev" aria-hidden="true">${icon("chevR")}</span>` : `<button class="btn" data-try="${h.id}">${esc(h.try.label ?? "Open")}</button>`) : ""}
+          </div>`;
+        }).join("")}
       </section>`).join("");
-    $$("[data-try]").forEach((b) => (b.onclick = () => {
-      const t = HELP.find((h) => h.id === b.dataset.try)?.try;
+    const runTry = (id: string) => {
+      const t = HELP.find((h) => h.id === id)?.try;
       if (!t) return;
       if ("tab" in t) show(t.tab);
       else { void emit("help-try", t.act); if (t.act === "copytext" || t.act === "pinsnip") void win.minimize(); }
-    }));
+    };
+    $$("[data-try]").forEach((el) => {
+      const go = () => runTry(el.dataset.try!);
+      el.onclick = go;
+      if (el.classList.contains("help-go")) el.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+      };
+    });
   };
   render();
   const q = $<HTMLInputElement>("#hq");
@@ -2042,9 +2325,15 @@ function watchWork() {
   // files dropped on the panel: to the Phone tab's list while it's open (Tauri's drop gives real paths)
   void getCurrentWebview().onDragDropEvent((e) => {
     const p = e.payload;
-    if (p.type === "enter" || p.type === "over") phoneDragging?.(true);
-    else if (p.type === "leave") phoneDragging?.(false);
-    else { phoneDragging?.(false); if (p.paths.length) phoneTake?.(p.paths); }
+    if (p.type === "enter" || p.type === "over") { phoneDragging?.(true); packDragging?.(true); }
+    else if (p.type === "leave") { phoneDragging?.(false); packDragging?.(false); }
+    else {
+      phoneDragging?.(false); packDragging?.(false);
+      if (p.paths.length) {
+        if (packTake && document.getElementById("ch-drop")) packTake(p.paths);
+        else phoneTake?.(p.paths);
+      }
+    }
   }).catch(() => {});
   await win.show();
   // in front without tao's stray Alt into the app you were in (win.rs bring_to_front)

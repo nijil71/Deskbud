@@ -1505,3 +1505,63 @@ pub fn pick_files(owner: isize, title: &str) -> Vec<String> {
         out
     }
 }
+
+/// Pick one folder. Empty when cancelled.
+pub fn pick_folder(owner: isize, title: &str) -> String {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    };
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let run = || -> windows::core::Result<String> {
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            d.SetOptions(d.GetOptions()? | FOS_PICKFOLDERS | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM)?;
+            d.SetTitle(&HSTRING::from(title))?;
+            d.Show((owner != 0).then(|| HWND(owner as *mut c_void)))?;
+            let item = d.GetResult()?;
+            let p = item.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let s = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0 as *const c_void));
+            Ok(s)
+        };
+        let out = run().unwrap_or_default();
+        if init.is_ok() {
+            CoUninitialize();
+        }
+        out
+    }
+}
+
+/// Pick one file. Empty when cancelled.
+pub fn pick_one_file(owner: isize, title: &str) -> String {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, SIGDN_FILESYSPATH,
+    };
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let run = || -> windows::core::Result<String> {
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            d.SetOptions(d.GetOptions()? | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM)?;
+            d.SetTitle(&HSTRING::from(title))?;
+            d.Show((owner != 0).then(|| HWND(owner as *mut c_void)))?;
+            let item = d.GetResult()?;
+            let p = item.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let s = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0 as *const c_void));
+            Ok(s)
+        };
+        let out = run().unwrap_or_default();
+        if init.is_ok() {
+            CoUninitialize();
+        }
+        out
+    }
+}

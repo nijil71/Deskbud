@@ -1,9 +1,12 @@
 # winget
 
 Lets people install Deskbud with `winget install Deskbud` (or `winget install nijil71.Deskbud`) and get
-updates with `winget upgrade`. The manifests here are for the package's first submission to
+updates with `winget upgrade`. The manifests here track the latest GitHub release (`nijil71/Deskbud`).
+They are for the package's first submission to
 [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs); after that, the `winget` job in
-`.github/workflows/release.yml` opens the update pull request for each new release.
+`.github/workflows/release.yml` opens the update pull request for each new release when the
+`WINGET_TOKEN` secret is set. Until that first submission is accepted, `winget install` will not
+find Deskbud yet — use the GitHub installer or Scoop instead.
 
 ## First submission (once)
 

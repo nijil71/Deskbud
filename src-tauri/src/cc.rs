@@ -71,7 +71,18 @@ fn events_file() -> PathBuf {
     base.join("com.deskbud.app").join("claude-events.jsonl")
 }
 
-fn now_ms() -> u64 {
+/// Append one already-shaped event line (Claude, Codex or Cursor) for the buddy to tail.
+pub(crate) fn append_event(line: &Value) {
+    let path = events_file();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = f.write_all(format!("{line}\n").as_bytes());
+    }
+}
+
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
@@ -79,10 +90,10 @@ fn now_ms() -> u64 {
 //
 // Optional (Settings → Claude Code → "Show my plan usage"). Claude Code's status line is the one
 // documented place with your Pro / Max limits: it pipes `rate_limits.five_hour` and `.seven_day`
-// ({ used_percentage, resets_at }) to the statusLine command on each response. Ours,
-// `deskbud.exe --cc status`, saves just those numbers to claude-usage.json for the buddy, then
-// prints a status line: yours, if you had one (we keep it and run it, so it keeps working), or a
-// short usage line. Turning it off puts your old statusLine back.
+// ({ used_percentage, resets_at }) to the statusLine command on each response, plus session cost
+// and context-window use when it has them. Ours, `deskbud.exe --cc status`, saves those numbers
+// to claude-usage.json for the buddy, then prints a status line: yours, if you had one (we keep
+// it and run it, so it keeps working), or a short usage line. Turning it off puts yours back.
 
 fn usage_file() -> PathBuf {
     events_file().with_file_name("claude-usage.json")
@@ -91,32 +102,63 @@ fn prev_status_file() -> PathBuf {
     events_file().with_file_name("statusline-before-deskbud.json")
 }
 
-/// The numbers we keep from one status-line call (None when Claude Code sent no rate limits:
-/// not a subscriber, or no API response yet in that session).
+/// Session cost and context-window use, when the status line sent them. Either may be missing
+/// (early in a session, or an older Claude Code).
+fn session_meters(v: &Value) -> (Option<f64>, Option<Value>) {
+    let cost = v["cost"]["total_cost_usd"].as_f64().filter(|c| c.is_finite() && *c >= 0.0);
+    let cw = &v["context_window"];
+    let pct = cw["used_percentage"].as_f64().filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 100.0));
+    let size = cw["context_window_size"].as_f64().filter(|n| n.is_finite() && *n > 0.0);
+    let used = cw["total_input_tokens"].as_f64().filter(|n| n.is_finite() && *n >= 0.0);
+    let context = if pct.is_some() || size.is_some() || used.is_some() {
+        Some(json!({ "pct": pct, "size": size, "used": used }))
+    } else {
+        None
+    };
+    (cost, context)
+}
+
+/// The numbers we keep from one status-line call (None when Claude Code sent neither plan
+/// limits nor session cost / context: not a subscriber, or no API response yet).
 pub fn usage_from(input: &str, now: u64) -> Option<Value> {
     let v: Value = serde_json::from_str(input.trim_start_matches('\u{feff}').trim()).ok()?;
-    let rl = v.get("rate_limits")?;
     let win = |k: &str| {
-        let w = &rl[k];
+        let w = v.get("rate_limits")?.get(k)?;
         let pct = w["used_percentage"].as_f64()?;
         Some(json!({ "pct": pct.clamp(0.0, 100.0), "resets_at": w["resets_at"].as_f64().unwrap_or(0.0) }))
     };
     let (five, week) = (win("five_hour"), win("seven_day"));
-    if five.is_none() && week.is_none() {
+    let (cost, context) = session_meters(&v);
+    if five.is_none() && week.is_none() && cost.is_none() && context.is_none() {
         return None;
     }
-    Some(json!({ "at": now, "five_hour": five, "seven_day": week }))
+    let mut out = json!({ "at": now, "five_hour": five, "seven_day": week });
+    if let Some(c) = cost {
+        out["cost_usd"] = json!(c);
+    }
+    if let Some(c) = context {
+        out["context"] = c;
+    }
+    Some(out)
 }
 
 /// What our statusLine command prints when you had no status line of your own.
 fn usage_line(u: &Value) -> String {
     let pct = |k: &str| u[k]["pct"].as_f64().map(|p| format!("{p:.0}%"));
+    let mut parts = Vec::new();
     match (pct("five_hour"), pct("seven_day")) {
-        (Some(f), Some(w)) => format!("Claude plan: {f} of 5-hour window · {w} of week"),
-        (Some(f), None) => format!("Claude plan: {f} of 5-hour window"),
-        (None, Some(w)) => format!("Claude plan: {w} of week"),
-        _ => String::new(),
+        (Some(f), Some(w)) => parts.push(format!("Claude plan: {f} of 5-hour window · {w} of week")),
+        (Some(f), None) => parts.push(format!("Claude plan: {f} of 5-hour window")),
+        (None, Some(w)) => parts.push(format!("Claude plan: {w} of week")),
+        _ => {}
     }
+    if let Some(c) = u["cost_usd"].as_f64() {
+        parts.push(if c < 0.01 { format!("session ${c:.3}") } else { format!("session ${c:.2}") });
+    }
+    if let Some(p) = u["context"]["pct"].as_f64() {
+        parts.push(format!("context {p:.0}%"));
+    }
+    parts.join(" · ")
 }
 
 /// When our status line last ran, and whether Claude Code sent plan limits with it. Tells "never
@@ -128,7 +170,8 @@ fn seen_file() -> PathBuf {
 
 fn status_hook(input: &str) -> String {
     let usage = usage_from(input, now_ms());
-    let _ = std::fs::write(seen_file(), json!({ "at": now_ms(), "limits": usage.is_some() }).to_string());
+    let limits = usage.as_ref().is_some_and(|u| !u["five_hour"].is_null() || !u["seven_day"].is_null());
+    let _ = std::fs::write(seen_file(), json!({ "at": now_ms(), "limits": limits }).to_string());
     if let Some(u) = &usage {
         let path = usage_file();
         if let Some(dir) = path.parent() {
@@ -275,36 +318,119 @@ const PERM_WAIT: Duration = Duration::from_secs(60);
 pub const PERM_PHONE_WAIT: Duration = Duration::from_secs(10 * 60);
 const PERM_HOOK_TIMEOUT: u64 = 630;
 
-/// What the bubble shows for a permission request: the tool and the one thing that matters about it.
-fn perm_request(input: &str, id: &str, ts: u64) -> Value {
+/// A short unified-style snippet of an edit: old lines, then new lines. Empty when there's nothing to show.
+fn edit_preview(tool: &str, ti: &Value) -> String {
+    let clip = |s: &str, lines: usize, chars: usize| {
+        let mut out = String::new();
+        for (i, line) in s.lines().enumerate() {
+            if i >= lines {
+                out.push_str("…\n");
+                break;
+            }
+            out.push_str(line);
+            out.push('\n');
+            if out.chars().count() > chars {
+                out.push_str("…\n");
+                break;
+            }
+        }
+        if out.is_empty() && !s.is_empty() {
+            out = s.chars().take(chars).collect();
+        }
+        out
+    };
+    let diff = |old: &str, new: &str| {
+        let mut s = String::new();
+        for line in clip(old, 12, 800).lines() {
+            s.push_str("- ");
+            s.push_str(line);
+            s.push('\n');
+        }
+        for line in clip(new, 12, 800).lines() {
+            s.push_str("+ ");
+            s.push_str(line);
+            s.push('\n');
+        }
+        s
+    };
+    if let (Some(old), Some(new)) = (ti["old_string"].as_str(), ti["new_string"].as_str()) {
+        return diff(old, new);
+    }
+    if let Some(edits) = ti["edits"].as_array() {
+        let mut s = String::new();
+        for (i, e) in edits.iter().take(3).enumerate() {
+            if i > 0 {
+                s.push_str("---\n");
+            }
+            s.push_str(&diff(e["old_string"].as_str().unwrap_or(""), e["new_string"].as_str().unwrap_or("")));
+        }
+        if edits.len() > 3 {
+            s.push_str(&format!("… and {} more edits\n", edits.len() - 3));
+        }
+        return s;
+    }
+    if matches!(tool, "Write" | "NotebookEdit") {
+        if let Some(c) = ti["content"].as_str().or_else(|| ti["new_string"].as_str()) {
+            return clip(c, 16, 1200).lines().map(|l| format!("+ {l}")).collect::<Vec<_>>().join("\n");
+        }
+    }
+    // Codex apply_patch sends the patch as tool_input.command
+    if tool == "apply_patch" {
+        if let Some(p) = ti["command"].as_str().or_else(|| ti["patch"].as_str()) {
+            return clip(p, 24, 1600);
+        }
+    }
+    String::new()
+}
+
+/// What the bubble shows for a permission request: the tool, the command or path, and for edits a short diff.
+pub(crate) fn perm_request(input: &str, id: &str, ts: u64) -> Value {
+    perm_request_for(input, id, ts, "claude")
+}
+
+pub(crate) fn perm_request_for(input: &str, id: &str, ts: u64, agent: &str) -> Value {
     let v: Value = serde_json::from_str(input.trim_start_matches('\u{feff}').trim()).unwrap_or(Value::Null);
-    let tool = v["tool_name"].as_str().unwrap_or("a tool").to_string();
-    let ti = &v["tool_input"];
+    let tool = v["tool_name"].as_str().or_else(|| v["tool"].as_str()).unwrap_or("a tool").to_string();
+    let ti = if v["tool_input"].is_object() { &v["tool_input"] } else { &v };
     let pick = |k: &str| ti[k].as_str().map(str::to_string);
-    let detail = pick("command")
-        .or_else(|| pick("file_path"))
-        .or_else(|| pick("url"))
-        .or_else(|| pick("path"))
-        .or_else(|| pick("pattern"))
-        .or_else(|| pick("query"))
-        .or_else(|| pick("description"))
-        .unwrap_or_default();
+    let command = pick("command").or_else(|| v["command"].as_str().map(str::to_string));
+    let path = pick("file_path").or_else(|| pick("path")).or_else(|| pick("notebook_path"));
+    let preview = edit_preview(&tool, ti);
+    // shell: the whole command. edits: the file, with the diff in `preview`. otherwise the one useful field.
+    let detail = if preview.is_empty() {
+        command.clone()
+            .or_else(|| path.clone())
+            .or_else(|| pick("url"))
+            .or_else(|| pick("pattern"))
+            .or_else(|| pick("query"))
+            .or_else(|| pick("description"))
+            .unwrap_or_default()
+    } else {
+        path.clone().unwrap_or_else(|| if tool == "apply_patch" { "patch".into() } else { command.clone().unwrap_or_default() })
+    };
     // the whole thing, so what you allow is what you saw; only a huge one is cut, and says so
     // (the bubble then offers no Allow: that one is answered in the terminal)
     const MAX: usize = 4000;
-    let cut = detail.chars().count() > MAX;
+    let shown = if preview.is_empty() { detail.clone() } else { format!("{detail}\n{preview}") };
+    let cut = shown.chars().count() > MAX;
     let detail: String = detail.chars().take(MAX).collect();
-    let project = v["cwd"].as_str().map(|c| project_name(Path::new(c))).unwrap_or_default();
+    let preview: String = preview.chars().take(MAX).collect();
+    let cwd = v["cwd"].as_str().or_else(|| v["workspace_roots"].as_array().and_then(|a| a.first()).and_then(|x| x.as_str()));
+    let project = cwd.map(|c| project_name(Path::new(c))).unwrap_or_default();
+    let session = v["session_id"].as_str().or_else(|| v["conversation_id"].as_str()).unwrap_or("");
     let mut out = json!({
         "kind": "perm", "id": id, "tool": tool, "detail": detail, "project": project,
-        "session": v["session_id"].as_str().unwrap_or(""), "ts": ts,
+        "session": session, "ts": ts, "agent": agent,
     });
+    if !preview.is_empty() {
+        out["preview"] = json!(preview);
+    }
     if cut { out["cut"] = json!(true); }
     out
 }
 
 /// The hook's stdout for an answer, or None to let Claude Code ask in the terminal.
-fn perm_output(answer: Option<&str>) -> Option<Value> {
+pub(crate) fn perm_output(answer: Option<&str>) -> Option<Value> {
     let decision = match answer? {
         "yes" => json!({ "behavior": "allow" }),
         "no" => json!({ "behavior": "deny", "message": "The user denied this from Deskbud." }),
@@ -314,11 +440,17 @@ fn perm_output(answer: Option<&str>) -> Option<Value> {
 }
 
 fn perm_hook(input: &str) {
+    perm_hook_for(input, "claude");
+}
+
+/// Show the request in the buddy's bubble and wait. Prints Claude/Codex PermissionRequest JSON,
+/// or nothing so the agent asks in its own UI.
+pub(crate) fn perm_hook_for(input: &str, agent: &str) {
     if !crate::inbox::buddy_running() {
         return;
     }
     let id = format!("p{:x}{:04x}", now_ms(), std::process::id() & 0xffff);
-    if crate::inbox::post(&perm_request(input, &id, now_ms())).is_err() {
+    if crate::inbox::post(&perm_request_for(input, &id, now_ms(), agent)).is_err() {
         return;
     }
     let got = crate::inbox::wait_answer_or_phone(&id, PERM_WAIT, PERM_PHONE_WAIT);
@@ -328,6 +460,30 @@ fn perm_hook(input: &str) {
     if let Some(out) = perm_output(got.as_deref()) {
         println!("{out}");
     }
+}
+
+/// Cursor beforeShellExecution / beforeMCPExecution: wait for Allow / Deny, else "ask".
+pub(crate) fn cursor_perm_hook(input: &str) {
+    let ask = json!({ "permission": "ask" });
+    if !crate::inbox::buddy_running() {
+        println!("{ask}");
+        return;
+    }
+    let id = format!("p{:x}{:04x}", now_ms(), std::process::id() & 0xffff);
+    if crate::inbox::post(&perm_request_for(input, &id, now_ms(), "cursor")).is_err() {
+        println!("{ask}");
+        return;
+    }
+    let got = crate::inbox::wait_answer_or_phone(&id, PERM_WAIT, PERM_PHONE_WAIT);
+    if got.is_none() {
+        let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": id, "ts": now_ms() }));
+    }
+    let out = match got.as_deref() {
+        Some("yes") => json!({ "permission": "allow" }),
+        Some("no") => json!({ "permission": "deny", "user_message": "Denied from Deskbud.", "agent_message": "The user denied this from Deskbud." }),
+        _ => ask,
+    };
+    println!("{out}");
 }
 
 // ------------------------------------------------------------------ replying from your phone
@@ -451,6 +607,7 @@ fn event_line(event: &str, input: &str, ts: u64) -> Value {
         "message": v["message"].as_str().unwrap_or(""),
         "ts": ts,
         "win": win,
+        "agent": "claude",
     });
     if matches!(event, "pre" | "tool") {
         line["act"] = json!(activity(v["tool_name"].as_str().unwrap_or(""), &v["tool_input"]));
@@ -646,11 +803,15 @@ pub fn worker(app: AppHandle) {
             let missed = saved.is_some_and(|s| pos >= s);
             pos = end as u64;
             let Ok(v) = serde_json::from_slice::<Value>(line) else { continue };
-            if let Some((project, took)) = tasks.step(&v) {
-                let ts = v["ts"].as_u64().unwrap_or(0);
-                if missed && now_ms().saturating_sub(ts) < MISSED_MS {
-                    crate::notify::claude_done(&project, v["session"].as_str().unwrap_or(""), took, Some(ts));
+            if v["agent"].as_str().unwrap_or("claude") == "claude" {
+                if let Some((project, took)) = tasks.step(&v) {
+                    let ts = v["ts"].as_u64().unwrap_or(0);
+                    if missed && now_ms().saturating_sub(ts) < MISSED_MS {
+                        crate::notify::claude_done(&project, v["session"].as_str().unwrap_or(""), took, Some(ts));
+                    }
                 }
+            } else {
+                let _ = tasks.step(&v);
             }
         }
         // big, and nothing mid-task: start it over
@@ -690,8 +851,12 @@ pub fn worker(app: AppHandle) {
             for (line, end) in lines(&buf) {
                 done = end;
                 let Ok(v) = serde_json::from_slice::<Value>(line) else { continue };
-                if let Some((project, took)) = tasks.step(&v) {
-                    crate::notify::claude_done(&project, v["session"].as_str().unwrap_or(""), took, None);
+                if v["agent"].as_str().unwrap_or("claude") == "claude" {
+                    if let Some((project, took)) = tasks.step(&v) {
+                        crate::notify::claude_done(&project, v["session"].as_str().unwrap_or(""), took, None);
+                    }
+                } else {
+                    let _ = tasks.step(&v); // Codex / Cursor "done" is shown by the buddy window
                 }
                 let _ = app.emit_to("main", "claude-event", v);
             }
@@ -933,13 +1098,22 @@ mod usage_tests {
     use super::*;
 
     #[test]
-    fn keeps_only_the_plan_numbers() {
+    fn keeps_plan_numbers_and_session_meters() {
         let input = r#"{"session_id":"s","model":{"display_name":"Opus"},"cost":{"total_cost_usd":1.2},
+            "context_window":{"used_percentage":18.5,"context_window_size":200000,"total_input_tokens":37000},
             "rate_limits":{"five_hour":{"used_percentage":62.4,"resets_at":1764590000},"seven_day":{"used_percentage":41,"resets_at":1765000000}}}"#;
         let u = usage_from(input, 5).unwrap();
-        assert_eq!(u, json!({ "at": 5, "five_hour": { "pct": 62.4, "resets_at": 1764590000.0 }, "seven_day": { "pct": 41.0, "resets_at": 1765000000.0 } }));
-        assert_eq!(usage_line(&u), "Claude plan: 62% of 5-hour window · 41% of week");
-        // not a subscriber / no response yet: nothing to keep
+        assert_eq!(u["five_hour"], json!({ "pct": 62.4, "resets_at": 1764590000.0 }));
+        assert_eq!(u["seven_day"], json!({ "pct": 41.0, "resets_at": 1765000000.0 }));
+        assert_eq!(u["cost_usd"], 1.2);
+        assert_eq!(u["context"]["pct"], 18.5);
+        assert_eq!(usage_line(&u), "Claude plan: 62% of 5-hour window · 41% of week · session $1.20 · context 18%");
+        // cost / context alone still count (no plan limits on this payload)
+        let u = usage_from(r#"{"session_id":"s","cost":{"total_cost_usd":0.004},"context_window":{"used_percentage":3}}"#, 5).unwrap();
+        assert!(u["five_hour"].is_null());
+        assert_eq!(u["cost_usd"], 0.004);
+        assert_eq!(usage_line(&u), "session $0.004 · context 3%");
+        // nothing useful
         assert_eq!(usage_from(r#"{"session_id":"s","cost":{}}"#, 5), None);
         // one window missing is fine
         let u = usage_from(r#"{"rate_limits":{"seven_day":{"used_percentage":12,"resets_at":1}}}"#, 5).unwrap();
@@ -1010,7 +1184,7 @@ mod tests {
         // the host window is whatever this test runs in; it's a number, nothing private
         assert!(v["win"].is_i64() || v["win"].is_u64(), "window handle recorded");
         v.as_object_mut().unwrap().remove("win");
-        assert_eq!(v, json!({"event":"notify","project":"proj-demo","session":"t1","message":"Needs permission","ts":5}));
+        assert_eq!(v, json!({"event":"notify","project":"proj-demo","session":"t1","message":"Needs permission","ts":5,"agent":"claude"}));
         assert_eq!(event_line("tool", input, 5)["win"], 0, "not looked up for every tool call");
         assert!(!v.to_string().contains("SECRET"));
     }
@@ -1096,9 +1270,13 @@ mod tests {
     fn permission_requests_show_the_command_and_answer_in_claudes_format() {
         let input = r#"{"session_id":"s9","cwd":"C:\\x\\demo","tool_name":"Bash","tool_input":{"command":"rm -rf node_modules","description":"Remove"},"transcript_path":"SECRET"}"#;
         let v = perm_request(input, "p1", 7);
-        assert_eq!(v, json!({"kind":"perm","id":"p1","tool":"Bash","detail":"rm -rf node_modules","project":"demo","session":"s9","ts":7}));
+        assert_eq!(v, json!({"kind":"perm","id":"p1","tool":"Bash","detail":"rm -rf node_modules","project":"demo","session":"s9","ts":7,"agent":"claude"}));
         assert!(!v.to_string().contains("SECRET"));
-        assert_eq!(perm_request(r#"{"tool_name":"Edit","tool_input":{"file_path":"C:/a/b.rs"}}"#, "p2", 0)["detail"], "C:/a/b.rs");
+        let edit = perm_request(r#"{"tool_name":"Edit","tool_input":{"file_path":"C:/a/b.rs","old_string":"fn old() {}","new_string":"fn new() {}"}}"#, "p2", 0);
+        assert_eq!(edit["detail"], "C:/a/b.rs");
+        assert!(edit["preview"].as_str().unwrap().contains("- fn old() {}"));
+        assert!(edit["preview"].as_str().unwrap().contains("+ fn new() {}"));
+        assert_eq!(perm_request(r#"{"tool_name":"Edit","tool_input":{"file_path":"C:/a/b.rs"}}"#, "p2b", 0)["detail"], "C:/a/b.rs");
         // long commands come whole (the dangerous part is often at the end); only a huge one is cut, and flagged
         let long = format!("cd x && {} && rm -rf build", "echo hi && ".repeat(60));
         let v = perm_request(&json!({"tool_name":"Bash","tool_input":{"command":long}}).to_string(), "p3", 0);

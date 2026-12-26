@@ -48,7 +48,10 @@ import { HOTKEYS, keysOf } from "./shared/hotkeys";
 import { topLine } from "./ui/topline";
 import { joinMeeting } from "./services/calendar";
 import { repairPlan, movingOnPurpose } from "./buddy/repair";
-import { loadSettings, onSettings, patchSettings, today, SKINS, type Settings } from "./shared/settings";
+import { loadSettings, onSettings, patchSettings, today, type Settings } from "./shared/settings";
+import { refreshCustomSkins, resolveSkin, resolveSkinId } from "./shared/skins";
+import { applyLookVars, normalizeLook } from "./shared/look";
+import { findCharacter, refreshCustomCharacters, resolveCharacterId } from "./shared/characters";
 
 const win = getCurrentWindow();
 const stage = document.getElementById("stage")!;
@@ -93,8 +96,13 @@ const quests = new Quests(buddy, ui, () => settings);
 // ------------------------------------------------------------------ appearance
 
 function applyLook(s: Settings) {
-  const vars = SKINS[s.skin];
-  for (const k in vars) document.documentElement.style.setProperty(k, vars[k]);
+  const skin = resolveSkin(s.skin);
+  const look = normalizeLook(s.look);
+  applyLookVars(document.documentElement, skin.id, look);
+  buddy.setSkinLayers(skin.layers);
+  buddy.setLook(look);
+  const pack = findCharacter(resolveCharacterId(s.character)) ?? null;
+  buddy.setCharacter(pack);
   document.documentElement.classList.toggle("no-outline", !s.outline);
   const acc = s.accessory;
   buddy.hat = acc === "auto" || acc === "none" ? "" : acc;
@@ -1038,6 +1046,9 @@ function helpTry(act: string) {
   if (act === "weather") return void brain.showWeather();
   if (act === "brief") return void brain.showBrief(true);
   if (act === "focus") return brain.focus.running ? ui.say("A focus round is already running 🎧", { ms: 2500 }) : brain.focus.cmd("start", 25);
+  if (act === "news") return void brain.showNews().catch(() => ui.say("Couldn't get the news just now", { ms: 2500 }));
+  if (act === "nap") return void buddy.play("sleep", { sitting: true }, { force: true });
+  if (act === "crazy") return void goCrazy();
 }
 
 // ------------------------------------------------------------------ smart clipboard
@@ -1082,6 +1093,18 @@ async function boot() {
   invoke("set_capture_hidden", { hidden: settings.hideFromCapture }).catch(() => {});
   pushHotkeys(settings);
   invoke("snippets_set", { on: settings.snippets.on, list: settings.snippets.list }).catch((e) => console.warn("text shortcuts:", e));
+  await refreshCustomSkins();
+  await refreshCustomCharacters();
+  const skinId = resolveSkinId(settings.skin);
+  if (skinId !== settings.skin) {
+    settings.skin = skinId;
+    void patchSettings((s) => { s.skin = skinId; });
+  }
+  const charId = resolveCharacterId(settings.character);
+  if (charId !== settings.character) {
+    settings.character = charId;
+    void patchSettings((s) => { s.character = charId; });
+  }
   applyLook(settings);
   await buddy.world.init();
   await mem.load();
@@ -1279,6 +1302,18 @@ async function boot() {
     if (action === "__climb") return (brain as any).climb();
     if (action === "__screen") return brain.visitScreen();
     buddy.play(action, args, { force: true });
+  });
+  await listen("skins-changed", async () => {
+    await refreshCustomSkins();
+    const id = resolveSkinId(settings.skin);
+    if (id !== settings.skin) settings.skin = id;
+    applyLook(settings);
+  });
+  await listen("characters-changed", async () => {
+    await refreshCustomCharacters();
+    const id = resolveCharacterId(settings.character);
+    if (id !== settings.character) settings.character = id;
+    applyLook(settings);
   });
   await onSettings((s) => {
     const keepChanged = JSON.stringify(s.keep) !== JSON.stringify(settings.keep);

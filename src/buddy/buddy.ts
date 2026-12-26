@@ -2,6 +2,10 @@
 // "alive" layers (breathing, blinking, looking, facing).
 import { invoke } from "@tauri-apps/api/core";
 import { Rig, CX, GROUND } from "./rig";
+import { SpriteView } from "./sprite";
+import type { LookCfg } from "../shared/look";
+import type { CharacterPack } from "../shared/characters";
+import { isCastId } from "./cast";
 import { Fx } from "./fx";
 import { World } from "./world";
 import { Mood } from "./mood";
@@ -52,6 +56,7 @@ const FPS: Record<Fps, number> = { high: 60, mid: 30, idle: 20, low: 10 };
 
 export class Buddy {
   rig: Rig;
+  sprite: SpriteView;
   fx: Fx;
   world = new World();
   pose = basePose();         // final output
@@ -134,7 +139,29 @@ export class Buddy {
 
   constructor(host: HTMLElement) {
     this.rig = new Rig(host);
+    this.sprite = new SpriteView(host);
     this.fx = new Fx(this.rig.fx);
+  }
+
+  /** Custom skin overlay / default hat / accessory. Markup must already be sanitised. */
+  setSkinLayers(layers: { overlay?: string; hat?: string; accessory?: string }) {
+    this.rig.setSkinLayers(layers);
+  }
+
+  setLook(look: LookCfg | unknown) {
+    this.rig.setLook(look);
+  }
+
+  setCharacter(pack: CharacterPack | null) {
+    if (pack && isCastId(pack.id)) {
+      this.sprite.setPack(null);
+      this.rig.svg.style.display = "";
+      this.rig.setCast(pack.id);
+      return;
+    }
+    this.rig.setCast(null);
+    this.sprite.setPack(pack);
+    this.rig.svg.style.display = pack ? "none" : "";
   }
 
   register(name: string, f: ActionFactory) { this.registry[name] = f; }
@@ -218,7 +245,7 @@ export class Buddy {
   cursorOver(): boolean {
     const o = this.world.windowOrigin(), s = this.world.scale;
     const x = (this.cursorScreen.x - o.x) / s, y = (this.cursorScreen.y - o.y) / s;
-    const b = this.rig.bbox(this.pose);
+    const b = this.sprite.active ? this.sprite.bbox(this.pose) : this.rig.bbox(this.pose);
     if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) this.overUntil = this.time + 0.4;
     return this.time < this.overUntil;
   }
@@ -457,6 +484,10 @@ export class Buddy {
 
     this.rig.talking = this.time < this.talkUntil;
     this.rig.render(this.pose, dt);
+    if (this.sprite.active) {
+      const walking = /walk|roam|climb/.test(this.cur?.a.name ?? "") || Math.abs(this.world.vx) > 20;
+      this.sprite.render(this.pose, this.cur?.a.name ?? "", walking, this.pose.eyeMode === "closed");
+    }
     this.glow?.(dt);
     this.fx.update(dt);
 
@@ -480,7 +511,7 @@ export class Buddy {
   private lastHitAt = 0;
   /** Resent every second even when unchanged: Rust lets clicks through if it stops hearing from us. */
   syncHitbox(extra?: DOMRect | null, lock = false) {
-    const b = this.rig.bbox(this.pose);
+    const b = this.sprite.active ? this.sprite.bbox(this.pose) : this.rig.bbox(this.pose);
     let x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h;
     if (extra) { x0 = Math.min(x0, extra.left); y0 = Math.min(y0, extra.top); x1 = Math.max(x1, extra.right); y1 = Math.max(y1, extra.bottom); }
     const o = this.world.windowOrigin();

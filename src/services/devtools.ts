@@ -5,15 +5,25 @@
 // Pure helpers here are tested in tests/devtools.test.ts; brain.ts does the talking.
 
 export interface Window { pct: number; resetsAt: number } // resetsAt: epoch ms
-export interface Usage { at: number; five: Window | null; week: Window | null }
+export interface Usage {
+  at: number;
+  five: Window | null;
+  week: Window | null;
+  /** estimated session spend in USD, when Claude Code sent it */
+  cost: number | null;
+  /** context window used, 0–100, when Claude Code sent it */
+  context: number | null;
+}
 
-/** The host file's shape: { at, five_hour: { pct, resets_at (epoch s) }, seven_day: … }. */
+/** The host file's shape: { at, five_hour, seven_day, cost_usd?, context?: { pct } }. */
 export function parseUsage(raw: any): Usage | null {
   if (!raw || typeof raw !== "object") return null;
   const win = (w: any): Window | null =>
     w && typeof w.pct === "number" ? { pct: w.pct, resetsAt: (Number(w.resets_at) || 0) * 1000 } : null;
-  const u = { at: Number(raw.at) || 0, five: win(raw.five_hour), week: win(raw.seven_day) };
-  return u.five || u.week ? u : null;
+  const cost = typeof raw.cost_usd === "number" && Number.isFinite(raw.cost_usd) ? raw.cost_usd : null;
+  const context = raw.context && typeof raw.context.pct === "number" && Number.isFinite(raw.context.pct) ? raw.context.pct : null;
+  const u = { at: Number(raw.at) || 0, five: win(raw.five_hour), week: win(raw.seven_day), cost, context };
+  return u.five || u.week || u.cost != null || u.context != null ? u : null;
 }
 
 /** A window that has reset since Claude Code last reported it starts again from 0. */

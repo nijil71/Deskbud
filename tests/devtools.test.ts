@@ -6,10 +6,14 @@ const H = 3600_000;
 
 test("plan usage: reads the host file, ignores junk", () => {
   const u = parseUsage({ at: 5, five_hour: { pct: 62.4, resets_at: 1000 }, seven_day: { pct: 41, resets_at: 2000 } })!;
-  assert.deepEqual(u, { at: 5, five: { pct: 62.4, resetsAt: 1_000_000 }, week: { pct: 41, resetsAt: 2_000_000 } });
+  assert.deepEqual(u, { at: 5, five: { pct: 62.4, resetsAt: 1_000_000 }, week: { pct: 41, resetsAt: 2_000_000 }, cost: null, context: null });
   assert.equal(parseUsage(null), null);
   assert.equal(parseUsage({ at: 1 }), null, "no windows");
   assert.deepEqual(parseUsage({ at: 1, five_hour: null, seven_day: { pct: 3, resets_at: 9 } })!.five, null);
+  const meters = parseUsage({ at: 2, cost_usd: 0.42, context: { pct: 18 } })!;
+  assert.equal(meters.cost, 0.42);
+  assert.equal(meters.context, 18);
+  assert.equal(meters.five, null);
 });
 
 test("plan usage: a window past its reset time counts as fresh", () => {
@@ -20,7 +24,7 @@ test("plan usage: a window past its reset time counts as fresh", () => {
 
 test("plan usage: one heads-up at 80 %, one at 95 %, one when a busy window resets", () => {
   const told = new Set<string>();
-  const at = (pct: number, now: number, resetsAt = 10 * H): [Usage, number] => [{ at: now, five: { pct, resetsAt }, week: null }, now];
+  const at = (pct: number, now: number, resetsAt = 10 * H): [Usage, number] => [{ at: now, five: { pct, resetsAt }, week: null, cost: null, context: null }, now];
   assert.equal(usageNudge(...at(50, H), told), null);
   assert.equal(usageNudge(...at(82, 2 * H), told)?.kind, "high");
   assert.equal(usageNudge(...at(85, 3 * H), told), null, "said once");

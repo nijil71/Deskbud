@@ -5,9 +5,12 @@ import { Buddy } from "../buddy/buddy";
 import { registerCore } from "../buddy/anims/core";
 import { registerPlay } from "../buddy/anims/play";
 import { CX, GROUND } from "../buddy/rig";
-import { SKINS, type Settings } from "../shared/settings";
+import { type Settings } from "../shared/settings";
+import { resolveSkin } from "../shared/skins";
+import { applyLookVars, normalizeLook } from "../shared/look";
+import { findCharacter, resolveCharacterId } from "../shared/characters";
 
-type Look = Pick<Settings, "skin" | "accessory" | "outline" | "size">;
+type Look = Pick<Settings, "skin" | "accessory" | "outline" | "size" | "look" | "character">;
 
 /** rig px → CSS px at size 1: small enough that the largest size still fits the card */
 const K = 0.62;
@@ -52,8 +55,12 @@ export function mountPreview(box: HTMLElement): Preview {
   b.start();
   return {
     look: (l, react) => {
-      const vars = SKINS[l.skin];
-      for (const k in vars) box.style.setProperty(k, vars[k]);
+      const skin = resolveSkin(l.skin);
+      const look = normalizeLook(l.look);
+      applyLookVars(box, skin.id, look);
+      b.setSkinLayers(skin.layers);
+      b.setLook(look);
+      b.setCharacter(findCharacter(resolveCharacterId(l.character)) ?? null);
       box.classList.toggle("no-outline", !l.outline);
       b.hat = l.accessory === "auto" || l.accessory === "none" ? "" : l.accessory;
       size = l.size;
