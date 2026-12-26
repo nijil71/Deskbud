@@ -307,6 +307,20 @@ pub fn create_starter() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Import a dropped or picked skin.json into the skins folder.
+pub fn import_json_file(path: &Path) -> Result<SkinPack, String> {
+    let text = fs::read_to_string(path).map_err(|_| "Couldn't read that skin file.")?;
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("skin")
+        .to_ascii_lowercase();
+    let pack = parse_skin_json(&text, &stem, path.parent()).ok_or("That .json isn't a valid skin.")?;
+    let dir = ensure_skins_dir()?;
+    fs::write(dir.join(format!("{}.json", pack.id)), text).map_err(|e| e.to_string())?;
+    Ok(pack)
+}
+
 /// Save a customizer look as a shareable skin pack.
 pub fn save_pack(id: &str, name: &str, palette: &Value) -> Result<PathBuf, String> {
     let id = id.trim().to_ascii_lowercase();

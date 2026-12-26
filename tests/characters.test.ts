@@ -2,10 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   parseCharacter, parseManifest, safeCharPath, stateAsset, stateForAction,
-  resolveCharacterId, setCustomCharacters, findCharacter, BUILTIN_CHARACTER,
+  resolveCharacterId, setCustomCharacters, findCharacter, BUILTIN_CHARACTER, allCharacters,
 } from "../src/shared/characters.ts";
 import { sanitizeSvg } from "../src/shared/skins.ts";
 import { migrate, DEFAULTS, type Settings } from "../src/shared/settings.ts";
+import { classifyImportPath, safeZipEntry } from "../src/shared/importpack.ts";
+import { BUILTIN_CAST, BUILTIN_CAST_IDS } from "../src/shared/builtin-chars.ts";
 
 const idle = { kind: "svg", mime: "image/svg+xml", src: `<svg><circle cx="8" cy="8" r="6" fill="#f4c38a"/></svg>` };
 
@@ -79,6 +81,48 @@ test("settings migrate keeps a character id", () => {
   assert.equal(blank.character, "builtin");
   const custom = migrate({ ...DEFAULTS, character: "Pip" } as Settings, { character: "Pip" });
   assert.equal(custom.character, "pip");
+});
+
+test("import paths classify folder, zip and skin json", () => {
+  assert.equal(classifyImportPath("C:\\packs\\pip"), "folder");
+  assert.equal(classifyImportPath("/tmp/pip.zip"), "zip");
+  assert.equal(classifyImportPath("sunset.json"), "skin");
+  assert.equal(classifyImportPath("notes.txt"), "unknown");
+});
+
+test("zip entry names reject zip-slip and absolute paths", () => {
+  assert.equal(safeZipEntry("idle.svg"), true);
+  assert.equal(safeZipEntry("pip/idle.svg"), true);
+  assert.equal(safeZipEntry("../idle.svg"), false);
+  assert.equal(safeZipEntry("pip/../../idle.svg"), false);
+  assert.equal(safeZipEntry("/tmp/idle.svg"), false);
+  assert.equal(safeZipEntry("C:/idle.svg"), false);
+});
+
+test("built-in catalog has Default plus the six ink characters", () => {
+  assert.deepEqual(BUILTIN_CAST_IDS, ["ronin", "kaito", "sora", "nyx", "vesper", "sumi"]);
+  for (const c of BUILTIN_CAST) {
+    assert.ok(c.states.idle?.src.includes("<svg"));
+    for (const state of ["idle", "walk", "working", "happy", "sleep", "alert"] as const) {
+      assert.ok(c.states[state]?.src.includes("<svg"), `${c.id} ${state}`);
+    }
+    assert.equal(stateAsset(c, "missing").src, c.states.idle!.src);
+  }
+});
+
+test("character picker lists Default, built-ins, then imported packs", () => {
+  setCustomCharacters([]);
+  assert.deepEqual(allCharacters().map((c) => c.id), ["builtin", "ronin", "kaito", "sora", "nyx", "vesper", "sumi"]);
+  const pack = parseCharacter({ id: "pip", name: "Pip", states: { idle } })!;
+  setCustomCharacters([pack]);
+  assert.deepEqual(allCharacters().map((c) => c.id), ["builtin", "ronin", "kaito", "sora", "nyx", "vesper", "sumi", "pip"]);
+  assert.equal(resolveCharacterId("kaito"), "kaito");
+  assert.equal(findCharacter("sumi")?.name, "Sumi");
+  assert.equal(resolveCharacterId("pip"), "pip");
+  assert.equal(resolveCharacterId("builtin"), "builtin");
+  setCustomCharacters([]);
+  assert.equal(resolveCharacterId("pip"), "builtin");
+  assert.equal(resolveCharacterId("nyx"), "nyx");
 });
 
 test("action names map onto pack states", () => {

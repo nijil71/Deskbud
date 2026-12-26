@@ -465,6 +465,9 @@ let phoneRedrawText: (() => void) | null = null;
 let phoneDrawFiles: (() => void) | null = null;
 let phoneTake: ((paths: string[]) => void) | null = null;
 let phoneDragging: ((on: boolean) => void) | null = null;
+/** set while Settings → Buddy is open: import a dropped pack path */
+let packTake: ((paths: string[]) => void) | null = null;
+let packDragging: ((on: boolean) => void) | null = null;
 
 const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 const isUrl = (t: string) => /^https?:\/\/\S+$/i.test(t.trim());
@@ -1252,10 +1255,18 @@ async function settings() {
       <div class="look-opts">
         <h3>${icon("palette")} Appearance</h3>
         <div class="looks" id="chars">
-          ${allCharacters().map((c) => `<button class="look ${S.character === c.id ? "on" : ""}" data-char="${esc(c.id)}" aria-pressed="${S.character === c.id}">${esc(c.name)}</button>`).join("")}
+          ${allCharacters().map((c) => `<button class="look ${S.character === c.id ? "on" : ""}" data-char="${esc(c.id)}" aria-pressed="${S.character === c.id}">${c.thumb ? `<img class="char-thumb" alt="" src="${c.thumb.startsWith("data:") ? c.thumb : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.thumb)}`}">` : ""}<span>${esc(c.name)}</span></button>`).join("")}
+        </div>
+        <div class="pack-drop" id="ch-drop">
+          <span>${icon("upload")} Drop a folder, .zip, or skin .json</span>
+          <div class="skin-acts">
+            <button type="button" class="btn" id="ch-folder">Import folder</button>
+            <button type="button" class="btn" id="ch-zip">Import .zip</button>
+            <button type="button" class="btn subtle" id="ch-open">Open folder</button>
+          </div>
+          <p class="muted" id="ch-msg" hidden></p>
         </div>
         <div class="skin-acts">
-          <button type="button" class="btn" id="ch-open">Open folder</button>
           <button type="button" class="btn" id="ch-reload">Reload</button>
           <button type="button" class="btn" id="ch-tmpl">Create starter character</button>
         </div>
@@ -1501,7 +1512,7 @@ async function settings() {
       preview.show(box.offsetParent !== null);
     }).catch((e) => console.warn("preview:", e));
   };
-  cleanup.push(() => { preview?.destroy(); preview = null; });
+  cleanup.push(() => { preview?.destroy(); preview = null; packTake = null; packDragging = null; });
   for (const g of EXTRA_GROUPS) { const off = g.bind(view, GH); if (off) cleanup.push(off); }
   // ---- search: every word has to appear in a card's title or in one of its rows (hints included);
   // a card whose title matches shows whole, otherwise only its matching rows
@@ -1584,6 +1595,45 @@ async function settings() {
     await emit("characters-changed");
     if (note) toast(note);
     settings();
+  };
+  const sayImport = (text: string, bad = false) => {
+    const el = document.getElementById("ch-msg");
+    if (!el) { toast(text); return; }
+    el.hidden = false;
+    el.textContent = text;
+    el.classList.toggle("bad", bad);
+  };
+  const importPath = async (path: string) => {
+    try {
+      const got = await invoke<{ kind: string; id: string; name: string }>("characters_import", { path });
+      if (got.kind === "skin") {
+        await refreshCustomSkins();
+        S.skin = got.id;
+        S.character = BUILTIN_CHARACTER;
+        await save();
+        await emit("skins-changed");
+        sayImport(`Imported skin ${got.name}`);
+      } else {
+        await refreshCustomCharacters();
+        S.character = got.id;
+        await save();
+        await emit("characters-changed");
+        sayImport(`Imported ${got.name}`);
+      }
+      settings();
+    } catch (e) {
+      sayImport(String(e).replace(/^Error:\s*/, "") || "That isn't a character pack.", true);
+    }
+  };
+  packTake = (paths) => { if (paths[0]) void importPath(paths[0]); };
+  packDragging = (on) => document.getElementById("ch-drop")?.classList.toggle("over", on);
+  $("#ch-folder").onclick = async () => {
+    const path = await invoke<string>("characters_pick_folder").catch(() => "");
+    if (path) void importPath(path);
+  };
+  $("#ch-zip").onclick = async () => {
+    const path = await invoke<string>("characters_pick_zip").catch(() => "");
+    if (path) void importPath(path);
   };
   $("#ch-open").onclick = () => invoke("characters_open_folder").catch(() => toast("Couldn't open the characters folder"));
   $("#ch-reload").onclick = () => void reloadChars("Characters reloaded");
@@ -2249,9 +2299,15 @@ function watchWork() {
   // files dropped on the panel: to the Phone tab's list while it's open (Tauri's drop gives real paths)
   void getCurrentWebview().onDragDropEvent((e) => {
     const p = e.payload;
-    if (p.type === "enter" || p.type === "over") phoneDragging?.(true);
-    else if (p.type === "leave") phoneDragging?.(false);
-    else { phoneDragging?.(false); if (p.paths.length) phoneTake?.(p.paths); }
+    if (p.type === "enter" || p.type === "over") { phoneDragging?.(true); packDragging?.(true); }
+    else if (p.type === "leave") { phoneDragging?.(false); packDragging?.(false); }
+    else {
+      phoneDragging?.(false); packDragging?.(false);
+      if (p.paths.length) {
+        if (packTake && document.getElementById("ch-drop")) packTake(p.paths);
+        else phoneTake?.(p.paths);
+      }
+    }
   }).catch(() => {});
   await win.show();
   // in front without tao's stray Alt into the app you were in (win.rs bring_to_front)

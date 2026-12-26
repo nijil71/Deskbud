@@ -153,9 +153,15 @@ header button:focus-visible, a:focus-visible, [tabindex]:focus-visible, .look:fo
 @media (hover: hover) and (pointer: fine) { .look:hover { transform: translateY(-1px); } }
 .look.on { border-color: var(--ink); box-shadow: var(--lift); }
 .look i { width: 36px; height: 36px; border-radius: 50%; border: 2.5px solid #161313; position: relative; overflow: hidden; }
+.char-thumb { width: 42px; height: 52px; object-fit: contain; object-position: center bottom; }
 .look i b { position: absolute; left: -4px; right: -4px; top: -8px; height: 22px; border-radius: 40% 60% 50% 50%; }
 .skin-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
 .skin-acts .btn { padding: 5px 9px; font-size: var(--fs-2); }
+.skin-acts .btn.subtle { opacity: .75; }
+.pack-drop { border: 1.5px dashed var(--hair-2); border-radius: 12px; padding: 10px; margin: 4px 0 8px; }
+.pack-drop.over { border-color: var(--ink); background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.pack-drop > span { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: var(--fs-2); margin-bottom: 6px; }
+.pack-drop .bad { color: var(--red-ink, #b42318); }
 .look-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 10px; }
 .look-colors .swatch { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: var(--fs-1); color: var(--muted); font-weight: 700; }
 .look-colors input[type="color"] { width: 28px; height: 28px; padding: 0; border: 1px solid var(--hair-2); border-radius: 8px; background: transparent; cursor: pointer; }

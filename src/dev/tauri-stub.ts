@@ -42,6 +42,8 @@ const store = new Map<string, unknown>();
     if (cmd === "characters_list") return (window as any).__characters ?? previewCharacters();
     if (cmd === "characters_open_folder") return true;
     if (cmd === "characters_create_starter") return "";
+    if (cmd === "characters_import") throw new Error("Import works in the Deskbud app.");
+    if (cmd === "characters_pick_folder" || cmd === "characters_pick_zip") return "";
     if (cmd === "paths_exist") return (args?.paths ?? []).map(() => true);
     if (cmd === "get_foreground") return null;
     if (cmd.startsWith("get_")) return [];

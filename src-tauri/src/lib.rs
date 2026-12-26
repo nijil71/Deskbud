@@ -455,6 +455,32 @@ fn characters_create_starter() -> Result<String, String> {
     Ok(dir.to_string_lossy().into_owned())
 }
 
+/// Import a dropped or picked folder, .zip, or skin .json.
+#[tauri::command]
+fn characters_import(path: String) -> Result<characters::ImportResult, String> {
+    characters::import_path(std::path::Path::new(&path))
+}
+
+#[tauri::command]
+async fn characters_pick_folder(app: AppHandle) -> String {
+    let owner = app.get_webview_window("panel").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(win::pick_folder(owner, "Import a character folder"));
+    });
+    tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or_default()).await.unwrap_or_default()
+}
+
+#[tauri::command]
+async fn characters_pick_zip(app: AppHandle) -> String {
+    let owner = app.get_webview_window("panel").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(win::pick_one_file(owner, "Import a character .zip or skin .json"));
+    });
+    tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or_default()).await.unwrap_or_default()
+}
+
 /// A newer installer built locally by `npm run release`, if there is one.
 #[tauri::command]
 fn local_update(app: AppHandle) -> Option<update::LocalUpdate> {
@@ -1625,6 +1651,9 @@ pub fn run() {
             characters_list,
             characters_open_folder,
             characters_create_starter,
+            characters_import,
+            characters_pick_folder,
+            characters_pick_zip,
             local_update,
             install_local_update,
             update_can_install,

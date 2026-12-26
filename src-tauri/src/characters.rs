@@ -6,6 +6,7 @@ use crate::skins;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const MAX_JSON: u64 = 32_000;
@@ -13,6 +14,8 @@ const MAX_SVG: usize = 48_000;
 const MAX_IMAGE: u64 = 512_000;
 const MAX_PACK: u64 = 2_000_000;
 const MAX_PACKS: usize = 40;
+const MAX_ZIP: u64 = 4_000_000;
+const MAX_ZIP_FILES: usize = 32;
 const STATES: &[&str] = &["idle", "walk", "working", "happy", "sleep", "alert"];
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -46,9 +49,13 @@ pub fn ensure_characters_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+fn reserved(id: &str) -> bool {
+    matches!(id, "builtin" | "ronin" | "kaito" | "sora" | "nyx" | "vesper" | "sumi")
+}
+
 fn valid_id(id: &str) -> bool {
     let b = id.as_bytes();
-    if b.is_empty() || b.len() > 48 || id == "builtin" {
+    if b.is_empty() || b.len() > 48 || reserved(id) {
         return false;
     }
     let first = b[0];
@@ -398,6 +405,299 @@ SVG is sanitised: shapes only, no scripts.
 Share the folder. See docs/CHARACTERS.md in the Deskbud source.
 ";
 
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+}
+
+fn is_symlink(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+fn looks_like_pack(dir: &Path) -> bool {
+    dir.join("character.json").is_file()
+        || dir.join("pack.json").is_file()
+        || dir.join("idle.svg").is_file()
+        || dir.join("idle.png").is_file()
+        || dir.join("idle.webp").is_file()
+        || dir.join("idle.gif").is_file()
+}
+
+fn pack_root(dir: &Path) -> Result<PathBuf, String> {
+    if is_symlink(dir) {
+        return Err("That folder is a shortcut. Drop the real pack folder.".into());
+    }
+    if looks_like_pack(dir) {
+        return Ok(dir.to_path_buf());
+    }
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Err("Couldn't read that folder.".into());
+    };
+    let kids: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir() && !is_symlink(p)).collect();
+    if kids.len() == 1 && looks_like_pack(&kids[0]) {
+        return Ok(kids[0].clone());
+    }
+    Err("That folder isn't a character pack. It needs character.json and an idle image.".into())
+}
+
+fn allowed_import_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n == "character.json"
+        || n == "pack.json"
+        || n == "readme.txt"
+        || n == "readme.md"
+        || safe_file_name(&n)
+}
+
+pub fn safe_zip_entry(name: &str) -> bool {
+    let n = name.replace('\\', "/");
+    let n = n.trim();
+    if n.is_empty() || n.starts_with('/') || n.contains('\0') || n.contains("://") {
+        return false;
+    }
+    if n.len() >= 2 && n.as_bytes()[1] == b':' {
+        return false;
+    }
+    n.split('/').filter(|p| !p.is_empty()).all(|p| p != ".." && p != ".")
+}
+
+fn copy_pack_files(src: &Path, dest: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    let rd = fs::read_dir(src).map_err(|e| e.to_string())?;
+    let mut count = 0usize;
+    let mut total = 0u64;
+    for ent in rd.flatten() {
+        let path = ent.path();
+        if is_symlink(&path) {
+            return Err("Pack files can't be shortcuts.".into());
+        }
+        if path.is_dir() {
+            return Err("Keep pack files in one folder, without subfolders.".into());
+        }
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !allowed_import_name(name) {
+            continue;
+        }
+        count += 1;
+        if count > MAX_ZIP_FILES {
+            return Err("That pack has too many files.".into());
+        }
+        let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
+        total += meta.len();
+        if total > MAX_PACK {
+            return Err("That pack is too large.".into());
+        }
+        let dest_file = dest.join(name);
+        if name.to_ascii_lowercase().ends_with(".svg") {
+            let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            let clean = skins::sanitize_svg(&text);
+            if clean.is_empty() {
+                return Err("An SVG in that pack couldn't be used.".into());
+            }
+            fs::write(&dest_file, clean).map_err(|e| e.to_string())?;
+        } else {
+            fs::copy(&path, &dest_file).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn install_pack_dir(src: &Path) -> Result<ImportResult, String> {
+    let root = pack_root(src)?;
+    let pack = load_pack_dir(&root).ok_or("That folder isn't a valid character pack.")?;
+    let dest_root = ensure_characters_dir()?;
+    let dest = dest_root.join(&pack.id);
+    if dest.exists() {
+        fs::remove_dir_all(&dest).map_err(|e| e.to_string())?;
+    }
+    copy_pack_files(&root, &dest)?;
+    let installed = load_pack_dir(&dest).ok_or("The pack copied, but Deskbud couldn't read it.")?;
+    Ok(ImportResult {
+        kind: "character".into(),
+        id: installed.id,
+        name: installed.name,
+    })
+}
+
+fn u16_at(b: &[u8], i: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?))
+}
+fn u32_at(b: &[u8], i: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?))
+}
+
+fn find_eocd(data: &[u8]) -> Option<usize> {
+    if data.len() < 22 {
+        return None;
+    }
+    let start = data.len().saturating_sub(22 + 65535);
+    (start..=data.len() - 22).rev().find(|&i| data[i..].starts_with(&[0x50, 0x4b, 0x05, 0x06]))
+}
+
+fn inflate(method: u16, raw: &[u8], expect: u32) -> Result<Vec<u8>, String> {
+    if expect as u64 > MAX_PACK {
+        return Err("A file in that zip is too large.".into());
+    }
+    if method == 0 {
+        if raw.len() as u32 != expect && expect != 0 {
+            // stored size should match; still accept the bytes we have if smaller than the limit
+        }
+        return Ok(raw.to_vec());
+    }
+    if method != 8 {
+        return Err("That zip uses a compression Deskbud can't read.".into());
+    }
+    let mut dec = flate2::read::DeflateDecoder::new(raw);
+    let mut out = Vec::new();
+    dec.read_to_end(&mut out).map_err(|_| "Couldn't unpack that zip.")?;
+    if out.len() as u64 > MAX_PACK {
+        return Err("That zip unpacks to too much data.".into());
+    }
+    Ok(out)
+}
+
+pub fn read_zip_entries(data: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    if data.len() as u64 > MAX_ZIP {
+        return Err("That zip is too large.".into());
+    }
+    let eocd = find_eocd(data).ok_or("That file isn't a zip.")?;
+    let count = u16_at(data, eocd + 10).ok_or("Broken zip.")? as usize;
+    let cd_size = u32_at(data, eocd + 12).ok_or("Broken zip.")? as usize;
+    let cd_off = u32_at(data, eocd + 16).ok_or("Broken zip.")? as usize;
+    if count > MAX_ZIP_FILES {
+        return Err("That zip has too many files.".into());
+    }
+    if cd_off.saturating_add(cd_size) > data.len() {
+        return Err("Broken zip.".into());
+    }
+    let mut out = Vec::new();
+    let mut i = cd_off;
+    let mut unpacked = 0u64;
+    for _ in 0..count {
+        if data.get(i..i + 4) != Some(&[0x50, 0x4b, 0x01, 0x02]) {
+            return Err("Broken zip.".into());
+        }
+        let method = u16_at(data, i + 10).ok_or("Broken zip.")?;
+        let comp = u32_at(data, i + 20).ok_or("Broken zip.")? as usize;
+        let uncomp = u32_at(data, i + 24).ok_or("Broken zip.")?;
+        let nlen = u16_at(data, i + 28).ok_or("Broken zip.")? as usize;
+        let xlen = u16_at(data, i + 30).ok_or("Broken zip.")? as usize;
+        let clen = u16_at(data, i + 32).ok_or("Broken zip.")? as usize;
+        let local = u32_at(data, i + 42).ok_or("Broken zip.")? as usize;
+        let name_bytes = data.get(i + 46..i + 46 + nlen).ok_or("Broken zip.")?;
+        let name = String::from_utf8_lossy(name_bytes).into_owned();
+        i += 46 + nlen + xlen + clen;
+        if name.ends_with('/') {
+            if !safe_zip_entry(name.trim_end_matches('/')) {
+                return Err("That zip tries to write outside the pack folder.".into());
+            }
+            continue;
+        }
+        if !safe_zip_entry(&name) {
+            return Err("That zip tries to write outside the pack folder.".into());
+        }
+        if data.get(local..local + 4) != Some(&[0x50, 0x4b, 0x03, 0x04]) {
+            return Err("Broken zip.".into());
+        }
+        let lnlen = u16_at(data, local + 26).ok_or("Broken zip.")? as usize;
+        let lxlen = u16_at(data, local + 28).ok_or("Broken zip.")? as usize;
+        let start = local + 30 + lnlen + lxlen;
+        let raw = data.get(start..start + comp).ok_or("Broken zip.")?;
+        let bytes = inflate(method, raw, uncomp)?;
+        unpacked += bytes.len() as u64;
+        if unpacked > MAX_PACK {
+            return Err("That zip unpacks to too much data.".into());
+        }
+        out.push((name, bytes));
+    }
+    Ok(out)
+}
+
+fn extract_zip_to(zip_path: &Path, dest: &Path) -> Result<(), String> {
+    if is_symlink(zip_path) {
+        return Err("That zip is a shortcut. Drop the real file.".into());
+    }
+    let meta = fs::metadata(zip_path).map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_ZIP {
+        return Err("That zip is too large or empty.".into());
+    }
+    let data = fs::read(zip_path).map_err(|e| e.to_string())?;
+    let entries = read_zip_entries(&data)?;
+    fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    for (name, bytes) in entries {
+        let rel = name.replace('\\', "/");
+        let file_name = rel.rsplit('/').next().unwrap_or("");
+        if file_name.is_empty() {
+            continue;
+        }
+        // Keep a single optional top-level folder; reject deeper nesting.
+        let depth = rel.split('/').filter(|p| !p.is_empty()).count();
+        if depth > 2 {
+            return Err("Keep the pack in the zip root or in one folder.".into());
+        }
+        let target = dest.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        if !target.starts_with(dest) {
+            return Err("That zip tries to write outside the pack folder.".into());
+        }
+        fs::write(&target, bytes).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn import_skin_json(path: &Path) -> Result<ImportResult, String> {
+    if is_symlink(path) {
+        return Err("That skin file is a shortcut. Drop the real file.".into());
+    }
+    let pack = skins::import_json_file(path)?;
+    Ok(ImportResult {
+        kind: "skin".into(),
+        id: pack.id,
+        name: pack.name,
+    })
+}
+
+/// Import a dropped or picked folder, .zip, or skin .json.
+pub fn import_path(path: &Path) -> Result<ImportResult, String> {
+    if !path.exists() {
+        return Err("That file or folder isn't there anymore.".into());
+    }
+    if path.is_dir() {
+        return install_pack_dir(path);
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext == "json" {
+        return import_skin_json(path);
+    }
+    if ext == "zip" {
+        let tmp = std::env::temp_dir().join(format!(
+            "deskbud-import-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let result = (|| {
+            extract_zip_to(path, &tmp)?;
+            install_pack_dir(&tmp)
+        })();
+        let _ = fs::remove_dir_all(&tmp);
+        return result;
+    }
+    Err("Drop a character folder, a .zip, or a skin .json.".into())
+}
+
 pub fn create_starter() -> Result<PathBuf, String> {
     let root = ensure_characters_dir()?;
     let dir = root.join("pip");
@@ -521,6 +821,103 @@ mod tests {
         let raw = serde_json::json!({ "id": "builtin", "name": "Nope", "states": { "idle": "idle.svg" } });
         let root = tmp();
         assert!(parse_pack(&raw, "x", &root).is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn crc32(data: &[u8]) -> u32 {
+        let mut c = 0xffff_ffffu32;
+        for b in data {
+            c ^= *b as u32;
+            for _ in 0..8 {
+                c = if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 };
+            }
+        }
+        !c
+    }
+
+    fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut cds = Vec::new();
+        for (name, data) in files {
+            let off = out.len() as u32;
+            let crc = crc32(data);
+            let n = name.as_bytes();
+            out.extend_from_slice(&[0x50, 0x4b, 0x03, 0x04, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(n.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(n);
+            out.extend_from_slice(data);
+            cds.push((name.to_string(), crc, data.len() as u32, off));
+        }
+        let cd_off = out.len() as u32;
+        for (name, crc, len, off) in &cds {
+            let n = name.as_bytes();
+            out.extend_from_slice(&[0x50, 0x4b, 0x01, 0x02, 20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&(n.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&off.to_le_bytes());
+            out.extend_from_slice(n);
+        }
+        let cd_size = out.len() as u32 - cd_off;
+        out.extend_from_slice(&[0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0]);
+        out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_off.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn zip_slip_is_rejected() {
+        assert!(!safe_zip_entry("../idle.svg"));
+        assert!(!safe_zip_entry("/tmp/idle.svg"));
+        assert!(!safe_zip_entry("C:/idle.svg"));
+        assert!(safe_zip_entry("idle.svg"));
+        assert!(safe_zip_entry("pip/idle.svg"));
+        let zip = stored_zip(&[("../idle.svg", b"<svg></svg>")]);
+        assert!(read_zip_entries(&zip).is_err());
+    }
+
+    #[test]
+    fn import_folder_and_flat_zip() {
+        let root = tmp();
+        let src = root.join("src-pack");
+        write_pack(
+            &src,
+            r##"{ "id": "dropcat", "name": "Drop Cat", "states": { "idle": "idle.svg" } }"##,
+            r##"<svg><circle cx="4" cy="4" r="3" fill="#000"/></svg>"##,
+        );
+        // install_pack_dir writes into the real characters dir, so test the copy helpers via load + zip parse
+        let pack = load_pack_dir(&src).unwrap();
+        assert_eq!(pack.id, "dropcat");
+        let zip = stored_zip(&[
+            ("character.json", br##"{ "id": "zipcat", "name": "Zip Cat", "states": { "idle": "idle.svg" } }"##),
+            ("idle.svg", br##"<svg><circle r="3" fill="#000"/></svg>"##),
+        ]);
+        let entries = read_zip_entries(&zip).unwrap();
+        assert_eq!(entries.len(), 2);
+        let nested = stored_zip(&[
+            ("pip/character.json", br##"{ "id": "nest", "name": "Nest", "states": { "idle": "idle.svg" } }"##),
+            ("pip/idle.svg", br##"<svg><circle r="2" fill="#111"/></svg>"##),
+        ]);
+        assert_eq!(read_zip_entries(&nested).unwrap().len(), 2);
+        let zip_path = root.join("pack.zip");
+        fs::write(&zip_path, &zip).unwrap();
+        let extracted = root.join("out");
+        extract_zip_to(&zip_path, &extracted).unwrap();
+        let loaded = load_pack_dir(&extracted).unwrap();
+        assert_eq!(loaded.id, "zipcat");
         let _ = fs::remove_dir_all(&root);
     }
 }

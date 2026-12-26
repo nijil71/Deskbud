@@ -1,21 +1,19 @@
 # Character packs
 
-Deskbud can wear a custom character instead of the built-in buddy. Walking, drag and drop, the right-click menu, speech bubbles, notifications and tools stay the same. Only the drawing changes.
+Deskbud can wear a custom character instead of the built-in buddy. Settings → Buddy also includes six built-in ink characters: Ronin, Kaito, Sora, Nyx, Vesper and Sumi. Walking, drag and drop, the right-click menu, speech bubbles, notifications and tools stay the same. Only the drawing changes.
 
 Skins and the in-app customizer still apply to the **built-in** buddy. See [SKINS.md](SKINS.md).
 
-## Where packs live
-
-```
-%APPDATA%\com.deskbud.app\characters\
-```
-
-Each pack is a folder with `character.json` or `pack.json`, plus the state images next to it.
+## Import a pack
 
 Settings → Buddy:
 
-- **Built-in Buddy** or a discovered pack
-- **Open folder**, **Reload**, **Create starter character**
+1. Drop a character **folder** or **`.zip`** on the import box, or
+2. Press **Import folder** or **Import .zip**
+
+A skin `.json` dropped there is imported as a skin. The new character is selected right away. **Open folder** is there if you want to look at the installed packs.
+
+A zip can hold the pack files at the root, or inside one folder.
 
 If the selected pack is deleted or invalid, Deskbud falls back to the built-in buddy.
 
@@ -54,10 +52,12 @@ Supported files: `.png`, `.webp`, `.svg`, `.gif`. File names stay inside the pac
 
 ## Safe files
 
-Deskbud rejects path traversal, external URLs and files that resolve outside the pack (including symlinks that leave the folder). SVG is sanitised on the Rust and TypeScript sides: no scripts, handlers, `foreignObject` or remote images.
+Deskbud rejects path traversal, zip-slip, external URLs, shortcuts, and files that resolve outside the pack. SVG is sanitised on the Rust and TypeScript sides: no scripts, handlers, `foreignObject` or remote images.
 
-Limits: 32 KB manifest, 48 KB SVG, 512 KB per image, 2 MB per pack.
+Limits: 32 KB manifest, 48 KB SVG, 512 KB per image, 2 MB per pack, 4 MB per zip, 32 files.
+
+Installed packs live in `%APPDATA%\com.deskbud.app\characters\`.
 
 ## Share a pack
 
-Zip the folder. The other person drops it into their `characters` folder and presses **Reload**. Nothing is uploaded.
+Zip the folder. The other person drops the zip on Settings → Buddy. Nothing is uploaded.

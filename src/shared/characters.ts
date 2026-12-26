@@ -2,6 +2,7 @@
 // Missing states fall back to idle. Paths stay inside the pack; SVG is sanitised.
 
 import { isSkinId, sanitizeSvg } from "./skins.ts";
+import { BUILTIN_CAST_IDS, DEFAULT_THUMB, builtinCast, findBuiltinCast } from "./builtin-chars.ts";
 
 export const BUILTIN_CHARACTER = "builtin";
 export const CHAR_STATES = ["idle", "walk", "working", "happy", "sleep", "alert"] as const;
@@ -32,8 +33,12 @@ export interface CharacterPack {
   states: Partial<Record<CharState, CharAsset>>;
 }
 
+export function isReservedCharId(v: unknown): boolean {
+  return typeof v === "string" && (v === BUILTIN_CHARACTER || BUILTIN_CAST_IDS.includes(v));
+}
+
 export function isCharId(v: unknown): v is string {
-  return typeof v === "string" && isSkinId(v) && v !== BUILTIN_CHARACTER;
+  return typeof v === "string" && isSkinId(v) && !isReservedCharId(v);
 }
 
 export function isCharFile(name: unknown): name is string {
@@ -176,8 +181,12 @@ export function stateForAction(action: string, opts: { sleeping?: boolean; walki
 let custom: CharacterPack[] = [];
 
 export function customCharacters(): CharacterPack[] { return custom; }
-export function allCharacters(): { id: string; name: string }[] {
-  return [{ id: BUILTIN_CHARACTER, name: "Built-in Buddy" }, ...custom.map((c) => ({ id: c.id, name: c.name }))];
+export function allCharacters(): { id: string; name: string; thumb?: string }[] {
+  return [
+    { id: BUILTIN_CHARACTER, name: "Default", thumb: DEFAULT_THUMB },
+    ...builtinCast().map((c) => ({ id: c.id, name: c.name, thumb: c.states.idle?.src })),
+    ...custom.map((c) => ({ id: c.id, name: c.name, thumb: c.states.idle?.src })),
+  ];
 }
 
 export function setCustomCharacters(list: CharacterPack[]) {
@@ -186,7 +195,7 @@ export function setCustomCharacters(list: CharacterPack[]) {
 
 export function findCharacter(id: string | undefined | null): CharacterPack | undefined {
   if (!id || id === BUILTIN_CHARACTER) return undefined;
-  return custom.find((c) => c.id === id);
+  return findBuiltinCast(id) ?? custom.find((c) => c.id === id);
 }
 
 export function resolveCharacterId(id: string | undefined | null): string {
