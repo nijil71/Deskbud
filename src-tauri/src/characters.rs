@@ -285,9 +285,14 @@ pub fn parse_pack(raw: &Value, fallback_id: &str, dir: &Path) -> Option<Characte
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_string());
         if let Some(file) = named {
-            if safe_file_name(&file) {
-                files.push(((*key).to_string(), file));
+            if !safe_file_name(&file) {
+                // An explicit idle path that leaves the pack is a hard reject.
+                if *key == "idle" {
+                    return None;
+                }
+                continue;
             }
+            files.push(((*key).to_string(), file));
         }
     }
     if !files.iter().any(|(k, _)| k == "idle") {
@@ -481,11 +486,14 @@ mod tests {
     fn reject_manifest_escape() {
         let root = tmp();
         let dir = root.join("bad");
-        write_pack(
-            &dir,
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(root.join("idle.svg"), r##"<svg><circle r="4"/></svg>"##).unwrap();
+        fs::write(
+            dir.join("character.json"),
             r##"{ "id": "bad", "name": "Bad", "states": { "idle": "../idle.svg" } }"##,
-            r##"<svg><circle r="4"/></svg>"##,
-        );
+        )
+        .unwrap();
+        fs::write(dir.join("idle.svg"), r##"<svg><circle r="4"/></svg>"##).unwrap();
         assert!(load_pack_dir(&dir).is_none());
         let _ = fs::remove_dir_all(&root);
     }
