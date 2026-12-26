@@ -147,20 +147,19 @@ async function focus() {
       </div>
       <input id="ftask" class="task-in" maxlength="80" placeholder="What are you working on? (optional)">
       ${recent.length ? `<div class="chips" id="frecent">${recent.map((t) => `<button class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div>` : ""}
-      <div class="row gap" id="fbtns"></div>
+      <div id="fbtns"></div>
       <div class="chips" id="presets">
         ${[10, 15, 25, 45, 60].map((m) => `<button class="chip" data-m="${m}">${m} min</button>`).join("")}
       </div>
     </section>
     <section class="card">
-      <h3>Session setup</h3>
+      <h3>Timer lengths</h3>
       <div class="grid2">
         <label>Focus <span><input type="number" id="fw" min="5" max="180" value="${S.focus.work}"> min</span></label>
         <label>Short break <span><input type="number" id="fs" min="1" max="30" value="${S.focus.short}"> min</span></label>
         <label>Long break <span><input type="number" id="fl" min="5" max="60" value="${S.focus.long}"> min</span></label>
         <label>Rounds before long <span><input type="number" id="fr" min="2" max="8" value="${S.focus.rounds}"></span></label>
       </div>
-      <p class="muted">During focus your buddy sits with a laptop & headphones, stays quiet and holds reminders until the break.</p>
     </section>
     <p class="muted go-set"><a href="#" id="fset">${icon("gear")} Focus guard and background noise</a></p>`;
   const fg = $(".fg") as unknown as SVGCircleElement;
@@ -179,6 +178,7 @@ async function focus() {
     if (running) ti.value = st.task ?? "";
     $("#frecent")?.classList.toggle("dim", running);
     const btn = (a: string, l: string, cls = "") => `<button class="btn ${cls}" data-a="${a}">${l}</button>`;
+    $("#fbtns").classList.toggle("run", st.phase !== "idle");
     $("#fbtns").innerHTML = st.phase === "idle"
       ? btn("start", `${icon("play")} Start focus`, "primary") + btn("break", `${icon("coffee")} Take a break`)
       : (st.paused ? btn("resume", `${icon("play")} Resume`, "primary") : btn("pause", `${icon("pause")} Pause`, "primary")) + btn("skip", `${icon("skip")} Skip`) + btn("stop", `${icon("stop")} Stop`);
@@ -387,7 +387,7 @@ async function notes() {
 async function clipboard() {
   let q = "";
   const row = (t: string, i: number, pinned: boolean) => `
-      <li class="clip${pinned ? " pinned" : ""}" data-i="${i}" title="Click to copy">
+      <li class="clip${pinned ? " pinned" : ""}" data-i="${i}" tabindex="0" title="Click to copy">
         <pre>${esc(t.length > 400 ? t.slice(0, 400) + "…" : t)}</pre>
         <button class="mini pin" data-pin="${i}" title="${pinned ? "Unpin" : "Pin: keep it, even after a restart"}" aria-pressed="${pinned}">${icon("star")}</button>
         ${pinned ? "" : `<button class="mini" data-del="${i}" title="Remove">${icon("x")}</button>`}
@@ -400,8 +400,10 @@ async function clipboard() {
     $("#cl").innerHTML = (p.length ? `<li class="clip-h">${icon("star")} Pinned</li>` + p.map((t, i) => row(t, i, true)).join("") + (f.length ? `<li class="clip-h">Recent</li>` : "") : "")
       + (f.length ? f.map((t, i) => row(t, p.length + i, false)).join("")
         : p.length ? "" : `<li class="empty">${items.length ? "Nothing matches." : "Copy some text and it'll show up here (last 30, kept in memory only). Star one to keep it."}</li>`);
-    $$("#cl .clip").forEach((li) => {
+    const clips = $$("#cl .clip");
+    clips.forEach((li, k) => {
       const t = all[+li.dataset.i!];
+      const copy = async () => { await invoke("clip_set", { text: t }); toast("Copied to clipboard"); draw(); };
       li.onclick = async (e) => {
         const el = e.target as HTMLElement;
         if (el.closest("[data-del]")) { await invoke("clip_remove", { text: t }); draw(); return; }
@@ -410,7 +412,15 @@ async function clipboard() {
           try { await invoke("clip_pin", { text: t, on }); toast(on ? "Pinned. It's kept, encrypted, on this PC" : "Unpinned"); } catch (err) { toast(String(err)); }
           draw(); return;
         }
-        await invoke("clip_set", { text: t }); toast("Copied to clipboard"); draw();
+        await copy();
+      };
+      li.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); void copy(); }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const next = clips[k + (e.key === "ArrowDown" ? 1 : -1)];
+          next?.focus();
+        }
       };
     });
   };
@@ -422,6 +432,9 @@ async function clipboard() {
   $<HTMLInputElement>("#pp").onchange = (e) => { S.plainPaste = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#scl").onchange = (e) => { S.smartClip = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#cq").oninput = (e) => { q = (e.target as HTMLInputElement).value; draw(); };
+  $<HTMLInputElement>("#cq").onkeydown = (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); $<HTMLElement>("#cl .clip")?.focus(); }
+  };
   $("#cc").onclick = async () => { await invoke("clip_remove", { text: null }); draw(); };
   $<HTMLInputElement>("#cq").focus();
   listen("clipboard", () => draw()).then((u) => cleanup.push(u));
@@ -931,6 +944,12 @@ function bindPrivacy(dayKey?: string) {
 
 // ------------------------------------------------------------------ News (Hacker News)
 
+/** Story-shaped placeholders while Hacker News loads, matching the loaded row layout. */
+function newsSkeleton() {
+  return `<li class="sr-only">Loading Hacker News…</li>` + Array.from({ length: 8 }, () =>
+    `<li class="story skel" aria-hidden="true"><span class="rank"></span><div class="grow"><span class="sk-line sk-title"></span><span class="sk-line sk-meta"></span></div></li>`).join("");
+}
+
 function news() {
   const N = S.news;
   const FEEDS: [Feed, string][] = [["top", "Top"], ["best", "Best"], ["new", "New"], ["show", "Show"], ["ask", "Ask"]];
@@ -940,24 +959,41 @@ function news() {
       <span class="seg">${FEEDS.map(([f, l]) => `<button class="segb ${N.feed === f ? "on" : ""}" data-feed="${f}">${l}</button>`).join("")}</span>
       <button class="mini" id="nrf" title="Refresh">${icon("refresh")}</button>
     </div>
-    <ol class="stories" id="stories"><li class="muted">Loading Hacker News…</li></ol>
+    <ol class="stories" id="stories" aria-busy="true" aria-label="Hacker News stories">${newsSkeleton()}</ol>
     <p class="muted go-set"><a href="#" id="nset">${icon("gear")} Stories he shares, and your interests</a></p>`;
   const list = $("#stories");
   const load = async (fresh = false) => {
-    list.innerHTML = `<li class="muted">Loading Hacker News…</li>`;
+    list.setAttribute("aria-busy", "true");
+    list.innerHTML = newsSkeleton();
     let items: Story[] = [];
     try { items = await fetchNews(S.news.feed, 30, fresh); } catch { /* offline */ }
+    list.removeAttribute("aria-busy");
     if (!items.length) { list.innerHTML = `<li class="muted">Couldn't reach Hacker News. Check your connection and hit refresh.</li>`; return; }
     list.innerHTML = items.map((st, i) => {
       const kw = matches(st.title, S.news.keywords);
-      return `<li class="story ${kw ? "hot" : ""}">
+      return `<li class="story ${kw ? "hot" : ""}" tabindex="0" role="link" data-u="${esc(st.url)}" aria-label="${esc(st.title)}">
         <span class="rank">${i + 1}</span>
         <div class="grow">
-          <a data-u="${esc(st.url)}">${esc(st.title)}</a>${st.domain ? ` <small class="dom">${esc(st.domain)}</small>` : ""}
-          <div class="meta">${icon("arrowUp")}${st.score} · <a data-u="${esc(hnThread(st.id))}">${icon("chat")}${st.comments}</a> · ${ago(st.time)} · ${esc(st.by)}${kw ? ` · <b class="tag">${esc(kw)}</b>` : ""}</div>
+          <span class="story-title">${esc(st.title)}</span>${st.domain ? ` <small class="dom">${esc(st.domain)}</small>` : ""}
+          <div class="meta">${icon("arrowUp")}${st.score} · <a data-thread="${esc(hnThread(st.id))}">${icon("chat")}${st.comments}</a> · ${ago(st.time)} · ${esc(st.by)}${kw ? ` · <b class="tag">${esc(kw)}</b>` : ""}</div>
         </div></li>`;
     }).join("");
-    list.querySelectorAll<HTMLElement>("[data-u]").forEach((a) => (a.onclick = () => open(a.dataset.u!)));
+    const stories = $$("#stories .story");
+    stories.forEach((row, k) => {
+      const go = () => open(row.dataset.u!);
+      row.onclick = (e) => {
+        const thread = (e.target as HTMLElement).closest<HTMLElement>("[data-thread]");
+        if (thread) { e.preventDefault(); open(thread.dataset.thread!); return; }
+        go();
+      };
+      row.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          stories[k + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+        }
+      };
+    });
   };
   $$("[data-feed]").forEach((b) => (b.onclick = () => {
     S.news.feed = b.dataset.feed as Feed; save();
@@ -995,7 +1031,6 @@ function launcher() {
     <section class="card">
       <h3>Pin something</h3>
       <div class="row gap"><input id="pn" placeholder="Name" style="width:34%"><input id="pt" class="grow" placeholder="Path, app.exe, URL or shell:…"><button class="btn primary" id="padd">Pin</button></div>
-      <p class="muted">Tip: press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Space</kbd> anywhere to open this.</p>
     </section>`;
   const q = $<HTMLInputElement>("#lq");
   const results = () => {
@@ -1036,7 +1071,7 @@ function launcher() {
     const r = results();
     sel = Math.min(sel, Math.max(0, r.length - 1));
     $("#ll").innerHTML = r.map((it, k) => `
-      <li class="${k === sel ? "sel" : ""}" data-k="${k}">
+      <li class="${k === sel ? "sel" : ""}" data-k="${k}" tabindex="-1">
         <span class="ico">${icon(it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : it.kind === "tool" ? (HELP.find((h) => h.id === it.id)?.icon ?? "zap") : iconFor(it.target))}</span>
         <span class="grow"><b>${esc(it.name)}</b><small>${esc(it.target)}</small></span>
         ${it.kind === "pin" ? `<button class="mini" data-unpin="${it.i}" title="Unpin">${icon("x")}</button>` : `<kbd>${icon("enter")}</kbd>`}
@@ -1046,6 +1081,7 @@ function launcher() {
       if (un) { S.launcher.splice(+un.dataset.unpin!, 1); save().then(draw); return; }
       go(r[+li.dataset.k!]);
     }));
+    $$("#ll li.sel")[0]?.scrollIntoView({ block: "nearest" });
   };
   const go = async (it?: LaunchRow) => {
     if (!it || it.kind === "info") return;
@@ -1170,8 +1206,8 @@ async function settings() {
   const mutedN = Object.keys(mem.muted).length;
   const bday = S.birthday && /^\d{2}-\d{2}$/.test(S.birthday) ? `${new Date().getFullYear()}-${S.birthday}` : "";
   const group = (g: string, body: string) => {
-    const [, name, , about] = SGROUPS.find((x) => x[0] === g)!;
-    return `<div class="sgroup" data-g="${g}"><h2 class="sg-h">${name}</h2><p class="sg-p">${about}</p>${body}</div>`;
+    const [, name] = SGROUPS.find((x) => x[0] === g)!;
+    return `<div class="sgroup" data-g="${g}"><h2 class="sg-h">${name}</h2>${body}</div>`;
   };
 
   preview?.destroy(); preview = null;
@@ -1199,7 +1235,7 @@ async function settings() {
     <section class="card look-card">
       <div class="try-on" id="tryon" aria-hidden="true"><i class="try-bar"></i></div>
       <div class="look-opts">
-        <h3>${icon("palette")} His look</h3>
+        <h3>${icon("palette")} Appearance</h3>
         <div class="looks">
           ${(["ink", "night", "color"] as const).map((s) => `<button class="look ${S.skin === s ? "on" : ""}" data-skin="${s}" aria-pressed="${S.skin === s}"><i class="sk-${s}"></i>${s === "ink" ? "Ink" : s === "night" ? "Night" : "Color"}</button>`).join("")}
         </div>
@@ -1217,21 +1253,21 @@ async function settings() {
         <div><b>${lunch}</b><small>your usual lunch</small></div>
       </div>
       ${row("Your name", hint("Used in greetings. Stays on this PC."), `<input id="un" placeholder="optional" value="${esc(S.userName)}" style="width:150px">`)}
-      ${row("Birthday", hint("Expect a party"), `<input type="date" id="bd" value="${bday}">`)}
+      ${row("Birthday", "", `<input type="date" id="bd" value="${bday}">`)}
       ${mutedN ? row("Muted suggestions", hint(`${mutedN} kind${mutedN > 1 ? "s" : ""} of suggestion you waved away twice`), `<button class="btn" id="unmute">Unmute all</button>`) : ""}
     </section>
 
     <section class="card">
-      <h3>${icon("hand")} What he gets up to</h3>
+      <h3>${icon("hand")} Behavior</h3>
       ${row("Roam around & climb windows", "", sw("ro", S.roam))}
-      ${row("Smooth movement", hint("Smoother walking and climbing. Turn off if anything looks odd.", "He moves inside a see-through window that covers his screen, instead of the window moving with him."), sw("smv", S.smoothMove))}
+      ${row("Smooth movement", hint("Turn off if walking or climbing looks odd.", "He moves inside a see-through window that covers his screen, instead of the window moving with him."), sw("smv", S.smoothMove))}
       ${row("React to my desktop", hint("He grabs files you copy, catches downloads and screenshots, holds up a USB stick when you plug it in.", "Plus: sweeps up when you empty the Recycle Bin, warns when your drive is nearly full or the internet drops, and points out Caps Lock. Each comes with buttons: zip what you copied, eject the drive, open the download."), sw("desk", S.deskReact))}
       ${row("Stay on one screen", hint("With more than one monitor, he stays where you put him.", "No wandering over and no following you. Drag him to another screen and he stays there instead."), sw("one", S.oneScreen))}
       ${row("Daily life", hint("He gets bored, curious or tired, and does something about it.", "A coffee by the clock, a book in his favourite spot (where you pet him most), a wander, a visit to your window, a nap. Off: he just picks little things at random."), sw("life", S.life))}
-      ${row("Dance to music", hint("Dances to the beat of whatever's playing.", "To find the beat he listens to your PC's sound output while music plays; it's analysed in memory and never recorded, stored or sent. Never during calls."), sw("dnc", S.dance))}
+      ${row("Dance to music", hint("Listens to this PC's sound output. Nothing is recorded or sent.", "The beat is analysed in memory only. Never during calls."), sw("dnc", S.dance))}
       ${row("Sing along", hint("Shows the song's words, line by line, in time.", "The lyrics come from LRCLIB, a free lyrics site, so the song's title and artist are sent there. Not during calls, focus rounds or Quiet mode, and never over something he's telling you."), sw("sing", S.singAlong))}
       ${row("Cursor games", hint("Wiggle the cursor near him and he chases it.", "Rest it above his head and he jumps for it; high fives when you come back."), sw("pcur", S.play.cursor))}
-      ${row("Type along with me", hint("He types on his little laptop in rhythm with you.", "Only counts keystrokes, never which keys, and nothing is stored."), sw("ptyp", S.play.typing))}
+      ${row("Type along with me", hint("Counts keystrokes only, never which keys. Nothing is stored."), sw("ptyp", S.play.typing))}
       <p class="muted">Also try: click his hair, glasses, nose, tummy or feet · drop a file, folder, link or text on him.</p>
     </section>
 
@@ -1283,7 +1319,7 @@ async function settings() {
 
     <section class="card">
       <h3>${icon("sparkles")} During calls</h3>
-      ${row("Pause music and videos", hint("Paused when a call starts, played again when it ends.", "Spotify, a YouTube tab, any player that shows in Windows' media controls. Things you paused yourself stay paused."), sw("cpau", S.callPause))}
+      ${row("Pause music and videos", hint("Things you paused yourself stay paused.", "Spotify, a YouTube tab, any player that shows in Windows' media controls."), sw("cpau", S.callPause))}
       ${row("Turn down background apps", hint("Slows the apps below, so your call gets the CPU first.", "They go into Windows' Efficiency mode (the green leaf in Task Manager) while your microphone is in use: they keep working, just slower, and get their speed back when the call ends. Call apps, browsers and Windows itself are never touched."), sw("hon", S.hush.on))}
       ${subs("hsubs", S.hush.on, `
         ${row("Programs to turn down", hint("File names, comma separated."), `<button class="btn" id="hdef">Reset</button>`)}
@@ -1363,7 +1399,7 @@ async function settings() {
     </section>
 
     <section class="card">
-      <h3>${icon("terminal")} Page me from scripts</h3>
+      <h3>${icon("terminal")} Scripts</h3>
       <p class="muted">Any script, build or agent on this PC can tap me on the shoulder, or ask a yes/no question and wait for your click. <button type="button" class="more-b">Show how</button><span class="more-t" hidden>
         <span class="cmd"><code id="cmdPage">${esc(`& "${exe}" --page "Build finished" --from CI`)}</code><button class="mini" data-copy="cmdPage" title="Copy">${icon("copy")}</button></span>
         <span class="cmd"><code id="cmdAsk">${esc(`$a = & "${exe}" --ask "Deploy to prod?" --yes Deploy --no Wait`)}</code><button class="mini" data-copy="cmdAsk" title="Copy">${icon("copy")}</button></span>
@@ -1744,7 +1780,7 @@ function menuEditorHtml() {
       <div class="med-see"><div id="mprev"></div></div>
       <section class="card med-list">
         <p class="muted med-p"><b>Menu</b> shows it straight away. <b>More</b> keeps it one click further, so the menu stays short.</p>
-        ${MENU_ITEMS.map((m) => `<div class="setting" data-mi="${m.id}"><span class="ico">${icon(m.icon)}</span><span class="grow">${m.label}<small>${m.hint}</small></span>${choice(m)}</div>`).join("")}
+        ${MENU_ITEMS.map((m) => `<div class="setting" data-mi="${m.id}"><span class="ico">${icon(m.icon)}</span><span class="grow">${m.label}</span>${choice(m)}</div>`).join("")}
         <div class="row-btns"><button class="btn" id="mreset">Back to the usual menu</button></div>
       </section>
     </div>`;
@@ -1886,7 +1922,7 @@ function bindTelegram() {
       <div class="setting"><span class="grow">Pages and questions from scripts${hint("Questions come with their two buttons; your tap answers the script.", "<code>deskbud --page</code> arrives as a message; <code>deskbud --ask</code> comes with its two buttons.")}</span>${sw("tginb", t.inbox)}</div>
       ${ccOn ? "" : `<p class="muted">Using Claude Code? <a href="#" data-j2="dev">Connect it</a> and Claude can reach you here too.</p>`}
       <div class="subs ${ccOn ? "" : "off"}">
-        <div class="setting"><span class="grow">Claude Code finished or needs me${hint("Long tasks finishing, and Claude waiting for you.")}</span>${sw("tgcl", t.claude)}</div>
+        <div class="setting"><span class="grow">Claude Code finished or needs me</span>${sw("tgcl", t.claude)}</div>
         <div class="setting ${apOn ? "" : "dim"}"><span class="grow">Allow or deny Claude's requests from my phone${hint(apOn ? "The whole command, with Allow, Deny and In terminal." : "Needs \"Allow or deny Claude's requests from my bubble\" (Developers) first.", "Only taps from your own Telegram chat count. Claude waits up to 10 minutes for you, then asks in the terminal as usual; if you come back first, the request moves to his bubble.")}</span>${sw("tgap", t.approvals)}</div>
         <div class="setting"><span class="grow">Reply to Claude from my phone${hint("Reply to its last message and Claude carries on, as if you'd typed it.", "When Claude finishes, you get the last thing it said. Reply to that message (or just send one, if only one session is waiting) and Claude carries on in the same session. While it waits, the session looks busy on the PC. It stops waiting when you come back to the desk, when you tap <b>Let it stop</b>, or after 8 hours. Only messages from your own Telegram chat count. A session that was already open before you turned this on may need restarting first.")}</span>${sw("tgrp", t.reply)}</div>
         <div class="setting"><span class="grow">Answer /claude with what Claude is doing${hint(`Send <b>@${esc(t.bot)}</b> <code>/claude</code> for each session's task, step and plan.`, "The command it's running, the file it's editing, what it's searching for, its plan and the last thing it said, with a Refresh button. Commands go with passwords and tokens masked as best I can. The details are kept on this PC only while this is on, and go through Telegram only when you ask.")}</span>${sw("tgcs", t.status)}</div>
@@ -1980,7 +2016,7 @@ let helpQuery = "";
 function help() {
   view.innerHTML = `
     <section class="card help-top">
-      <div class="row gap"><input id="hq" class="grow" placeholder="What do you want to do? e.g. mute, pdf, meeting" value="${esc(helpQuery)}" autocomplete="off"><button class="btn primary" id="htour">${icon("sparkles")} Set me up again</button></div>
+      <div class="row gap"><input id="hq" class="grow" placeholder="Search help, e.g. mute, pdf" value="${esc(helpQuery)}" autocomplete="off"><button class="btn primary" id="htour">${icon("sparkles")} Set me up again</button></div>
     </section>
     <div id="hlist"></div>`;
   const list = $("#hlist");
@@ -1991,19 +2027,29 @@ function help() {
     list.innerHTML = groups.map((g) => `
       <section class="card">
         <h3>${esc(g)}</h3>
-        ${found.filter((h) => h.group === g).map((h) => `
-          <div class="help-it">
+        ${found.filter((h) => h.group === g).map((h) => {
+          const nav = !!(h.try && "tab" in h.try);
+          return `
+          <div class="help-it${nav ? " help-go" : ""}"${nav ? ` role="button" tabindex="0" data-try="${h.id}"` : ""}>
             <span class="ico">${icon(h.icon)}</span>
             <span class="grow"><b>${esc(h.title)}</b><span class="help-tx">${esc(withKeys(h.text))}</span><small>${esc(withKeys(h.how))}</small></span>
-            ${h.try ? `<button class="btn" data-try="${h.id}">${esc(h.try.label ?? "Open")}</button>` : ""}
-          </div>`).join("")}
+            ${h.try ? (nav ? `<span class="help-chev" aria-hidden="true">${icon("chevR")}</span>` : `<button class="btn" data-try="${h.id}">${esc(h.try.label ?? "Open")}</button>`) : ""}
+          </div>`;
+        }).join("")}
       </section>`).join("");
-    $$("[data-try]").forEach((b) => (b.onclick = () => {
-      const t = HELP.find((h) => h.id === b.dataset.try)?.try;
+    const runTry = (id: string) => {
+      const t = HELP.find((h) => h.id === id)?.try;
       if (!t) return;
       if ("tab" in t) show(t.tab);
       else { void emit("help-try", t.act); if (t.act === "copytext" || t.act === "pinsnip") void win.minimize(); }
-    }));
+    };
+    $$("[data-try]").forEach((el) => {
+      const go = () => runTry(el.dataset.try!);
+      el.onclick = go;
+      if (el.classList.contains("help-go")) el.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
+      };
+    });
   };
   render();
   const q = $<HTMLInputElement>("#hq");
