@@ -25,6 +25,8 @@ export const SIT_Y = GROUND - HIP_Y;     // root offset that puts hips on the gr
 export const CAST_HIP = GROUND - 82;
 export const CAST_LEG = 38;
 export const CAST_HEAD = 0.72;
+/** Cast head sits higher than Default so a short neck shows above the collar. */
+export const CAST_NECK = -56;
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag: string, attrs: Record<string, string | number> = {}, parent?: Element) => {
@@ -121,6 +123,8 @@ export class Rig {
   private shoes: SVGElement[] = [];
   private pockets: SVGElement[] = [];
   private pants: SVGPathElement[] = [];
+  private sleeves: SVGPathElement[] = [];
+  private castNeck!: SVGPathElement;
   private irisEls: SVGElement[] = [];
   private pupilDots: SVGElement[] = [];
   private lashEls: SVGElement[] = [];
@@ -220,6 +224,8 @@ export class Rig {
     this.chinShade = el("ellipse", { cx: 0, cy: -39, rx: 15, ry: 4.5, fill: "#000", opacity: 0.16 }, this.torso);
     this.outfitG = el("g", { class: "outfit" }, this.torso);
     this.outfitG.innerHTML = outfitDetail("tee");
+    this.castNeck = el("path", { class: "cast-throat", d: "M-6.5 -64 Q-7.5 -52 -6 -42 L6 -42 Q7.5 -52 6.5 -64 Z" }, this.torso) as SVGPathElement;
+    this.castNeck.style.display = "none";
     this.neckG = el("g", { class: "cast-neck" }, this.torso);
     this.beltEl = el("path", { d: "M-22 -4 H22", class: "ln", "stroke-width": 5 }, this.torso);
     this.sceneG = el("g", { class: "scene" }, this.torso);
@@ -329,6 +335,9 @@ export class Rig {
     for (const [i, ox] of [-15, 15].entries()) {
       const halo = el("use", { href: `#${id}arm${i}`, class: "halo" }, this.armFront);
       const path = el("path", { class: "arm", id: `${id}arm${i}` }, this.armFront);
+      const sleeve = el("path", { class: "cast-sleeve" }, this.armFront) as SVGPathElement;
+      sleeve.style.display = "none";
+      this.sleeves.push(sleeve);
       const hand = el("g", {}, this.armFront);
       el("circle", { r: 5.6, class: "hand" }, hand);
       const prop = el("g", {}, hand);
@@ -405,7 +414,7 @@ export class Rig {
   /** Approximate hit box of the character (window CSS px). */
   bbox(p: Pose) {
     const hip = this.cast ? CAST_HIP : HIP_Y;
-    const cx = CX + p.x, top = hip + p.y - (this.cast ? 196 : 140) * p.sy;
+    const cx = CX + p.x, top = hip + p.y - (this.cast ? 210 : 140) * p.sy;
     return { x: cx - 88, y: top, w: 176, h: GROUND + p.y - top + (p.y > 10 ? 30 : 4) };
   }
 
@@ -425,7 +434,8 @@ export class Rig {
   headCenter(p: Pose) {
     const hip = this.cast ? CAST_HIP : HIP_Y;
     const face = this.cast ? FACE * CAST_HEAD : FACE;
-    return { x: CX + p.x, y: hip + p.y + NECK + face };
+    const neck = this.cast ? CAST_NECK : NECK;
+    return { x: CX + p.x, y: hip + p.y + neck + face };
   }
 
   // ------------------------------------------------------------------ the deformer
@@ -492,7 +502,7 @@ export class Rig {
     this.legs.forEach((L, i) => {
       const [a1, a2] = legAng[i];
       const t1 = (-a1 * Math.PI) / 180, t2 = t1 + (a2 * Math.PI) / 180;
-      const sx = this.cast ? (i ? 11 : -11) : L.ox, sy = -2;
+      const sx = this.cast ? (i ? 12 : -12) : L.ox, sy = -2;
       const ex = sx - Math.sin(t1) * legLen, ey = sy + Math.cos(t1) * legLen;
       const hx = ex - Math.sin(t2) * legLen, hy = ey + Math.cos(t2) * legLen;
       const cx = ex + (ex - (sx + hx) / 2) * 0.6, cy = ey + (ey - (sy + hy) / 2) * 0.6;
@@ -501,9 +511,14 @@ export class Rig {
       if (pants) {
         pants.style.display = this.cast ? "" : "none";
         if (this.cast) {
-          const wide = this.cast.id === "sora" || this.cast.id === "ronin" ? 11.5 : 9.2;
-          const cuff = wide - 1.4;
-          pants.setAttribute("d", `M${f(sx - wide)} ${f(sy - 1)} L${f(ex - wide + 1)} ${f(ey)} L${f(hx - cuff)} ${f(hy - 1)} L${f(hx + cuff)} ${f(hy - 1)} L${f(ex + wide - 1)} ${f(ey)} L${f(sx + wide)} ${f(sy - 1)} Z`);
+          const side = i ? 1 : -1;
+          const thigh = this.cast.id === "sora" || this.cast.id === "ronin" ? 13.2 : 11.2;
+          const kneeW = thigh - 2.1;
+          const cuffW = thigh - 5.2;
+          const stance = side * 3.2;
+          const innerHip = sx - side * (thigh - 2.8);
+          const outerHip = sx + side * thigh;
+          pants.setAttribute("d", `M${f(innerHip)} ${f(3)} Q${f(ex - side * (kneeW - 1.8))} ${f(ey)} ${f(hx - side * (cuffW - 1.1) + stance)} ${f(hy - 1.4)} L${f(hx + side * cuffW + stance)} ${f(hy - 1.4)} Q${f(ex + side * kneeW + stance * 0.45)} ${f(ey - 1)} ${f(outerHip)} ${f(4)} Z`);
         }
       }
       const footTf = `translate(${f(hx + 3)},${f(hy + 1)}) rotate(${f((-t2 * 180) / Math.PI * 0.4)})`;
@@ -518,8 +533,8 @@ export class Rig {
     this.arms.forEach((A, i) => {
       const [a1, a2, side] = armAng[i];
       const t1 = (-side * a1 * Math.PI) / 180, t2 = t1 + (-side * a2 * Math.PI) / 180;
-      const sx = this.cast ? (i ? 22 : -22) : A.ox, sy = this.cast ? -46 : A.oy;
-      const l1 = this.cast ? 22 : A.l1, l2 = this.cast ? 20 : A.l2;
+      const sx = this.cast ? (i ? 33 : -33) : A.ox, sy = this.cast ? -66 : A.oy;
+      const l1 = this.cast ? 28 : A.l1, l2 = this.cast ? 26 : A.l2;
       let ex = sx - Math.sin(t1) * l1, ey = sy + Math.cos(t1) * l1;
       let hx = ex - Math.sin(t2) * l2, hy = ey + Math.cos(t2) * l2;
       // Chibi arms are far too short to get past the big head, so raised arms blend into a
@@ -529,9 +544,10 @@ export class Rig {
       if (raise > 0) {
         const phi = ((22 + (a2 - 34) + (a1 - 118) * 0.5) * Math.PI) / 180;
         const hr = (p.head * Math.PI) / 180, hc = Math.cos(hr), hs = Math.sin(hr);
+        const neck = this.cast ? CAST_NECK : NECK;
         const toBody = (x: number, y: number): [number, number] => {
-          const dy = y - NECK;
-          return [x * hc - dy * hs + p.headX, NECK + x * hs + dy * hc + p.headY];
+          const dy = y - neck;
+          return [x * hc - dy * hs + p.headX, neck + x * hs + dy * hc + p.headY];
         };
         const [bex, bey] = toBody(side * 76, -74);
         const [bhx, bhy] = toBody(side * (76 + Math.sin(phi) * 54), -74 - Math.cos(phi) * 54);
@@ -546,10 +562,22 @@ export class Rig {
         const g = layer === "front" ? this.armFront : this.armBack;
         g.appendChild(A.halo); // the outline travels with its arm, just behind it
         g.appendChild(A.path);
+        if (this.sleeves[i]) g.appendChild(this.sleeves[i]);
         (layer === "back" ? this.armBack : this.armFront).appendChild(A.hand);
       }
       const cx = ex + (ex - (sx + hx) / 2) * 0.5, cy = ey + (ey - (sy + hy) / 2) * 0.5;
       A.path.setAttribute("d", `M${f(sx)} ${f(sy)}Q${f(cx)} ${f(cy)} ${f(hx)} ${f(hy)}`);
+      const sleeve = this.sleeves[i];
+      if (sleeve) {
+        sleeve.style.display = this.cast ? "" : "none";
+        if (this.cast) {
+          const dx = hx - sx, dy = hy - sy, len = Math.hypot(dx, dy) || 1;
+          const nx = -dy / len, ny = dx / len;
+          const sw = 8.6, ww = 5.6;
+          const ux = dx / len, uy = dy / len;
+          sleeve.setAttribute("d", `M${f(sx - ux * 5 + nx * sw)} ${f(sy - uy * 5 + ny * sw)} Q${f(sx - ux * 7)} ${f(sy - uy * 7)} ${f(sx - ux * 5 - nx * sw)} ${f(sy - uy * 5 - ny * sw)} L${f(hx - nx * ww)} ${f(hy - ny * ww)} Q${f(hx + ux * 2)} ${f(hy + uy * 2)} ${f(hx + nx * ww)} ${f(hy + ny * ww)} Z`);
+        }
+      }
       A.hand.setAttribute("transform", `translate(${f(hx)},${f(hy)})`);
       if (pid !== A.propId) {
         A.propId = pid;
@@ -667,8 +695,12 @@ export class Rig {
     });
 
     const hs = this.cast ? CAST_HEAD : 1;
-    this.head.setAttribute("transform", `translate(0,${NECK}) rotate(${f(p.head)}) translate(${f(p.headX)},${f(p.headY)}) scale(${hs})`);
+    const neck = this.cast ? CAST_NECK : NECK;
+    this.head.setAttribute("transform", `translate(0,${neck}) rotate(${f(p.head)}) translate(${f(p.headX)},${f(p.headY)}) scale(${hs})`);
+    this.chinShade.setAttribute("cy", this.cast ? "-54" : "-39");
+    this.chinShade.setAttribute("opacity", this.cast ? "0.22" : "0.16");
     this.chinShade.setAttribute("transform", `translate(${f(p.headX * 0.7 + D.turn * 0.3)},0) scale(${f(1 + sq * 0.15)},1)`);
+    this.castNeck.style.display = this.cast ? "" : "none";
     // ears ride the warp, and swing opposite to the turn (they're behind the head → depth)
     for (const [g, sx, sgn] of [[this.earL, -62, -1], [this.earR, 62, 1]] as const) {
       const [wx, wy] = this.warp(sx, 8);
@@ -833,6 +865,11 @@ export class Rig {
     for (const pocket of this.pockets) pocket.innerHTML = "";
     for (const foot of this.legs) foot.foot.style.display = "";
     for (const pants of this.pants) pants.style.display = "none";
+    for (const sleeve of this.sleeves) sleeve.style.display = "none";
+    for (const arm of this.arms) arm.hand.querySelector("circle")?.setAttribute("r", "5.6");
+    this.castNeck.style.display = "none";
+    this.chinShade.setAttribute("cy", "-39");
+    this.chinShade.setAttribute("opacity", "0.16");
     for (const iris of this.irisEls) {
       iris.setAttribute("r", "6.6");
       iris.setAttribute("class", "ink-f");
@@ -888,11 +925,12 @@ export class Rig {
     this.bangsG.innerHTML = c.bangs;
     const shineG = this.shine.parentElement;
     if (shineG) shineG.style.display = "none";
-    const d = boilBlob(c.outfit, 0.7, 3);
+    const d = boilBlob(c.outfit, 0.22, 3);
     this.boilers[this.shirtBoil] = { el: this.shirtEl, d };
     this.shirtEl.setAttribute("d", d[this.boilI]);
     this.outfitG.innerHTML = c.outfitSvg;
     this.neckG.innerHTML = c.neckSvg;
+    this.castNeck.style.display = "";
     this.earL.style.display = "none";
     this.earR.style.display = "none";
     this.castHatG.innerHTML = c.hatSvg;
@@ -905,6 +943,7 @@ export class Rig {
     this.glasses.style.display = "none";
     this.extraG.innerHTML = "";
     for (const shoe of this.shoes) shoe.innerHTML = c.shoeSvg;
+    for (const hand of this.arms) hand.hand.querySelector("circle")?.setAttribute("r", "4.6");
     this.pockets[1].innerHTML = c.pocketSvg;
     this.pockets[0].innerHTML = "";
     for (const foot of this.legs) foot.foot.style.display = "none";

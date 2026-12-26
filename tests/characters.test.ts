@@ -123,6 +123,7 @@ test("built-in characters are live rig definitions, not stick-figure packs", () 
     assert.ok(c.hair.tufts.length === 3, `${id} hair springs`);
     assert.ok(c.strands.length >= 3, `${id} hair strands`);
     assert.ok(c.outfit.length >= 6, `${id} outfit`);
+    assert.ok(c.outfit.filter((p) => p[2]).length >= 2, `${id} tailored hem`);
     assert.ok(c.outfitSvg.includes("<path"), `${id} clothes`);
     assert.ok(c.shoeSvg.includes("<path"), `${id} shoes`);
     assert.ok(c.thumb.includes("<svg"), `${id} thumb`);

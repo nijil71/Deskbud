@@ -46,12 +46,22 @@ const INK = "#1a1614";
 const SKIN = "#f3d7c4";
 const PAPER = "#f7f1e6";
 
-/** Slightly sculpted anime head: fuller cheeks, a quieter chin, same overall size as Default. */
+/** Sculpted anime head with a tapered jaw, so the chin clears the collar. */
 export const HEAD_ANIME: Pt[] = [
-  [-60, 2], [-58, -16], [-50, -34], [-34, -48], [-12, -56], [12, -57], [34, -50],
-  [50, -36], [60, -16], [62, 4], [56, 24], [42, 42], [22, 54], [2, 58],
-  [-18, 54], [-38, 42], [-52, 24],
+  [-58, 0], [-56, -16], [-48, -34], [-32, -48], [-12, -56], [12, -57], [32, -50],
+  [48, -36], [58, -16], [60, 2], [54, 20], [40, 36], [22, 46], [2, 50],
+  [-18, 46], [-36, 36], [-50, 20],
 ];
+
+/** Sloped shoulders, a narrow neck opening, and a flat tailored hem. Hem corners stay sharp so the blob smoother cannot round them into a pill. */
+export function castTorso(shoulder: number, hem: number, top = -74): Pt[] {
+  return [
+    [-11, top], [-shoulder + 8, top + 1], [-shoulder, top + 12], [-shoulder + 1, -28],
+    [-hem + 1, 4], [-hem, 12, 1], [hem, 12, 1], [hem - 1, 4],
+    [shoulder - 1, -28], [shoulder, top + 12],
+    [shoulder - 8, top + 1], [11, top], [0, top + 6],
+  ];
+}
 
 function hair(mass: Pt[], tufts: Tuft[], shine: HairParts["shine"], lag: number): HairParts {
   return { hair: mass, tufts, shine, lag };
@@ -161,7 +171,7 @@ const ronin: CastDef = {
     [[-10, -54], [-4, -70], [8, -66]],
     [[20, -52], [28, -68], [36, -58]],
   ],
-  outfit: [[-34, -86], [34, -86], [38, -48], [36, 16], [0, 20], [-36, 16], [-38, -48]],
+  outfit: castTorso(36, 30, -72),
   outfitSvg: `
     <path d="M-15 -76 Q0 -64 15 -76 L17 -8 Q0 0 -17 -8z" fill="#f3efe6" stroke="${INK}" stroke-width="2.2"/>
     <path d="M-6 -48 Q0 -40 8 -50" fill="none" stroke="#d8d0c4" stroke-width="1.4"/>
@@ -178,9 +188,9 @@ const ronin: CastDef = {
     <path d="M34 -60 Q20 -52 16 -68" fill="#24262c" opacity=".55"/>
   `,
   neckSvg: `
-    <path d="M-22 -52 Q-30 -38 -16 -30 Q0 -24 16 -30 Q30 -38 22 -52 Q8 -44 -8 -44 Q-16 -46 -22 -52z" fill="#9b2f36" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M-14 -32 Q-24 -4 -16 22 L-4 24 Q-8 0 -4 -30z" fill="#8e2a32" stroke="${INK}" stroke-width="1.9"/>
-    <path d="M6 -30 Q16 -2 10 24 L22 22 Q20 -2 12 -32z" fill="#8e2a32" stroke="${INK}" stroke-width="1.9"/>
+    <path d="M-22 -44 Q-30 -30 -16 -22 Q0 -16 16 -22 Q30 -30 22 -44 Q8 -36 -8 -36 Q-16 -38 -22 -44z" fill="#9b2f36" stroke="${INK}" stroke-width="2.2"/>
+    <path d="M-14 -24 Q-24 4 -16 28 L-4 30 Q-8 6 -4 -22z" fill="#8e2a32" stroke="${INK}" stroke-width="1.9"/>
+    <path d="M6 -22 Q16 6 10 30 L22 28 Q20 6 12 -24z" fill="#8e2a32" stroke="${INK}" stroke-width="1.9"/>
     <path d="M-15 14 h10 M11 14 h10" stroke="#6e2028" stroke-width="1.3"/>
     <path d="M-14 18 h9 M12 18 h9" stroke="#6e2028" stroke-width="1.2"/>
     <path d="M-13 22 h8 M13 22 h8" stroke="#6e2028" stroke-width="1.1"/>
@@ -254,29 +264,29 @@ const sora: CastDef = {
     [[40, -16], [52, -30], [46, -46]],
     [[-6, -46], [2, -60], [12, -52]],
   ],
-  outfit: [[-38, -88], [38, -88], [44, -46], [42, 18], [0, 22], [-42, 18], [-44, -46]],
+  outfit: castTorso(40, 34, -70),
   outfitSvg: `
     <path d="M-30 -76 Q-38 -98 0 -104 Q38 -98 30 -76" fill="#e7dcc8" stroke="${INK}" stroke-width="2.3"/>
     <path d="M-20 -74 Q0 -56 20 -74" fill="none" stroke="${INK}" stroke-width="1.9"/>
     <path d="M-8 -70 Q-10 -42 -7 -18" fill="none" stroke="#2a2c30" stroke-width="1.8"/>
     <path d="M8 -70 Q10 -42 7 -18" fill="none" stroke="#2a2c30" stroke-width="1.8"/>
     <circle cx="-7" cy="-16" r="1.8" fill="#2a2c30"/><circle cx="7" cy="-16" r="1.8" fill="#2a2c30"/>
-    <path d="M-26 -8 Q0 6 26 -8 L24 10 Q0 16 -24 10z" fill="#e4d8c4" stroke="${INK}" stroke-width="1.9"/>
+    <path d="M-28 -6 H28 L27 11 H-27 Z" fill="#e4d8c4" stroke="${INK}" stroke-width="1.9"/>
     <path d="M-34 -48 Q-26 -28 -30 -8" fill="none" stroke="#d4c8b4" stroke-width="1.6"/>
     <path d="M34 -46 Q26 -26 30 -6" fill="none" stroke="#d4c8b4" stroke-width="1.6"/>
     <path d="M-38 2 H-22 M22 2 H38" stroke="#d8ccb8" stroke-width="2.3"/>
     <path d="M-36 -62 Q-22 -54 -18 -70" fill="#d9cdb8" opacity=".7"/>
   `,
   neckSvg: `
-    <path d="M-28 -54 Q-34 -42 -20 -36" fill="none" stroke="#2a2c30" stroke-width="5.6" stroke-linecap="round"/>
-    <path d="M28 -54 Q34 -42 20 -36" fill="none" stroke="#2a2c30" stroke-width="5.6" stroke-linecap="round"/>
-    <ellipse cx="-28" cy="-44" rx="13" ry="15" fill="#2f3238" stroke="${INK}" stroke-width="2.1"/>
-    <ellipse cx="28" cy="-44" rx="13" ry="15" fill="#2f3238" stroke="${INK}" stroke-width="2.1"/>
-    <ellipse cx="-28" cy="-44" rx="6.4" ry="8" fill="#1c1e22"/>
-    <ellipse cx="28" cy="-44" rx="6.4" ry="8" fill="#1c1e22"/>
-    <path d="M-28 -52 Q-28 -40 -28 -36" stroke="#6a6e76" stroke-width="1.4"/>
-    <path d="M28 -52 Q28 -40 28 -36" stroke="#6a6e76" stroke-width="1.4"/>
-    <path d="M-14 -52 Q0 -44 14 -52" fill="none" stroke="#2a2c30" stroke-width="3.8"/>
+    <path d="M-28 -46 Q-34 -34 -20 -28" fill="none" stroke="#2a2c30" stroke-width="5.6" stroke-linecap="round"/>
+    <path d="M28 -46 Q34 -34 20 -28" fill="none" stroke="#2a2c30" stroke-width="5.6" stroke-linecap="round"/>
+    <ellipse cx="-28" cy="-36" rx="13" ry="15" fill="#2f3238" stroke="${INK}" stroke-width="2.1"/>
+    <ellipse cx="28" cy="-36" rx="13" ry="15" fill="#2f3238" stroke="${INK}" stroke-width="2.1"/>
+    <ellipse cx="-28" cy="-36" rx="6.4" ry="8" fill="#1c1e22"/>
+    <ellipse cx="28" cy="-36" rx="6.4" ry="8" fill="#1c1e22"/>
+    <path d="M-28 -44 Q-28 -32 -28 -28" stroke="#6a6e76" stroke-width="1.4"/>
+    <path d="M28 -44 Q28 -32 28 -28" stroke="#6a6e76" stroke-width="1.4"/>
+    <path d="M-14 -44 Q0 -36 14 -44" fill="none" stroke="#2a2c30" stroke-width="3.8"/>
   `,
   hatSvg: `
     <g transform="rotate(-12) translate(0,-26)">
@@ -357,7 +367,7 @@ const kaito: CastDef = {
     [[-8, -58], [-2, -78], [10, -70]],
     [[18, -56], [26, -76], [36, -64]],
   ],
-  outfit: [[-32, -90], [32, -90], [36, -50], [34, 16], [0, 20], [-34, 16], [-36, -50]],
+  outfit: castTorso(34, 28, -76),
   outfitSvg: `
     <path d="M-16 -80 Q0 -92 16 -80 L14 -62 Q0 -70 -14 -62z" fill="#141418" stroke="${INK}" stroke-width="2.1"/>
     <path d="M-30 -76 L-8 -64 L-10 12 L-38 10 Q-42 -28 -30 -76z" fill="#1c1c22" stroke="${INK}" stroke-width="2.2"/>
@@ -434,7 +444,7 @@ const nyx: CastDef = {
     [[42, -14], [56, -28], [48, -44]],
     [[-4, -48], [6, -62], [16, -52]],
   ],
-  outfit: [[-32, -90], [32, -90], [36, -48], [32, 16], [0, 20], [-32, 16], [-36, -48]],
+  outfit: castTorso(33, 27, -76),
   outfitSvg: `
     <path d="M-18 -80 L-8 -68 L8 -80 L16 -64 L-16 -62 Z" fill="#141a24" stroke="${INK}" stroke-width="2"/>
     <path d="M-2 -62 V12" stroke="#5ce1ff" stroke-width="1.7"/>
@@ -512,13 +522,13 @@ const vesper: CastDef = {
     [[44, -12], [58, -26], [50, -44]],
     [[-8, -46], [0, -60], [12, -52]],
   ],
-  outfit: [[-36, -86], [36, -86], [44, -42], [40, 16], [0, 20], [-40, 16], [-44, -42]],
+  outfit: castTorso(38, 34, -72),
   outfitSvg: `
-    <path d="M-42 -74 Q0 -52 42 -74 L50 -8 Q0 10 -50 -8z" fill="#3d3148" stroke="${INK}" stroke-width="2.2"/>
+    <path d="M-42 -74 Q0 -54 42 -74 L48 10 H-48 Z" fill="#3d3148" stroke="${INK}" stroke-width="2.2"/>
     <path d="M-14 -72 Q0 -62 14 -72" fill="none" stroke="#c4a46a" stroke-width="1.8"/>
     <circle cx="0" cy="-64" r="3" fill="#c4a46a" stroke="${INK}" stroke-width="1.1"/>
     <path d="M-4 -66 Q0 -70 4 -66 Q0 -62 -4 -66z" fill="#efe6c8"/>
-    <path d="M-16 -48 Q0 -34 16 -48 L14 8 Q0 12 -14 8z" fill="#4a3d56" stroke="${INK}" stroke-width="1.7"/>
+    <path d="M-16 -48 Q0 -34 16 -48 L15 8 H-15 Z" fill="#4a3d56" stroke="${INK}" stroke-width="1.7"/>
     <path d="M-32 -40 Q-24 -18 -28 6" fill="none" stroke="#2e2438" stroke-width="1.4"/>
     <path d="M32 -38 Q24 -16 28 6" fill="none" stroke="#2e2438" stroke-width="1.4"/>
     <path d="M-36 -20 Q-20 -12 -8 -22" fill="none" stroke="#2a2234" stroke-width="1.3"/>
@@ -599,7 +609,7 @@ const sumi: CastDef = {
     [[40, -14], [52, -28], [44, -44]],
     [[-2, -46], [8, -60], [18, -50]],
   ],
-  outfit: [[-34, -88], [34, -88], [38, -46], [36, 18], [0, 22], [-36, 18], [-38, -46]],
+  outfit: castTorso(35, 30, -74),
   outfitSvg: `
     <path d="M-12 -78 Q0 -70 12 -78 L10 -56 Q0 -62 -10 -56z" fill="#2a2420" stroke="${INK}" stroke-width="1.8"/>
     <path d="M-32 -74 L-10 -62 L-12 12 L-40 10 Q-44 -28 -32 -74z" fill="#efe6d6" stroke="${INK}" stroke-width="2.2"/>
