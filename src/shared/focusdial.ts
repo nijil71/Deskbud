@@ -59,11 +59,22 @@ export function arcDashoffset(remaining: number, circumference = arcCircumferenc
   return c * (1 - clamp01(remaining));
 }
 
-/** Leading-dot position: 12 o'clock at the start, then clockwise as time elapses. */
-export function arcLead(cx: number, cy: number, r: number, remaining: number): { x: number; y: number } {
-  const elapsed = 1 - clamp01(remaining);
-  const a = elapsed * Math.PI * 2;
+/** Point on the dial at `turns` clockwise from 12 o'clock. `turns` is a 0..1 share of the circle. */
+function clockPoint(cx: number, cy: number, r: number, turns: number): { x: number; y: number } {
+  const a = clamp01(turns) * Math.PI * 2;
   return { x: cx + r * Math.sin(a), y: cy - r * Math.cos(a) };
+}
+
+/** Leading-dot position: the moving tip of the remaining-time arc, clockwise from 12 o'clock. */
+export function arcLead(cx: number, cy: number, r: number, remaining: number): { x: number; y: number } {
+  return clockPoint(cx, cy, r, remaining);
+}
+
+/** Tip of the rendered arc: visible stroke length is circumference minus dashoffset, clockwise from 12. */
+export function arcStrokeTip(cx: number, cy: number, r: number, remaining: number, circumference = arcCircumference(r)): { x: number; y: number } {
+  const c = Number.isFinite(circumference) && circumference > 0 ? circumference : arcCircumference(r);
+  const visible = c - arcDashoffset(remaining, c);
+  return clockPoint(cx, cy, r, visible / c);
 }
 
 /** Liquid fill 0..1. Clamped so a bad fraction never draws outside the dial. */

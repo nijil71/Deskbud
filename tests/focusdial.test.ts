@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { DEFAULTS, migrate, type Settings } from "../src/shared/settings.ts";
 import {
   DIAL_ARC_R, DIAL_CX, DIAL_CY, FOCUS_DIAL_THEME_DEFAULT, FOCUS_FACE_DEFAULT,
-  arcCircumference, arcDashoffset, arcLead, dotsLit, normalizeFocusDialTheme, normalizeFocusFace,
+  arcCircumference, arcDashoffset, arcLead, arcStrokeTip, dotsLit, normalizeFocusDialTheme, normalizeFocusFace,
   remainingFrac, waveLevel,
 } from "../src/shared/focusdial.ts";
 
@@ -49,11 +49,17 @@ test("arc dashoffset and leading-dot coordinates follow remaining time", () => {
   assert.ok(Math.abs(start.x - DIAL_CX) < 1e-9);
   assert.ok(Math.abs(start.y - (DIAL_CY - DIAL_ARC_R)) < 1e-9);
   const quarter = arcLead(DIAL_CX, DIAL_CY, DIAL_ARC_R, 0.75);
-  assert.ok(Math.abs(quarter.x - (DIAL_CX + DIAL_ARC_R)) < 1e-9);
+  assert.ok(Math.abs(quarter.x - (DIAL_CX - DIAL_ARC_R)) < 1e-9, "remaining 0.75 puts the tip at 9 o'clock");
   assert.ok(Math.abs(quarter.y - DIAL_CY) < 1e-9);
   const half = arcLead(DIAL_CX, DIAL_CY, DIAL_ARC_R, 0.5);
   assert.ok(Math.abs(half.x - DIAL_CX) < 1e-9);
   assert.ok(Math.abs(half.y - (DIAL_CY + DIAL_ARC_R)) < 1e-9);
+  for (const rem of [0, 0.25, 0.5, 0.74, 0.75, 1]) {
+    const lead = arcLead(DIAL_CX, DIAL_CY, DIAL_ARC_R, rem);
+    const tip = arcStrokeTip(DIAL_CX, DIAL_CY, DIAL_ARC_R, rem, c);
+    assert.ok(Math.abs(lead.x - tip.x) < 1e-9, `lead x matches arc tip at ${rem}`);
+    assert.ok(Math.abs(lead.y - tip.y) < 1e-9, `lead y matches arc tip at ${rem}`);
+  }
 });
 
 test("wave level clamps to 0..1 and remainingFrac is safe on bad totals", () => {
