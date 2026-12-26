@@ -1,0 +1,37 @@
+{
+    "version": "2.0.0",
+    "description": "A hand-drawn desktop buddy for Windows that lives on your taskbar.",
+    "homepage": "https://github.com/nijil71/Deskbud",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/nijil71/Deskbud/releases/download/v2.0.0/Deskbud_2.0.0_x64-setup.exe",
+            "hash": "ea7edb007193f889aa16a98352e1dec6fd0a0591efd1c0838e96cfea21c2ddfb"
+        }
+    },
+    "innosetup": false,
+    "installer": {
+        "script": [
+            "Start-Process -FilePath \"$dir\\Deskbud_2.0.0_x64-setup.exe\" -ArgumentList '/S' -Wait"
+        ]
+    },
+    "uninstaller": {
+        "script": [
+            "if (Test-Path \"$env:LOCALAPPDATA\\Deskbud\\uninstall.exe\") { Start-Process -FilePath \"$env:LOCALAPPDATA\\Deskbud\\uninstall.exe\" -ArgumentList '/S' -Wait }"
+        ]
+    },
+    "checkver": {
+        "github": "https://github.com/nijil71/Deskbud"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/nijil71/Deskbud/releases/download/v$version/Deskbud_$version_x64-setup.exe"
+            }
+        },
+        "hash": {
+            "url": "https://github.com/nijil71/Deskbud/releases/download/v$version/SHA256SUMS.txt",
+            "regex": "$sha256\\s+\\*?Deskbud_$version_x64-setup\\.exe"
+        }
+    }
+}

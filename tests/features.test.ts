@@ -494,7 +494,7 @@ test("menu's top line: the one thing worth knowing now", () => {
 
 test("claude: answering in Claude Code itself takes the request down, other calls running beside it don't", () => {
   // the real trace of 24 Dec 2026: a question, with a build running beside it
-  const call = (event: ClaudeEvent["event"], ts: number, tool: string, agent?: string): ClaudeEvent => ({ ...ev(event, ts), tool, call: `#${tool}`, agent });
+  const call = (event: ClaudeEvent["event"], ts: number, tool: string, sub?: string): ClaudeEvent => ({ ...ev(event, ts), tool, call: `#${tool}`, sub });
   const q = new InboxQueue();
   q.add({ id: "p1", kind: "perm", ts: 2_961, session: "s1", tool: "AskUserQuestion", call: "#AskUserQuestion" });
   const w = new ClaudeWatcher();
@@ -513,12 +513,12 @@ test("claude: answering in Claude Code itself takes the request down, other call
 });
 
 test("claude: a request that was refused goes with its next step, or when the turn ends", () => {
-  const p = (agent?: string): InboxItem => ({ id: "p", kind: "perm", ts: 1_000, session: "s1", call: "#x", agent });
+  const p = (sub?: string): InboxItem => ({ id: "p", kind: "perm", ts: 1_000, session: "s1", call: "#x", sub });
   const by = (it: InboxItem, e: ClaudeEvent) => { const q = new InboxQueue(); q.add(it); return q.answered(e).length === 1; };
   assert.ok(by(p(), ev("pre", 9_000)));
   assert.ok(by(p(), ev("stop", 2_000)) && by(p(), ev("prompt", 2_000)) && by(p(), ev("end", 2_000)));
   assert.ok(!by(p("a1"), ev("stop", 2_000)), "an agent in the background still waits");
-  assert.ok(by(p("a1"), { ...ev("pre", 9_000), agent: "a1" }));
+  assert.ok(by(p("a1"), { ...ev("pre", 9_000), sub: "a1" }));
   assert.ok(!by(p(), ev("prompt", 500)), "from before it asked");
   const q = new InboxQueue();
   q.add({ ...p(), id: "a" }); q.add({ ...p(), id: "b" });

@@ -27,6 +27,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Say no to Claude from your phone and tell it what to do instead: reply to its permission request.
 - Screenshots on your phone come with buttons: a new one, each screen, and the buttons of a question that's open on the PC.
 - Phone assistant: "open gmail on brave and send me a screenshot", "open vs code on screen 2", "what tabs are open in chrome", "how much claude usage is left".
+- Small panel motions: a sliding tab pill, copy icons that blur into a check, rows that collapse when deleted, hold-to-clear on destructive buttons, a shake on rejected input, and quicker tooltips once you've seen one. His right-click More list can open beside the menu, and a safe-triangle keeps it open while you move toward it.
+- Richer Allow / Deny previews: file edits show a short old → new snippet, and shell commands still show in full with scrolling.
+- Claude plan usage also shows this session's cost and context-window use when Claude Code's status line sends them.
+- Optional Codex CLI and Cursor hooks, with one-click setup in Settings → Developers, plus a documented `deskbud --agent` interface.
+- The launcher (Ctrl+Alt+Space) finds Deskbud's own tools as well as apps, folders and sites.
+- Custom skins. Settings → Buddy lists Default, Night, Color, Neon and Paper, plus any packs in `%APPDATA%\com.deskbud.app\skins\`. Open skins folder, Reload, and Create starter template sit beside the picker. A pack is a folder with `skin.json` (palette colours and optional SVG layers) or a single `.json` file. SVG is sanitised before it is drawn. If a custom skin is missing, he falls back to Default. See [docs/SKINS.md](docs/SKINS.md).
+- Character customizer. Settings → Buddy changes the built-in buddy's hairstyle, glasses, outfit, extras and colours, live, and can save the look as a skin.
+- Custom character packs. Settings → Buddy: drop a folder or `.zip`, or press Import folder / Import .zip. Missing states use idle. See [docs/CHARACTERS.md](docs/CHARACTERS.md).
+- Built-in characters. Settings → Buddy can switch Default Deskbud for Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Those six are drawn on the live rig, with their own hair, clothes, neck, sleeves and shoes.
 
 ### Fixed
 - A file that something else is holding for a moment (OneDrive, an antivirus) is moved or renamed once it's free. If that doesn't work, it stays where it was, never in both places.
@@ -39,6 +48,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Claude usage no longer says "all of it left" when the figures are old: he says he doesn't know, and what it was.
 - Phone assistant: a question he had to ask while working on the PC now comes to your phone instead of the PC's screen, and answering one that leads to another no longer freezes it.
 - Phone assistant: screenshots work however you word them, "click allow" clicks it, and "close that tab" never closes the whole browser.
+- Built-in characters have rounded sloping shoulders, short necks under raised collars, Kaito's curved fringe, and Sora's clean hoodie hem with collar headphones. The Character picker shows those live-rig drawings, labels Character and Skin, and centers imported pack thumbnails.
+
+### Changed
+- README, winget manifests and Scoop manifest match the v2.0.0 release (about 3 MB, `nijil71/Deskbud`).
+- The panel is quieter to scan: Settings drops section subtitles and restating hints, Help and News rows are fully clickable, Clipboard and Launcher use one list with hairline dividers, and Hacker News shows story-shaped placeholders while it loads.
 
 ## 2.0.0 - 2026-12-23
 

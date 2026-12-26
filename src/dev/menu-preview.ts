@@ -23,7 +23,7 @@ const st = { more: false, focus: false, keep: true, shh: false, mode: "work", al
 const hit = (label: string) => () => { st.clicked = label; };
 w.st = st;
 /** like main.ts menuAlerts(): more than three, and the rest wait behind "n more" */
-const fold = (l: any[]) => st.more || l.length <= 3 ? l : [...l.slice(0, 2), { label: `${l.length - 2} more`, icon: "dots", expands: true, tip: "The rest", fn: () => { st.more = true; ui.refreshMenu(); } }];
+const fold = (l: any[]) => st.more || l.length <= 3 ? l : [...l.slice(0, 2), { label: `${l.length - 2} more`, icon: "dots", expands: true, tip: "The rest", more: l.slice(2), fn: () => { st.more = true; ui.refreshMenu(); } }];
 const quiet = (hour: boolean) => () => { st.shh = hour; if (!hour) st.mode = "quiet"; else if (st.mode === "quiet") st.mode = "work"; ui.refreshMenu(); };
 w.model = () => ({
   title: "Good morning",

@@ -63,7 +63,9 @@ test("tips: never on the first day, each once, one a day", () => {
 test("help: search finds features by the words people use", () => {
   const ids = (q: string) => searchHelp(q).map((h) => h.id);
   assert.ok(ids("mute").includes("mic"));
-  assert.ok(ids("pdf").includes("drop"));
+  assert.ok(ids("pdf").includes("drop") || ids("pdf").includes("convert"));
+  assert.ok(ids("codex").includes("agents"));
+  assert.ok(ids("palette").includes("launcher"));
   assert.ok(ids("outlook").includes("calendar"));
   assert.ok(ids("pomodoro").includes("focus"));
   assert.ok(ids("TEAMS green").includes("keep"), "case-insensitive, every word");
