@@ -222,10 +222,10 @@ export class Rig {
     // shading: shirt side + chin shadow (light comes from the top-left)
     el("path", { d: "M10 -40 Q19 -22 21 -3 L12 -2 Q13 -22 6 -40z", fill: "#000", opacity: 0.07 }, this.torso);
     this.chinShade = el("ellipse", { cx: 0, cy: -39, rx: 15, ry: 4.5, fill: "#000", opacity: 0.16 }, this.torso);
+    this.castNeck = el("path", { class: "cast-throat", d: "M-5 -63.5 Q-5.4 -60 -4.8 -57.2 L4.8 -57.2 Q5.4 -60 5 -63.5 Z" }, this.torso) as SVGPathElement;
+    this.castNeck.style.display = "none";
     this.outfitG = el("g", { class: "outfit" }, this.torso);
     this.outfitG.innerHTML = outfitDetail("tee");
-    this.castNeck = el("path", { class: "cast-throat", d: "M-6.5 -64 Q-7.5 -52 -6 -42 L6 -42 Q7.5 -52 6.5 -64 Z" }, this.torso) as SVGPathElement;
-    this.castNeck.style.display = "none";
     this.neckG = el("g", { class: "cast-neck" }, this.torso);
     this.beltEl = el("path", { d: "M-22 -4 H22", class: "ln", "stroke-width": 5 }, this.torso);
     this.sceneG = el("g", { class: "scene" }, this.torso);
@@ -533,7 +533,7 @@ export class Rig {
     this.arms.forEach((A, i) => {
       const [a1, a2, side] = armAng[i];
       const t1 = (-side * a1 * Math.PI) / 180, t2 = t1 + (-side * a2 * Math.PI) / 180;
-      const sx = this.cast ? (i ? 33 : -33) : A.ox, sy = this.cast ? -66 : A.oy;
+      const sx = this.cast ? (i ? 31 : -31) : A.ox, sy = this.cast ? -48 : A.oy;
       const l1 = this.cast ? 28 : A.l1, l2 = this.cast ? 26 : A.l2;
       let ex = sx - Math.sin(t1) * l1, ey = sy + Math.cos(t1) * l1;
       let hx = ex - Math.sin(t2) * l2, hy = ey + Math.cos(t2) * l2;
@@ -572,10 +572,18 @@ export class Rig {
         sleeve.style.display = this.cast ? "" : "none";
         if (this.cast) {
           const dx = hx - sx, dy = hy - sy, len = Math.hypot(dx, dy) || 1;
-          const nx = -dy / len, ny = dx / len;
-          const sw = 8.6, ww = 5.6;
           const ux = dx / len, uy = dy / len;
-          sleeve.setAttribute("d", `M${f(sx - ux * 5 + nx * sw)} ${f(sy - uy * 5 + ny * sw)} Q${f(sx - ux * 7)} ${f(sy - uy * 7)} ${f(sx - ux * 5 - nx * sw)} ${f(sy - uy * 5 - ny * sw)} L${f(hx - nx * ww)} ${f(hy - ny * ww)} Q${f(hx + ux * 2)} ${f(hy + uy * 2)} ${f(hx + nx * ww)} ${f(hy + ny * ww)} Z`);
+          let nx = -uy, ny = ux;
+          const outward = sx >= 0 ? 1 : -1;
+          if (nx * outward < 0) { nx = -nx; ny = -ny; }
+          const sw = 8.2, ww = 5.2;
+          // Inner shoulder tucks under the collar. The cap slopes down and out; it never rises into a flat pad.
+          const innerX = sx - nx * (sw - 2.4), innerY = sy - ny * (sw - 2.4) + 6.2;
+          const outerX = sx + nx * (sw + 0.6), outerY = sy + ny * (sw + 0.6) + 14.8;
+          const crestX = (innerX + outerX) / 2 + nx * 1.2, crestY = (innerY + outerY) / 2 + 0.4;
+          const outerCuffX = hx + nx * ww, outerCuffY = hy + ny * ww;
+          const innerCuffX = hx - nx * (ww - 0.4), innerCuffY = hy - ny * (ww - 0.4);
+          sleeve.setAttribute("d", `M${f(innerCuffX)} ${f(innerCuffY)} L${f(innerX)} ${f(innerY)} Q${f(crestX)} ${f(crestY)} ${f(outerX)} ${f(outerY)} Q${f((outerX + outerCuffX) / 2 + nx * 1.4)} ${f((outerY + outerCuffY) / 2 + ny * 1.4)} ${f(outerCuffX)} ${f(outerCuffY)} Q${f(hx + ux * 3.2)} ${f(hy + uy * 3.2)} ${f(innerCuffX)} ${f(innerCuffY)} Z`);
         }
       }
       A.hand.setAttribute("transform", `translate(${f(hx)},${f(hy)})`);
@@ -697,7 +705,7 @@ export class Rig {
     const hs = this.cast ? CAST_HEAD : 1;
     const neck = this.cast ? CAST_NECK : NECK;
     this.head.setAttribute("transform", `translate(0,${neck}) rotate(${f(p.head)}) translate(${f(p.headX)},${f(p.headY)}) scale(${hs})`);
-    this.chinShade.setAttribute("cy", this.cast ? "-54" : "-39");
+    this.chinShade.setAttribute("cy", this.cast ? "-58.5" : "-39");
     this.chinShade.setAttribute("opacity", this.cast ? "0.22" : "0.16");
     this.chinShade.setAttribute("transform", `translate(${f(p.headX * 0.7 + D.turn * 0.3)},0) scale(${f(1 + sq * 0.15)},1)`);
     this.castNeck.style.display = this.cast ? "" : "none";
@@ -866,7 +874,11 @@ export class Rig {
     for (const foot of this.legs) foot.foot.style.display = "";
     for (const pants of this.pants) pants.style.display = "none";
     for (const sleeve of this.sleeves) sleeve.style.display = "none";
-    for (const arm of this.arms) arm.hand.querySelector("circle")?.setAttribute("r", "5.6");
+    for (const arm of this.arms) {
+      arm.path.style.display = "";
+      arm.halo.style.display = "";
+      arm.hand.querySelector("circle")?.setAttribute("r", "5.6");
+    }
     this.castNeck.style.display = "none";
     this.chinShade.setAttribute("cy", "-39");
     this.chinShade.setAttribute("opacity", "0.16");
@@ -943,7 +955,11 @@ export class Rig {
     this.glasses.style.display = "none";
     this.extraG.innerHTML = "";
     for (const shoe of this.shoes) shoe.innerHTML = c.shoeSvg;
-    for (const hand of this.arms) hand.hand.querySelector("circle")?.setAttribute("r", "4.6");
+    for (const hand of this.arms) {
+      hand.path.style.display = "none";
+      hand.halo.style.display = "none";
+      hand.hand.querySelector("circle")?.setAttribute("r", "4.6");
+    }
     this.pockets[1].innerHTML = c.pocketSvg;
     this.pockets[0].innerHTML = "";
     for (const foot of this.legs) foot.foot.style.display = "none";

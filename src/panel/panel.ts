@@ -94,6 +94,30 @@ let current: Tab = "focus";
 let cleanup: (() => void)[] = [];
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+/** Give SVG thumbs an intrinsic size and viewBox so object-fit can center imported packs. */
+function charThumbSrc(thumb: string): string {
+  let svg = thumb.trim();
+  if (svg.startsWith("data:image/svg+xml")) {
+    const comma = svg.indexOf(",");
+    if (comma < 0) return thumb;
+    const payload = svg.slice(comma + 1);
+    svg = svg.includes(";base64,") ? atob(payload) : decodeURIComponent(payload);
+  } else if (svg.startsWith("data:")) {
+    return thumb;
+  }
+  if (svg.startsWith("<svg")) {
+    if (!/\sviewBox=/i.test(svg)) {
+      const w = svg.match(/\swidth=["']?([\d.]+)/i)?.[1];
+      const h = svg.match(/\sheight=["']?([\d.]+)/i)?.[1];
+      svg = svg.replace("<svg", `<svg viewBox="0 0 ${w && h ? `${w} ${h}` : "160 200"}"`);
+    }
+    if (!/\swidth=/i.test(svg)) svg = svg.replace("<svg", '<svg width="160" height="200"');
+    if (!/\sheight=/i.test(svg)) svg = svg.replace("<svg", '<svg height="200"');
+  } else {
+    return thumb;
+  }
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => view.querySelector(sel) as T;
 const $$ = <T extends HTMLElement = HTMLElement>(sel: string) => Array.from(view.querySelectorAll(sel)) as T[];
 const save = async () => { await saveSettings(S); };
@@ -1254,8 +1278,9 @@ async function settings() {
       <div class="try-on" id="tryon" aria-hidden="true"><i class="try-bar"></i></div>
       <div class="look-opts">
         <h3>${icon("palette")} Appearance</h3>
+        <h4 class="look-subhead">Character</h4>
         <div class="looks" id="chars">
-          ${allCharacters().map((c) => `<button class="look ${S.character === c.id ? "on" : ""}" data-char="${esc(c.id)}" aria-pressed="${S.character === c.id}">${c.thumb ? `<img class="char-thumb" alt="" src="${c.thumb.startsWith("data:") ? c.thumb : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(c.thumb)}`}">` : ""}<span>${esc(c.name)}</span></button>`).join("")}
+          ${allCharacters().map((c) => `<button class="look ${S.character === c.id ? "on" : ""}" data-char="${esc(c.id)}" aria-pressed="${S.character === c.id}">${c.thumb ? `<img class="char-thumb" alt="" src="${charThumbSrc(c.thumb)}">` : ""}<span>${esc(c.name)}</span></button>`).join("")}
         </div>
         <div class="pack-drop" id="ch-drop">
           <span>${icon("upload")} Drop a folder, .zip, or skin .json</span>
@@ -1271,6 +1296,7 @@ async function settings() {
           <button type="button" class="btn" id="ch-tmpl">Create starter character</button>
         </div>
         <div id="builtin-look" ${S.character !== BUILTIN_CHARACTER ? "hidden" : ""}>
+        <h4 class="look-subhead">Skin</h4>
         <div class="looks" id="skins">
           ${allSkins().map((s) => `<button class="look ${S.skin === s.id ? "on" : ""}" data-skin="${esc(s.id)}" aria-pressed="${S.skin === s.id}" title="${esc(s.author ? `${s.name} · ${s.author}` : s.name)}"><i style="background:${s.palette.skin};border-color:${s.palette.ink}"><b style="background:${s.palette.hair}"></b></i>${esc(s.name)}</button>`).join("")}
         </div>

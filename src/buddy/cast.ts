@@ -54,12 +54,13 @@ export const HEAD_ANIME: Pt[] = [
 ];
 
 /** Sloped shoulders, a narrow neck opening, and a flat tailored hem. Hem corners stay sharp so the blob smoother cannot round them into a pill. */
-export function castTorso(shoulder: number, hem: number, top = -74): Pt[] {
+export function castTorso(shoulder: number, hem: number, top = -68): Pt[] {
   return [
-    [-11, top], [-shoulder + 8, top + 1], [-shoulder, top + 12], [-shoulder + 1, -28],
+    [-12, top + 4], [-shoulder + 16, top + 10], [-shoulder + 3, top + 20], [-shoulder, top + 30],
+    [-shoulder + 1, -28],
     [-hem + 1, 4], [-hem, 12, 1], [hem, 12, 1], [hem - 1, 4],
-    [shoulder - 1, -28], [shoulder, top + 12],
-    [shoulder - 8, top + 1], [11, top], [0, top + 6],
+    [shoulder - 1, -28], [shoulder, top + 30],
+    [shoulder - 3, top + 20], [shoulder - 16, top + 10], [12, top + 4], [0, top + 10],
   ];
 }
 
@@ -119,7 +120,7 @@ const oliveStrap = `
 `;
 
 function thumb(body: string): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 210">${body}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="160" height="210" viewBox="0 0 160 210">${body}</svg>`;
 }
 
 // ------------------------------------------------------------------ Ronin
@@ -171,29 +172,30 @@ const ronin: CastDef = {
     [[-10, -54], [-4, -70], [8, -66]],
     [[20, -52], [28, -68], [36, -58]],
   ],
-  outfit: castTorso(36, 30, -72),
+  outfit: castTorso(36, 30, -58),
   outfitSvg: `
-    <path d="M-15 -76 Q0 -64 15 -76 L17 -8 Q0 0 -17 -8z" fill="#f3efe6" stroke="${INK}" stroke-width="2.2"/>
+    <path d="M-12 -64 Q0 -58 12 -64 L11 -50 Q0 -46 -11 -50z" fill="#f3efe6" stroke="${INK}" stroke-width="1.8"/>
+    <path d="M-14 -62 Q0 -54 14 -62 L16 -8 Q0 0 -16 -8z" fill="#f3efe6" stroke="${INK}" stroke-width="2.2"/>
     <path d="M-6 -48 Q0 -40 8 -50" fill="none" stroke="#d8d0c4" stroke-width="1.4"/>
     <path d="M-5 -28 Q1 -22 7 -30" fill="none" stroke="#d8d0c4" stroke-width="1.3"/>
     <path d="M-4 -16 Q2 -12 6 -18" fill="none" stroke="#cfc6b8" stroke-width="1.2"/>
-    <path d="M-38 -76 L-14 -72 L-16 12 L-42 10 Q-46 -28 -38 -76z" fill="#2c2e34" stroke="${INK}" stroke-width="2.3"/>
-    <path d="M38 -76 L14 -72 L16 12 L42 10 Q46 -28 38 -76z" fill="#2c2e34" stroke="${INK}" stroke-width="2.3"/>
+    <path d="M-14 -58 Q-28 -54 -36 -48 Q-42 -40 -42 -26 L-42 10 L-16 12 Z" fill="#2c2e34" stroke="${INK}" stroke-width="2.3" stroke-linejoin="round"/>
+    <path d="M14 -58 Q28 -54 36 -48 Q42 -40 42 -26 L42 10 L16 12 Z" fill="#2c2e34" stroke="${INK}" stroke-width="2.3" stroke-linejoin="round"/>
     <path d="M-36 2 H-18 M18 2 H36" stroke="#c8c2b4" stroke-width="1.6"/>
     <path d="M-35 6 H-19 M19 6 H35" stroke="#c8c2b4" stroke-width="1.25"/>
     <path d="M-34 9.5 H-20 M20 9.5 H34" stroke="#c8c2b4" stroke-width="1.15"/>
     <path d="M-28 -50 Q-22 -28 -26 -8" fill="none" stroke="#1a1c22" stroke-width="1.45"/>
     <path d="M28 -48 Q22 -26 26 -6" fill="none" stroke="#1a1c22" stroke-width="1.45"/>
-    <path d="M-34 -60 Q-20 -52 -16 -68" fill="#24262c" opacity=".55"/>
-    <path d="M34 -60 Q20 -52 16 -68" fill="#24262c" opacity=".55"/>
+    <path d="M-34 -46 Q-24 -50 -16 -56" fill="#24262c" opacity=".55"/>
+    <path d="M34 -46 Q24 -50 16 -56" fill="#24262c" opacity=".55"/>
   `,
   neckSvg: `
-    <path d="M-22 -44 Q-30 -30 -16 -22 Q0 -16 16 -22 Q30 -30 22 -44 Q8 -36 -8 -36 Q-16 -38 -22 -44z" fill="#9b2f36" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M-14 -24 Q-24 4 -16 28 L-4 30 Q-8 6 -4 -22z" fill="#8e2a32" stroke="${INK}" stroke-width="1.9"/>
-    <path d="M6 -22 Q16 6 10 30 L22 28 Q20 6 12 -24z" fill="#8e2a32" stroke="${INK}" stroke-width="1.9"/>
-    <path d="M-15 14 h10 M11 14 h10" stroke="#6e2028" stroke-width="1.3"/>
-    <path d="M-14 18 h9 M12 18 h9" stroke="#6e2028" stroke-width="1.2"/>
-    <path d="M-13 22 h8 M13 22 h8" stroke="#6e2028" stroke-width="1.1"/>
+    <path d="M-20 -65 Q-28 -56 -14 -50 Q0 -46 14 -50 Q28 -56 20 -65 Q8 -60 -8 -60 Q-14 -62 -20 -65z" fill="#9b2f36" stroke="${INK}" stroke-width="2.2"/>
+    <path d="M-13 -52 Q-22 -20 -15 10 L-3 12 Q-7 -16 -3 -50z" fill="#8e2a32" stroke="${INK}" stroke-width="1.9"/>
+    <path d="M5 -50 Q15 -18 9 12 L21 10 Q19 -16 11 -52z" fill="#8e2a32" stroke="${INK}" stroke-width="1.9"/>
+    <path d="M-14 -4 h10 M11 -4 h10" stroke="#6e2028" stroke-width="1.3"/>
+    <path d="M-13 0 h9 M12 0 h9" stroke="#6e2028" stroke-width="1.2"/>
+    <path d="M-12 4 h8 M13 4 h8" stroke="#6e2028" stroke-width="1.1"/>
   `,
   hatSvg: "",
   eyewear: "none",
@@ -203,23 +205,25 @@ const ronin: CastDef = {
   shoeSvg: shoeSneaker("#f4f1ea", "#2c2e34", "#1e2128"),
   pocketSvg: cargoPocket,
   thumb: thumb(`
-    <ellipse cx="80" cy="198" rx="28" ry="5" fill="#000" opacity=".12"/>
-    <ellipse cx="82" cy="28" rx="14" ry="12" fill="#1a1618" stroke="${INK}" stroke-width="2"/>
-    <path d="M46 86 Q42 48 80 34 Q118 48 114 88 Q96 70 80 72 Q62 70 46 86z" fill="#1a1618" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M54 78 Q62 58 78 60 Q74 78 64 86z" fill="#1a1618"/>
-    <path d="M78 74 Q90 56 106 64 Q100 80 88 88z" fill="#161418"/>
-    <ellipse cx="80" cy="92" rx="30" ry="32" fill="${SKIN}" stroke="${INK}" stroke-width="3"/>
-    <path d="M56 88 Q66 80 76 88" fill="none" stroke="${INK}" stroke-width="2.6"/>
-    <path d="M84 88 Q94 80 104 88" fill="none" stroke="${INK}" stroke-width="2.6"/>
-    <ellipse cx="66" cy="92" rx="6" ry="5" fill="#3a3330"/><ellipse cx="94" cy="92" rx="6" ry="5" fill="#3a3330"/>
-    <circle cx="67.6" cy="90.2" r="1.5" fill="#fff"/><circle cx="95.6" cy="90.2" r="1.5" fill="#fff"/>
-    <path d="M74 108 Q80 110 86 108" fill="none" stroke="${INK}" stroke-width="2"/>
-    <path d="M50 124 Q80 140 110 124 L116 172 H44z" fill="#2c2e34" stroke="${INK}" stroke-width="2.6"/>
-    <path d="M66 126 Q80 134 94 126 L92 156 Q80 160 68 156z" fill="#f3efe6" stroke="${INK}" stroke-width="1.8"/>
-    <path d="M56 120 Q80 134 104 120 Q96 110 80 112 Q64 110 56 120z" fill="#9b2f36" stroke="${INK}" stroke-width="2"/>
-    <path d="M64 130 L60 158 M96 130 L100 158" stroke="#8e2a32" stroke-width="7" stroke-linecap="round"/>
-    <path d="M62 172 v18 M98 172 v18" stroke="#1e2128" stroke-width="13" stroke-linecap="round"/>
-    <path d="M50 192 h20 M90 192 h20" stroke="#f4f1ea" stroke-width="8" stroke-linecap="round"/>
+    <ellipse cx="80" cy="200" rx="26" ry="4.5" fill="#000" opacity=".12"/>
+    <path d="M64 168 v20 M96 168 v20" stroke="#1e2128" stroke-width="11" stroke-linecap="round"/>
+    <path d="M52 192 h18 M90 192 h18" stroke="#f4f1ea" stroke-width="7" stroke-linecap="round"/>
+    <path d="M52 128 Q48 118 58 114 Q70 122 80 120 Q90 122 102 114 Q112 118 108 128 L112 170 H48 Z" fill="#2c2e34" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M50 122 Q42 126 44 148 L48 166 Q54 168 56 160 L54 128 Q52 122 50 122z" fill="#2c2e34" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M110 122 Q118 126 116 148 L112 166 Q106 168 104 160 L106 128 Q108 122 110 122z" fill="#2c2e34" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="50" cy="166" r="3.2" fill="${SKIN}" stroke="${INK}" stroke-width="1.4"/>
+    <circle cx="110" cy="166" r="3.2" fill="${SKIN}" stroke="${INK}" stroke-width="1.4"/>
+    <path d="M70 122 Q80 128 90 122 L88 158 Q80 162 72 158z" fill="#f3efe6" stroke="${INK}" stroke-width="1.6"/>
+    <path d="M62 116 Q80 124 98 116 Q94 110 80 111 Q66 110 62 116z" fill="#9b2f36" stroke="${INK}" stroke-width="1.8"/>
+    <path d="M70 122 L66 150 M90 122 L94 150" stroke="#8e2a32" stroke-width="5" stroke-linecap="round"/>
+    <ellipse cx="80" cy="86" rx="28" ry="30" fill="${SKIN}" stroke="${INK}" stroke-width="2.6"/>
+    <path d="M48 78 Q44 46 80 34 Q116 46 112 80 Q98 64 80 66 Q62 64 48 78z" fill="#1a1618" stroke="${INK}" stroke-width="2"/>
+    <ellipse cx="82" cy="26" rx="12" ry="10" fill="#1a1618" stroke="${INK}" stroke-width="1.8"/>
+    <path d="M56 82 Q66 74 76 82" fill="none" stroke="${INK}" stroke-width="2.2"/>
+    <path d="M84 82 Q94 74 104 82" fill="none" stroke="${INK}" stroke-width="2.2"/>
+    <ellipse cx="66" cy="86" rx="5.4" ry="4.6" fill="#3a3330"/><ellipse cx="94" cy="86" rx="5.4" ry="4.6" fill="#3a3330"/>
+    <circle cx="67.4" cy="84.4" r="1.3" fill="#fff"/><circle cx="95.4" cy="84.4" r="1.3" fill="#fff"/>
+    <path d="M74 100 H86" fill="none" stroke="${INK}" stroke-width="1.8" stroke-linecap="round"/>
   `),
 };
 
@@ -264,29 +268,30 @@ const sora: CastDef = {
     [[40, -16], [52, -30], [46, -46]],
     [[-6, -46], [2, -60], [12, -52]],
   ],
-  outfit: castTorso(40, 34, -70),
+  outfit: castTorso(36, 34, -56),
   outfitSvg: `
-    <path d="M-30 -76 Q-38 -98 0 -104 Q38 -98 30 -76" fill="#e7dcc8" stroke="${INK}" stroke-width="2.3"/>
-    <path d="M-20 -74 Q0 -56 20 -74" fill="none" stroke="${INK}" stroke-width="1.9"/>
-    <path d="M-8 -70 Q-10 -42 -7 -18" fill="none" stroke="#2a2c30" stroke-width="1.8"/>
-    <path d="M8 -70 Q10 -42 7 -18" fill="none" stroke="#2a2c30" stroke-width="1.8"/>
+    <path d="M-28 -64 Q-36 -86 0 -92 Q36 -86 28 -64" fill="#e7dcc8" stroke="${INK}" stroke-width="2.3"/>
+    <path d="M-18 -66 Q0 -56 18 -66 L16 -52 Q0 -48 -16 -52z" fill="#e7dcc8" stroke="${INK}" stroke-width="1.8"/>
+    <path d="M-18 -62 Q0 -54 18 -62" fill="none" stroke="${INK}" stroke-width="1.9"/>
+    <path d="M-8 -58 Q-10 -40 -7 -18" fill="none" stroke="#2a2c30" stroke-width="1.8"/>
+    <path d="M8 -58 Q10 -40 7 -18" fill="none" stroke="#2a2c30" stroke-width="1.8"/>
     <circle cx="-7" cy="-16" r="1.8" fill="#2a2c30"/><circle cx="7" cy="-16" r="1.8" fill="#2a2c30"/>
     <path d="M-28 -6 H28 L27 11 H-27 Z" fill="#e4d8c4" stroke="${INK}" stroke-width="1.9"/>
-    <path d="M-34 -48 Q-26 -28 -30 -8" fill="none" stroke="#d4c8b4" stroke-width="1.6"/>
-    <path d="M34 -46 Q26 -26 30 -6" fill="none" stroke="#d4c8b4" stroke-width="1.6"/>
-    <path d="M-38 2 H-22 M22 2 H38" stroke="#d8ccb8" stroke-width="2.3"/>
-    <path d="M-36 -62 Q-22 -54 -18 -70" fill="#d9cdb8" opacity=".7"/>
+    <path d="M-32 -44 Q-24 -26 -28 -8" fill="none" stroke="#d4c8b4" stroke-width="1.6"/>
+    <path d="M32 -42 Q24 -24 28 -6" fill="none" stroke="#d4c8b4" stroke-width="1.6"/>
+    <path d="M-30 -50 Q-18 -56 -8 -58 L-10 -48 Q-22 -46 -30 -42 Z" fill="#efe6d4"/>
+    <path d="M30 -50 Q18 -56 8 -58 L10 -48 Q22 -46 30 -42 Z" fill="#efe6d4"/>
   `,
   neckSvg: `
-    <path d="M-28 -46 Q-34 -34 -20 -28" fill="none" stroke="#2a2c30" stroke-width="5.6" stroke-linecap="round"/>
-    <path d="M28 -46 Q34 -34 20 -28" fill="none" stroke="#2a2c30" stroke-width="5.6" stroke-linecap="round"/>
-    <ellipse cx="-28" cy="-36" rx="13" ry="15" fill="#2f3238" stroke="${INK}" stroke-width="2.1"/>
-    <ellipse cx="28" cy="-36" rx="13" ry="15" fill="#2f3238" stroke="${INK}" stroke-width="2.1"/>
-    <ellipse cx="-28" cy="-36" rx="6.4" ry="8" fill="#1c1e22"/>
-    <ellipse cx="28" cy="-36" rx="6.4" ry="8" fill="#1c1e22"/>
-    <path d="M-28 -44 Q-28 -32 -28 -28" stroke="#6a6e76" stroke-width="1.4"/>
-    <path d="M28 -44 Q28 -32 28 -28" stroke="#6a6e76" stroke-width="1.4"/>
-    <path d="M-14 -44 Q0 -36 14 -44" fill="none" stroke="#2a2c30" stroke-width="3.8"/>
+    <path d="M-24 -62 Q-32 -56 -22 -50" fill="none" stroke="#2a2c30" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M24 -62 Q32 -56 22 -50" fill="none" stroke="#2a2c30" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M-22 -60 Q0 -50 22 -60" fill="none" stroke="#2a2c30" stroke-width="4.2" stroke-linecap="round"/>
+    <ellipse cx="-26" cy="-56" rx="12" ry="13.5" fill="#2f3238" stroke="${INK}" stroke-width="2.1"/>
+    <ellipse cx="26" cy="-56" rx="12" ry="13.5" fill="#2f3238" stroke="${INK}" stroke-width="2.1"/>
+    <ellipse cx="-26" cy="-56" rx="5.8" ry="7.2" fill="#1c1e22"/>
+    <ellipse cx="26" cy="-56" rx="5.8" ry="7.2" fill="#1c1e22"/>
+    <path d="M-26 -62 Q-26 -54 -26 -50" stroke="#6a6e76" stroke-width="1.4"/>
+    <path d="M26 -62 Q26 -54 26 -50" stroke="#6a6e76" stroke-width="1.4"/>
   `,
   hatSvg: `
     <g transform="rotate(-12) translate(0,-26)">
@@ -303,26 +308,33 @@ const sora: CastDef = {
   shoeSvg: shoeChunky,
   pocketSvg: oliveStrap,
   thumb: thumb(`
-    <ellipse cx="80" cy="198" rx="28" ry="5" fill="#000" opacity=".12"/>
-    <g transform="rotate(-12 80 50)">
-      <path d="M38 56 Q42 22 80 18 Q118 22 122 56 Q98 46 80 48 Q62 46 38 56z" fill="#3a3d42" stroke="${INK}" stroke-width="2.4"/>
-      <ellipse cx="80" cy="58" rx="46" ry="10" fill="#34373c" stroke="${INK}" stroke-width="2.2"/>
-      <rect x="96" y="34" width="12" height="7" rx="1.2" fill="#c4b48a" stroke="${INK}" stroke-width="1.1"/>
+    <ellipse cx="80" cy="200" rx="26" ry="4.5" fill="#000" opacity=".12"/>
+    <path d="M64 168 v20 M96 168 v20" stroke="#2a2c30" stroke-width="11" stroke-linecap="round"/>
+    <path d="M50 192 h20 M90 192 h20" stroke="#efe8dc" stroke-width="7.5" stroke-linecap="round"/>
+    <path d="M50 130 Q46 118 58 114 Q70 122 80 120 Q90 122 102 114 Q114 118 110 130 L114 170 H46 Z" fill="#efe6d4" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M48 122 Q40 128 42 150 L46 166 Q52 168 54 160 L52 128 Q50 122 48 122z" fill="#efe6d4" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M112 122 Q120 128 118 150 L114 166 Q108 168 106 160 L108 128 Q110 122 112 122z" fill="#efe6d4" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="48" cy="166" r="3.2" fill="${SKIN}" stroke="${INK}" stroke-width="1.4"/>
+    <circle cx="112" cy="166" r="3.2" fill="${SKIN}" stroke="${INK}" stroke-width="1.4"/>
+    <path d="M58 148 H102 L100 164 H60 Z" fill="#e4d8c4" stroke="${INK}" stroke-width="1.6"/>
+    <path d="M70 118 Q80 124 90 118" fill="none" stroke="${INK}" stroke-width="1.6"/>
+    <path d="M58 112 Q50 116 54 124" fill="none" stroke="#2a2c30" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M102 112 Q110 116 106 124" fill="none" stroke="#2a2c30" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M60 114 Q80 122 100 114" fill="none" stroke="#2a2c30" stroke-width="2.6" stroke-linecap="round"/>
+    <ellipse cx="56" cy="120" rx="8" ry="9" fill="#2f3238" stroke="${INK}" stroke-width="1.6"/>
+    <ellipse cx="104" cy="120" rx="8" ry="9" fill="#2f3238" stroke="${INK}" stroke-width="1.6"/>
+    <ellipse cx="80" cy="88" rx="27" ry="29" fill="${SKIN}" stroke="${INK}" stroke-width="2.6"/>
+    <path d="M54 80 Q52 62 66 58 Q80 52 96 60 Q108 70 104 84" fill="#242228"/>
+    <g transform="rotate(-12 80 48)">
+      <path d="M40 54 Q44 24 80 20 Q116 24 120 54 Q98 44 80 46 Q62 44 40 54z" fill="#3a3d42" stroke="${INK}" stroke-width="2.2"/>
+      <ellipse cx="80" cy="56" rx="44" ry="9" fill="#34373c" stroke="${INK}" stroke-width="2"/>
+      <rect x="96" y="34" width="11" height="6.5" rx="1.1" fill="#c4b48a" stroke="${INK}" stroke-width="1"/>
     </g>
-    <path d="M52 80 Q50 64 64 60 Q80 54 98 62 Q110 72 106 86" fill="#242228"/>
-    <ellipse cx="80" cy="92" rx="29" ry="31" fill="${SKIN}" stroke="${INK}" stroke-width="3"/>
-    <path d="M56 88 Q66 80 76 88" fill="none" stroke="${INK}" stroke-width="2.5"/>
-    <path d="M84 88 Q94 80 104 88" fill="none" stroke="${INK}" stroke-width="2.5"/>
-    <ellipse cx="66" cy="92" rx="5.6" ry="4.6" fill="#3d3834"/><ellipse cx="94" cy="92" rx="5.6" ry="4.6" fill="#3d3834"/>
-    <circle cx="67.5" cy="90.2" r="1.4" fill="#fff"/><circle cx="95.5" cy="90.2" r="1.4" fill="#fff"/>
-    <path d="M74 108 Q82 112 88 107" fill="none" stroke="${INK}" stroke-width="2"/>
-    <ellipse cx="52" cy="126" rx="8" ry="10" fill="#3a3d42" stroke="${INK}" stroke-width="1.8"/>
-    <ellipse cx="108" cy="126" rx="8" ry="10" fill="#3a3d42" stroke="${INK}" stroke-width="1.8"/>
-    <path d="M46 132 Q80 148 114 132 L118 174 H42z" fill="#efe6d4" stroke="${INK}" stroke-width="2.6"/>
-    <path d="M70 136 Q68 150 70 160 M90 136 Q92 150 90 160" stroke="#2a2c30" stroke-width="1.6"/>
-    <path d="M60 154 Q80 162 100 154" fill="none" stroke="${INK}" stroke-width="1.6"/>
-    <path d="M62 174 v16 M98 174 v16" stroke="#2a2c30" stroke-width="14" stroke-linecap="round"/>
-    <path d="M48 192 h22 M90 192 h22" stroke="#efe8dc" stroke-width="9" stroke-linecap="round"/>
+    <path d="M56 84 Q66 76 76 84" fill="none" stroke="${INK}" stroke-width="2.1"/>
+    <path d="M84 84 Q94 76 104 84" fill="none" stroke="${INK}" stroke-width="2.1"/>
+    <ellipse cx="66" cy="88" rx="5" ry="4.2" fill="#3d3834"/><ellipse cx="94" cy="88" rx="5" ry="4.2" fill="#3d3834"/>
+    <circle cx="67.3" cy="86.4" r="1.2" fill="#fff"/><circle cx="95.3" cy="86.4" r="1.2" fill="#fff"/>
+    <path d="M74 102 Q82 106 88 101" fill="none" stroke="${INK}" stroke-width="1.7"/>
   `),
 };
 
@@ -356,8 +368,10 @@ const kaito: CastDef = {
     <path d="M-62 2 L-78 -28 L-70 -52 L-86 -70 L-58 -78 L-68 -104 L-36 -88 L-28 -116 L-4 -92 L8 -120 L24 -90 L48 -112 L46 -80 L78 -92 L66 -62 L88 -48 L70 -24 L76 4 L54 -16 L28 -22 L4 -18 L-22 -24 L-46 -12 Z" fill="#e8e4dc" stroke="${INK}" stroke-width="2.6" stroke-linejoin="round"/>
   `,
   bangs: `
-    <path d="M-50 -32 L-42 -52 L-34 -34 L-24 -56 L-14 -32 L-4 -58 L6 -30 L16 -54 L26 -28 L36 -48 L48 -26 Q26 -20 0 -22 Q-26 -20 -50 -32z" fill="#ece8e0" stroke="${INK}" stroke-width="1.7" stroke-linejoin="round"/>
-    <path d="M-30 -38 Q-24 -50 -18 -36 M-8 -36 Q-2 -52 4 -34 M16 -34 Q22 -48 28 -32" fill="none" stroke="${INK}" stroke-width="1.2" stroke-linecap="round"/>
+    <path d="M-50 -34 C-46 -54 -32 -52 -28 -40 C-34 -28 -38 -16 -44 -8 C-52 -16 -54 -26 -50 -34z" fill="#ece8e0" stroke="${INK}" stroke-width="1.55" stroke-linejoin="round"/>
+    <path d="M-30 -38 C-24 -60 -8 -56 -4 -42 C-12 -30 -16 -16 -20 -6 C-30 -14 -34 -26 -30 -38z" fill="#e8e4dc" stroke="${INK}" stroke-width="1.55" stroke-linejoin="round"/>
+    <path d="M2 -36 C10 -58 26 -52 28 -40 C20 -28 16 -14 12 -4 C2 -12 -2 -24 2 -36z" fill="#ece8e0" stroke="${INK}" stroke-width="1.55" stroke-linejoin="round"/>
+    <path d="M28 -32 C36 -50 50 -44 52 -32 C44 -22 40 -12 36 -4 C28 -12 24 -22 28 -32z" fill="#e4e0d8" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
     <path d="M-54 -10 Q-60 8 -50 20" fill="none" stroke="#ece8e0" stroke-width="3.2" stroke-linecap="round"/>
     <path d="M52 -12 Q58 6 48 18" fill="none" stroke="#ece8e0" stroke-width="3" stroke-linecap="round"/>
   `,
@@ -367,17 +381,18 @@ const kaito: CastDef = {
     [[-8, -58], [-2, -78], [10, -70]],
     [[18, -56], [26, -76], [36, -64]],
   ],
-  outfit: castTorso(34, 28, -76),
+  outfit: castTorso(34, 28, -58),
   outfitSvg: `
-    <path d="M-16 -80 Q0 -92 16 -80 L14 -62 Q0 -70 -14 -62z" fill="#141418" stroke="${INK}" stroke-width="2.1"/>
-    <path d="M-30 -76 L-8 -64 L-10 12 L-38 10 Q-42 -28 -30 -76z" fill="#1c1c22" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M30 -76 L8 -64 L10 12 L38 10 Q42 -28 30 -76z" fill="#1c1c22" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M-8 -60 L0 -50 L8 -60" fill="none" stroke="#c8c2b4" stroke-width="1.6"/>
-    <circle cx="0" cy="-40" r="1.8" fill="#d8d2c6"/><circle cx="0" cy="-26" r="1.8" fill="#d8d2c6"/><circle cx="0" cy="-12" r="1.8" fill="#d8d2c6"/><circle cx="0" cy="2" r="1.8" fill="#d8d2c6"/>
+    <path d="M-13 -66 Q0 -72 13 -66 L12 -54 Q0 -58 -12 -54z" fill="#141418" stroke="${INK}" stroke-width="2.1"/>
+    <path d="M-9 -56 L9 -56 L8 11 L-8 11 Z" fill="#1c1c22" stroke="${INK}" stroke-width="1.7"/>
+    <path d="M-8 -58 Q-22 -54 -30 -48 Q-38 -40 -38 -26 L-38 10 L-10 12 Z" fill="#1c1c22" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M8 -58 Q22 -54 30 -48 Q38 -40 38 -26 L38 10 L10 12 Z" fill="#1c1c22" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M-7 -54 L0 -48 L7 -54" fill="none" stroke="#c8c2b4" stroke-width="1.6"/>
+    <circle cx="0" cy="-42" r="1.8" fill="#d8d2c6"/><circle cx="0" cy="-28" r="1.8" fill="#d8d2c6"/><circle cx="0" cy="-14" r="1.8" fill="#d8d2c6"/><circle cx="0" cy="0" r="1.8" fill="#d8d2c6"/>
     <path d="M-26 -48 Q-20 -28 -24 -8" fill="none" stroke="#2a2a32" stroke-width="1.4"/>
     <path d="M26 -46 Q20 -26 24 -6" fill="none" stroke="#2a2a32" stroke-width="1.4"/>
-    <path d="M-28 -68 L-16 -62" stroke="#3a3a44" stroke-width="1.5"/>
-    <path d="M28 -68 L16 -62" stroke="#3a3a44" stroke-width="1.5"/>
+    <path d="M-28 -46 L-16 -54" stroke="#3a3a44" stroke-width="1.5" stroke-linecap="round"/>
+    <path d="M28 -46 L16 -54" stroke="#3a3a44" stroke-width="1.5" stroke-linecap="round"/>
   `,
   neckSvg: "",
   hatSvg: "",
@@ -388,18 +403,27 @@ const kaito: CastDef = {
   shoeSvg: shoeBoot,
   pocketSvg: "",
   thumb: thumb(`
-    <ellipse cx="80" cy="198" rx="28" ry="5" fill="#000" opacity=".12"/>
-    <path d="M46 80 L54 28 L68 58 L80 18 L92 58 L108 26 L116 80z" fill="#ece8e0" stroke="${INK}" stroke-width="2.4"/>
-    <ellipse cx="80" cy="88" rx="27" ry="29" fill="${SKIN}" stroke="${INK}" stroke-width="3"/>
-    <path d="M58 84 Q66 76 74 84" fill="none" stroke="${INK}" stroke-width="2.4"/>
-    <path d="M86 84 Q94 76 102 84" fill="none" stroke="${INK}" stroke-width="2.4"/>
-    <ellipse cx="66" cy="88" rx="5.2" ry="4.2" fill="#4a5560"/><ellipse cx="94" cy="88" rx="5.2" ry="4.2" fill="#4a5560"/>
-    <circle cx="67.4" cy="86.6" r="1.3" fill="#fff"/><circle cx="95.4" cy="86.6" r="1.3" fill="#fff"/>
-    <path d="M73 103 Q82 108 89 102" fill="none" stroke="${INK}" stroke-width="2"/>
-    <path d="M52 118 Q80 132 108 118 L112 168 H48z" fill="#1c1c22" stroke="${INK}" stroke-width="2.6"/>
-    <path d="M68 118 Q80 108 92 118" fill="#141418" stroke="${INK}" stroke-width="1.8"/>
-    <path d="M62 168 v22 M98 168 v22" stroke="#1a1a20" stroke-width="12" stroke-linecap="round"/>
-    <path d="M52 190 h18 M90 190 h18" stroke="#1c1c22" stroke-width="8" stroke-linecap="round"/>
+    <ellipse cx="80" cy="200" rx="26" ry="4.5" fill="#000" opacity=".12"/>
+    <path d="M64 168 v20 M96 168 v20" stroke="#1a1a20" stroke-width="11" stroke-linecap="round"/>
+    <path d="M52 192 h18 M90 192 h18" stroke="#1c1c22" stroke-width="7" stroke-linecap="round"/>
+    <path d="M52 128 Q48 118 58 114 Q70 122 80 120 Q90 122 102 114 Q112 118 108 128 L112 170 H48 Z" fill="#1c1c22" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M50 122 Q42 126 44 148 L48 166 Q54 168 56 160 L54 128 Q52 122 50 122z" fill="#1c1c22" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M110 122 Q118 126 116 148 L112 166 Q106 168 104 160 L106 128 Q108 122 110 122z" fill="#1c1c22" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="50" cy="166" r="3.2" fill="${SKIN}" stroke="${INK}" stroke-width="1.4"/>
+    <circle cx="110" cy="166" r="3.2" fill="${SKIN}" stroke="${INK}" stroke-width="1.4"/>
+    <path d="M70 114 Q80 108 90 114 L88 122 Q80 118 72 122z" fill="#141418" stroke="${INK}" stroke-width="1.6"/>
+    <circle cx="80" cy="128" r="1.5" fill="#d8d2c6"/><circle cx="80" cy="138" r="1.5" fill="#d8d2c6"/><circle cx="80" cy="148" r="1.5" fill="#d8d2c6"/>
+    <path d="M42 78 L34 62 L48 58 L40 42 L58 46 L54 28 L72 40 L80 22 L90 40 L108 28 L104 46 L122 42 L114 58 L128 62 L118 78 Q100 70 80 72 Q60 70 42 78z" fill="#ece8e0" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+    <ellipse cx="80" cy="88" rx="26" ry="28" fill="${SKIN}" stroke="${INK}" stroke-width="2.6"/>
+    <path d="M56 78 Q60 68 70 72 Q66 82 60 88 Q54 84 56 78z" fill="#ece8e0" stroke="${INK}" stroke-width="1.3"/>
+    <path d="M68 76 Q74 64 84 70 Q78 82 72 90 Q66 84 68 76z" fill="#e8e4dc" stroke="${INK}" stroke-width="1.3"/>
+    <path d="M82 76 Q90 64 100 70 Q94 82 88 90 Q80 84 82 76z" fill="#ece8e0" stroke="${INK}" stroke-width="1.3"/>
+    <path d="M98 78 Q106 68 114 74 Q108 84 102 90 Q96 84 98 78z" fill="#e4e0d8" stroke="${INK}" stroke-width="1.3"/>
+    <path d="M58 86 Q66 78 74 86" fill="none" stroke="${INK}" stroke-width="2.1"/>
+    <path d="M86 86 Q94 78 102 86" fill="none" stroke="${INK}" stroke-width="2.1"/>
+    <ellipse cx="66" cy="90" rx="4.8" ry="4" fill="#4a5560"/><ellipse cx="94" cy="90" rx="4.8" ry="4" fill="#4a5560"/>
+    <circle cx="67.2" cy="88.6" r="1.2" fill="#fff"/><circle cx="95.2" cy="88.6" r="1.2" fill="#fff"/>
+    <path d="M74 104 Q82 108 88 103" fill="none" stroke="${INK}" stroke-width="1.7"/>
   `),
 };
 
@@ -444,12 +468,11 @@ const nyx: CastDef = {
     [[42, -14], [56, -28], [48, -44]],
     [[-4, -48], [6, -62], [16, -52]],
   ],
-  outfit: castTorso(33, 27, -76),
+  outfit: castTorso(33, 27, -58),
   outfitSvg: `
-    <path d="M-18 -80 L-8 -68 L8 -80 L16 -64 L-16 -62 Z" fill="#141a24" stroke="${INK}" stroke-width="2"/>
-    <path d="M-2 -62 V12" stroke="#5ce1ff" stroke-width="1.7"/>
-    <path d="M-32 -70 L-16 -62" stroke="#3a4658" stroke-width="2.4"/>
-    <path d="M32 -68 L16 -60" stroke="#3a4658" stroke-width="2.4"/>
+    <path d="M-14 -66 Q0 -58 14 -66 L12 -50 Q0 -46 -12 -50 Z" fill="#141a24" stroke="${INK}" stroke-width="2"/>
+    <path d="M-15 -62 L-7 -54 L7 -62 L13 -52 L-13 -50 Z" fill="#141a24" stroke="${INK}" stroke-width="1.8"/>
+    <path d="M-2 -52 V12" stroke="#5ce1ff" stroke-width="1.7"/>
     <path d="M-30 -36 H-14 M14 -36 H30" stroke="#2c3848" stroke-width="1.5"/>
     <path d="M-18 -48 L16 -28" stroke="#5ce1ff" stroke-width="2.2"/>
     <rect x="10" y="-34" width="10" height="6" rx="1.2" fill="#243044" stroke="${INK}" stroke-width="1.1"/>
@@ -468,16 +491,23 @@ const nyx: CastDef = {
   shoeSvg: shoeTech,
   pocketSvg: "",
   thumb: thumb(`
-    <ellipse cx="80" cy="198" rx="28" ry="5" fill="#000" opacity=".12"/>
-    <path d="M50 86 Q46 48 78 34 Q96 48 92 78 Q70 62 50 86z" fill="#1c1824"/>
-    <path d="M78 36 Q118 42 112 88 Q96 70 78 74z" fill="#18141f" stroke="${INK}" stroke-width="2"/>
-    <ellipse cx="80" cy="88" rx="27" ry="29" fill="${SKIN}" stroke="${INK}" stroke-width="3"/>
-    <path d="M54 86 Q80 74 106 86 Q80 98 54 86z" fill="#5ce1ff" fill-opacity=".55" stroke="${INK}" stroke-width="2"/>
-    <path d="M62 84 L74 80" stroke="#e8fbff" stroke-width="1.6"/>
-    <path d="M52 118 Q80 132 108 118 L112 168 H48z" fill="#1a2230" stroke="${INK}" stroke-width="2.6"/>
-    <path d="M80 120 V164" stroke="#5ce1ff" stroke-width="1.6"/>
-    <path d="M62 168 v22 M98 168 v22" stroke="#161c28" stroke-width="12" stroke-linecap="round"/>
-    <path d="M52 190 h18 M90 190 h18" stroke="#dfe7ee" stroke-width="8" stroke-linecap="round"/>
+    <ellipse cx="80" cy="200" rx="26" ry="4.5" fill="#000" opacity=".12"/>
+    <path d="M64 168 v20 M96 168 v20" stroke="#161c28" stroke-width="11" stroke-linecap="round"/>
+    <path d="M52 192 h18 M90 192 h18" stroke="#dfe7ee" stroke-width="7" stroke-linecap="round"/>
+    <path d="M52 128 Q48 118 58 114 Q70 122 80 120 Q90 122 102 114 Q112 118 108 128 L112 170 H48 Z" fill="#1a2230" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M50 122 Q42 126 44 148 L48 166 Q54 168 56 160 L54 128 Q52 122 50 122z" fill="#1a2230" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M110 122 Q118 126 116 148 L112 166 Q106 168 104 160 L106 128 Q108 122 110 122z" fill="#1a2230" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="50" cy="166" r="3.2" fill="${SKIN}" stroke="${INK}" stroke-width="1.4"/>
+    <circle cx="110" cy="166" r="3.2" fill="${SKIN}" stroke="${INK}" stroke-width="1.4"/>
+    <path d="M70 114 L76 120 L86 114 L90 122 L70 124 Z" fill="#141a24" stroke="${INK}" stroke-width="1.5"/>
+    <path d="M80 124 V166" stroke="#5ce1ff" stroke-width="1.5"/>
+    <path d="M68 136 L92 148" stroke="#5ce1ff" stroke-width="1.6"/>
+    <path d="M48 80 Q44 48 78 36 Q96 48 92 78 Q72 64 48 80z" fill="#1c1824"/>
+    <path d="M78 38 Q116 44 112 86 Q96 70 78 74z" fill="#18141f" stroke="${INK}" stroke-width="1.8"/>
+    <ellipse cx="80" cy="88" rx="26" ry="28" fill="${SKIN}" stroke="${INK}" stroke-width="2.6"/>
+    <path d="M54 86 Q80 76 106 86 Q80 96 54 86z" fill="#5ce1ff" fill-opacity=".55" stroke="${INK}" stroke-width="1.8"/>
+    <path d="M62 84 L74 80" stroke="#e8fbff" stroke-width="1.4"/>
+    <path d="M74 102 H86" stroke="${INK}" stroke-width="1.7" stroke-linecap="round"/>
   `),
 };
 
@@ -522,12 +552,13 @@ const vesper: CastDef = {
     [[44, -12], [58, -26], [50, -44]],
     [[-8, -46], [0, -60], [12, -52]],
   ],
-  outfit: castTorso(38, 34, -72),
+  outfit: castTorso(38, 34, -58),
   outfitSvg: `
-    <path d="M-42 -74 Q0 -54 42 -74 L48 10 H-48 Z" fill="#3d3148" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M-14 -72 Q0 -62 14 -72" fill="none" stroke="#c4a46a" stroke-width="1.8"/>
-    <circle cx="0" cy="-64" r="3" fill="#c4a46a" stroke="${INK}" stroke-width="1.1"/>
-    <path d="M-4 -66 Q0 -70 4 -66 Q0 -62 -4 -66z" fill="#efe6c8"/>
+    <path d="M-46 -46 Q-40 -58 -26 -60 Q0 -52 26 -60 Q40 -58 46 -46 L48 10 H-48 Z" fill="#3d3148" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M-14 -64 Q0 -58 14 -64 L12 -54 Q0 -50 -12 -54z" fill="#3d3148" stroke="${INK}" stroke-width="1.8"/>
+    <path d="M-13 -62 Q0 -56 13 -62" fill="none" stroke="#c4a46a" stroke-width="1.8"/>
+    <circle cx="0" cy="-58" r="3" fill="#c4a46a" stroke="${INK}" stroke-width="1.1"/>
+    <path d="M-4 -58 Q0 -62 4 -58 Q0 -54 -4 -58z" fill="#efe6c8"/>
     <path d="M-16 -48 Q0 -34 16 -48 L15 8 H-15 Z" fill="#4a3d56" stroke="${INK}" stroke-width="1.7"/>
     <path d="M-32 -40 Q-24 -18 -28 6" fill="none" stroke="#2e2438" stroke-width="1.4"/>
     <path d="M32 -38 Q24 -16 28 6" fill="none" stroke="#2e2438" stroke-width="1.4"/>
@@ -554,19 +585,26 @@ const vesper: CastDef = {
   shoeSvg: shoeBoot,
   pocketSvg: "",
   thumb: thumb(`
-    <ellipse cx="80" cy="198" rx="28" ry="5" fill="#000" opacity=".12"/>
-    <path d="M78 16 L92 52 L68 52z" fill="#3a2a4a" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M40 56 Q80 44 120 56 Q100 66 80 64 Q60 66 40 56z" fill="#342644" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M52 78 Q48 60 64 54 Q80 46 98 56 Q110 66 106 82" fill="#3a2a28"/>
-    <ellipse cx="80" cy="90" rx="26" ry="28" fill="${SKIN}" stroke="${INK}" stroke-width="3"/>
-    <circle cx="68" cy="90" r="8" fill="none" stroke="${INK}" stroke-width="2"/>
-    <circle cx="92" cy="90" r="8" fill="none" stroke="${INK}" stroke-width="2"/>
-    <path d="M76 90 H84" stroke="${INK}" stroke-width="1.8"/>
-    <ellipse cx="68" cy="90" rx="3.4" ry="3" fill="#4a3a48"/><ellipse cx="92" cy="90" rx="3.4" ry="3" fill="#4a3a48"/>
-    <path d="M74 104 Q80 107 86 104" fill="none" stroke="${INK}" stroke-width="1.8"/>
-    <path d="M46 120 Q80 136 114 120 L118 168 H42z" fill="#3d3148" stroke="${INK}" stroke-width="2.6"/>
-    <path d="M62 168 v22 M98 168 v22" stroke="#2a2430" stroke-width="12" stroke-linecap="round"/>
-    <path d="M52 190 h18 M90 190 h18" stroke="#1c1c22" stroke-width="8" stroke-linecap="round"/>
+    <ellipse cx="80" cy="200" rx="26" ry="4.5" fill="#000" opacity=".12"/>
+    <path d="M64 168 v20 M96 168 v20" stroke="#2a2430" stroke-width="11" stroke-linecap="round"/>
+    <path d="M52 192 h18 M90 192 h18" stroke="#1c1c22" stroke-width="7" stroke-linecap="round"/>
+    <path d="M48 130 Q44 118 56 114 Q70 124 80 122 Q90 124 104 114 Q116 118 112 130 L118 172 H42 Z" fill="#3d3148" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M48 122 Q40 126 42 150 L46 168 Q52 170 54 160 L52 128 Q50 122 48 122z" fill="#3d3148" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M112 122 Q120 126 118 150 L114 168 Q108 170 106 160 L108 128 Q110 122 112 122z" fill="#3d3148" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="48" cy="168" r="3.2" fill="${SKIN}" stroke="${INK}" stroke-width="1.4"/>
+    <circle cx="112" cy="168" r="3.2" fill="${SKIN}" stroke="${INK}" stroke-width="1.4"/>
+    <path d="M68 116 Q80 122 92 116" fill="none" stroke="#c4a46a" stroke-width="1.6"/>
+    <circle cx="80" cy="120" r="2.4" fill="#c4a46a" stroke="${INK}" stroke-width="1"/>
+    <path d="M50 78 Q46 56 64 50 Q80 42 98 52 Q112 62 108 80" fill="#3a2a28"/>
+    <ellipse cx="80" cy="90" rx="25" ry="27" fill="${SKIN}" stroke="${INK}" stroke-width="2.6"/>
+    <path d="M78 18 L90 50 L68 50z" fill="#3a2a4a" stroke="${INK}" stroke-width="2"/>
+    <path d="M38 54 Q80 42 122 54 Q100 64 80 62 Q60 64 38 54z" fill="#342644" stroke="${INK}" stroke-width="2"/>
+    <path d="M62 48 Q80 44 98 48" fill="none" stroke="#c4a46a" stroke-width="2.4"/>
+    <circle cx="68" cy="90" r="7.2" fill="none" stroke="${INK}" stroke-width="1.7"/>
+    <circle cx="92" cy="90" r="7.2" fill="none" stroke="${INK}" stroke-width="1.7"/>
+    <path d="M75 90 H85" stroke="${INK}" stroke-width="1.5"/>
+    <ellipse cx="68" cy="90" rx="3" ry="2.6" fill="#4a3a48"/><ellipse cx="92" cy="90" rx="3" ry="2.6" fill="#4a3a48"/>
+    <path d="M74 104 Q80 107 86 104" fill="none" stroke="${INK}" stroke-width="1.6"/>
   `),
 };
 
@@ -609,13 +647,14 @@ const sumi: CastDef = {
     [[40, -14], [52, -28], [44, -44]],
     [[-2, -46], [8, -60], [18, -50]],
   ],
-  outfit: castTorso(35, 30, -74),
+  outfit: castTorso(34, 30, -56),
   outfitSvg: `
-    <path d="M-12 -78 Q0 -70 12 -78 L10 -56 Q0 -62 -10 -56z" fill="#2a2420" stroke="${INK}" stroke-width="1.8"/>
-    <path d="M-32 -74 L-10 -62 L-12 12 L-40 10 Q-44 -28 -32 -74z" fill="#efe6d6" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M32 -74 L10 -62 L12 12 L40 10 Q44 -28 32 -74z" fill="#efe6d6" stroke="${INK}" stroke-width="2.2"/>
-    <path d="M-28 -70 L-12 -58 L-8 -72" fill="#e4d8c4" stroke="${INK}" stroke-width="1.5"/>
-    <path d="M28 -70 L12 -58 L8 -72" fill="#e4d8c4" stroke="${INK}" stroke-width="1.5"/>
+    <path d="M-12 -66 Q0 -59 12 -66 L11 -48 Q0 -44 -11 -48z" fill="#2a2420" stroke="${INK}" stroke-width="1.8"/>
+    <path d="M-10 -50 Q0 -46 10 -50 L9 10 L-9 10 Z" fill="#efe6d6"/>
+    <path d="M-10 -58 Q-24 -54 -32 -48 Q-40 -40 -40 -26 L-40 10 L-12 12 Z" fill="#efe6d6" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M10 -58 Q24 -54 32 -48 Q40 -40 40 -26 L40 10 L12 12 Z" fill="#efe6d6" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M-28 -50 L-14 -56 L-10 -62" fill="#e4d8c4" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M28 -50 L14 -56 L10 -62" fill="#e4d8c4" stroke="${INK}" stroke-width="1.5" stroke-linejoin="round"/>
     <path d="M-36 0 H36" stroke="#8a7a62" stroke-width="3.2"/>
     <rect x="-5" y="-3.5" width="10" height="7" rx="1.2" fill="#c4b48a" stroke="${INK}" stroke-width="1.2"/>
     <path d="M-28 -40 Q-22 -20 -26 -2" fill="none" stroke="#d8ccb8" stroke-width="1.4"/>
@@ -630,18 +669,24 @@ const sumi: CastDef = {
   shoeSvg: shoeLoafer,
   pocketSvg: "",
   thumb: thumb(`
-    <ellipse cx="80" cy="198" rx="28" ry="5" fill="#000" opacity=".12"/>
-    <path d="M52 80 Q48 46 80 34 Q112 46 108 80 Q90 64 80 66 Q68 64 52 80z" fill="#2a2420"/>
-    <ellipse cx="80" cy="88" rx="27" ry="29" fill="${SKIN}" stroke="${INK}" stroke-width="3.2"/>
-    <path d="M58 84 H74" stroke="${INK}" stroke-width="2.4"/>
-    <path d="M86 84 H102" stroke="${INK}" stroke-width="2.4"/>
-    <ellipse cx="66" cy="90" rx="4.6" ry="3.4" fill="#3a342e"/><ellipse cx="94" cy="90" rx="4.6" ry="3.4" fill="#3a342e"/>
-    <path d="M74 104 H86" stroke="${INK}" stroke-width="2"/>
-    <path d="M50 118 Q80 132 110 118 L114 168 H46z" fill="#efe6d6" stroke="${INK}" stroke-width="2.8"/>
-    <path d="M70 118 Q80 112 90 118" fill="#2a2420"/>
-    <path d="M50 148 H110" stroke="#8a7a62" stroke-width="3"/>
-    <path d="M62 168 v22 M98 168 v22" stroke="#2c2824" stroke-width="12" stroke-linecap="round"/>
-    <path d="M52 190 h18 M90 190 h18" stroke="#2a2420" stroke-width="8" stroke-linecap="round"/>
+    <ellipse cx="80" cy="200" rx="26" ry="4.5" fill="#000" opacity=".12"/>
+    <path d="M64 168 v20 M96 168 v20" stroke="#2c2824" stroke-width="11" stroke-linecap="round"/>
+    <path d="M52 192 h18 M90 192 h18" stroke="#2a2420" stroke-width="7" stroke-linecap="round"/>
+    <path d="M52 128 Q48 118 58 114 Q70 122 80 120 Q90 122 102 114 Q112 118 108 128 L112 170 H48 Z" fill="#efe6d6" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M50 122 Q42 126 44 148 L48 166 Q54 168 56 160 L54 128 Q52 122 50 122z" fill="#efe6d6" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M110 122 Q118 126 116 148 L112 166 Q106 168 104 160 L106 128 Q108 122 110 122z" fill="#efe6d6" stroke="${INK}" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="50" cy="166" r="3.2" fill="${SKIN}" stroke="${INK}" stroke-width="1.4"/>
+    <circle cx="110" cy="166" r="3.2" fill="${SKIN}" stroke="${INK}" stroke-width="1.4"/>
+    <path d="M72 114 Q80 110 88 114 L86 122 Q80 119 74 122z" fill="#2a2420" stroke="${INK}" stroke-width="1.4"/>
+    <path d="M64 116 L74 124 L70 114 M96 116 L86 124 L90 114" fill="#e4d8c4" stroke="${INK}" stroke-width="1.3"/>
+    <path d="M52 148 H108" stroke="#8a7a62" stroke-width="2.6"/>
+    <rect x="75" y="145" width="10" height="6" rx="1" fill="#c4b48a" stroke="${INK}" stroke-width="1"/>
+    <path d="M50 76 Q46 44 80 34 Q114 44 110 76 Q94 60 80 62 Q66 60 50 76z" fill="#2a2420" stroke="${INK}" stroke-width="2"/>
+    <ellipse cx="80" cy="88" rx="26" ry="28" fill="${SKIN}" stroke="${INK}" stroke-width="2.6"/>
+    <path d="M58 84 H74" stroke="${INK}" stroke-width="2.1"/>
+    <path d="M86 84 H102" stroke="${INK}" stroke-width="2.1"/>
+    <ellipse cx="66" cy="90" rx="4.4" ry="3.4" fill="#3a342e"/><ellipse cx="94" cy="90" rx="4.4" ry="3.4" fill="#3a342e"/>
+    <path d="M74 104 H86" stroke="${INK}" stroke-width="1.8" stroke-linecap="round"/>
   `),
 };
 

@@ -53,7 +53,7 @@ const store = new Map<string, unknown>();
 (window as any).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
 
 function previewCharacters() {
-  const face = (extra: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 200"><ellipse cx="80" cy="188" rx="36" ry="8" fill="#000" opacity=".16"/><ellipse cx="80" cy="118" rx="52" ry="58" fill="#f4c38a" stroke="#2b2118" stroke-width="5"/><circle cx="52" cy="62" r="16" fill="#f4c38a" stroke="#2b2118" stroke-width="4"/><circle cx="108" cy="62" r="16" fill="#f4c38a" stroke="#2b2118" stroke-width="4"/>${extra}</svg>`;
+  const face = (extra: string) => `<svg xmlns="http://www.w3.org/2000/svg"><ellipse cx="80" cy="188" rx="36" ry="8" fill="#000" opacity=".16"/><ellipse cx="80" cy="118" rx="52" ry="58" fill="#f4c38a" stroke="#2b2118" stroke-width="5"/><circle cx="52" cy="62" r="16" fill="#f4c38a" stroke="#2b2118" stroke-width="4"/><circle cx="108" cy="62" r="16" fill="#f4c38a" stroke="#2b2118" stroke-width="4"/>${extra}</svg>`;
   const svg = (extra: string) => ({ kind: "svg", mime: "image/svg+xml", src: face(extra) });
   return [{
     id: "pip", name: "Pip", author: "You", version: "1.0.0", scale: 1, flipOnLeft: true, pixelated: false,

@@ -127,6 +127,8 @@ test("built-in characters are live rig definitions, not stick-figure packs", () 
     assert.ok(c.outfitSvg.includes("<path"), `${id} clothes`);
     assert.ok(c.shoeSvg.includes("<path"), `${id} shoes`);
     assert.ok(c.thumb.includes("<svg"), `${id} thumb`);
+    assert.ok(c.thumb.includes("viewBox"), `${id} thumb viewBox`);
+    assert.ok(c.thumb.includes("stroke-linejoin=\"round\""), `${id} thumb sloped sleeves`);
     assert.ok(c.colors.iris.startsWith("#"), `${id} iris`);
     assert.ok(c.restFace.includes("<path"), `${id} rest face`);
   }
@@ -136,6 +138,9 @@ test("built-in characters are live rig definitions, not stick-figure packs", () 
   assert.equal(CAST.nyx.eyewear, "visor");
   assert.equal(CAST.vesper.eyewear, "specs");
   assert.ok(CAST.vesper.hatSvg.includes("rotate"), "Vesper witch hat");
+  assert.equal(CAST.kaito.thumb.includes("L80 18"), false, "Kaito thumb fringe is not the old triangle crown");
+  assert.ok(/[CQ]/.test(CAST.kaito.bangs), "Kaito fringe uses curved locks");
+  assert.equal(CAST.kaito.bangs.includes("^^^^"), false, "Kaito fringe is not a sawtooth");
 });
 
 test("character picker lists Default, built-ins, then imported packs", () => {
