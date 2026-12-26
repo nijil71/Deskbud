@@ -1,0 +1,91 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  parseCharacter, parseManifest, safeCharPath, stateAsset, stateForAction,
+  resolveCharacterId, setCustomCharacters, findCharacter, BUILTIN_CHARACTER,
+} from "../src/shared/characters.ts";
+import { sanitizeSvg } from "../src/shared/skins.ts";
+import { migrate, DEFAULTS, type Settings } from "../src/shared/settings.ts";
+
+const idle = { kind: "svg", mime: "image/svg+xml", src: `<svg><circle cx="8" cy="8" r="6" fill="#f4c38a"/></svg>` };
+
+test("parse a loaded character pack", () => {
+  const pack = parseCharacter({
+    id: "Pip",
+    name: "Pip",
+    author: "Ada",
+    version: "1.0.0",
+    scale: 1.1,
+    flipOnLeft: true,
+    pixelated: false,
+    states: { idle, walk: { kind: "svg", mime: "image/svg+xml", src: `<svg><rect width="4" height="4" fill="#000"/></svg>` } },
+  });
+  assert.ok(pack);
+  assert.equal(pack!.id, "pip");
+  assert.equal(pack!.scale, 1.1);
+  assert.ok(pack!.states.walk);
+});
+
+test("missing states fall back to idle", () => {
+  const pack = parseCharacter({ id: "solo", name: "Solo", states: { idle } })!;
+  assert.equal(stateAsset(pack, "walk").src, pack.states.idle!.src);
+  assert.equal(stateAsset(pack, "sleep").src, pack.states.idle!.src);
+  assert.equal(stateAsset(pack, "nope").src, pack.states.idle!.src);
+});
+
+test("manifest validation requires idle and safe file names", () => {
+  assert.equal(parseManifest({ id: "pip", name: "Pip", states: { walk: "walk.svg" } }), null);
+  const man = parseManifest({ id: "pip", name: "Pip", states: { idle: "idle.svg", walk: "walk.png" } });
+  assert.equal(man?.files.idle, "idle.svg");
+  assert.equal(man?.files.walk, "walk.png");
+  assert.equal(parseManifest({ id: "pip", states: { idle: "../idle.svg" } }), null);
+});
+
+test("path traversal, URLs and parent paths are rejected", () => {
+  assert.equal(safeCharPath("../idle.svg"), null);
+  assert.equal(safeCharPath("a/b.svg"), null);
+  assert.equal(safeCharPath("..\\idle.png"), null);
+  assert.equal(safeCharPath("https://evil.test/x.png"), null);
+  assert.equal(safeCharPath("idle.exe"), null);
+  assert.equal(safeCharPath("idle.svg"), "idle.svg");
+  assert.equal(safeCharPath("walk.webp"), "walk.webp");
+});
+
+test("SVG state files are sanitised", () => {
+  const pack = parseCharacter({
+    id: "svgcat",
+    name: "Svg",
+    states: { idle: { kind: "svg", mime: "image/svg+xml", src: `<svg onclick="alert(1)"><script>alert(1)</script><circle cx="4" cy="4" r="3" fill="#000"/></svg>` } },
+  })!;
+  assert.equal(/script|onclick/i.test(pack.states.idle!.src), false);
+  assert.match(pack.states.idle!.src, /<circle/);
+  const dirty = sanitizeSvg(`<image href="https://evil.test/x.png"/><circle r="1" fill="#000"/>`);
+  assert.equal(dirty.includes("<image"), false);
+});
+
+test("deleted or invalid packs fall back to the built-in buddy", () => {
+  setCustomCharacters([]);
+  assert.equal(resolveCharacterId("gone"), BUILTIN_CHARACTER);
+  const pack = parseCharacter({ id: "pip", name: "Pip", states: { idle } })!;
+  setCustomCharacters([pack]);
+  assert.equal(resolveCharacterId("pip"), "pip");
+  assert.equal(findCharacter("pip")?.name, "Pip");
+  setCustomCharacters([]);
+  assert.equal(resolveCharacterId("pip"), BUILTIN_CHARACTER);
+});
+
+test("settings migrate keeps a character id", () => {
+  const blank = migrate({ ...DEFAULTS, character: "" } as Settings, {});
+  assert.equal(blank.character, "builtin");
+  const custom = migrate({ ...DEFAULTS, character: "Pip" } as Settings, { character: "Pip" });
+  assert.equal(custom.character, "pip");
+});
+
+test("action names map onto pack states", () => {
+  assert.equal(stateForAction("walk"), "walk");
+  assert.equal(stateForAction("nap"), "sleep");
+  assert.equal(stateForAction("type"), "working");
+  assert.equal(stateForAction("pet"), "happy");
+  assert.equal(stateForAction("ask"), "alert");
+  assert.equal(stateForAction("idle"), "idle");
+});

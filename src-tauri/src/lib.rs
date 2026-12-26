@@ -32,6 +32,7 @@ mod trash;
 mod update;
 mod win;
 mod skins;
+mod characters;
 mod ai;
 
 use serde::{Deserialize, Serialize};
@@ -426,6 +427,31 @@ fn skins_open_folder() -> Result<bool, String> {
 #[tauri::command]
 fn skins_create_template() -> Result<String, String> {
     let dir = skins::create_starter()?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+/// Write a customizer look into the skins folder so it can be shared.
+#[tauri::command]
+fn skins_save_pack(id: String, name: String, palette: serde_json::Value) -> Result<String, String> {
+    let dir = skins::save_pack(&id, &name, &palette)?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+/// User character packs in the data folder's characters\ directory.
+#[tauri::command]
+fn characters_list() -> Vec<characters::CharacterPack> {
+    characters::list_characters()
+}
+
+#[tauri::command]
+fn characters_open_folder() -> Result<bool, String> {
+    let dir = characters::ensure_characters_dir()?;
+    Ok(win::shell_open(&dir.to_string_lossy()))
+}
+
+#[tauri::command]
+fn characters_create_starter() -> Result<String, String> {
+    let dir = characters::create_starter()?;
     Ok(dir.to_string_lossy().into_owned())
 }
 
@@ -1595,6 +1621,10 @@ pub fn run() {
             skins_list,
             skins_open_folder,
             skins_create_template,
+            skins_save_pack,
+            characters_list,
+            characters_open_folder,
+            characters_create_starter,
             local_update,
             install_local_update,
             update_can_install,

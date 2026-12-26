@@ -18,6 +18,10 @@
 .hair { fill: var(--hair); stroke: var(--hair); stroke-width: calc(1.5px + var(--hw, 0px)); stroke-linejoin: round; }
 .rig .shine path { stroke: var(--paper); stroke-width: 2.4; stroke-linecap: round; opacity: .95; }
 .rig .glass { fill: none; stroke: var(--glass); stroke-width: 4.4; stroke-linejoin: round; stroke-linecap: round; }
+.rig .glass.fill { fill: var(--ink); }
+.rig .look-extra, .rig .look-extra-g { pointer-events: none; }
+.sprite { position: absolute; left: 140px; top: 356px; width: 200px; height: 250px; object-fit: contain; object-position: center bottom; transform-origin: 50% 100%; pointer-events: none; }
+.sprite.pixel { image-rendering: pixelated; }
 .rig .glint { fill: none; stroke: var(--paper); stroke-width: 2.6; stroke-linecap: round; opacity: 0; }
 .rig .eye-w { fill: var(--paper); stroke: var(--ink); stroke-width: 3.2; }
 .rig .blush { fill: var(--blush); opacity: .55; }

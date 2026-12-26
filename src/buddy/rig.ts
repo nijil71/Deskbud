@@ -8,9 +8,11 @@
 //  • mouths morph between shapes (springs) and lip-flap while a speech bubble is showing
 //  • real eyelids (blink sweep, heavy lids, sad / determined slant) instead of squashing the eyeball
 //  • soft shading: fringe shadow, head volume, chin shadow
-import { blob, jitter, stroke, ellipsePts, roundRectPts, boilBlob, type Pt } from "./shapes";
+import { blob, jitter, stroke, ellipsePts, boilBlob, type Pt } from "./shapes";
 import { HAND_PROPS, HATS, SCENE } from "./props";
 import { Spring, clamp, type EyeMode, type Mouth, type Pose } from "./pose";
+import { LOOK_DEFAULTS, normalizeLook, type LookCfg } from "../shared/look";
+import { extraMarkup, glassesParts, hairParts, outfitDetail, outfitPts, type HairParts } from "./parts";
 
 export const W = 280, H = 400;
 export const CX = 140, GROUND = 356;
@@ -29,23 +31,6 @@ const el = (tag: string, attrs: Record<string, string | number> = {}, parent?: E
 let RIGS = 0;
 
 // ------------------------------------------------------------------ geometry (head-local, face centre = 0,0)
-
-const HAIR: Pt[] = [
-  [-66, 20, 1], [-62, -8], [-82, -22, 1], [-66, -36], [-78, -60, 1], [-52, -70], [-30, -86], [-8, -92],
-  [14, -94], [36, -90], [58, -84], [90, -84, 1], [72, -62], [86, -40, 1], [68, -30], [66, 18, 1],
-  [56, -4], [52, -20], [42, -16, 1], [32, -34], [18, -30, 1], [8, -40], [-12, -38], [-26, -40],
-  [-30, -16, 1], [-40, -36], [-48, -22], [-54, 4],
-];
-// Separate tufts: they bend on springs (base centre, then shape relative to it)
-const TUFTS: { at: [number, number]; pts: Pt[] }[] = [
-  { at: [-40, -76], pts: [[-22, 14], [-14, -6], [-12, -34, 1], [6, -10], [20, 12]] },
-  { at: [6, -86], pts: [[-24, 16], [-12, -10], [4, -44, 1], [14, -12], [26, 14]] },
-  { at: [46, -80], pts: [[-22, 14], [-6, -8], [20, -36, 1], [18, -8], [24, 16]] },
-];
-const SHINE: [number, number, number, number][] = [
-  [-38, -58, -32, -68], [-10, -70, -4, -80], [22, -66, 28, -76], [44, -60, 48, -68],
-  [-50, -38, -46, -46], [12, -48, 16, -54], [60, -48, 63, -54], [-22, -54, -19, -60],
-];
 
 const LENS_L = -28, LENS_R = 28, LENS_Y = 4;
 const MOUTH_AT: [number, number] = [1, 37];
@@ -111,8 +96,15 @@ export class Rig {
   private mouthModes: Record<string, SVGElement> = {};
   private hatG!: SVGElement;
   private overlayG!: SVGElement;
+  private extraG!: SVGElement;
+  private outfitG!: SVGElement;
+  private shirtEl!: SVGElement;
   private skinAccG!: SVGElement;
   private skinHat = "";
+  private look: LookCfg = { ...LOOK_DEFAULTS, colors: {} };
+  private hairNow: HairParts = hairParts("default");
+  private glassSoft: Soft[] = [];
+  private shirtBoil = 0;
   private sceneG!: SVGElement;
   private chinShade!: SVGElement;
   private headClip!: SVGElement;
@@ -187,12 +179,14 @@ export class Rig {
     }
 
     this.torso = el("g", {}, this.body);
-    const shirt = el("path", { class: "shirt" }, this.torso);
-    this.boil(shirt, boilBlob([[-15, -42], [15, -42], [20, -20], [23, -1], [0, 2], [-23, -1], [-20, -20]], 0.7, 3));
+    this.shirtEl = el("path", { class: "shirt" }, this.torso);
+    this.shirtBoil = this.boilers.length;
+    this.boil(this.shirtEl, boilBlob(outfitPts("tee"), 0.7, 3));
     // shading: shirt side + chin shadow (light comes from the top-left)
     el("path", { d: "M10 -40 Q19 -22 21 -3 L12 -2 Q13 -22 6 -40z", fill: "#000", opacity: 0.07 }, this.torso);
     this.chinShade = el("ellipse", { cx: 0, cy: -39, rx: 15, ry: 4.5, fill: "#000", opacity: 0.16 }, this.torso);
-    el("path", { d: "M-7 -40 Q0 -33 7 -40", class: "ln thin" }, this.torso);
+    this.outfitG = el("g", { class: "outfit" }, this.torso);
+    this.outfitG.innerHTML = outfitDetail("tee");
     el("path", { d: "M-22 -4 H22", class: "ln", "stroke-width": 5 }, this.torso);
     this.sceneG = el("g", { class: "scene" }, this.torso);
     this.skinAccG = el("g", { class: "skin-acc" }, this.torso);
@@ -261,13 +255,8 @@ export class Rig {
     }
 
     this.glasses = el("g", {}, this.features);
-    for (const cx of [LENS_L, LENS_R]) {
-      this.softShape(el("path", { class: "glass" }, this.glasses), roundRectPts(cx, LENS_Y, 52, 40, 15), 0.6, cx + 99);
-    }
-    this.softShape(el("path", { class: "glass" }, this.glasses), [[-2, LENS_Y - 6], [0, LENS_Y - 9], [2, LENS_Y - 6]], 0.2, 3, "stroke");
-    this.softShape(el("path", { class: "glass" }, this.glasses), [[-54, LENS_Y - 8], [-58, LENS_Y - 7], [-62, LENS_Y - 6]], 0.2, 4, "stroke");
-    this.softShape(el("path", { class: "glass" }, this.glasses), [[54, LENS_Y - 8], [58, LENS_Y - 7], [62, LENS_Y - 6]], 0.2, 5, "stroke");
     this.glint = el("path", { d: "M-44 -8 l10 -8 M-40 0 l14 -12 M12 -8 l10 -8 M16 0 l14 -12", class: "glint" }, this.glasses);
+    this.applyGlasses();
 
     this.softShape(el("path", { class: "ln thin" }, this.features), [[-4, 18], [2, 15], [5, 20], [1, 25], [-2, 24]], 0.4, 4, "stroke");
     this.mouthG = el("g", {}, this.features);
@@ -284,17 +273,12 @@ export class Rig {
     // hair over everything on the face (its outline just behind it)
     el("use", { href: `#${id}hair`, class: "halo" }, face);
     this.hairG = el("g", { id: `${id}hair` }, face);
-    for (const t of TUFTS) {
-      const g = el("g", {}, this.hairG);
-      const p = el("path", { class: "hair" }, g);
-      this.tuftEls.push(p);
-      this.tuftV.push([0, 1, 2].map((i) => (i === 0 ? t.pts : jitter(t.pts, 0.8, (t.at[0] + 50) * 31 + i * 977))));
-      this.tufts.push(g);
-    }
-    this.hairSoft = this.softShape(el("path", { class: "hair" }, this.hairG), HAIR, 1.1, 21, "blob", 1);
     this.shine = el("path", { class: "shine-ln" }, el("g", { class: "shine" }, this.hairG));
     this.hatG = el("g", {}, face);
+    this.extraG = el("g", { class: "look-extra-g" }, face);
     this.overlayG = el("g", { class: "skin-overlay" }, face);
+    this.applyHair();
+    this.applyExtra();
 
     // arms last: in front of torso AND head, so hands can reach the face
     this.armFront = el("g", {}, this.torso);
@@ -537,8 +521,9 @@ export class Rig {
     const jt = clamp(-Math.abs(dY) * 0.0016, -0.45, 0) + clamp((1 - p.sy) * 2.6, -0.4, 0.6);
     const sq = clamp(this.jelly.step(jt, dt), -0.5, 0.75);
     // hair lags behind motion, with a slow breeze so it's never frozen
-    const hx = this.hairX.step(clamp(-dX * 0.012 * fs - dHead * 0.1, -9, 9) + Math.sin(this.t * 1.13) * 0.6 + Math.sin(this.t * 2.7) * 0.25, dt);
-    const hy = this.hairY.step(clamp(-dY * 0.009, -7, 7), dt);
+    const lag = this.hairNow.lag;
+    const hx = this.hairX.step((clamp(-dX * 0.012 * fs - dHead * 0.1, -9, 9) + Math.sin(this.t * 1.13) * 0.6 + Math.sin(this.t * 2.7) * 0.25) * lag, dt);
+    const hy = this.hairY.step(clamp(-dY * 0.009, -7, 7) * lag, dt);
     const ear = this.earSpr.step(-dY * 0.01, dt);
     const gl = this.glassSpr.step(dY * 0.008, dt);
 
@@ -577,21 +562,23 @@ export class Rig {
     const shifted = blob(this.headSoft.v[this.boilI].map((q) => { const [x, y] = this.warp(q[0] - 7, q[1] - 7); return [x, y] as Pt; }));
     this.volume.setAttribute("d", headD + shifted);
     // fringe shadow: the hair shape dropped a few px onto the forehead
-    this.fringe.setAttribute("d", blob(this.wpts(this.hairSoft.v[this.boilI], 1, 6)));
+    if (this.hairNow.hair.length) this.fringe.setAttribute("d", blob(this.wpts(this.hairSoft.v[this.boilI], 1, 6)));
+    else this.fringe.setAttribute("d", "");
     // hair shine
     let sh = "";
-    for (const [x1, y1, x2, y2] of SHINE) {
+    for (const [x1, y1, x2, y2] of this.hairNow.shine) {
       const [a, b] = this.warp(x1, y1, 1), [c, d] = this.warp(x2, y2, 1);
       sh += `M${f(a)} ${f(b)}L${f(c)} ${f(d)}`;
     }
     this.shine.setAttribute("d", sh);
     // tufts: bend along their length (tip moves most), ride the hair lag and the squash
     this.tuftSpr.forEach((spr, i) => {
+      const t = this.hairNow.tufts[i];
+      if (!t || t.pts.length < 3 || !this.tufts[i]) return;
       const bend = clamp(spr.step(drive * (0.8 + i * 0.2) + dY * 0.02 * (i - 1), dt) + hx * 1.6, -32, 32);
       // follow-through: the outer half trails the base on a looser spring, so a quick move
       // whips the tip after the root instead of the whole tuft swinging as one stiff piece
       const whip = clamp(this.tuftTip[i].step(bend, dt) - bend, -20, 20);
-      const t = TUFTS[i];
       const [bx, by] = this.warp(t.at[0], t.at[1], 1);
       const rad = (bend * Math.PI) / 180, wrad = (whip * Math.PI) / 180;
       const pts = this.tuftV[i][this.boilI].map((q) => {
@@ -613,7 +600,9 @@ export class Rig {
     }
     const [hatX, hatY] = this.warp(0, -88, 0.6);
     this.hatG.setAttribute("transform", `translate(${f(hatX)},${f(hatY + 88)})`);
+    this.extraG.setAttribute("transform", `translate(${f(hatX)},${f(hatY + 88)})`);
     this.glasses.setAttribute("transform", `translate(0,${f(p.glassesY + gl)})`);
+    this.glasses.style.display = this.look.glasses === "none" ? "none" : "";
     [[-42, 28], [42, 28]].forEach(([bx, by], i) => {
       const [x, y] = this.warp(bx, by);
       this.blush[i].setAttribute("transform", `translate(${f(x)},${f(y)})`);
@@ -687,6 +676,74 @@ export class Rig {
       this.cur.hat = p.hat;
       this.hatG.innerHTML = HATS[p.hat] || (p.hat ? "" : this.skinHat);
     }
+  }
+
+  /** Built-in character parts. Physics, expressions, hats and props stay the same. */
+  setLook(raw: unknown) {
+    this.look = normalizeLook(raw);
+    this.applyHair();
+    this.applyGlasses();
+    this.applyOutfit();
+    this.applyExtra();
+  }
+
+  getLook(): LookCfg { return this.look; }
+
+  private dropSoft(list: Soft[]) {
+    this.soft = this.soft.filter((s) => !list.includes(s));
+  }
+
+  private applyHair() {
+    this.hairNow = hairParts(this.look.hair);
+    if (this.hairSoft) this.dropSoft([this.hairSoft]);
+    for (const g of this.tufts) g.remove();
+    this.tufts = [];
+    this.tuftEls = [];
+    this.tuftV = [];
+    this.hairG.querySelectorAll(":scope > g:not(.shine)").forEach((n) => n.remove());
+    this.hairG.querySelectorAll(":scope > path.hair").forEach((n) => n.remove());
+    const bald = this.look.hair === "bald" || !this.hairNow.hair.length;
+    this.hairG.style.display = bald ? "none" : "";
+    const hairPts = bald ? ([[-8, -70], [8, -70], [0, -62]] as Pt[]) : this.hairNow.hair;
+    for (const t of this.hairNow.tufts) {
+      const g = el("g", {}, this.hairG);
+      const p = el("path", { class: "hair" }, g);
+      this.tuftEls.push(p);
+      this.tuftV.push([0, 1, 2].map((i) => (i === 0 ? t.pts : jitter(t.pts, 0.8, (t.at[0] + 50) * 31 + i * 977))));
+      this.tufts.push(g);
+      if (t.pts.length < 3) g.setAttribute("display", "none");
+    }
+    const hairEl = el("path", { class: "hair" }, this.hairG);
+    this.hairG.appendChild(this.shine.parentElement!);
+    this.hairSoft = this.softShape(hairEl, hairPts, 1.1, 21, "blob", 1);
+  }
+
+  private applyGlasses() {
+    this.dropSoft(this.glassSoft);
+    this.glassSoft = [];
+    for (const n of [...this.glasses.childNodes]) if (n !== this.glint) n.remove();
+    const g = glassesParts(this.look.glasses);
+    this.glasses.style.display = g.hidden ? "none" : "";
+    if (g.hidden) return;
+    const cls = g.filled ? "glass fill" : "glass";
+    for (const lens of g.lenses) {
+      this.glassSoft.push(this.softShape(el("path", { class: cls }, this.glasses), lens, 0.6, 99, g.filled ? "blob" : "blob"));
+    }
+    g.extras.forEach((pts, i) => {
+      this.glassSoft.push(this.softShape(el("path", { class: "glass" }, this.glasses), pts, 0.2, 3 + i, "stroke"));
+    });
+    this.glasses.appendChild(this.glint);
+  }
+
+  private applyOutfit() {
+    const d = boilBlob(outfitPts(this.look.outfit), 0.7, 3);
+    this.boilers[this.shirtBoil] = { el: this.shirtEl, d };
+    this.shirtEl.setAttribute("d", d[this.boilI]);
+    this.outfitG.innerHTML = outfitDetail(this.look.outfit);
+  }
+
+  private applyExtra() {
+    this.extraG.innerHTML = extraMarkup(this.look.extra);
   }
 
   /** Custom pack layers: already-sanitised SVG fragments. Empty strings clear them. */

@@ -307,6 +307,28 @@ pub fn create_starter() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Save a customizer look as a shareable skin pack.
+pub fn save_pack(id: &str, name: &str, palette: &Value) -> Result<PathBuf, String> {
+    let id = id.trim().to_ascii_lowercase();
+    if !valid_id(&id) || builtin(&id) {
+        return Err("Bad skin id".into());
+    }
+    let root = ensure_skins_dir()?;
+    let dir = root.join(&id);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let pal = read_palette(&serde_json::json!({ "palette": palette }));
+    let body = serde_json::json!({
+        "id": id,
+        "name": if name.trim().is_empty() { id.clone() } else { name.trim().chars().take(40).collect::<String>() },
+        "author": "You",
+        "version": "1.0.0",
+        "palette": pal,
+    });
+    fs::write(dir.join("skin.json"), serde_json::to_string_pretty(&body).map_err(|e| e.to_string())? + "\n")
+        .map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
 // ------------------------------------------------------------------ SVG sanitiser
 
 fn decode_entities(s: &str) -> String {

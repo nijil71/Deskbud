@@ -8,7 +8,8 @@ import { registerLife } from "../buddy/anims/life";
 import { registerWork } from "../buddy/anims/work";
 import { CX, GROUND } from "../buddy/rig";
 import { type Settings } from "../shared/settings";
-import { paletteVars, resolveSkin } from "../shared/skins";
+import { resolveSkin } from "../shared/skins";
+import { lookPaletteVars, normalizeLook } from "../shared/look";
 import { fmtDur, fmtMin, topApps, topThings, type DayLog } from "../services/activity";
 import { sinceStart, shiftLen, mealWord, type Shift } from "../shared/shift";
 import { comicRigCss } from "./rigcss";
@@ -140,15 +141,17 @@ function background(sc: Scene, w: number, h: number) {
   }
 }
 
-export interface ComicOpts { name?: string; skin?: Settings["skin"]; isToday?: boolean; now?: Date; shift?: Shift }
+export interface ComicOpts { name?: string; skin?: Settings["skin"]; look?: Settings["look"]; isToday?: boolean; now?: Date; shift?: Shift }
 
 /** Build the whole strip as a standalone SVG string. */
 export function comicSvg(d: DayLog, o: ComicOpts = {}): string {
   const sc = scenes(d, o.now ?? new Date(), o.isToday ?? true, o.shift);
   const PW = 260, PH = 232, G = 12, TOP = 54, W = PW * 2 + G * 3, H = TOP + PH * 2 + G * 2 + 34;
   const pack = resolveSkin(o.skin ?? "ink");
+  const look = normalizeLook(o.look);
   getActor().setSkinLayers(pack.layers);
-  const skin = Object.entries(paletteVars(pack.palette)).map(([k, v]) => `${k}:${v}`).join(";");
+  getActor().setLook(look);
+  const skin = Object.entries(lookPaletteVars(pack.id, look)).map(([k, v]) => `${k}:${v}`).join(";");
   const date = new Date(d.day + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
   const title = `${o.name ? esc(o.name) + "'s" : "My"} day`;
   const panels = sc.map((s, i) => {

@@ -19,7 +19,8 @@ import { registerClaude } from "../buddy/anims/claude";
 import { CX, GROUND } from "../buddy/rig";
 import { icon } from "../shared/icons";
 import { loadSettings, patchSettings, type Settings } from "../shared/settings";
-import { applySkinVars, refreshCustomSkins, resolveSkin } from "../shared/skins";
+import { refreshCustomSkins, resolveSkin } from "../shared/skins";
+import { applyLookVars, normalizeLook } from "../shared/look";
 import { GOALS, goalsFrom, applyGoals, summary, hhmm, shiftHours, type GoalId, type Connected } from "../shared/onboard";
 
 const win = getCurrentWindow();
@@ -485,8 +486,9 @@ void win.onCloseRequested(async (e) => { if (!closing) { e.preventDefault(); awa
   mode = S.mode === "quiet" ? "quiet" : S.mode;
   await refreshCustomSkins();
   const skin = resolveSkin(S.skin);
-  applySkinVars(document.documentElement, skin.id);
+  applyLookVars(document.documentElement, skin.id, normalizeLook(S.look));
   b.setSkinLayers(skin.layers);
+  b.setLook(S.look);
   b.hat = S.accessory === "auto" || S.accessory === "none" ? "" : S.accessory;
 
   const [present, hooks, auto] = await Promise.all([

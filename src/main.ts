@@ -49,7 +49,9 @@ import { topLine } from "./ui/topline";
 import { joinMeeting } from "./services/calendar";
 import { repairPlan, movingOnPurpose } from "./buddy/repair";
 import { loadSettings, onSettings, patchSettings, today, type Settings } from "./shared/settings";
-import { applySkinVars, refreshCustomSkins, resolveSkin, resolveSkinId } from "./shared/skins";
+import { refreshCustomSkins, resolveSkin, resolveSkinId } from "./shared/skins";
+import { applyLookVars, normalizeLook } from "./shared/look";
+import { findCharacter, refreshCustomCharacters, resolveCharacterId } from "./shared/characters";
 
 const win = getCurrentWindow();
 const stage = document.getElementById("stage")!;
@@ -95,8 +97,12 @@ const quests = new Quests(buddy, ui, () => settings);
 
 function applyLook(s: Settings) {
   const skin = resolveSkin(s.skin);
-  applySkinVars(document.documentElement, skin.id);
+  const look = normalizeLook(s.look);
+  applyLookVars(document.documentElement, skin.id, look);
   buddy.setSkinLayers(skin.layers);
+  buddy.setLook(look);
+  const pack = findCharacter(resolveCharacterId(s.character)) ?? null;
+  buddy.setCharacter(pack);
   document.documentElement.classList.toggle("no-outline", !s.outline);
   const acc = s.accessory;
   buddy.hat = acc === "auto" || acc === "none" ? "" : acc;
@@ -1088,10 +1094,16 @@ async function boot() {
   pushHotkeys(settings);
   invoke("snippets_set", { on: settings.snippets.on, list: settings.snippets.list }).catch((e) => console.warn("text shortcuts:", e));
   await refreshCustomSkins();
+  await refreshCustomCharacters();
   const skinId = resolveSkinId(settings.skin);
   if (skinId !== settings.skin) {
     settings.skin = skinId;
     void patchSettings((s) => { s.skin = skinId; });
+  }
+  const charId = resolveCharacterId(settings.character);
+  if (charId !== settings.character) {
+    settings.character = charId;
+    void patchSettings((s) => { s.character = charId; });
   }
   applyLook(settings);
   await buddy.world.init();
@@ -1295,6 +1307,12 @@ async function boot() {
     await refreshCustomSkins();
     const id = resolveSkinId(settings.skin);
     if (id !== settings.skin) settings.skin = id;
+    applyLook(settings);
+  });
+  await listen("characters-changed", async () => {
+    await refreshCustomCharacters();
+    const id = resolveCharacterId(settings.character);
+    if (id !== settings.character) settings.character = id;
     applyLook(settings);
   });
   await onSettings((s) => {

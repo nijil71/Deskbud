@@ -12,6 +12,13 @@ import {
   type Settings, type Note,
 } from "../shared/settings";
 import { allSkins, refreshCustomSkins, resolveSkinId } from "../shared/skins";
+import {
+  COLOR_LABELS, EXTRA_LABELS, EXTRAS, GLASSES_LABELS, GLASSES_STYLES, HAIR_LABELS, HAIR_STYLES,
+  LOOK_COLORS, OUTFIT_LABELS, OUTFITS, lookAsSkin, normalizeLook, paletteWithLook, resetLookColors,
+} from "../shared/look";
+import {
+  BUILTIN_CHARACTER, allCharacters, refreshCustomCharacters, resolveCharacterId,
+} from "../shared/characters";
 import { geocode } from "../services/weather";
 import { fetchNews, matches, hnThread, ago, type Feed, type Story } from "../services/news";
 import { loadActivity, loadHistory, standup, appBreakdown, fmtDur, fmtMin, type DayLog } from "../services/activity";
@@ -801,7 +808,7 @@ async function day() {
     </section>
     ${privacyCard(A, d.day)}`;
 
-  const svg = comicSvg(d, { name: S.userName, skin: S.skin, isToday, shift: { start: S.keep.startMin, end: S.keep.endMin } });
+  const svg = comicSvg(d, { name: S.userName, skin: S.skin, look: S.look, isToday, shift: { start: S.keep.startMin, end: S.keep.endMin } });
   $("#comic").innerHTML = svg;
   bindModeSwitch();
   $("#dprev").onclick = () => { dayIdx++; day(); };
@@ -1191,8 +1198,12 @@ async function settings() {
   let auto = false;
   try { auto = await autoIs(); } catch { /* dev mode */ }
   await refreshCustomSkins();
+  await refreshCustomCharacters();
   const skinId = resolveSkinId(S.skin);
   if (skinId !== S.skin) { S.skin = skinId; void saveSettings(S); }
+  const charId = resolveCharacterId(S.character);
+  if (charId !== S.character) { S.character = charId; void saveSettings(S); }
+  S.look = normalizeLook(S.look);
   const ccOn = await invoke<boolean>("claude_hooks_status").catch(() => false);
   const apOn = await invoke<boolean>("claude_approvals_status").catch(() => false);
   const usOn = await invoke<boolean>("claude_usage_status").catch(() => false);
@@ -1240,6 +1251,15 @@ async function settings() {
       <div class="try-on" id="tryon" aria-hidden="true"><i class="try-bar"></i></div>
       <div class="look-opts">
         <h3>${icon("palette")} Appearance</h3>
+        <div class="looks" id="chars">
+          ${allCharacters().map((c) => `<button class="look ${S.character === c.id ? "on" : ""}" data-char="${esc(c.id)}" aria-pressed="${S.character === c.id}">${esc(c.name)}</button>`).join("")}
+        </div>
+        <div class="skin-acts">
+          <button type="button" class="btn" id="ch-open">Open folder</button>
+          <button type="button" class="btn" id="ch-reload">Reload</button>
+          <button type="button" class="btn" id="ch-tmpl">Create starter character</button>
+        </div>
+        <div id="builtin-look" ${S.character !== BUILTIN_CHARACTER ? "hidden" : ""}>
         <div class="looks" id="skins">
           ${allSkins().map((s) => `<button class="look ${S.skin === s.id ? "on" : ""}" data-skin="${esc(s.id)}" aria-pressed="${S.skin === s.id}" title="${esc(s.author ? `${s.name} · ${s.author}` : s.name)}"><i style="background:${s.palette.skin};border-color:${s.palette.ink}"><b style="background:${s.palette.hair}"></b></i>${esc(s.name)}</button>`).join("")}
         </div>
@@ -1248,7 +1268,20 @@ async function settings() {
           <button type="button" class="btn" id="sk-reload">Reload</button>
           <button type="button" class="btn" id="sk-tmpl">Create starter template</button>
         </div>
+        ${row("Hairstyle", "", `<select id="lk-hair" aria-label="Hairstyle">${HAIR_STYLES.map((v) => `<option value="${v}" ${S.look.hair === v ? "selected" : ""}>${HAIR_LABELS[v]}</option>`).join("")}</select>`)}
+        ${row("Glasses", "", `<select id="lk-glass" aria-label="Glasses">${GLASSES_STYLES.map((v) => `<option value="${v}" ${S.look.glasses === v ? "selected" : ""}>${GLASSES_LABELS[v]}</option>`).join("")}</select>`)}
+        ${row("Outfit", "", `<select id="lk-fit" aria-label="Outfit">${OUTFITS.map((v) => `<option value="${v}" ${S.look.outfit === v ? "selected" : ""}>${OUTFIT_LABELS[v]}</option>`).join("")}</select>`)}
+        ${row("Extras", "", `<select id="lk-extra" aria-label="Extras">${EXTRAS.map((v) => `<option value="${v}" ${S.look.extra === v ? "selected" : ""}>${EXTRA_LABELS[v]}</option>`).join("")}</select>`)}
+        <div class="look-colors" id="lk-colors">
+          ${LOOK_COLORS.map((k) => {
+            const pal = paletteWithLook(S.skin, S.look);
+            return `<label class="swatch"><input type="color" data-col="${k}" value="${pal[k]}" aria-label="${COLOR_LABELS[k]}"><span>${COLOR_LABELS[k]}</span></label>`;
+          }).join("")}
+          <button type="button" class="btn" id="lk-reset">Reset</button>
+          <button type="button" class="btn" id="lk-save">Save as skin</button>
+        </div>
         ${row("Accessory", "", `<select id="acc" aria-label="Accessory">${[["auto", "Automatic"], ["none", "None"], ["cap", "Cap"], ["headphones", "Headphones"], ["sunglasses", "Sunglasses"], ["crown", "Crown"], ["party", "Party hat"]].map(([v, l]) => `<option value="${v}" ${S.accessory === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
+        </div>
         ${row("Size", "", `<input type="range" id="sz" aria-label="Size" min="0.7" max="1.4" step="0.05" value="${S.size}">`)}
         ${row("Outline", hint("A light edge, so dark wallpapers don't swallow him."), sw("outl", S.outline))}
       </div>
@@ -1455,7 +1488,7 @@ async function settings() {
 
   /** he's only loaded, and only moves, while his section is on screen */
   let previewLoad = false;
-  const lookNow = (react?: "skin" | "hat" | "size") => preview?.look({ skin: S.skin, accessory: S.accessory, outline: S.outline, size: +$<HTMLInputElement>("#sz").value }, react);
+  const lookNow = (react?: "skin" | "hat" | "size") => preview?.look({ skin: S.skin, accessory: S.accessory, outline: S.outline, size: +($<HTMLInputElement>("#sz")?.value ?? S.size), look: S.look, character: S.character }, react);
   const tryOn = () => {
     const box = $("#tryon"), seen = box.offsetParent !== null;
     if (preview) { preview.show(seen); return; }
@@ -1532,11 +1565,58 @@ async function settings() {
   $<HTMLInputElement>("#bd").onchange = (e) => { const v = (e.target as HTMLInputElement).value; S.birthday = v ? v.slice(5) : ""; save(); };
   const um = document.getElementById("unmute");
   if (um) um.onclick = async () => { const m = await loadMemory(); m.muted = {}; m.dismissed = {}; await saveMemory(m); toast("All suggestions unmuted"); settings(); };
-  $$(".look").forEach((b) => (b.onclick = () => {
-    S.skin = b.dataset.skin || "ink";
-    $$(".look").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+  $$("#chars .look").forEach((b) => (b.onclick = () => {
+    S.character = b.dataset.char || BUILTIN_CHARACTER;
+    $$("#chars .look").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+    const box = document.getElementById("builtin-look");
+    if (box) box.hidden = S.character !== BUILTIN_CHARACTER;
     lookNow("skin"); save();
   }));
+  $$("#skins .look").forEach((b) => (b.onclick = () => {
+    S.skin = b.dataset.skin || "ink";
+    $$("#skins .look").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+    lookNow("skin"); save();
+  }));
+  const reloadChars = async (note?: string) => {
+    await refreshCustomCharacters();
+    const id = resolveCharacterId(S.character);
+    if (id !== S.character) { S.character = id; await save(); }
+    await emit("characters-changed");
+    if (note) toast(note);
+    settings();
+  };
+  $("#ch-open").onclick = () => invoke("characters_open_folder").catch(() => toast("Couldn't open the characters folder"));
+  $("#ch-reload").onclick = () => void reloadChars("Characters reloaded");
+  $("#ch-tmpl").onclick = async () => {
+    try { await invoke("characters_create_starter"); await reloadChars("Starter character added"); }
+    catch { toast("Couldn't create the starter character"); }
+  };
+  const patchLook = (fn: (l: typeof S.look) => void) => { fn(S.look); S.look = normalizeLook(S.look); lookNow("skin"); save(); };
+  sel("#lk-hair", (v) => patchLook((l) => { l.hair = v as typeof l.hair; }));
+  sel("#lk-glass", (v) => patchLook((l) => { l.glasses = v as typeof l.glasses; }));
+  sel("#lk-fit", (v) => patchLook((l) => { l.outfit = v as typeof l.outfit; }));
+  sel("#lk-extra", (v) => patchLook((l) => { l.extra = v as typeof l.extra; }));
+  $$("#lk-colors input[data-col]").forEach((inp) => {
+    (inp as HTMLInputElement).oninput = () => {
+      const k = (inp as HTMLInputElement).dataset.col as keyof typeof S.look.colors;
+      S.look.colors[k] = (inp as HTMLInputElement).value;
+      lookNow();
+    };
+    (inp as HTMLInputElement).onchange = () => { S.look = normalizeLook(S.look); save(); };
+  });
+  $("#lk-reset").onclick = () => { S.look = resetLookColors(S.look); lookNow("skin"); save(); settings(); };
+  $("#lk-save").onclick = async () => {
+    const id = `look-${Date.now().toString(36)}`;
+    try {
+      await invoke("skins_save_pack", { id, name: "My look", palette: lookAsSkin(id, "My look", S.skin, S.look).palette });
+      await refreshCustomSkins();
+      S.skin = id;
+      await save();
+      await emit("skins-changed");
+      toast("Saved as a skin");
+      settings();
+    } catch { toast("Couldn't save the skin"); }
+  };
   const reloadSkins = async (note?: string) => {
     await refreshCustomSkins();
     const id = resolveSkinId(S.skin);

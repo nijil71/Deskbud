@@ -6,6 +6,8 @@ import { MENU_DEFAULTS, MENU_FIRST_DEFAULTS } from "./menu.ts";
 import type { NoiseKind } from "../services/noise.ts";
 import type { WaitSound } from "../services/waitsound.ts";
 import { SNIPPET_DEFAULTS, type Snippet } from "../services/snippets.ts";
+import { LOOK_DEFAULTS, normalizeLook, type LookCfg } from "./look.ts";
+import { BUILTIN_CHARACTER } from "./characters.ts";
 import { load, type Store } from "@tauri-apps/plugin-store";
 import { emit, listen } from "@tauri-apps/api/event";
 
@@ -29,6 +31,9 @@ export interface Settings {
   keep: KeepCfg;
   /** Built-in id (`ink`, `night`, `color`, `neon`, `paper`) or a custom pack id from skins/. */
   skin: string;
+  /** `builtin` or a custom character pack id from characters/. */
+  character: string;
+  look: LookCfg;
   accessory: "auto" | "none" | "cap" | "headphones" | "crown" | "sunglasses" | "party";
   size: number;             // 0.8 .. 1.3
   /** The one control for how much he speaks up (it replaced "Do not disturb" and "Chattiness"):
@@ -145,6 +150,8 @@ export const DEFAULTS: Settings = {
     days: [false, true, true, true, true, true, false], startMin: 9 * 60, endMin: 18 * 60, pauseInCall: true,
   },
   skin: "ink",
+  character: BUILTIN_CHARACTER,
+  look: { ...LOOK_DEFAULTS, colors: {} },
   accessory: "auto",
   size: 1,
   mode: "work",
@@ -242,6 +249,9 @@ export function migrate(v: Settings, raw: any): Settings {
   delete o.dnd; delete o.chatter;
   if (typeof v.skin !== "string" || !v.skin.trim()) v.skin = "ink";
   else v.skin = v.skin.trim().toLowerCase();
+  if (typeof v.character !== "string" || !v.character.trim()) v.character = BUILTIN_CHARACTER;
+  else v.character = v.character.trim().toLowerCase();
+  v.look = normalizeLook(v.look);
   return v;
 }
 

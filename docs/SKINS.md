@@ -1,6 +1,6 @@
 # Skins
 
-Deskbud can wear a different palette, and optionally a small SVG overlay, hat or accessory. Animations, expressions and props stay the same.
+Deskbud can wear a different palette, and optionally a small SVG overlay, hat or accessory. Animations, expressions and props stay the same. Settings → Buddy can also change hair, glasses, outfit, extras and colours on the built-in buddy, and **Save as skin** writes that palette here. To swap the whole drawing, use a [character pack](CHARACTERS.md).
 
 ## Where skins live
 

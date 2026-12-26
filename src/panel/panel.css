@@ -156,6 +156,11 @@ header button:focus-visible, a:focus-visible, [tabindex]:focus-visible, .look:fo
 .look i b { position: absolute; left: -4px; right: -4px; top: -8px; height: 22px; border-radius: 40% 60% 50% 50%; }
 .skin-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px; }
 .skin-acts .btn { padding: 5px 9px; font-size: var(--fs-2); }
+.look-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 10px; }
+.look-colors .swatch { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: var(--fs-1); color: var(--muted); font-weight: 700; }
+.look-colors input[type="color"] { width: 28px; height: 28px; padding: 0; border: 1px solid var(--hair-2); border-radius: 8px; background: transparent; cursor: pointer; }
+.look-card { min-height: 420px; }
+.try-on { min-height: 420px; }
 
 /* lists */
 .list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

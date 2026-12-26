@@ -38,6 +38,10 @@ const store = new Map<string, unknown>();
     if (cmd === "skins_list") return [];
     if (cmd === "skins_open_folder") return true;
     if (cmd === "skins_create_template") return "";
+    if (cmd === "skins_save_pack") return "";
+    if (cmd === "characters_list") return (window as any).__characters ?? previewCharacters();
+    if (cmd === "characters_open_folder") return true;
+    if (cmd === "characters_create_starter") return "";
     if (cmd === "paths_exist") return (args?.paths ?? []).map(() => true);
     if (cmd === "get_foreground") return null;
     if (cmd.startsWith("get_")) return [];
@@ -45,3 +49,15 @@ const store = new Map<string, unknown>();
   },
 };
 (window as any).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+
+function previewCharacters() {
+  const face = (extra: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 200"><ellipse cx="80" cy="188" rx="36" ry="8" fill="#000" opacity=".16"/><ellipse cx="80" cy="118" rx="52" ry="58" fill="#f4c38a" stroke="#2b2118" stroke-width="5"/><circle cx="52" cy="62" r="16" fill="#f4c38a" stroke="#2b2118" stroke-width="4"/><circle cx="108" cy="62" r="16" fill="#f4c38a" stroke="#2b2118" stroke-width="4"/>${extra}</svg>`;
+  const svg = (extra: string) => ({ kind: "svg", mime: "image/svg+xml", src: face(extra) });
+  return [{
+    id: "pip", name: "Pip", author: "You", version: "1.0.0", scale: 1, flipOnLeft: true, pixelated: false,
+    states: {
+      idle: svg(`<circle cx="64" cy="112" r="6" fill="#2b2118"/><circle cx="96" cy="112" r="6" fill="#2b2118"/><path d="M68 136 Q80 146 92 136" fill="none" stroke="#2b2118" stroke-width="4"/>`),
+      happy: svg(`<path d="M56 114 Q64 104 72 114" fill="none" stroke="#2b2118" stroke-width="4"/><path d="M88 114 Q96 104 104 114" fill="none" stroke="#2b2118" stroke-width="4"/><path d="M64 132 Q80 150 96 132" fill="none" stroke="#2b2118" stroke-width="4"/>`),
+    },
+  }];
+}
