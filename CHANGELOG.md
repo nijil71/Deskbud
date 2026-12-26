@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- The panel is quieter to scan: Settings drops section subtitles and restating hints, Help and News rows are fully clickable, Clipboard and Launcher use one list with hairline dividers, and Hacker News shows story-shaped placeholders while it loads.
+
 ## 2.0.0 - 2026-12-23
 
 ### Added
