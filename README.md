@@ -9,8 +9,6 @@
 He keeps you showing as Available while you grab a coffee, reminds you to drink water and rest your eyes,<br>
 runs your focus timer, converts files you drop on him, and has a personality of his own.
 
-<p align="center"><img src="docs/demo.gif" alt="Deskbud sitting on the Windows taskbar, blinking and looking around" width="640"></p>
-
 [![Latest release](https://img.shields.io/github/v/release/nijil71/Deskbud?label=download&color=2ea44f)](https://github.com/nijil71/Deskbud/releases/latest)
 [![CI](https://github.com/nijil71/Deskbud/actions/workflows/ci.yml/badge.svg)](https://github.com/nijil71/Deskbud/actions/workflows/ci.yml)
 [![Platform: Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)](#install)
