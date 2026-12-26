@@ -48,7 +48,8 @@ import { HOTKEYS, keysOf } from "./shared/hotkeys";
 import { topLine } from "./ui/topline";
 import { joinMeeting } from "./services/calendar";
 import { repairPlan, movingOnPurpose } from "./buddy/repair";
-import { loadSettings, onSettings, patchSettings, today, SKINS, type Settings } from "./shared/settings";
+import { loadSettings, onSettings, patchSettings, today, type Settings } from "./shared/settings";
+import { applySkinVars, refreshCustomSkins, resolveSkin, resolveSkinId } from "./shared/skins";
 
 const win = getCurrentWindow();
 const stage = document.getElementById("stage")!;
@@ -93,8 +94,9 @@ const quests = new Quests(buddy, ui, () => settings);
 // ------------------------------------------------------------------ appearance
 
 function applyLook(s: Settings) {
-  const vars = SKINS[s.skin];
-  for (const k in vars) document.documentElement.style.setProperty(k, vars[k]);
+  const skin = resolveSkin(s.skin);
+  applySkinVars(document.documentElement, skin.id);
+  buddy.setSkinLayers(skin.layers);
   document.documentElement.classList.toggle("no-outline", !s.outline);
   const acc = s.accessory;
   buddy.hat = acc === "auto" || acc === "none" ? "" : acc;
@@ -1082,6 +1084,12 @@ async function boot() {
   invoke("set_capture_hidden", { hidden: settings.hideFromCapture }).catch(() => {});
   pushHotkeys(settings);
   invoke("snippets_set", { on: settings.snippets.on, list: settings.snippets.list }).catch((e) => console.warn("text shortcuts:", e));
+  await refreshCustomSkins();
+  const skinId = resolveSkinId(settings.skin);
+  if (skinId !== settings.skin) {
+    settings.skin = skinId;
+    void patchSettings((s) => { s.skin = skinId; });
+  }
   applyLook(settings);
   await buddy.world.init();
   await mem.load();
@@ -1279,6 +1287,12 @@ async function boot() {
     if (action === "__climb") return (brain as any).climb();
     if (action === "__screen") return brain.visitScreen();
     buddy.play(action, args, { force: true });
+  });
+  await listen("skins-changed", async () => {
+    await refreshCustomSkins();
+    const id = resolveSkinId(settings.skin);
+    if (id !== settings.skin) settings.skin = id;
+    applyLook(settings);
   });
   await onSettings((s) => {
     const keepChanged = JSON.stringify(s.keep) !== JSON.stringify(settings.keep);

@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Custom skins. Settings → Buddy lists Default, Night, Color, Neon and Paper, plus any packs in `%APPDATA%\com.deskbud.app\skins\`. Open skins folder, Reload, and Create starter template sit beside the picker. A pack is a folder with `skin.json` (palette colours and optional SVG layers) or a single `.json` file. SVG is sanitised before it is drawn. If a custom skin is missing, he falls back to Default. See [docs/SKINS.md](docs/SKINS.md).
+
 ## 2.0.0 - 2026-12-23
 
 ### Added

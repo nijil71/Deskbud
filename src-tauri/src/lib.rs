@@ -30,6 +30,7 @@ mod shelf;
 mod trash;
 mod update;
 mod win;
+mod skins;
 mod ai;
 
 use serde::{Deserialize, Serialize};
@@ -405,6 +406,26 @@ async fn convert_file(path: String, to: String) -> Result<String, String> {
 #[tauri::command]
 async fn install_tool(tool: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || { let _awake = win::KeepAwake::new(); convert::install_tool(&tool) }).await.map_err(|e| e.to_string())?
+}
+
+/// User skins in the data folder's skins\ directory (sanitised packs only).
+#[tauri::command]
+fn skins_list() -> Vec<skins::SkinPack> {
+    skins::list_skins()
+}
+
+/// Create the skins folder if needed and open it in Explorer.
+#[tauri::command]
+fn skins_open_folder() -> Result<bool, String> {
+    let dir = skins::ensure_skins_dir()?;
+    Ok(win::shell_open(&dir.to_string_lossy()))
+}
+
+/// Drop a documented example pack into skins\my-first-skin\ (kept if it is already there).
+#[tauri::command]
+fn skins_create_template() -> Result<String, String> {
+    let dir = skins::create_starter()?;
+    Ok(dir.to_string_lossy().into_owned())
 }
 
 /// A newer installer built locally by `npm run release`, if there is one.
@@ -1513,6 +1534,9 @@ pub fn run() {
             inbox_answer,
             exe_path,
             claude_hooks_set,
+            skins_list,
+            skins_open_folder,
+            skins_create_template,
             local_update,
             install_local_update,
             update_can_install,

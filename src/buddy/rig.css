@@ -30,4 +30,5 @@
 .rig .halo { --ink: var(--paper); --pants: var(--paper); --hair: var(--paper); --halo-ink: var(--paper); --hw: 3.5px; pointer-events: none; }
 .no-outline .rig .halo { display: none; }
 .rig .hand { fill: var(--skin); stroke: var(--ink); stroke-width: 3; }
+.rig .skin-overlay, .rig .skin-acc { pointer-events: none; }
 .rig text { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }

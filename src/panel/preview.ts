@@ -5,7 +5,8 @@ import { Buddy } from "../buddy/buddy";
 import { registerCore } from "../buddy/anims/core";
 import { registerPlay } from "../buddy/anims/play";
 import { CX, GROUND } from "../buddy/rig";
-import { SKINS, type Settings } from "../shared/settings";
+import { type Settings } from "../shared/settings";
+import { applySkinVars, resolveSkin } from "../shared/skins";
 
 type Look = Pick<Settings, "skin" | "accessory" | "outline" | "size">;
 
@@ -52,8 +53,9 @@ export function mountPreview(box: HTMLElement): Preview {
   b.start();
   return {
     look: (l, react) => {
-      const vars = SKINS[l.skin];
-      for (const k in vars) box.style.setProperty(k, vars[k]);
+      const skin = resolveSkin(l.skin);
+      applySkinVars(box, skin.id);
+      b.setSkinLayers(skin.layers);
       box.classList.toggle("no-outline", !l.outline);
       b.hat = l.accessory === "auto" || l.accessory === "none" ? "" : l.accessory;
       size = l.size;

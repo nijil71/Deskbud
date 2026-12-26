@@ -86,6 +86,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 - **Dances to your music.** Play a song in Spotify, Apple Music, YouTube or anything else and he dances on its beat, in a style that fits: a sway for ballads, a head-nod groove for hip-hop, a bounce for pop and house, disco points, a headbang for fast rock. A drop gets a big jump.
 - **Reacts to your day.** The weather, your CPU and battery, the time of day, and your birthday.
 - **A personality.** Hobbies, moods and outfits. Blinks, breathes and watches your cursor.
+- **Skins.** Default, Night, Color, Neon, Paper, or a pack you drop in the skins folder. Settings → Buddy. [Make a skin →](docs/SKINS.md)
 - **Light on your PC.** An installer of about 2 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
 
 **AI helpers (optional, off until you turn them on)**

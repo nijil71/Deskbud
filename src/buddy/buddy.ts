@@ -137,6 +137,11 @@ export class Buddy {
     this.fx = new Fx(this.rig.fx);
   }
 
+  /** Custom skin overlay / default hat / accessory. Markup must already be sanitised. */
+  setSkinLayers(layers: { overlay?: string; hat?: string; accessory?: string }) {
+    this.rig.setSkinLayers(layers);
+  }
+
   register(name: string, f: ActionFactory) { this.registry[name] = f; }
   has(name: string) { return !!this.registry[name]; }
   get actionName() { return this.cur?.a.name ?? ""; }

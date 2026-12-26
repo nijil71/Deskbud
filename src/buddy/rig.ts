@@ -110,6 +110,9 @@ export class Rig {
   private mouthTongue!: SVGElement;
   private mouthModes: Record<string, SVGElement> = {};
   private hatG!: SVGElement;
+  private overlayG!: SVGElement;
+  private skinAccG!: SVGElement;
+  private skinHat = "";
   private sceneG!: SVGElement;
   private chinShade!: SVGElement;
   private headClip!: SVGElement;
@@ -192,6 +195,7 @@ export class Rig {
     el("path", { d: "M-7 -40 Q0 -33 7 -40", class: "ln thin" }, this.torso);
     el("path", { d: "M-22 -4 H22", class: "ln", "stroke-width": 5 }, this.torso);
     this.sceneG = el("g", { class: "scene" }, this.torso);
+    this.skinAccG = el("g", { class: "skin-acc" }, this.torso);
 
     // head
     this.armBack = el("g", {}, this.torso);
@@ -290,6 +294,7 @@ export class Rig {
     this.hairSoft = this.softShape(el("path", { class: "hair" }, this.hairG), HAIR, 1.1, 21, "blob", 1);
     this.shine = el("path", { class: "shine-ln" }, el("g", { class: "shine" }, this.hairG));
     this.hatG = el("g", {}, face);
+    this.overlayG = el("g", { class: "skin-overlay" }, face);
 
     // arms last: in front of torso AND head, so hands can reach the face
     this.armFront = el("g", {}, this.torso);
@@ -680,8 +685,16 @@ export class Rig {
 
     if (p.hat !== this.cur.hat) {
       this.cur.hat = p.hat;
-      this.hatG.innerHTML = HATS[p.hat] || "";
+      this.hatG.innerHTML = HATS[p.hat] || (p.hat ? "" : this.skinHat);
     }
+  }
+
+  /** Custom pack layers: already-sanitised SVG fragments. Empty strings clear them. */
+  setSkinLayers(layers: { overlay?: string; hat?: string; accessory?: string }) {
+    this.skinHat = layers.hat || "";
+    this.overlayG.innerHTML = layers.overlay || "";
+    this.skinAccG.innerHTML = layers.accessory || "";
+    this.cur.hat = "\0";
   }
 
   setScene(id: string) {
