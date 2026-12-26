@@ -11,6 +11,7 @@ import {
   loadSettings, saveSettings, loadNotes, saveNotes, uid, today, onSettings, loadMemory, saveMemory, assignDeep, HUSH_DEFAULTS,
   type Settings, type Note,
 } from "../shared/settings";
+import { allSkins, refreshCustomSkins, resolveSkinId } from "../shared/skins";
 import { geocode } from "../services/weather";
 import { fetchNews, matches, hnThread, ago, type Feed, type Story } from "../services/news";
 import { loadActivity, loadHistory, standup, appBreakdown, fmtDur, fmtMin, type DayLog } from "../services/activity";
@@ -800,7 +801,7 @@ async function day() {
     </section>
     ${privacyCard(A, d.day)}`;
 
-  const svg = comicSvg(d, { name: S.userName, isToday, shift: { start: S.keep.startMin, end: S.keep.endMin } });
+  const svg = comicSvg(d, { name: S.userName, skin: S.skin, isToday, shift: { start: S.keep.startMin, end: S.keep.endMin } });
   $("#comic").innerHTML = svg;
   bindModeSwitch();
   $("#dprev").onclick = () => { dayIdx++; day(); };
@@ -1189,6 +1190,9 @@ async function settings() {
   const tm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
   let auto = false;
   try { auto = await autoIs(); } catch { /* dev mode */ }
+  await refreshCustomSkins();
+  const skinId = resolveSkinId(S.skin);
+  if (skinId !== S.skin) { S.skin = skinId; void saveSettings(S); }
   const ccOn = await invoke<boolean>("claude_hooks_status").catch(() => false);
   const apOn = await invoke<boolean>("claude_approvals_status").catch(() => false);
   const usOn = await invoke<boolean>("claude_usage_status").catch(() => false);
@@ -1236,8 +1240,13 @@ async function settings() {
       <div class="try-on" id="tryon" aria-hidden="true"><i class="try-bar"></i></div>
       <div class="look-opts">
         <h3>${icon("palette")} Appearance</h3>
-        <div class="looks">
-          ${(["ink", "night", "color"] as const).map((s) => `<button class="look ${S.skin === s ? "on" : ""}" data-skin="${s}" aria-pressed="${S.skin === s}"><i class="sk-${s}"></i>${s === "ink" ? "Ink" : s === "night" ? "Night" : "Color"}</button>`).join("")}
+        <div class="looks" id="skins">
+          ${allSkins().map((s) => `<button class="look ${S.skin === s.id ? "on" : ""}" data-skin="${esc(s.id)}" aria-pressed="${S.skin === s.id}" title="${esc(s.author ? `${s.name} · ${s.author}` : s.name)}"><i style="background:${s.palette.skin};border-color:${s.palette.ink}"><b style="background:${s.palette.hair}"></b></i>${esc(s.name)}</button>`).join("")}
+        </div>
+        <div class="skin-acts">
+          <button type="button" class="btn" id="sk-open">Open skins folder</button>
+          <button type="button" class="btn" id="sk-reload">Reload</button>
+          <button type="button" class="btn" id="sk-tmpl">Create starter template</button>
         </div>
         ${row("Accessory", "", `<select id="acc" aria-label="Accessory">${[["auto", "Automatic"], ["none", "None"], ["cap", "Cap"], ["headphones", "Headphones"], ["sunglasses", "Sunglasses"], ["crown", "Crown"], ["party", "Party hat"]].map(([v, l]) => `<option value="${v}" ${S.accessory === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
         ${row("Size", "", `<input type="range" id="sz" aria-label="Size" min="0.7" max="1.4" step="0.05" value="${S.size}">`)}
@@ -1524,10 +1533,24 @@ async function settings() {
   const um = document.getElementById("unmute");
   if (um) um.onclick = async () => { const m = await loadMemory(); m.muted = {}; m.dismissed = {}; await saveMemory(m); toast("All suggestions unmuted"); settings(); };
   $$(".look").forEach((b) => (b.onclick = () => {
-    S.skin = b.dataset.skin as Settings["skin"];
+    S.skin = b.dataset.skin || "ink";
     $$(".look").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
     lookNow("skin"); save();
   }));
+  const reloadSkins = async (note?: string) => {
+    await refreshCustomSkins();
+    const id = resolveSkinId(S.skin);
+    if (id !== S.skin) { S.skin = id; await save(); }
+    await emit("skins-changed");
+    if (note) toast(note);
+    settings();
+  };
+  $("#sk-open").onclick = () => invoke("skins_open_folder").catch(() => toast("Couldn't open the skins folder"));
+  $("#sk-reload").onclick = () => void reloadSkins("Skins reloaded");
+  $("#sk-tmpl").onclick = async () => {
+    try { await invoke("skins_create_template"); await reloadSkins("Starter skin added"); }
+    catch { toast("Couldn't create the starter skin"); }
+  };
   sel("#acc", (v) => { S.accessory = v as Settings["accessory"]; lookNow("hat"); });
   $<HTMLInputElement>("#sz").oninput = () => lookNow(); // here as you drag; the one on your desktop when you let go
   $<HTMLInputElement>("#sz").onchange = (e) => { S.size = +(e.target as HTMLInputElement).value; lookNow("size"); save(); };

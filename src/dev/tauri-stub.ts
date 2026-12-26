@@ -35,6 +35,9 @@ const store = new Map<string, unknown>();
     if (cmd === "hearing_take") return { secs: 0, leq: 0, on_secs: 0 };
     // commands the app reads a list from
     if (["clip_history", "clip_pins", "file_lockers", "hush_apply", "loose_ends", "media_pause_for_call", "recent_files", "ports_list", "app_updates", "screens"].includes(cmd)) return [];
+    if (cmd === "skins_list") return [];
+    if (cmd === "skins_open_folder") return true;
+    if (cmd === "skins_create_template") return "";
     if (cmd === "paths_exist") return (args?.paths ?? []).map(() => true);
     if (cmd === "get_foreground") return null;
     if (cmd.startsWith("get_")) return [];

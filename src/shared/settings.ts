@@ -27,7 +27,8 @@ export interface Meeting { id: string; time: string; title: string; date: string
 
 export interface Settings {
   keep: KeepCfg;
-  skin: "ink" | "night" | "color";
+  /** Built-in id (`ink`, `night`, `color`, `neon`, `paper`) or a custom pack id from skins/. */
+  skin: string;
   accessory: "auto" | "none" | "cap" | "headphones" | "crown" | "sunglasses" | "party";
   size: number;             // 0.8 .. 1.3
   /** The one control for how much he speaks up (it replaced "Do not disturb" and "Chattiness"):
@@ -239,6 +240,8 @@ export function migrate(v: Settings, raw: any): Settings {
   const o = v as any;
   if (raw?.dnd === true && v.mode !== "quiet") { v.modeBefore = v.mode; v.mode = "quiet"; }
   delete o.dnd; delete o.chatter;
+  if (typeof v.skin !== "string" || !v.skin.trim()) v.skin = "ink";
+  else v.skin = v.skin.trim().toLowerCase();
   return v;
 }
 
@@ -293,11 +296,7 @@ export const today = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
-export const SKINS: Record<Settings["skin"], Record<string, string>> = {
-  ink: { "--ink": "#161313", "--paper": "#ffffff", "--hair": "#161313", "--skin": "#ffffff", "--shirt": "#ffffff", "--pants": "#161313", "--accent": "#5aa9e6", "--glass": "#161313", "--blush": "#ff9aa2" },
-  night: { "--ink": "#f3efe6", "--paper": "#24232a", "--hair": "#f3efe6", "--skin": "#24232a", "--shirt": "#24232a", "--pants": "#f3efe6", "--accent": "#7cc4f5", "--glass": "#f3efe6", "--blush": "#ff7a90" },
-  color: { "--ink": "#1d1a1a", "--paper": "#ffffff", "--hair": "#2e211b", "--skin": "#f8dcc0", "--shirt": "#6fa8dc", "--pants": "#2f3a4d", "--accent": "#f29e4c", "--glass": "#1f3b73", "--blush": "#f59a9a" },
-};
+export { SKINS } from "./skins.ts";
 
 // ------------------------------------------------------------------ the buddy's memory of you
 
