@@ -139,7 +139,7 @@ function toast(msg: string) {
 function renderTabs() {
   // Lab and Help only show as a tab while you're on them (Help opens from the header's button)
   tabsEl.innerHTML = TABS.filter(([id]) => (id !== "lab" && id !== "help") || current === id).map(([id, ic, label]) =>
-    `<button data-tab="${id}" class="${id === current ? "on" : ""}" title="${label}"><span>${icon(ic)}</span><em>${label}</em></button>`).join("");
+    `<button data-tab="${id}" class="${id === current ? "on" : ""}"><span>${icon(ic)}</span><em>${label}</em></button>`).join("");
   tabsEl.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = () => show(b.dataset.tab as Tab)));
   // a narrow window scrolls the tabs: keep the open one in sight
   tabsEl.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -1569,6 +1569,7 @@ async function settings() {
       if (on) { b.setAttribute("aria-current", "page"); b.scrollIntoView({ block: "nearest", inline: "nearest" }); } else b.removeAttribute("aria-current");
     });
     setPill?.place();
+    tabPill.place();
     body.scrollTop = 0;
     tryOn();
   };
@@ -1646,6 +1647,7 @@ async function settings() {
   cleanup.push(() => view.classList.remove("searching"));
   open(settingsAt || sectionNow);
   settingsAt = "";
+  tabPill.place();
 
   // ---- Basics
   const chk = (id: string, f: (v: boolean) => void) => ($<HTMLInputElement>(id).onchange = (e) => { f((e.target as HTMLInputElement).checked); save(); });

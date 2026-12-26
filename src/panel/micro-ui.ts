@@ -3,7 +3,7 @@
 import { icon } from "../shared/icons";
 import {
   COLLAPSE_MS, COPY_HOLD_MS, HOLD_DRAIN_MS, HOLD_MS, SHAKE_MS, TIP_FIRST_MS,
-  holdDown, holdIdle, holdProgress, holdTick, holdUp, pillBox, tipLeave, tipShow, tipWait,
+  holdDown, holdIdle, holdProgress, holdTick, holdUp, keepPill, pillBox, tipLeave, tipRestatesLabel, tipShow, tipWait,
   type Hold, type TipWarmth,
 } from "../shared/micro";
 
@@ -67,19 +67,27 @@ export function mountPill(track: HTMLElement, itemSel: string, cls = "tab-pill")
   };
   let pill = ensure();
   let snapped = false;
+  let retries = 0;
   const place = (snap = false) => {
     pill = ensure();
     const on = track.querySelector<HTMLElement>(`${itemSel}.on, ${itemSel}[aria-current="page"]`);
-    if (!on || getComputedStyle(on).display === "none") {
-      pill!.hidden = true;
+    const ir = on?.getBoundingClientRect();
+    if (!on || getComputedStyle(on).display === "none" || !keepPill(true, ir!.width, ir!.height)) {
+      // a layout pass can briefly report a 0×0 tab; try again instead of dropping the pill
+      if (on && getComputedStyle(on).display !== "none" && retries < 8) {
+        retries++;
+        requestAnimationFrame(() => place(true));
+      } else if (!on || getComputedStyle(on).display === "none") {
+        pill!.hidden = true;
+      }
       return;
     }
+    retries = 0;
     pill!.hidden = false;
     const tr = track.getBoundingClientRect();
-    const ir = on.getBoundingClientRect();
     const box = pillBox(
       { left: tr.left, top: tr.top, scrollLeft: track.scrollLeft, scrollTop: track.scrollTop },
-      { left: ir.left, top: ir.top, width: ir.width, height: ir.height },
+      { left: ir!.left, top: ir!.top, width: ir!.width, height: ir!.height },
     );
     if (snap || !snapped || reducedMotion()) pill!.classList.add("snap");
     pill!.style.width = `${box.w}px`;
@@ -98,11 +106,19 @@ export function mountPill(track: HTMLElement, itemSel: string, cls = "tab-pill")
   const onScroll = () => place(true);
   track.addEventListener("scroll", onScroll, { passive: true });
   window.addEventListener("resize", onScroll);
+  // tab strips rewrite their buttons with innerHTML; put the pill back and follow the new active tab
+  const mo = new MutationObserver(() => {
+    pill = ensure();
+    track.querySelectorAll(itemSel).forEach((el) => ro.observe(el));
+    place(true);
+  });
+  mo.observe(track, { childList: true });
   place(true);
   return {
     place,
     destroy: () => {
       ro.disconnect();
+      mo.disconnect();
       track.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
     },
@@ -188,8 +204,20 @@ export function mountTips(root: ParentNode = document) {
   let timer = 0;
   let current: HTMLElement | null = null;
 
+  const visibleOf = (el: HTMLElement) => (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
   const textOf = (el: HTMLElement) =>
     (el.dataset.tip || el.getAttribute("title") || el.getAttribute("aria-label") || "").trim();
+  const useful = (el: HTMLElement) => {
+    const text = textOf(el);
+    if (!text) return "";
+    if (tipRestatesLabel(text, visibleOf(el))) {
+      // the label is already on the control: drop the native title so the browser tip stays quiet too
+      if (el.getAttribute("title") && tipRestatesLabel(el.getAttribute("title")!, visibleOf(el))) el.removeAttribute("title");
+      if (el.dataset.tip && tipRestatesLabel(el.dataset.tip, visibleOf(el))) delete el.dataset.tip;
+      return "";
+    }
+    return text;
+  };
 
   const hide = () => {
     clearTimeout(timer);
@@ -199,7 +227,7 @@ export function mountTips(root: ParentNode = document) {
   };
 
   const show = (el: HTMLElement) => {
-    const text = textOf(el);
+    const text = useful(el);
     if (!text) return;
     if (el.hasAttribute("title")) {
       el.dataset.tip = el.getAttribute("title")!;
@@ -223,8 +251,7 @@ export function mountTips(root: ParentNode = document) {
     if (el === current) return;
     const wait = tipWait(warmth, performance.now());
     hide();
-    if (!el || !textOf(el) && !el.getAttribute("title")) return;
-    if (!textOf(el)) return;
+    if (!el || !useful(el)) return;
     if (wait === 0) show(el);
     else timer = window.setTimeout(() => show(el), wait || TIP_FIRST_MS);
   };
@@ -232,7 +259,8 @@ export function mountTips(root: ParentNode = document) {
   const pick = (t: EventTarget | null) => {
     const el = (t as HTMLElement | null)?.closest?.<HTMLElement>(TIP_SEL) ?? null;
     if (!el || el.closest(".warm-tip")) return null;
-    if (!textOf(el) && !el.getAttribute("title")) return null;
+    if (!useful(el) && !el.getAttribute("title") && !el.dataset.tip) return null;
+    if (!useful(el)) return null;
     return el;
   };
 
@@ -250,7 +278,9 @@ export function mountTips(root: ParentNode = document) {
   root.addEventListener("focusout", () => hide());
   const mo = new MutationObserver(() => {
     root.querySelectorAll<HTMLElement>("[title]").forEach((el) => {
-      if (!el.dataset.tip) el.dataset.tip = el.getAttribute("title")!;
+      const title = el.getAttribute("title")!;
+      if (tipRestatesLabel(title, visibleOf(el))) { el.removeAttribute("title"); return; }
+      if (!el.dataset.tip) el.dataset.tip = title;
     });
   });
   mo.observe(root instanceof Document ? root.body : root as Node, { childList: true, subtree: true, attributes: true, attributeFilter: ["title"] });

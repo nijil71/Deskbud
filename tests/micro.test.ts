@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   HOLD_DRAIN_MS, HOLD_MS, TIP_FIRST_MS, TIP_WARM_MS,
   concentricInner, concentricOuter, holdDown, holdIdle, holdProgress, holdTick, holdUp,
-  inSafeTriangle, pillBox, pointInBox, pointInTriangle, tipLeave, tipShow, tipWait,
+  inSafeTriangle, keepPill, pillBox, pointInBox, pointInTriangle, tipLeave, tipRestatesLabel, tipShow, tipWait,
 } from "../src/shared/micro.ts";
 
 test("point in triangle: inside, edge, vertex, and outside", () => {
@@ -85,4 +85,24 @@ test("concentric corners: outer = inner + padding", () => {
   assert.equal(concentricOuter(10, 12), 22);
   assert.equal(concentricInner(22, 12), 10);
   assert.equal(concentricInner(8, 12), 0);
+});
+
+test("tooltips that only restate a visible label are suppressed", () => {
+  assert.equal(tipRestatesLabel("Settings", "Settings"), true);
+  assert.equal(tipRestatesLabel("  settings ", "Settings"), true);
+  assert.equal(tipRestatesLabel("Help: everything your buddy can do", "?"), false);
+  assert.equal(tipRestatesLabel("Hold to clear recent copies; pinned clips stay", "Clear recent"), false);
+  assert.equal(tipRestatesLabel("Copy", ""), false, "icon-only controls keep their tip");
+});
+
+test("top-bar pill stays while Settings sections change", () => {
+  const tab = { left: 743, top: 42, width: 92, height: 49 };
+  const track = { left: 0, top: 42, scrollLeft: 0, scrollTop: 0 };
+  const before = pillBox(track, tab);
+  // switching Basics → Buddy does not move the Settings tab
+  const after = pillBox(track, tab);
+  assert.deepEqual(after, before);
+  assert.equal(keepPill(true, after.w, after.h), true);
+  assert.equal(keepPill(true, 0, 49), false);
+  assert.equal(keepPill(false, 92, 49), false);
 });

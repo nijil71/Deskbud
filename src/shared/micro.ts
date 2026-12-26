@@ -113,6 +113,19 @@ export function concentricOuter(inner: number, padding: number): number {
   return Math.max(0, inner) + Math.max(0, padding);
 }
 
+const normTip = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** True when a tooltip only restates the control's own visible label. */
+export function tipRestatesLabel(tip: string, visible: string): boolean {
+  const t = normTip(tip), v = normTip(visible);
+  return !!t && !!v && t === v;
+}
+
+/** Keep the active pill only while its tab still has a real box. */
+export function keepPill(active: boolean, width: number, height: number): boolean {
+  return active && width > 0 && height > 0;
+}
+
 export function concentricInner(outer: number, padding: number): number {
   return Math.max(0, outer - Math.max(0, padding));
 }
