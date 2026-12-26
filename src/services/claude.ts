@@ -17,7 +17,9 @@ const ACTS = new Set<string>(["think", "read", "search", "edit", "plan", "web", 
 
 /** `win`: the window the session runs in (terminal / editor), 0 if unknown (see cc.rs host_window).
  *  `act`: for "pre" (about to use a tool) and "tool" (just used one), what kind of tool. */
-export interface ClaudeEvent { event: "prompt" | "stop" | "notify" | "pre" | "tool" | "end"; project: string; session: string; message: string; ts: number; win?: number; act?: string }
+export interface ClaudeEvent { event: "prompt" | "stop" | "notify" | "pre" | "tool" | "end"; project: string; session: string; message: string; ts: number; win?: number; act?: string; agent?: string }
+
+const agentName = (a?: string) => (a === "codex" ? "Codex" : a === "cursor" ? "Cursor" : "Claude");
 
 /** A session the buddy is counting: Claude is working on it, or waiting for you. `act` is what it's
  *  doing right now, since `actAt`. */
@@ -252,9 +254,10 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
     c.onActivity?.();
     if (!r) return;
     if (r.kind === "needs" && c.asking?.().has(e.session)) return;
+    const who = agentName(e.agent);
     // away from the desk: your phone too, if you linked one (notify.rs decides; Quiet mode is about
     // the desk). "Finished" goes from cc.rs itself, so a restart of this window can't lose it.
-    if (r.kind === "needs") {
+    if (r.kind === "needs" && who === "Claude") {
       const note = e.message && !/waiting for your input/i.test(e.message) ? e.message : "";
       invoke("tg_claude", { kind: r.kind, project: e.project ?? "", dur: 0, message: note }).catch(() => {});
     }
@@ -265,11 +268,11 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
     if (r.kind === "done") {
       // a long one (10 min or more) earns fireworks: he stays on the spot, so "Go to it" stays put too
       c.b.play((r.dur ?? 0) >= 10 * 60_000 ? "fireworks" : "celebrate", undefined, { force: true });
-      c.ui.say(`✅ Claude finished${where}<br><small>took ${fmtDur(r.dur ?? 0)}</small>`, { html: true, ms: 12_000, key: `!claude:${key}`, prio: PRIO.low, buttons: go.length ? [...go, { label: "OK", fn: () => alarm.ack(key) }] : undefined });
+      c.ui.say(`✅ ${who} finished${where}<br><small>took ${fmtDur(r.dur ?? 0)}</small>`, { html: true, ms: 12_000, key: `!claude:${key}`, prio: PRIO.low, buttons: go.length ? [...go, { label: "OK", fn: () => alarm.ack(key) }] : undefined });
     } else {
-      c.b.play("holdSign", { text: "Claude!", dur: 3.5 }, { force: true });
+      c.b.play("holdSign", { text: `${who}!`, dur: 3.5 }, { force: true });
       const msg = e.message && !/waiting for your input/i.test(e.message) ? `<br><small>${esc(e.message.slice(0, 120))}</small>` : "";
-      c.ui.say(`🔔 Claude needs you${where}${msg}`, { html: true, ms: 0, key: `!claude:${key}`, prio: PRIO.ask, buttons: [...go, { label: "OK", primary: !go.length, fn: () => alarm.ack(key) }] });
+      c.ui.say(`🔔 ${who} needs you${where}${msg}`, { html: true, ms: 0, key: `!claude:${key}`, prio: PRIO.ask, buttons: [...go, { label: "OK", primary: !go.length, fn: () => alarm.ack(key) }] });
     }
   });
   // the waiting sound: checked every 2 s

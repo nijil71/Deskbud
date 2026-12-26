@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Richer Allow / Deny previews: file edits show a short old → new snippet, and shell commands still show in full with scrolling.
+- Claude plan usage also shows this session's cost and context-window use when Claude Code's status line sends them.
+- Optional Codex CLI and Cursor hooks, with one-click setup in Settings → Developers, plus a documented `deskbud --agent` interface.
+- The launcher (Ctrl+Alt+Space) finds Deskbud's own tools as well as apps, folders and sites.
+
+### Changed
+- README, winget manifests and Scoop manifest match the v2.0.0 release (about 3 MB, `nijil71/Deskbud`).
+
 ## 2.0.0 - 2026-12-23
 
 ### Added

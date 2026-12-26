@@ -17,7 +17,7 @@ export interface InboxItem {
   kind: "page" | "ask" | "perm" | "cancel";
   id: string;
   text?: string; from?: string; yes?: string; no?: string;
-  tool?: string; detail?: string; cut?: boolean; project?: string; session?: string;
+  tool?: string; detail?: string; preview?: string; cut?: boolean; project?: string; session?: string; agent?: string;
   ts: number;
   /** also sent to your phone (you were away) */
   phone?: boolean;
@@ -108,11 +108,13 @@ export async function setupInbox(c: Ctx) {
         answer(it, "dismiss"); return;
       }
       c.chime();
-      c.b.play("holdSign", { text: "Claude asks", dur: 3 }, { force: true });
+      const who = it.agent === "codex" ? "Codex" : it.agent === "cursor" ? "Cursor" : "Claude";
+      c.b.play("holdSign", { text: `${who} asks`, dur: 3 }, { force: true });
       const where = it.project ? ` in <b>${esc(it.project)}</b>` : "";
       // the whole command, never cut short: the part that matters is often at the end (… && rm -rf x).
-      // It scrolls if it's long. Too long even for that: no Allow here, answer it in the terminal.
+      // Edits add a short old → new snippet. Both scroll if long. Too long even for that: no Allow.
       const detail = it.detail ? `<code class="perm" tabindex="-1">${esc(it.detail)}</code>` : "";
+      const preview = it.preview ? `<code class="perm perm-diff" tabindex="-1">${esc(it.preview)}</code>` : "";
       const cut = it.cut ? `<small class="perm-cut">Too long to show in full. Check it in the terminal.</small>` : "";
       // no button is the highlighted default: allowing should be a choice you read, not a reflex
       const buttons = [
@@ -120,7 +122,7 @@ export async function setupInbox(c: Ctx) {
         { label: "Deny", fn: () => answer(it, "no") },
         { label: "In terminal", fn: () => answer(it, "dismiss") },
       ];
-      c.ui.say(`🔐 Claude wants to use <b>${esc(it.tool ?? "a tool")}</b>${where}${detail}${cut}`, { html: true, ms: 0, key: key(it.id), prio: PRIO.ask, buttons });
+      c.ui.say(`🔐 ${who} wants to use <b>${esc(it.tool ?? "a tool")}</b>${where}${detail}${preview}${cut}`, { html: true, ms: 0, key: key(it.id), prio: PRIO.ask, buttons });
     }
   }
 
@@ -145,7 +147,7 @@ export async function setupInbox(c: Ctx) {
 
   return {
     /** "Answer: …" in the right-click menu when something is waiting */
-    pending: () => q.head ? (q.head.kind === "perm" ? `Claude asks: ${q.head.tool ?? "permission"}` : short(q.head.text ?? "", 28)) : "",
+    pending: () => q.head ? (q.head.kind === "perm" ? `${q.head.agent === "codex" ? "Codex" : q.head.agent === "cursor" ? "Cursor" : "Claude"} asks: ${q.head.tool ?? "permission"}` : short(q.head.text ?? "", 28)) : "",
     reshow: show,
     permSessions: () => new Set([...q.permSessions(), ...[...held.values()].flatMap((x) => (x.session ? [x.session] : []))]),
   };

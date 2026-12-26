@@ -982,10 +982,17 @@ fn item_message(v: &Value) -> Option<(String, Vec<Value>)> {
             let tool = s("tool");
             let project = s("project");
             let detail = s("detail");
+            let preview = s("preview");
+            let agent = match s("agent").as_str() {
+                "codex" => "Codex",
+                "cursor" => "Cursor",
+                _ => "Claude",
+            };
             // what you allow is what you saw: a request too long to show whole gets no Allow
-            let cut = v["cut"].as_bool() == Some(true) || detail.chars().count() > MAX_DETAIL;
-            let shown: String = detail.chars().take(MAX_DETAIL).collect();
-            let mut html = format!("🔐 Claude wants to use <b>{}</b>", h(if tool.is_empty() { "a tool" } else { &tool }));
+            let body = if preview.is_empty() { detail.clone() } else { format!("{detail}\n{preview}") };
+            let cut = v["cut"].as_bool() == Some(true) || body.chars().count() > MAX_DETAIL;
+            let shown: String = body.chars().take(MAX_DETAIL).collect();
+            let mut html = format!("🔐 {agent} wants to use <b>{}</b>", h(if tool.is_empty() { "a tool" } else { &tool }));
             if !project.is_empty() {
                 html += &format!(" in <b>{}</b>", h(&project));
             }
