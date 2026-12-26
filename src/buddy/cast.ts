@@ -145,11 +145,11 @@ const ronin: CastDef = {
     <path d="M18 -102 Q34 -120 22 -128" fill="none" stroke="#1a1618" stroke-width="3.8" stroke-linecap="round"/>
   `,
   bangs: `
-    <path d="M-52 -24 Q-46 -50 -20 -54 Q-10 -32 -22 -8 Q-38 -6 -52 -24z" fill="#1a1618" stroke="${INK}" stroke-width="1.7"/>
-    <path d="M-16 -28 Q-4 -56 16 -50 Q12 -28 2 -6 Q-10 -8 -16 -28z" fill="#161418" stroke="${INK}" stroke-width="1.6"/>
-    <path d="M14 -24 Q28 -50 50 -38 Q42 -14 28 -2 Q16 -8 14 -24z" fill="#1a1618" stroke="${INK}" stroke-width="1.6"/>
-    <path d="M-56 -4 Q-66 16 -52 28" fill="none" stroke="#1a1618" stroke-width="6.2" stroke-linecap="round"/>
-    <path d="M52 -6 Q64 14 50 28" fill="none" stroke="#1a1618" stroke-width="5.8" stroke-linecap="round"/>
+    <path d="M-50 -30 Q-42 -52 -22 -50 Q-18 -34 -28 -16 Q-42 -16 -50 -30z" fill="#1a1618" stroke="${INK}" stroke-width="1.6"/>
+    <path d="M-14 -32 Q-2 -54 14 -48 Q10 -30 2 -14 Q-10 -16 -14 -32z" fill="#161418" stroke="${INK}" stroke-width="1.5"/>
+    <path d="M16 -28 Q30 -50 48 -38 Q40 -20 28 -12 Q18 -16 16 -28z" fill="#1a1618" stroke="${INK}" stroke-width="1.5"/>
+    <path d="M-54 -8 Q-60 10 -50 22" fill="none" stroke="#1a1618" stroke-width="3.4" stroke-linecap="round"/>
+    <path d="M52 -10 Q58 8 48 20" fill="none" stroke="#1a1618" stroke-width="3.2" stroke-linecap="round"/>
     <path d="M-10 -52 Q-2 -66 10 -54" fill="none" stroke="#3d3638" stroke-width="1.6"/>
     <path d="M-40 -28 Q-34 -48 -22 -36" fill="none" stroke="#3a3338" stroke-width="1.5"/>
     <path d="M8 -30 Q16 -50 26 -34" fill="none" stroke="#3a3338" stroke-width="1.5"/>
@@ -161,7 +161,7 @@ const ronin: CastDef = {
     [[-10, -54], [-4, -70], [8, -66]],
     [[20, -52], [28, -68], [36, -58]],
   ],
-  outfit: [[-36, -78], [36, -78], [42, -40], [40, 10], [0, 14], [-40, 10], [-42, -40]],
+  outfit: [[-34, -86], [34, -86], [38, -48], [36, 16], [0, 20], [-36, 16], [-38, -48]],
   outfitSvg: `
     <path d="M-15 -76 Q0 -64 15 -76 L17 -8 Q0 0 -17 -8z" fill="#f3efe6" stroke="${INK}" stroke-width="2.2"/>
     <path d="M-6 -48 Q0 -40 8 -50" fill="none" stroke="#d8d0c4" stroke-width="1.4"/>
@@ -246,15 +246,15 @@ const sora: CastDef = {
     <path d="M-48 -22 Q-40 -46 -14 -48 Q-12 -28 -24 -10 Q-38 -10 -48 -22z" fill="#242228" stroke="${INK}" stroke-width="1.5"/>
     <path d="M-8 -24 Q6 -48 26 -40 Q18 -22 8 -8 Q-2 -12 -8 -24z" fill="#201e24" stroke="${INK}" stroke-width="1.4"/>
     <path d="M22 -18 Q36 -40 50 -28 Q42 -12 30 -4 Q22 -8 22 -18z" fill="#242228" stroke="${INK}" stroke-width="1.4"/>
-    <path d="M-54 -2 Q-64 16 -50 28" fill="none" stroke="#242228" stroke-width="5.6" stroke-linecap="round"/>
-    <path d="M50 -4 Q60 14 48 26" fill="none" stroke="#242228" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M-52 -6 Q-58 10 -48 20" fill="none" stroke="#242228" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M50 -8 Q56 8 46 18" fill="none" stroke="#242228" stroke-width="3" stroke-linecap="round"/>
   `,
   strands: [
     [[-52, -18], [-60, -32], [-54, -48]],
     [[40, -16], [52, -30], [46, -46]],
     [[-6, -46], [2, -60], [12, -52]],
   ],
-  outfit: [[-40, -78], [40, -78], [46, -36], [44, 12], [0, 16], [-44, 12], [-46, -36]],
+  outfit: [[-38, -88], [38, -88], [44, -46], [42, 18], [0, 22], [-42, 18], [-44, -46]],
   outfitSvg: `
     <path d="M-30 -76 Q-38 -98 0 -104 Q38 -98 30 -76" fill="#e7dcc8" stroke="${INK}" stroke-width="2.3"/>
     <path d="M-20 -74 Q0 -56 20 -74" fill="none" stroke="${INK}" stroke-width="1.9"/>
@@ -346,11 +346,10 @@ const kaito: CastDef = {
     <path d="M-62 2 L-78 -28 L-70 -52 L-86 -70 L-58 -78 L-68 -104 L-36 -88 L-28 -116 L-4 -92 L8 -120 L24 -90 L48 -112 L46 -80 L78 -92 L66 -62 L88 -48 L70 -24 L76 4 L54 -16 L28 -22 L4 -18 L-22 -24 L-46 -12 Z" fill="#e8e4dc" stroke="${INK}" stroke-width="2.6" stroke-linejoin="round"/>
   `,
   bangs: `
-    <path d="M-48 -38 Q-34 -58 -12 -52 Q-8 -34 -20 -18 Q-36 -20 -48 -38z" fill="#ece8e0" stroke="${INK}" stroke-width="1.7"/>
-    <path d="M-10 -40 Q4 -62 20 -50 Q16 -30 6 -16 Q-6 -20 -10 -40z" fill="#e4e0d8" stroke="${INK}" stroke-width="1.6"/>
-    <path d="M16 -36 Q30 -56 48 -42 Q40 -22 26 -14 Q16 -20 16 -36z" fill="#ece8e0" stroke="${INK}" stroke-width="1.6"/>
-    <path d="M-56 -6 Q-66 14 -52 26" fill="none" stroke="#ece8e0" stroke-width="5.2" stroke-linecap="round"/>
-    <path d="M52 -8 Q64 12 50 24" fill="none" stroke="#ece8e0" stroke-width="4.8" stroke-linecap="round"/>
+    <path d="M-50 -32 L-42 -52 L-34 -34 L-24 -56 L-14 -32 L-4 -58 L6 -30 L16 -54 L26 -28 L36 -48 L48 -26 Q26 -20 0 -22 Q-26 -20 -50 -32z" fill="#ece8e0" stroke="${INK}" stroke-width="1.7" stroke-linejoin="round"/>
+    <path d="M-30 -38 Q-24 -50 -18 -36 M-8 -36 Q-2 -52 4 -34 M16 -34 Q22 -48 28 -32" fill="none" stroke="${INK}" stroke-width="1.2" stroke-linecap="round"/>
+    <path d="M-54 -10 Q-60 8 -50 20" fill="none" stroke="#ece8e0" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M52 -12 Q58 6 48 18" fill="none" stroke="#ece8e0" stroke-width="3" stroke-linecap="round"/>
   `,
   strands: [
     [[-60, -24], [-72, -42], [-64, -62]],
@@ -358,7 +357,7 @@ const kaito: CastDef = {
     [[-8, -58], [-2, -78], [10, -70]],
     [[18, -56], [26, -76], [36, -64]],
   ],
-  outfit: [[-34, -80], [34, -80], [40, -40], [36, 10], [0, 14], [-36, 10], [-40, -40]],
+  outfit: [[-32, -90], [32, -90], [36, -50], [34, 16], [0, 20], [-34, 16], [-36, -50]],
   outfitSvg: `
     <path d="M-16 -80 Q0 -92 16 -80 L14 -62 Q0 -70 -14 -62z" fill="#141418" stroke="${INK}" stroke-width="2.1"/>
     <path d="M-30 -76 L-8 -64 L-10 12 L-38 10 Q-42 -28 -30 -76z" fill="#1c1c22" stroke="${INK}" stroke-width="2.2"/>
@@ -398,10 +397,10 @@ const kaito: CastDef = {
 
 const NYX_HAIR = hair(
   [
-    [-72, 18], [-78, -4], [-84, -24], [-72, -44], [-76, -62], [-52, -68],
-    [-38, -80], [-12, -74], [8, -82], [32, -68], [54, -72], [66, -50],
-    [78, -28], [68, -6], [74, 16], [56, 8], [46, -14], [28, -28],
-    [8, -34], [-12, -30], [-32, -22], [-48, -8], [-60, 8], [-66, 20],
+    [-66, 14], [-72, -6], [-74, -26], [-66, -44], [-68, -58], [-48, -66],
+    [-30, -76], [-8, -72], [10, -78], [30, -66], [48, -68], [60, -48],
+    [68, -26], [62, -4], [66, 14], [50, 6], [40, -16], [24, -30],
+    [6, -34], [-12, -30], [-30, -22], [-44, -8], [-56, 6], [-62, 16],
   ],
   [
     { at: [-44, -68], pts: [[-14, 10], [-18, -6], [-10, -24, 1], [8, -8], [14, 10]] },
@@ -419,21 +418,23 @@ const nyx: CastDef = {
   head: HEAD_ANIME,
   hair: NYX_HAIR,
   hairBack: `
-    <path d="M-66 16 Q-78 -10 -66 -42 Q-46 -70 -8 -76 Q30 -74 58 -48 Q74 -20 62 18 Q48 -8 16 -10 Q-20 -8 -48 8 Q-60 16 -66 16z" fill="#1c1824" stroke="${INK}" stroke-width="2.3"/>
-    <path d="M-58 10 Q-70 36 -52 48" fill="none" stroke="#1c1824" stroke-width="8" stroke-linecap="round"/>
+    <path d="M-60 12 Q-70 -12 -58 -40 Q-40 -66 -6 -72 Q28 -70 52 -46 Q66 -18 56 14 Q42 -8 14 -12 Q-16 -10 -42 6 Q-54 14 -60 12z" fill="#1c1824" stroke="${INK}" stroke-width="2.3"/>
+    <path d="M-52 8 Q-62 32 -46 42" fill="none" stroke="#1c1824" stroke-width="6.2" stroke-linecap="round"/>
+    <path d="M48 4 Q62 18 54 34" fill="none" stroke="#1c1824" stroke-width="5.4" stroke-linecap="round"/>
   `,
   bangs: `
-    <path d="M-56 -16 Q-50 -46 -12 -50 Q-20 -24 -36 -6 Q-50 -6 -56 -16z" fill="#1c1824" stroke="${INK}" stroke-width="1.6"/>
-    <path d="M-4 -20 Q12 -48 38 -36 Q26 -16 12 -4 Q2 -8 -4 -20z" fill="#18141f" stroke="${INK}" stroke-width="1.5"/>
-    <path d="M30 -12 Q48 -30 58 -12 Q50 6 36 12 Q30 2 30 -12z" fill="#1c1824" stroke="${INK}" stroke-width="1.5"/>
-    <path d="M-60 2 Q-70 22 -54 34" fill="none" stroke="#1c1824" stroke-width="6.2" stroke-linecap="round"/>
+    <path d="M-54 -22 Q-46 -46 -16 -48 Q-26 -30 -40 -18 Q-50 -16 -54 -22z" fill="#1c1824" stroke="${INK}" stroke-width="1.5"/>
+    <path d="M-6 -24 Q10 -46 30 -38 Q18 -24 6 -16 Q-2 -18 -6 -24z" fill="#18141f" stroke="${INK}" stroke-width="1.4"/>
+    <path d="M26 -18 Q42 -34 54 -18 Q46 -6 34 -8 Q28 -12 26 -18z" fill="#1c1824" stroke="${INK}" stroke-width="1.4"/>
+    <path d="M-56 -2 Q-64 16 -52 28" fill="none" stroke="#1c1824" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M50 2 Q58 22 46 34" fill="none" stroke="#1c1824" stroke-width="3.2" stroke-linecap="round"/>
   `,
   strands: [
     [[-56, -16], [-66, -30], [-58, -48]],
     [[42, -14], [56, -28], [48, -44]],
     [[-4, -48], [6, -62], [16, -52]],
   ],
-  outfit: [[-34, -80], [34, -80], [40, -40], [34, 10], [0, 14], [-34, 10], [-40, -40]],
+  outfit: [[-32, -90], [32, -90], [36, -48], [32, 16], [0, 20], [-32, 16], [-36, -48]],
   outfitSvg: `
     <path d="M-18 -80 L-8 -68 L8 -80 L16 -64 L-16 -62 Z" fill="#141a24" stroke="${INK}" stroke-width="2"/>
     <path d="M-2 -62 V12" stroke="#5ce1ff" stroke-width="1.7"/>
@@ -503,15 +504,15 @@ const vesper: CastDef = {
     <path d="M-48 -12 Q-40 -44 -14 -46 Q-16 -20 -30 -4 Q-42 -4 -48 -12z" fill="#3a2a28"/>
     <path d="M-10 -14 Q4 -46 26 -40 Q18 -16 6 -2 Q-4 -6 -10 -14z" fill="#342624"/>
     <path d="M18 -10 Q34 -36 50 -24 Q42 -4 28 6 Q20 0 18 -10z" fill="#3a2a28"/>
-    <path d="M-54 0 Q-64 22 -48 32" fill="none" stroke="#3a2a28" stroke-width="5.5" stroke-linecap="round"/>
-    <path d="M50 -2 Q62 20 46 32" fill="none" stroke="#3a2a28" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M-52 -4 Q-58 12 -48 22" fill="none" stroke="#3a2a28" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M50 -6 Q56 10 46 20" fill="none" stroke="#3a2a28" stroke-width="3" stroke-linecap="round"/>
   `,
   strands: [
     [[-54, -14], [-64, -28], [-56, -46]],
     [[44, -12], [58, -26], [50, -44]],
     [[-8, -46], [0, -60], [12, -52]],
   ],
-  outfit: [[-40, -78], [40, -78], [48, -36], [42, 12], [0, 16], [-42, 12], [-48, -36]],
+  outfit: [[-36, -86], [36, -86], [44, -42], [40, 16], [0, 20], [-40, 16], [-44, -42]],
   outfitSvg: `
     <path d="M-42 -74 Q0 -52 42 -74 L50 -8 Q0 10 -50 -8z" fill="#3d3148" stroke="${INK}" stroke-width="2.2"/>
     <path d="M-14 -72 Q0 -62 14 -72" fill="none" stroke="#c4a46a" stroke-width="1.8"/>
@@ -587,10 +588,10 @@ const sumi: CastDef = {
     <path d="M-60 8 Q-72 -18 -58 -48 Q-36 -72 0 -76 Q38 -72 58 -46 Q70 -18 56 10 Q40 -16 8 -14 Q-24 -12 -60 8z" fill="#2a2420" stroke="${INK}" stroke-width="2.6"/>
   `,
   bangs: `
-    <path d="M-48 -20 Q-30 -48 2 -46 Q-6 -26 -22 -10 Q-38 -10 -48 -20z" fill="#2a2420" stroke="${INK}" stroke-width="1.6"/>
-    <path d="M14 -34 Q28 -46 42 -36 Q36 -24 24 -20 Q16 -24 14 -34z" fill="#241e1c" stroke="${INK}" stroke-width="1.5"/>
-    <path d="M-52 -4 Q-60 14 -46 26" fill="none" stroke="#2a2420" stroke-width="5" stroke-linecap="round"/>
-    <path d="M48 -6 Q56 12 44 24" fill="none" stroke="#2a2420" stroke-width="4.6" stroke-linecap="round"/>
+    <path d="M-46 -24 Q-28 -48 -2 -44 Q-10 -28 -24 -16 Q-38 -16 -46 -24z" fill="#2a2420" stroke="${INK}" stroke-width="1.5"/>
+    <path d="M8 -28 Q22 -46 40 -34 Q32 -22 20 -16 Q10 -20 8 -28z" fill="#241e1c" stroke="${INK}" stroke-width="1.4"/>
+    <path d="M-50 -8 Q-56 8 -46 18" fill="none" stroke="#2a2420" stroke-width="3.1" stroke-linecap="round"/>
+    <path d="M48 -10 Q54 6 44 16" fill="none" stroke="#2a2420" stroke-width="2.9" stroke-linecap="round"/>
     <path d="M-18 -28 Q-8 -42 4 -30" fill="none" stroke="#3a342e" stroke-width="1.4"/>
   `,
   strands: [
@@ -598,7 +599,7 @@ const sumi: CastDef = {
     [[40, -14], [52, -28], [44, -44]],
     [[-2, -46], [8, -60], [18, -50]],
   ],
-  outfit: [[-36, -78], [36, -78], [42, -38], [38, 12], [0, 16], [-38, 12], [-42, -38]],
+  outfit: [[-34, -88], [34, -88], [38, -46], [36, 18], [0, 22], [-36, 18], [-38, -46]],
   outfitSvg: `
     <path d="M-12 -78 Q0 -70 12 -78 L10 -56 Q0 -62 -10 -56z" fill="#2a2420" stroke="${INK}" stroke-width="1.8"/>
     <path d="M-32 -74 L-10 -62 L-12 12 L-40 10 Q-44 -28 -32 -74z" fill="#efe6d6" stroke="${INK}" stroke-width="2.2"/>

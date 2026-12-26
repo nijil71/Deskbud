@@ -29,8 +29,9 @@
 .rig .shirt { fill: var(--shirt); stroke: var(--ink); stroke-width: 4; stroke-linejoin: round; }
 .leg { fill: none; stroke: var(--pants); stroke-width: calc(8.5px + var(--hw, 0px)); stroke-linecap: round; }
 .arm { fill: none; stroke: var(--ink); stroke-width: calc(5.5px + var(--hw, 0px)); stroke-linecap: round; }
-.rig.cast .leg { stroke-width: calc(17.5px + var(--hw, 0px)); }
-.rig.cast .arm { stroke: var(--sleeve, var(--shirt)); stroke-width: calc(13.5px + var(--hw, 0px)); }
+.rig.cast .leg { stroke-width: calc(15.5px + var(--hw, 0px)); }
+.rig.cast .arm { stroke: var(--sleeve, var(--shirt)); stroke-width: calc(12.5px + var(--hw, 0px)); }
+.rig .cast-pants { fill: var(--pants); stroke: var(--ink); stroke-width: 1.7; stroke-linejoin: round; pointer-events: none; }
 .hair.cast-hair { stroke: var(--ink); stroke-width: calc(2.3px + var(--hw, 0px)); }
 .rig .cast-strand { fill: none; stroke: var(--ink); stroke-width: 1.7; stroke-linecap: round; }
 .rig .cast-lash { fill: none; }

@@ -21,6 +21,10 @@ export const HIP_Y = GROUND - 33;       // hips (body origin)
 export const NECK = -40;                 // neck pivot, body coords
 export const FACE = -58;                 // face centre above neck
 export const SIT_Y = GROUND - HIP_Y;     // root offset that puts hips on the ground line
+/** Built-in manga cast: higher hips and longer legs so the body reads about two heads tall. */
+export const CAST_HIP = GROUND - 82;
+export const CAST_LEG = 38;
+export const CAST_HEAD = 0.72;
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag: string, attrs: Record<string, string | number> = {}, parent?: Element) => {
@@ -116,6 +120,7 @@ export class Rig {
   private eyewearG!: SVGElement;
   private shoes: SVGElement[] = [];
   private pockets: SVGElement[] = [];
+  private pants: SVGPathElement[] = [];
   private irisEls: SVGElement[] = [];
   private pupilDots: SVGElement[] = [];
   private lashEls: SVGElement[] = [];
@@ -196,6 +201,9 @@ export class Rig {
       const foot = el("ellipse", { rx: 8.5, ry: 5.2, class: "ink-f", id: `${id}foot${i}` }, this.body);
       const shoe = el("g", { class: "cast-shoe" }, this.body);
       const pocket = el("g", { class: "cast-pocket" }, this.body);
+      const pants = el("path", { class: "cast-pants" }, this.body) as SVGPathElement;
+      pants.style.display = "none";
+      this.pants.push(pants);
       el("use", { href: `#${id}leg${i}` }, legHalo);
       el("use", { href: `#${id}foot${i}` }, legHalo);
       this.legs.push({ path, foot, ox });
@@ -396,8 +404,8 @@ export class Rig {
 
   /** Approximate hit box of the character (window CSS px). */
   bbox(p: Pose) {
-    const hip = this.cast ? GROUND - 52 : HIP_Y;
-    const cx = CX + p.x, top = hip + p.y - (this.cast ? 168 : 140) * p.sy;
+    const hip = this.cast ? CAST_HIP : HIP_Y;
+    const cx = CX + p.x, top = hip + p.y - (this.cast ? 196 : 140) * p.sy;
     return { x: cx - 88, y: top, w: 176, h: GROUND + p.y - top + (p.y > 10 ? 30 : 4) };
   }
 
@@ -415,8 +423,8 @@ export class Rig {
 
   /** Screen-space (window CSS px) position of the head centre, for eye tracking. */
   headCenter(p: Pose) {
-    const hip = this.cast ? GROUND - 52 : HIP_Y;
-    const face = this.cast ? FACE * 0.76 : FACE;
+    const hip = this.cast ? CAST_HIP : HIP_Y;
+    const face = this.cast ? FACE * CAST_HEAD : FACE;
     return { x: CX + p.x, y: hip + p.y + NECK + face };
   }
 
@@ -474,12 +482,12 @@ export class Rig {
     this.shadow.setAttribute("transform", `translate(${f(CX + p.x)},0) scale(${f(Math.max(0.3, 1 - air / 160))},1) translate(${-CX},0)`);
     this.shadow.setAttribute("opacity", String(f(Math.max(0, p.shadow * (1 - air / 220)))));
 
-    const hip = this.cast ? GROUND - 52 : HIP_Y;
+    const hip = this.cast ? CAST_HIP : HIP_Y;
     this.body.setAttribute("transform", `translate(${CX},${f(hip + p.hipY)})`);
     this.torso.setAttribute("transform", `rotate(${f(p.torso)})`);
 
     // legs (FK, rubber-hose curve). Forward(+) = towards facing direction.
-    const legLen = this.cast ? 23 : 15;
+    const legLen = this.cast ? CAST_LEG : 15;
     const legAng = [[p.lL1, p.lL2], [p.lR1, p.lR2]];
     this.legs.forEach((L, i) => {
       const [a1, a2] = legAng[i];
@@ -489,6 +497,15 @@ export class Rig {
       const hx = ex - Math.sin(t2) * legLen, hy = ey + Math.cos(t2) * legLen;
       const cx = ex + (ex - (sx + hx) / 2) * 0.6, cy = ey + (ey - (sy + hy) / 2) * 0.6;
       L.path.setAttribute("d", `M${f(sx)} ${f(sy)}Q${f(cx)} ${f(cy)} ${f(hx)} ${f(hy)}`);
+      const pants = this.pants[i];
+      if (pants) {
+        pants.style.display = this.cast ? "" : "none";
+        if (this.cast) {
+          const wide = this.cast.id === "sora" || this.cast.id === "ronin" ? 11.5 : 9.2;
+          const cuff = wide - 1.4;
+          pants.setAttribute("d", `M${f(sx - wide)} ${f(sy - 1)} L${f(ex - wide + 1)} ${f(ey)} L${f(hx - cuff)} ${f(hy - 1)} L${f(hx + cuff)} ${f(hy - 1)} L${f(ex + wide - 1)} ${f(ey)} L${f(sx + wide)} ${f(sy - 1)} Z`);
+        }
+      }
       const footTf = `translate(${f(hx + 3)},${f(hy + 1)}) rotate(${f((-t2 * 180) / Math.PI * 0.4)})`;
       L.foot.setAttribute("transform", footTf);
       this.shoes[i]?.setAttribute("transform", footTf);
@@ -501,7 +518,7 @@ export class Rig {
     this.arms.forEach((A, i) => {
       const [a1, a2, side] = armAng[i];
       const t1 = (-side * a1 * Math.PI) / 180, t2 = t1 + (-side * a2 * Math.PI) / 180;
-      const sx = this.cast ? (i ? 20 : -20) : A.ox, sy = this.cast ? -70 : A.oy;
+      const sx = this.cast ? (i ? 22 : -22) : A.ox, sy = this.cast ? -46 : A.oy;
       const l1 = this.cast ? 22 : A.l1, l2 = this.cast ? 20 : A.l2;
       let ex = sx - Math.sin(t1) * l1, ey = sy + Math.cos(t1) * l1;
       let hx = ex - Math.sin(t2) * l2, hy = ey + Math.cos(t2) * l2;
@@ -649,7 +666,7 @@ export class Rig {
       this.tuftEls[i].setAttribute("d", blob(pts));
     });
 
-    const hs = this.cast ? 0.76 : 1;
+    const hs = this.cast ? CAST_HEAD : 1;
     this.head.setAttribute("transform", `translate(0,${NECK}) rotate(${f(p.head)}) translate(${f(p.headX)},${f(p.headY)}) scale(${hs})`);
     this.chinShade.setAttribute("transform", `translate(${f(p.headX * 0.7 + D.turn * 0.3)},0) scale(${f(1 + sq * 0.15)},1)`);
     // ears ride the warp, and swing opposite to the turn (they're behind the head → depth)
@@ -815,6 +832,7 @@ export class Rig {
     for (const shoe of this.shoes) shoe.innerHTML = "";
     for (const pocket of this.pockets) pocket.innerHTML = "";
     for (const foot of this.legs) foot.foot.style.display = "";
+    for (const pants of this.pants) pants.style.display = "none";
     for (const iris of this.irisEls) {
       iris.setAttribute("r", "6.6");
       iris.setAttribute("class", "ink-f");
