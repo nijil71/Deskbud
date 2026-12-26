@@ -463,7 +463,7 @@ fn look_at(f: &Found) -> Result<Entry, Skip> {
 
 /// The first text of a document: PDF page 1 (read by Windows, scans too), Office files' own
 /// text, plain text files as they are.
-fn doc_text(p: &Path) -> String {
+pub(super) fn doc_text(p: &Path) -> String {
     let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
     match ext.as_str() {
         "pdf" => {

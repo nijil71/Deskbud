@@ -113,7 +113,7 @@ fn longest(t: &[T], of: &[&str]) -> usize {
 }
 
 /// What orders start with: where the moment's words end and the doing begins.
-const VERBS: &[&str] = &[
+const VERBS: &[&str] = &["merge", "combine", "compress", "shrink", "convert", "resize", "split", "rotate", "trim", "cut", "get", 
     "open", "close", "start", "launch", "run", "quit", "play", "pause", "resume", "stop", "mute", "unmute", "turn", "switch", "set", "put", "move", "copy", "rename", "delete", "remove", "send", "email", "text", "message", "tell", "remind", "show",
     "lock", "shut", "shutdown", "restart", "sleep", "hibernate", "save", "print", "zip", "unzip", "take", "make", "create", "bring", "minimize", "minimise", "maximize", "maximise", "hide", "snap", "empty", "clean", "tidy", "eject", "connect", "disconnect",
     "enable", "disable", "increase", "decrease", "lower", "raise", "dim", "brighten", "search", "google", "look", "find", "check", "read", "write", "type", "note", "add", "call", "ring", "join", "let", "give", "ping", "notify", "alert", "warn", "nag", "wake", "go", "do",

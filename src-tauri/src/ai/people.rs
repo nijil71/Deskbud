@@ -784,9 +784,9 @@ fn shot() -> Result<PathBuf, String> {
     Ok(p)
 }
 /// Puts the file in the box you're in, the way Ctrl+V does. Your own clipboard comes back.
-fn paste_file(p: &Path) -> Result<(), String> {
+fn paste_files(p: &[PathBuf]) -> Result<(), String> {
     let was = crate::win::clipboard_save();
-    if !crate::win::set_clipboard_files(&[p.to_path_buf()]) {
+    if !crate::win::set_clipboard_files(p) {
         return Err("The clipboard was busy: try again.".into());
     }
     pause(150);
@@ -796,6 +796,19 @@ fn paste_file(p: &Path) -> Result<(), String> {
         crate::win::clipboard_restore(&w);
     }
     if ok { Ok(()) } else { Err("It wouldn't take the file.".into()) }
+}
+/// The files to send: the ones you've selected, or the one you named.
+fn files_for(s: &Step, f: impl Fn(Vec<PathBuf>) -> Did + Send + Sync + 'static) -> Did {
+    let v = filejobs::picked(s);
+    if v.is_empty() { return file_for(s, move |p| f(vec![p])) }
+    if v.iter().any(|p| p.is_dir()) { return Did::Cant("A folder can't be sent as it is. Tell me to zip this, then send the zip.".into()) }
+    if v.len() > 20 { return Did::Cant(format!("You've selected {} files. That's a lot to send: zip them first.", v.len())) }
+    f(v)
+}
+/// "plan.pdf", "3 files (plan.pdf, a.png, b.png)"
+fn files_label(v: &[PathBuf]) -> String {
+    if let [p] = v { return file_label(p) }
+    format!("{} files ({}{})", v.len(), v.iter().take(3).map(|p| file_label(p)).collect::<Vec<_>>().join(", "), if v.len() > 3 { "…" } else { "" })
 }
 fn file_for(s: &Step, f: impl Fn(PathBuf) -> Did + Send + Sync + 'static) -> Did {
     if plain(s.slot("kind")).contains("screenshot") && s.slot("name").is_empty() && s.slot("when").is_empty() {
@@ -824,14 +837,17 @@ pub fn send_me(s: &Step, quiet: bool) -> Did {
     let said = super::tasks::number(s.slot("n"));
     // ("the photos from yesterday": all of them, ten at most)
     let n = said.unwrap_or(if filejobs::plural(s) { 10 } else { 1 }).clamp(1, 10) as usize;
-    if n == 1 {
+    let here = filejobs::picked(s);
+    if here.len() < 2 && n == 1 {
         return file_for(s, move |p| send(&p).map_or_else(Did::Cant, Did::Done));
     }
-    let v = match filejobs::several(s, n) {
+    if here.len() > 10 { return Did::Cant(format!("You've selected {} files, and I send ten at most. Zip them first.", here.len())) }
+    let here_n = !here.is_empty();
+    let v = if here_n { here } else { match filejobs::several(s, n) {
         Ok(v) => v,
         Err(e) => return Did::Cant(e),
-    };
-    let more = said.is_none() && filejobs::several(s, 11).is_ok_and(|v| v.len() > 10);
+    } };
+    let more = !here_n && said.is_none() && filejobs::several(s, 11).is_ok_and(|v| v.len() > 10);
     let mut bad = Vec::new();
     for p in &v {
         if let Err(e) = send(p) {
@@ -871,14 +887,14 @@ pub fn share(s: &Step) -> Did {
     if mail {
         let addr = mail_of(s.slot("to")).unwrap_or_default();
         let who = named(s.slot("to"));
-        return file_for(s, move |p| {
-            let name = file_label(&p);
-            let h = match compose_mail(&addr, p.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().as_str(), "Here it is.", false) {
+        return files_for(s, move |v| {
+            let (name, p) = (files_label(&v), &v[0]);
+            let h = match compose_mail(&addr, p.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().as_str(), if v.len() > 1 { "Here they are." } else { "Here it is." }, false) {
                 Ok(h) => h,
                 Err(e) => return Did::Cant(e),
             };
             ui::focus_main(h);
-            if let Err(e) = paste_file(&p) {
+            if let Err(e) = paste_files(&v) {
                 return Did::Cant(e);
             }
             if addr.is_empty() {
@@ -892,14 +908,14 @@ pub fn share(s: &Step) -> Did {
         Err(d) => return d,
     };
     let s2 = s.clone();
-    file_for(s, move |p| match open_chat(c, s2.slot("to")) {
+    files_for(s, move |v| match open_chat(c, s2.slot("to")) {
         Ok(Opened::Which(l)) => Did::Choose(format!("Which {}?", named(s2.slot("to"))), l.into_iter().take(5).map(|n| { let s = with(&s2, "to", &n); (n, Box::new(move || share(&s)) as Act) }).collect()),
         Ok(Opened::Chat(h, who, sure)) => {
             if !ui::focus_kind(h, false) && !ui::typing_spot() {
                 return Did::Cant(format!("The chat is open, but I can't find where to write in {}.", c.label));
             }
-            match paste_file(&p) {
-                Ok(()) => sure_then_send(h, file_label(&p), who, c.label.into(), sure, "enter"),
+            match paste_files(&v) {
+                Ok(()) => sure_then_send(h, files_label(&v), who, c.label.into(), sure, "enter"),
                 Err(e) => Did::Cant(e),
             }
         }
@@ -915,7 +931,7 @@ pub fn attach(s: &Step) -> Did {
     if !is_mail(&f) && chat_in(&f).is_none() && !f.browser() {
         return Did::Cant(format!("{} isn't a mail or chat app. Open the email first.", f.app));
     }
-    file_for(s, move |p| {
+    files_for(s, move |v| {
         if crate::win::foreground_hwnd() != f.hwnd {
             control::focus(f.hwnd);
             pause(400);
@@ -923,8 +939,8 @@ pub fn attach(s: &Step) -> Did {
         if !ui::typing_spot() && !ui::focus_kind(f.hwnd, false) {
             ui::focus_main(f.hwnd);
         }
-        match paste_file(&p) {
-            Ok(()) => Did::Done(format!("Attached {}.", file_label(&p))),
+        match paste_files(&v) {
+            Ok(()) => Did::Done(format!("Attached {}.", files_label(&v))),
             Err(e) => Did::Cant(e),
         }
     })

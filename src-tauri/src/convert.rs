@@ -5,7 +5,8 @@
 //   images            → the `image` crate, in-process (always available, nothing to install)
 //   audio / video     → FFmpeg            (if installed: `winget install Gyan.FFmpeg`)
 //   markup documents  → pandoc            (if installed: `winget install JohnMacFarlane.Pandoc`)
-//   office documents  → LibreOffice       (if installed: `winget install TheDocumentFoundation.LibreOffice`)
+//   office documents  → the Office on the PC (office.rs), else LibreOffice (`winget install TheDocumentFoundation.LibreOffice`)
+//   PDF → Word        → the same two
 // External tools are found on PATH (plus the usual install folders) and run without a console window.
 
 use serde::Serialize;
@@ -16,27 +17,27 @@ use std::process::{Command, Stdio};
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 // Formats the `image` crate can read / write (see Cargo features).
-const IMG_IN: &[&str] = &["png", "jpg", "jpeg", "jfif", "webp", "bmp", "gif", "tif", "tiff", "ico", "tga", "qoi", "pnm", "ppm", "pgm", "pbm"];
+pub const IMG_IN: &[&str] = &["png", "jpg", "jpeg", "jfif", "webp", "bmp", "gif", "tif", "tiff", "ico", "tga", "qoi", "pnm", "ppm", "pgm", "pbm"];
 const IMG_OUT: &[&str] = &["png", "jpg", "webp", "bmp", "gif", "tiff", "ico"];
 // Images only FFmpeg can decode.
-const IMG_FF_IN: &[&str] = &["avif", "heic", "heif", "jxl"];
+pub const IMG_FF_IN: &[&str] = &["avif", "heic", "heif", "jxl"];
 
-const VIDEO_IN: &[&str] = &["mp4", "mkv", "mov", "avi", "webm", "wmv", "flv", "m4v", "mpeg", "mpg", "3gp", "ts", "mts", "m2ts", "ogv"];
+pub const VIDEO_IN: &[&str] = &["mp4", "mkv", "mov", "avi", "webm", "wmv", "flv", "m4v", "mpeg", "mpg", "3gp", "ts", "mts", "m2ts", "ogv"];
 const VIDEO_OUT: &[&str] = &["mp4", "mkv", "webm", "mov", "avi", "gif"];
-const AUDIO_IN: &[&str] = &["mp3", "wav", "flac", "aac", "m4a", "ogg", "oga", "opus", "wma", "aiff", "aif", "amr"];
+pub const AUDIO_IN: &[&str] = &["mp3", "wav", "flac", "aac", "m4a", "ogg", "oga", "opus", "wma", "aiff", "aif", "amr"];
 const AUDIO_OUT: &[&str] = &["mp3", "wav", "flac", "m4a", "ogg", "opus"];
 
 const PANDOC_IN: &[&str] = &["md", "markdown", "docx", "odt", "html", "htm", "epub", "rst", "tex", "org", "txt", "rtf", "ipynb"];
 const PANDOC_OUT: &[&str] = &["docx", "odt", "html", "md", "epub", "rtf", "txt"];
-const LO_WRITER: &[&str] = &["doc", "docx", "odt", "rtf", "txt", "wpd", "pages"];
-const LO_CALC: &[&str] = &["xls", "xlsx", "ods", "csv"];
-const LO_IMPRESS: &[&str] = &["ppt", "pptx", "odp", "key"];
+pub const LO_WRITER: &[&str] = &["doc", "docx", "odt", "rtf", "txt", "wpd", "pages"];
+pub const LO_CALC: &[&str] = &["xls", "xlsx", "ods", "csv"];
+pub const LO_IMPRESS: &[&str] = &["ppt", "pptx", "odp", "key"];
 
 fn has(list: &[&str], ext: &str) -> bool {
     list.contains(&ext)
 }
 
-fn ext_of(p: &Path) -> String {
+pub fn ext_of(p: &Path) -> String {
     p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
 }
 
@@ -102,7 +103,7 @@ fn pandoc() -> Option<PathBuf> {
     })
 }
 
-fn soffice() -> Option<PathBuf> {
+pub fn soffice() -> Option<PathBuf> {
     find_on_path("soffice.exe").or_else(|| {
         ["ProgramFiles", "ProgramFiles(x86)"].iter().find_map(|v| {
             let p = PathBuf::from(std::env::var_os(v)?).join("LibreOffice\\program\\soffice.exe");
@@ -209,7 +210,10 @@ pub fn targets(path: &str) -> Targets {
         if ff() { out.extend(VIDEO_OUT); out.extend(["mp3", "m4a", "wav"]); } else { missing = Some("FFmpeg"); }
     } else if has(AUDIO_IN, e) {
         if ff() { out.extend(AUDIO_OUT); } else { missing = Some("FFmpeg"); }
+    } else if e == "pdf" {
+        if crate::office::can(e, "docx") || soffice().is_some() { out.push("docx"); }
     } else {
+        out.extend(crate::office::formats(e));
         let lo = soffice().is_some();
         let pd = pandoc().is_some();
         if lo && has(LO_WRITER, e) { out.extend(["pdf", "docx", "odt", "rtf", "txt", "html"]); }
@@ -260,7 +264,9 @@ pub fn convert(path: &str, to: &str) -> Result<String, String> {
     let e = ext.as_str();
     let dst = out_path(src, &to);
 
-    let res = if has(IMG_IN, e) && has(IMG_OUT, &to) {
+    let res = if e == "pdf" || crate::office::can(e, &to) {
+        by_office(src, &dst, &to)
+    } else if has(IMG_IN, e) && has(IMG_OUT, &to) {
         image_convert(src, &dst, &to)
     } else if has(IMG_FF_IN, e) {
         // FFmpeg decodes (avif/heic/jxl) to a temp PNG, then the image path encodes it.
@@ -305,8 +311,22 @@ pub fn open_upright(src: &Path) -> Result<image::DynamicImage, String> {
     Ok(img)
 }
 
+/// The same for any picture, phone formats (HEIC, AVIF) included, when FFmpeg is there to read them.
+pub fn open_any(src: &Path) -> Result<image::DynamicImage, String> {
+    if !has(IMG_FF_IN, &ext_of(src)) {
+        return open_upright(src);
+    }
+    if ffmpeg().is_none() {
+        return Err("need:FFmpeg".into());
+    }
+    let tmp = temp(".png");
+    let r = ffmpeg_convert(src, &tmp, "png").and_then(|_| open_upright(&tmp));
+    let _ = std::fs::remove_file(&tmp);
+    r
+}
+
 /// A temp name of its own for each job: several files can be converting at once.
-fn temp(ext: &str) -> PathBuf {
+pub fn temp(ext: &str) -> PathBuf {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     std::env::temp_dir().join(format!("deskbud-convert-{}-{n}{ext}", std::process::id()))
@@ -335,7 +355,7 @@ fn image_convert(src: &Path, dst: &Path, to: &str) -> Result<(), String> {
     img.save_with_format(dst, fmt).map_err(|e| format!("Couldn't write the image: {e}"))
 }
 
-fn flatten_white(img: &image::DynamicImage) -> image::RgbImage {
+pub fn flatten_white(img: &image::DynamicImage) -> image::RgbImage {
     let rgba = img.to_rgba8();
     image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
         let [r, g, b, a] = rgba.get_pixel(x, y).0;
@@ -368,7 +388,12 @@ fn ffmpeg_convert(src: &Path, dst: &Path, to: &str) -> Result<(), String> {
     let bin = ffmpeg().ok_or("FFmpeg isn't installed")?;
     let mut c = Command::new(bin);
     c.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"]).arg(src);
-    let a: &[&str] = match to {
+    c.args(ff_args(to)).arg(dst);
+    run(c, "FFmpeg")
+}
+/// How FFmpeg writes each format.
+pub fn ff_args(to: &str) -> &'static [&'static str] {
+    match to {
         // video
         "mp4" | "mov" => &["-c:v", "libx264", "-preset", "medium", "-crf", "22", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"],
         // MKV holds almost anything: just rewrap, instant (but not a camera's time code or sensor data)
@@ -386,9 +411,7 @@ fn ffmpeg_convert(src: &Path, dst: &Path, to: &str) -> Result<(), String> {
         // still images FFmpeg decodes (avif/heic/jxl): first frame only
         "png" | "jpg" | "bmp" | "tiff" | "webp" | "ico" => &["-frames:v", "1", "-update", "1"],
         _ => &[],
-    };
-    c.args(a).arg(dst);
-    run(c, "FFmpeg")
+    }
 }
 
 fn pandoc_convert(src: &Path, dst: &Path, to: &str) -> Result<(), String> {
@@ -401,6 +424,21 @@ fn pandoc_convert(src: &Path, dst: &Path, to: &str) -> Result<(), String> {
     run(c, "pandoc")
 }
 
+/// Your own Office first (it knows its files best), else LibreOffice. "need:": neither is there.
+pub fn by_office(src: &Path, dst: &Path, to: &str) -> Result<(), String> {
+    let mut why = None;
+    if crate::office::can(&ext_of(src), to) {
+        match crate::office::convert(src, dst, to, &crate::filedo::stopped) {
+            Err(e) if e != crate::filedo::STOPPED && soffice().is_some() => why = Some(e),
+            r => return r,
+        }
+    }
+    if soffice().is_none() {
+        return Err("need:LibreOffice".into());
+    }
+    libreoffice_convert(src, dst, to).map_err(|e| why.unwrap_or(e))
+}
+
 fn libreoffice_convert(src: &Path, dst: &Path, to: &str) -> Result<(), String> {
     let bin = soffice().ok_or("LibreOffice isn't installed")?;
     // LibreOffice picks the output name itself (<stem>.<ext>) inside --outdir, so convert in a
@@ -411,7 +449,9 @@ fn libreoffice_convert(src: &Path, dst: &Path, to: &str) -> Result<(), String> {
     let mut c = Command::new(bin);
     // A separate profile lets this run even while the user has LibreOffice open.
     let profile = format!("-env:UserInstallation=file:///{}", tmp.join("profile").to_string_lossy().replace('\\', "/"));
-    c.arg(profile).args(["--headless", "--norestore", "--convert-to", to, "--outdir"]).arg(&tmp).arg(src);
+    c.arg(profile);
+    if ext_of(src) == "pdf" { c.arg("--infilter=writer_pdf_import"); } // (else it opens as a drawing)
+    c.args(["--headless", "--norestore", "--convert-to", to, "--outdir"]).arg(&tmp).arg(src);
     let r = run(c, "LibreOffice").and_then(|_| {
         let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         let made = tmp.join(format!("{stem}.{to}"));

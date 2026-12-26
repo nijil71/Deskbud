@@ -208,6 +208,44 @@ const BREAKS: [keyof Settings["reminders"], string, string][] = [
   ["water", "droplet", "Drink water"], ["stretch", "stretch", "Stand & stretch"], ["eyes", "eye", "Eye break (20-20-20)"], ["posture", "chair", "Posture check"],
 ];
 
+/** the usual questions on forms; ai/forms.rs knows other ways to say them */
+const DETAILS: [string, string][] = [
+  ["Full name", "text"], ["Email", "email"], ["Phone", "tel"], ["Date of birth", "date"], ["Street", "text"], ["Address line 2", "text"],
+  ["City", "text"], ["State", "text"], ["Postcode", "text"], ["Country", "text"], ["Company", "text"], ["Job title", "text"],
+];
+async function bindDetails() {
+  const box = $("#mdl"), list = await invoke<[string, string][]>("my_details").catch(() => [] as [string, string][]);
+  if (!box.isConnected) return;
+  const line = (name: string, value: string, type: string, own: boolean) => {
+    const el = document.createElement("div");
+    el.className = "setting";
+    el.innerHTML = `<label class="grow">${esc(name)}</label>${own ? `<button class="mini" title="Remove">${icon("x")}</button>` : ""}<input type="${type}" maxlength="400" autocomplete="off" spellcheck="false" style="width:230px">`;
+    const inp = el.querySelector("input")!;
+    el.dataset.name = name;
+    inp.value = value;
+    inp.setAttribute("aria-label", name);
+    inp.onchange = () => void keep();
+    const x = el.querySelector("button");
+    if (x) x.onclick = () => { el.remove(); void keep(); };
+    box.append(el);
+    return inp;
+  };
+  const keep = async () => {
+    const all = [...box.querySelectorAll<HTMLElement>("[data-name]")].map((e) => [e.dataset.name!, e.querySelector("input")!.value.trim()]).filter((x) => x[1]);
+    try { await invoke("my_details_keep", { list: all }); toast("Saved on this PC"); } catch (e) { toast(String(e)); }
+  };
+  for (const [n, type] of DETAILS) line(n, list.find((x) => x[0] === n)?.[1] ?? "", type, false);
+  for (const [n, v] of list) if (!DETAILS.some((x) => x[0] === n)) line(n, v, "text", true);
+  const add = () => {
+    const k = $<HTMLInputElement>("#mdk"), n = k.value.trim();
+    if (!n) { k.focus(); return; }
+    const have = [...box.querySelectorAll<HTMLElement>("[data-name]")].find((e) => e.dataset.name!.toLowerCase() === n.toLowerCase());
+    k.value = "";
+    (have?.querySelector("input") ?? line(n, "", "text", true)).focus();
+  };
+  $("#mdadd").onclick = add;
+  $<HTMLInputElement>("#mdk").onkeydown = (e) => { if (e.key === "Enter") add(); };
+}
 function workdayHtml() {
   const R = S.reminders;
   const opts = [10, 15, 20, 30, 45, 50, 60, 90, 120];
@@ -246,6 +284,10 @@ function workdayHtml() {
       <p class="muted">He holds up a sign 5 min and 1 min before each meeting, with a <b>Join</b> button for Teams, Zoom, Meet and Webex links. Declined, cancelled and "free" ones are skipped.</p>
     </section>
     <section class="card">
+      <h3>${icon("bookmark")} Your place</h3>
+      <div class="setting"><span class="grow">Hold my place when I'm pulled away${hint("After a call or a break: where you were, and a button back.", "He remembers the window you were working in and the few steps before it, and shows them when you're back from a call of 2 minutes or more, or a break of 10. Right-click → Hold my place leaves yourself a line first. It uses window titles only: no pictures, nothing you type. Chats, mail, private windows, remote desktops and the words you ignore in My day are left out. The steps are kept in memory; while you're away, the window's name and your line are saved on this PC so an update can't lose them.")}</span><label class="switch"><input type="checkbox" id="plc" ${S.place ? "checked" : ""}><i></i></label></div>
+    </section>
+    <section class="card">
       <h3>${icon("coffee")} Start-of-day brief</h3>
       <div class="setting"><span class="grow">Brief me when my day starts${hint("One bubble: meetings, free time, GitHub and unpushed work, weather.", "Early in each working day: the meetings ahead and how long you'll be in calls, your longest free stretch, GitHub things waiting for you, repos with unpushed work, and the weather. Right-click → Today's brief shows it any time.")}</span><label class="switch"><input type="checkbox" id="brf" ${S.brief ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">End it with a fun fact${hint("A new one each day, from Wikipedia.", "One of Wikipedia's \"Did you know\" facts, never the same one twice until you've seen them all. They come with the app, so nothing is fetched. Click it to read the article.")}</span><label class="switch"><input type="checkbox" id="brff" ${S.briefFact ? "checked" : ""}><i></i></label></div>
@@ -267,6 +309,7 @@ function bindWorkday() {
   $$("[data-on]").forEach((c) => ((c as HTMLInputElement).onchange = () => { R[c.dataset.on as keyof typeof R].on = (c as HTMLInputElement).checked; save(); }));
   $$("[data-test]").forEach((b) => (b.onclick = () => lab("__remind", b.dataset.test)));
   $<HTMLInputElement>("#brf").onchange = (e) => { S.brief = (e.target as HTMLInputElement).checked; save(); };
+  $<HTMLInputElement>("#plc").onchange = (e) => { S.place = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#brff").onchange = (e) => { S.briefFact = (e.target as HTMLInputElement).checked; save(); };
   $("#madd").onclick = () => {
     const t = $<HTMLInputElement>("#mt").value, n = $<HTMLInputElement>("#mn").value.trim() || "Meeting";
@@ -1379,6 +1422,12 @@ async function settings() {
       ${row("Start with Windows", "", sw("as", auto))}
       ${row("Hide from screen sharing", hint("Calls, recordings and screenshots won't see him. You still will.", "Turn this off to record or screenshot him."), sw("hcap", S.hideFromCapture))}
       ${row("Hide during fullscreen & presentations", "", sw("hf", S.hideFullscreen))}
+    </section>
+    <section class="card" id="mydet">
+      <h3>${icon("user")} My details</h3>
+      <p class="muted">For filling in forms: select or drop a PDF form and say “fill this in”. He shows you every answer first. Kept encrypted on this PC. He only puts them in the copy he makes for you.</p>
+      <div id="mdl"></div>
+      <div class="row gap"><input id="mdk" placeholder="Something else, like Member number" aria-label="Name of a new detail" maxlength="60" style="flex:1"><button class="btn" id="mdadd">Add</button></div>
     </section>`)}
 
     ${group("buddy", `
@@ -1412,6 +1461,7 @@ async function settings() {
       ${row("Roam around & climb windows", "", sw("ro", S.roam))}
       ${row("Smooth movement", hint("Smoother walking and climbing. Turn off if anything looks odd.", "He moves inside a see-through window that covers his screen, instead of the window moving with him."), sw("smv", S.smoothMove))}
       ${row("React to my desktop", hint("He grabs files you copy, catches downloads and screenshots, holds up a USB stick when you plug it in.", "Plus: sweeps up when you empty the Recycle Bin, warns when your drive is nearly full or the internet drops, and points out Caps Lock. Each comes with buttons: zip what you copied, eject the drive, open the download."), sw("desk", S.deskReact))}
+      ${row("Catch due dates", hint("A bill, contract or ticket lands in Downloads: he offers to remind you before its date.", "He reads new PDFs and Word files there, on this PC only. You can also select or drop one and ask “when is this due?”"), sw("due", S.dueDates))}
       ${row("Stay on one screen", hint("With more than one monitor, he stays where you put him.", "No wandering over and no following you. Drag him to another screen and he stays there instead."), sw("one", S.oneScreen))}
       ${row("Daily life", hint("He gets bored, curious or tired, and does something about it.", "A coffee by the clock, a book in his favourite spot (where you pet him most), a wander, a visit to your window, a nap. Off: he just picks little things at random."), sw("life", S.life))}
       ${row("Dance to music", hint("Dances to the beat of whatever's playing.", "To find the beat he listens to your PC's sound output while music plays; it's analysed in memory and never recorded, stored or sent. Never during calls."), sw("dnc", S.dance))}
@@ -1654,6 +1704,9 @@ async function settings() {
   chk("#hcap", (v) => (S.hideFromCapture = v));
   chk("#hf", (v) => (S.hideFullscreen = v));
 
+  // ---- My details
+  void bindDetails();
+
   // ---- Buddy
   $<HTMLInputElement>("#un").onchange = (e) => { S.userName = (e.target as HTMLInputElement).value.trim().slice(0, 30); save(); toast("Nice to meet you!"); };
   $<HTMLInputElement>("#bd").onchange = (e) => { const v = (e.target as HTMLInputElement).value; S.birthday = v ? v.slice(5) : ""; save(); };
@@ -1672,6 +1725,7 @@ async function settings() {
   chk("#ro", (v) => (S.roam = v));
   chk("#one", (v) => (S.oneScreen = v));
   chk("#desk", (v) => (S.deskReact = v));
+  chk("#due", (v) => (S.dueDates = v));
   chk("#life", (v) => (S.life = v));
   chk("#dnc", (v) => (S.dance = v));
   chk("#sing", (v) => (S.singAlong = v));
@@ -2166,6 +2220,7 @@ function labTab() {
     ["Hobbies", [["read", "book", "Read"], ["juggle", "juggle", "Juggle"], ["music", "headphones", "Music"], ["doodle", "pencil", "Doodle"], ["yoyo", "yoyo", "Yo-yo"], ["coffee", "coffee", "Coffee"], ["magic", "wand", "Magic"], ["news", "news", "Newspaper"], ["__news", "news", "HN headlines"], ["holdPhone", "phone", "Phone", { text: "Scrolling…" }]]],
     ["Work", [["__nudge", "dot", "Keep-alive nudge"], ["focus", "laptop", "Focus"], ["breakTime", "leaf", "Break"], ["drink", "droplet", "Water"], ["eyeBreak", "glasses", "Eye break", { secs: 6 }], ["posture", "chair", "Posture"], ["holdSign", "sign", "Sign", { text: "Standup!" }], ["holdNote", "note", "Note", { text: "Buy milk" }]]],
     ["Crazy", [["rocket", "rocket", "Jetpack", { text: "Nailed it." }], ["headspin", "music", "Headspin", { text: "🕺" }], ["dvd", "monitor", "DVD bounce"], ["zoomies", "walk", "Zoomies"], ["ninja", "eyeOff", "Ninja"], ["fireworks", "sparkles", "Fireworks"], ["onFire", "zap", "On fire", { text: "You're on fire 🔥" }], ["yeet", "trash", "Yeet"]]],
+    ["Your place", [["yourPlace", "bookmark", "Your place"], ["holdPlace", "bookmark", "Hold it"]]],
     ["Desk", [["grab", "folder", "Grab a copy", { prop: "folder" }], ["catchDrop", "download", "Catch a download", { prop: "box" }], ["driveIn", "plug", "USB in"], ["driveOut", "plug", "USB out"], ["sweep", "trash", "Sweep the bin"], ["netDown", "plug", "Internet down"]]],
     ["System", [["sweaty", "thermo", "High CPU", { cpu: 93 }], ["heavyBox", "box", "High RAM", { mem: 94 }], ["lowBattery", "batteryLow", "Low battery", { pct: 12 }], ["charging", "charging", "Charging"], ["camera", "camera", "Camera"], ["catchPaper", "paper", "Clipboard", { text: "copied text" }], ["__weather", "cloud", "Weather"], ["weather", "rain", "Rain", { kind: "rain", text: "Rainy!" }], ["weather", "snow", "Snow", { kind: "snow", text: "Snow!" }], ["weather", "sun", "Sunny", { kind: "sun", text: "Sunny!" }]]],
   ];

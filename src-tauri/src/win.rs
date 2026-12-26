@@ -960,6 +960,14 @@ pub fn remote_window(h: isize) -> bool {
     is_remote_desktop(&exe) || ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe", "arc.exe"].contains(&exe.as_str()) && names_remote_desktop(&window_title(HWND(h as *mut _)))
 }
 
+/// Is this still the window it was? Closed windows' handles get reused, so its program must match too.
+pub fn window_there(h: isize, exe: &str) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(HWND(h as *mut c_void), Some(&mut pid)) };
+    h != 0 && pid != 0 && !exe.is_empty() && process_name(pid).eq_ignore_ascii_case(exe) && !remote_window(h)
+}
+
 /// Whether some text names a remote desktop client ("close horizon", "type into citrix").
 pub fn names_remote_desktop(text: &str) -> bool {
     let l = text.to_lowercase();

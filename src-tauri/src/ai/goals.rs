@@ -442,7 +442,15 @@ fn names_a_file(s: &Step) -> bool {
 /// "Print the invoice": that file. "Print this": what's in front.
 pub fn print(s: &Step) -> Did {
     let copies = tasks::number(s.slot("n")).unwrap_or(1).max(1);
-    if !names_a_file(s) {
+    let v = filejobs::picked(s);
+    if v.len() > 1 && copies == 1 {
+        if v.len() > 20 { return Did::Cant(format!("You've selected {} files, and I print 20 at most in one go.", v.len())) }
+        return yes_or_no(&format!("Print {} files ({}…)?", v.len(), v.iter().take(3).map(|p| file_label(p)).collect::<Vec<_>>().join(", ")), move || {
+            let ok = v.iter().filter(|p| { let ok = !called_off() && crate::win::shell_verb(&p.to_string_lossy(), "print"); pause(1500); ok }).count();
+            if ok == v.len() { Did::Done(format!("{ok} files are on their way to the printer.")) } else { Did::Cant(format!("{ok} of {} went to the printer.", v.len())) }
+        });
+    }
+    if v.is_empty() && !names_a_file(s) {
         return keys("ctrl+p", &match copies {
             1 => "Here's the print window.".to_string(),
             n => format!("Here's the print window. Put {n} in for the copies."),

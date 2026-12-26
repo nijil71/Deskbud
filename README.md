@@ -44,7 +44,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 | Pet him | Rub the cursor back and forth over his head |
 | Move him | Drag him. Throw him if you like, he bounces |
 | Search apps, folders, the web | Press **Ctrl + Alt + Space** anywhere |
-| Convert a file | Drop it on him and press **Convert…** |
+| Merge, shrink, split, resize or convert files | Drop them on him and say how you want them: "merge, under 2 MB" |
 | Copy text from the screen | Right-click → **Copy text**, then select an area |
 | Focus for 10, 15, 45… minutes | **Right-click** → pick a length under the Focus tile |
 | Make him quiet | Right-click → **Quiet**: for an hour, until tomorrow, or always |
@@ -59,6 +59,7 @@ That's it. He starts with Windows from now on (you can turn that off in Settings
 - **Self-care reminders.** Water, stretching, 20-20-20 eye breaks and posture, each on its own schedule and only while you're at the desk. They wait for a natural pause, so they don't land mid-sentence.
 - **Smoother calls.** During a call he turns down OneDrive, game launchers, builds and other background hogs (Windows' Efficiency mode), and gives them their speed back afterwards. Your music pauses when the call starts and plays again when it ends.
 - **Meeting warnings with a Join button.** He reads your calendar (classic Outlook just works; Google, iCloud and the new Outlook through a calendar link) and holds up a sign 5 minutes and 1 minute before each meeting, with **Join** for Teams, Zoom and Meet links. Or quick-add "14:30 Standup".
+- **He holds your place.** Back from a call or a break, he shows what you were in the middle of, the steps that led there and the line you left yourself, with a button that takes you back.
 - **Start-of-day brief.** When your day starts: the meetings ahead and how long you'll be in calls, your longest free stretch, GitHub things waiting for you and repos with unpushed work, in one bubble. Right-click → **Today's brief** any time.
 - **A shelf for files.** Drop files on him to hold them, then drag them back out onto any folder, email or chat when you need them.
 - **Convert files.** Images, audio, video and documents. The original is never overwritten.
@@ -105,7 +106,7 @@ Some features use free tools. When one is needed, the buddy offers to install it
 | For | Install |
 |---|---|
 | Audio and video conversion | `winget install Gyan.FFmpeg` |
-| Document conversion (docx, xlsx, pptx → pdf…) | `winget install TheDocumentFoundation.LibreOffice` or `winget install JohnMacFarlane.Pandoc` |
+| Document conversion (docx, xlsx, pptx → pdf, pdf → docx…) without Microsoft Office | `winget install TheDocumentFoundation.LibreOffice` or `winget install JohnMacFarlane.Pandoc` |
 | Video downloads | `winget install yt-dlp.yt-dlp` |
 
 ## Privacy
@@ -126,9 +127,11 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 | Your own cloud model | Only if you choose a cloud API in Settings → AI | The service you chose (the text, files or messages that helper works on) | Choose Deskbud's model or a local one |
 | GitHub alerts | Every 3 minutes, only if you switch them on | GitHub, through the GitHub CLI with your own sign-in (your pull requests, reviews asked of you, and the main branch of repos you work in here) | Settings → GitHub |
 
-**Read on your PC only:** with classic Outlook open, today's and tomorrow's meeting times, titles, locations and Teams links (never the body), kept in memory.
+**Read on your PC only:** the first pages of new PDFs and Word files in Downloads, to catch due dates (Settings → Catch due dates; only a reminder you say yes to is kept). with classic Outlook open, today's and tomorrow's meeting times, titles, locations and Teams links (never the body), kept in memory.
 
 **Stored only on your PC**, in `%APPDATA%\com.deskbud.app\`: settings (including any calendar link you add), notes, meetings, mood, and the optional activity diary (app and site names plus time spent, never window contents). Backups of the last 7 days sit next to it in `backups\`.
+
+**Encrypted:** the details you save for filling in forms, for your Windows account on this PC only.
 
 **Never stored:** clipboard history lives in memory and is gone when Deskbud quits, except clips you pin, which are saved encrypted (Windows DPAPI) so only your account on this PC can read them. Passwords copied from a password manager, and text that looks like an API key or token, are never added to it. "Type along" counts keystrokes but never records which keys. Text shortcuts (off unless you switch them on) keep only the last few characters you type, in memory, to spot a shortcut, and forget them on any click, window switch or pause. "Dance to music" listens to your PC's sound output only while a song is playing (never during calls) to find the beat: it's analysed in memory a few milliseconds at a time and never recorded, stored or sent.
 

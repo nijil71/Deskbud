@@ -53,6 +53,8 @@ const PDF: &[&str] = &["pdf"];
 const IMAGE: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "avif", "tif", "tiff"];
 const VIDEO: &[&str] = &["mp4", "mkv", "mov", "avi", "webm", "m4v", "wmv"];
 const AUDIO: &[&str] = &["mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "wma"];
+/// a voice note, a screen or a meeting
+const RECORDING: &[&str] = &["mp4", "mkv", "mov", "avi", "webm", "m4v", "wmv", "mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "wma"];
 const SHEET: &[&str] = &["xls", "xlsx", "xlsm", "csv", "ods"];
 const SLIDES: &[&str] = &["ppt", "pptx", "odp", "key"];
 const WORD: &[&str] = &["doc", "docx", "odt", "rtf"];
@@ -71,6 +73,7 @@ fn kind(t: &str) -> Kind {
         (&["pdf"], Kind::Ext(PDF)),
         (&["photo", "picture", "pic", "image", "screenshot", "png", "jpg", "jpeg", "gif"], Kind::Ext(IMAGE)),
         (&["video", "movie", "clip", "film", "mp4"], Kind::Ext(VIDEO)),
+        (&["recording"], Kind::Ext(RECORDING)),
         (&["song", "audio", "music", "mp3", "track"], Kind::Ext(AUDIO)),
         (&["spreadsheet", "excel", "sheet", "csv", "xlsx", "workbook"], Kind::Ext(SHEET)),
         (&["presentation", "slide", "powerpoint", "deck", "slideshow", "pptx"], Kind::Ext(SLIDES)),
@@ -216,10 +219,17 @@ fn span(when: &str) -> Option<(SystemTime, SystemTime)> {
     Some((at(day_number(year, 1, 1)), at(day_number(year + 1, 1, 1))))
 }
 
+/// What a folder is called, without the words around it.
+fn bare(name: &str) -> String {
+    plain(name).trim_start_matches("my ").trim_start_matches("the ").trim_end_matches(" folder").trim().to_string()
+}
 /// A folder by what you call it.
 fn folder(name: &str) -> Option<PathBuf> {
-    let p = plain(name);
-    let p = p.trim_start_matches("my ").trim_start_matches("the ").trim_end_matches(" folder").trim();
+    let p = bare(name);
+    known(&p).unwrap_or_else(|| look_for(&p))
+}
+/// The ones he knows without looking. None: he has to look.
+fn known(p: &str) -> Option<Option<PathBuf>> {
     let real = |n: &str| Some(PathBuf::from(doer::user_folder(n))).filter(|d| d.is_dir());
     let special = match p {
         "desktop" => real("Desktop"),
@@ -232,21 +242,24 @@ fn folder(name: &str) -> Option<PathBuf> {
         _ => None,
     };
     if special.is_some() {
-        return special;
+        return Some(special);
     }
     if let Some(d) = p.strip_suffix(" drive").filter(|d| d.len() == 1 && d.chars().all(|c| c.is_ascii_alphabetic())) {
-        return Some(PathBuf::from(format!("{}:\\", d.to_uppercase()))).filter(|d| d.is_dir());
+        return Some(Some(PathBuf::from(format!("{}:\\", d.to_uppercase()))).filter(|d| d.is_dir()));
     }
     if ["it", "that", "there", "this", "here"].contains(&p) {
-        return last().and_then(|l| if l.is_dir() { Some(l) } else { l.parent().map(Path::to_path_buf) });
+        return Some(last().and_then(|l| if l.is_dir() { Some(l) } else { l.parent().map(Path::to_path_buf) }));
     }
-    if p.is_empty() {
-        return None;
-    }
+    p.is_empty().then_some(None)
+}
+fn is_called(n: &str, p: &str) -> bool {
+    n == p || format!(" {n} ").contains(&format!(" {p} "))
+}
+fn look_for(p: &str) -> Option<PathBuf> {
     let mut best: Option<(bool, SystemTime, PathBuf)> = None;
     each(&mut |f, md| {
         let n = if md.is_dir() { plain(&called(f)) } else { return };
-        if n == p || format!(" {n} ").contains(&format!(" {p} ")) {
+        if is_called(&n, p) {
             let x = (n == p, md.modified().unwrap_or(SystemTime::UNIX_EPOCH), f.to_path_buf());
             if best.as_ref().is_none_or(|b| (x.0, x.1) > (b.0, b.1)) {
                 best = Some(x);
@@ -254,6 +267,27 @@ fn folder(name: &str) -> Option<PathBuf> {
         }
     });
     best.map(|b| b.2)
+}
+
+pub fn is_folder(name: &str) -> bool {
+    // (looking takes a walk through your folders: not for half a page of text)
+    if name.len() > 80 || name.split_whitespace().count() > 8 { return false }
+    let p = bare(name);
+    if let Some(k) = known(&p) { return k.is_some() }
+    // (one sentence asks about many of its words: he looks through your folders once for all of them)
+    let mut n = NAMES.lock().unwrap();
+    if n.as_ref().is_none_or(|n| n.0.elapsed() > std::time::Duration::from_secs(5)) {
+        let mut v = std::collections::HashSet::new();
+        each(&mut |f, md| if md.is_dir() { v.insert(plain(&called(f))); });
+        *n = Some((std::time::Instant::now(), v));
+    }
+    n.as_ref().is_some_and(|n| n.1.iter().any(|x| is_called(x, &p)))
+}
+/// The names of your folders, for a few seconds.
+static NAMES: std::sync::Mutex<Option<(std::time::Instant, std::collections::HashSet<String>)>> = std::sync::Mutex::new(None);
+/// There's a new folder: look again.
+pub fn new_names() {
+    *NAMES.lock().unwrap() = None;
 }
 
 /// Everything in your own folders, a few folders deep.
@@ -343,6 +377,7 @@ fn no_folder(n: &str) -> Did {
 
 /// "Open my resume", "show me the newest photo".
 pub fn open(s: &Step) -> Did {
+    if let [p] = &picked(s)[..] { return show(p) }
     if let (true, Some(p)) = (names_nothing(s), last()) {
         return show(&p);
     }
@@ -383,6 +418,34 @@ pub fn show(p: &Path) -> Did {
     note(p);
     if crate::win::shell_open(&p.to_string_lossy()) { Did::Opened(format!("Opening {}.", called(p))) } else { Did::Cant(format!("{} didn't open.", called(p))) }
 }
+/// "Send this to Anna", "move these to Taxes": the files selected in the window you're in (picked.rs).
+/// Empty: nothing is, or that's not what was said. Never from the phone or in an automation.
+pub fn picked(s: &Step) -> Vec<PathBuf> {
+    // what the job before it made (toolbox.rs)
+    let own = s.slot(PATHS);
+    if !own.is_empty() { return own.lines().map(PathBuf::from).filter(|p| p.exists()).collect() }
+    if super::voice::for_phone() || !points(s) { return Vec::new() }
+    let v = crate::picked::selected(super::screen::front().map(|f| f.hwnd)).unwrap_or_default();
+    // ("send these photos": with a PDF among them, that isn't what's meant)
+    let k = s.slot("kind").trim_end_matches('s').to_string();
+    let fits = |p: &PathBuf| is_kind(&k, &p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()) != Some(false);
+    if k.is_empty() || v.iter().all(fits) { v } else { Vec::new() }
+}
+/// The exact files a step is about, set by code. (A model's `key=value` can't have a "=" in its key.)
+pub const PATHS: &str = "=paths";
+pub fn as_paths(v: &[PathBuf]) -> String {
+    v.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n")
+}
+const POINTS: &[&str] = &["this", "these", "those", "selected", "highlighted"];
+fn points(s: &Step) -> bool {
+    let name = plain(s.slot("name"));
+    let said = plain(&s.said);
+    s.slot("folder").is_empty() && s.slot("when").is_empty()
+        && name.split(' ').all(|w| POINTS.contains(&w) || ["", "it", "that", "them", "the", "file", "files"].contains(&w) || is_kind(w, "exe") == Some(false))
+        && (said.split(' ').chain(name.split(' ')).any(|w| POINTS.contains(&w)))
+        // ("move the pdf to this folder" points at the folder)
+        && ![" this folder", " this week", " this month", " this year"].iter().any(|x| said.contains(x))
+}
 fn names_nothing(s: &Step) -> bool {
     s.slot("name").is_empty() && s.slot("kind").is_empty() && s.slot("when").is_empty() || ["it", "that", "this"].contains(&plain(s.slot("name")).as_str())
 }
@@ -397,6 +460,11 @@ pub fn one(s: &Step, q: &str, f: std::sync::Arc<dyn Fn(PathBuf) -> Did + Send + 
         note(&p);
         f(p)
     };
+    match &picked(s)[..] {
+        [] => {}
+        [p] => return go(p.clone()),
+        v => return Did::Cant(format!("You've selected {} files, and I do that with one at a time.", v.len())),
+    }
     if let (true, Some(p)) = (names_nothing(s), last()) {
         return go(p);
     }
@@ -550,6 +618,7 @@ pub fn new_folder(s: &Step) -> Did {
     match job("mkdir", &p, "") {
         Ok(_) => {
             note(&p);
+            new_names();
             undo_as(vec![(p, None)], &name, "the new folder");
             Did::Done(format!("Made {name} in {}.", called(&d)))
         }
@@ -564,6 +633,8 @@ enum Chosen {
 }
 /// The files an order is about: one, the newest, or all of them.
 fn chosen(s: &Step) -> Chosen {
+    let v = picked(s);
+    if !v.is_empty() { return Chosen::These(v) }
     if names_nothing(s) && s.slot("folder").is_empty() {
         return last().map_or(Chosen::No(Did::Model), |p| Chosen::These(vec![p]));
     }
@@ -695,6 +766,13 @@ pub fn trash(s: &Step) -> Did {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_points_at_a_file() {
+        let s = |said: &str, slots: &[(&str, &str)]| Step { said: said.into(), intent: "share".into(), slots: slots.iter().map(|x| (x.0.into(), x.1.into())).collect(), sure: 1.0 };
+        for (t, l) in [("send this to anna", vec![]), ("email this to anna", vec![("name", "this")]), ("send these photos to mum", vec![("kind", "photos")]), ("move the selected files to taxes", vec![("name", "selected files")]), ("print this pdf", vec![("name", "it"), ("kind", "pdf")])] { assert!(points(&s(t, &l)), "{t}") }
+        for (t, l) in [("send it to anna", vec![("name", "it")]), ("send the budget to anna, this is urgent", vec![("name", "budget")]), ("move the report to this folder", vec![]), ("send the photos from this week to anna", vec![("kind", "photos")]), ("send this week's report", vec![("when", "this week")])] { assert!(!points(&s(t, &l)), "{t}") }
+    }
 
     fn step(intent: &str, slots: &[(&str, &str)]) -> Step {
         Step { said: String::new(), intent: intent.into(), slots: slots.iter().map(|s| (s.0.to_string(), s.1.to_string())).collect(), sure: 1.0 }

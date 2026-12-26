@@ -23,6 +23,8 @@ export interface SayOpts {
   /** Runs each time the bubble is put on screen, with the bubble: wire up rows and sliders here, not
    *  after say(), so a bubble that waited its turn (or came back) still works. */
   onShow?: (el: HTMLElement) => void;
+  /** Runs when it leaves the screen, whichever way (a button, a click, its time, another bubble). */
+  onHide?: () => void;
   /** Don't bring it back if something more important takes its place (a list you opened yourself). */
   once?: boolean;
 }

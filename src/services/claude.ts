@@ -92,6 +92,7 @@ export function fmtDur(ms: number) {
 export class ClaudeWatcher {
   private started = new Map<string, number>(); // session → when the current task began
   private stoppedAt = new Map<string, number>(); // session → when it last finished
+  private projects = new Map<string, string>(); // session → its project
   private live = new Map<string, ClaudeSession>(); // working or waiting right now
   private wins = new Map<string, number>(); // session → its window
   private open = new Map<string, Map<string, ClaudeEvent>>(); // session → its calls that haven't finished
@@ -112,6 +113,7 @@ export class ClaudeWatcher {
   handle(e: ClaudeEvent): { kind: "done" | "needs"; dur?: number } | null {
     const key = e.session || e.project;
     if (e.win && (e.event === "prompt" || !this.wins.has(key))) this.wins.set(key, e.win);
+    if (e.project) this.projects.set(key, e.project);
     const cur = this.live.get(key);
     if (cur) cur.seen = e.ts;
     if (e.event === "prompt" || e.event === "stop" || e.event === "end") this.open.delete(key);
@@ -144,7 +146,7 @@ export class ClaudeWatcher {
       return null;
     }
     if (e.event === "end") {
-      this.started.delete(key); this.live.delete(key); this.stoppedAt.delete(key); this.wins.delete(key); this.finished.delete(key);
+      this.started.delete(key); this.live.delete(key); this.stoppedAt.delete(key); this.wins.delete(key); this.finished.delete(key); this.projects.delete(key);
       if (this.leadKey === key) this.leadKey = "";
       return null;
     }
@@ -184,6 +186,13 @@ export class ClaudeWatcher {
   isWaiting(key: string) { return this.live.get(key)?.state === "waiting"; }
   /** The only live session in its window (a window can hold several, in tabs). */
   aloneIn(win: number, key: string) { return ![...this.live.keys()].some((k) => k !== key && this.windowOf(k) === win); }
+
+  /** Since then: the projects Claude finished in, and the ones where it's waiting for you now. */
+  news(since: number): { done: string[]; waiting: string[] } {
+    const waiting = this.sessions().filter((s) => s.state === "waiting").map((s) => s.project || "Claude");
+    const done = [...this.stoppedAt].filter(([k, ts]) => ts >= since && !this.live.has(k)).map(([k]) => this.projects.get(k) || "Claude");
+    return { done: [...new Set(done)], waiting: [...new Set(waiting)] };
+  }
 
   /** When a session last finished (0: none yet). */
   get lastStopAt() { return Math.max(0, ...this.stoppedAt.values()); }

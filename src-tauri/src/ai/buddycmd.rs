@@ -658,7 +658,7 @@ fn save() {
         let _ = std::fs::write(file(), s);
     }
 }
-fn add(at: u64, what: &str) {
+pub(super) fn add(at: u64, what: &str) {
     TIMERS.lock().unwrap().push(Timer { at, what: what.to_string(), every: None });
     save();
 }

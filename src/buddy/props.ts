@@ -26,6 +26,17 @@ export const HAND_PROPS: Record<string, Prop> = {
     <path d="M0 -20 q-12 -4 -22 0 v24 q10 -4 22 0z" ${P} ${S}/>
     <path d="M0 -20 q12 -4 22 0 v24 q-10 -4 -22 0z" ${P} ${S}/>
     <path d="M-17 -12 q7 -2 13 0 M-17 -6 q7 -2 13 0 M4 -12 q7 -2 13 0 M4 -6 q7 -2 13 0" fill="none" ${S} stroke-width="1.4"/>` },
+  // your place (anims/place.ts): the book shut on its ribbon, and open where the ribbon lies
+  bookShut: { upright: true, svg: `
+    <rect x="-18" y="-25" width="36" height="29" rx="3" ${P} ${S}/>
+    <path d="M-12 -25 v29" ${S} stroke-width="1.8"/>
+    <path d="M3 -27 v26 l4.5 -4.5 l4.5 4.5 v-26z" ${A} ${S} stroke-width="2"/>` },
+  bookPlace: { upright: true, svg: `
+    <path d="M0 -25 q-15 -5 -28 0 v29 q13 -5 28 0z" ${P} ${S}/>
+    <path d="M0 -25 q15 -5 28 0 v29 q-13 -5 -28 0z" ${P} ${S}/>
+    <path d="M-22 -16 q8 -2 16 0 M-22 -9 q8 -2 16 0 M-22 -2 q8 -2 13 0 M6 -2 q8 -2 13 0" fill="none" ${S} stroke-width="1.5"/>
+    <path d="M6 -16 h16 M6 -9 h11" stroke="var(--accent)" stroke-width="5" stroke-linecap="round" opacity=".55"/>
+    <path d="M-3 -26 v39 l3 -3.5 l3 3.5 v-39z" ${A} ${S} stroke-width="1.8"/>` },
   newspaper: { upright: true, svg: `<g transform="translate(0,-4) scale(1.45,1.12)">
     <path d="M-30 -40 l29 3 v42 l-29 -3z" ${P} ${S} stroke-width="2.4"/>
     <path d="M30 -40 l-29 3 v42 l29 -3z" ${P} ${S} stroke-width="2.4"/>

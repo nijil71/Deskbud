@@ -32,7 +32,8 @@ pub fn on() -> bool {
     !dir().join("off").exists() && file().is_some()
 }
 /// What the model was trained to read and do beyond the seven lines, from `<model>.json` next to it:
-/// {"screens": true, "saved": true, "write": true}. A model without the file gets only the seven.
+/// {"screens": true, "saved": true, "write": true}; "tools": it uses plugged-in tools, file jobs and
+/// spreadsheets in one line (`use`, `make`, `table`). A model without the file gets only the seven.
 pub fn can(what: &str) -> bool {
     let Some(f) = file() else { return false };
     std::fs::read_to_string(f.with_extension("json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).is_some_and(|v| v[what] == true)
@@ -333,7 +334,10 @@ fn situation(heard: &str, done: &str) -> Option<String> {
     let saved = if can("saved") { nearest(heard).iter().map(|(n, t)| format!("{n} = {t}")).collect::<Vec<_>>().join("; ") } else { String::new() };
     let saved = if saved.is_empty() { String::new() } else { format!("\nsaved: {saved}") };
     let done = if done.is_empty() { String::new() } else { format!("\ndone: {done}") };
-    Some(format!("{}{saved}{done}\nasked: {}\nheard: {}", start(&screen), dash(asked), heard.to_lowercase().trim()))
+    // the plugged-in tools whose words you said (plugs.rs), for a model that learned to use them
+    let tools = if can("tools") { super::plugs::shown(heard) } else { String::new() };
+    let tools = if tools.is_empty() { String::new() } else { format!("\ntools: {tools}") };
+    Some(format!("{}{saved}{done}{tools}\nasked: {}\nheard: {}", start(&screen), dash(asked), heard.to_lowercase().trim()))
 }
 
 /// front, open and view.
@@ -394,7 +398,7 @@ pub fn read(heard: &str) -> Option<Read> {
 }
 /// …also what it's less sure of, where a guess is asked about and never just done.
 pub fn read_from(heard: &str, least: f32) -> Option<Read> {
-    let r = ask(least, || situation(heard, "")).or_else(|| plainly(heard).or_else(|| to_phone(polite(&super::callname::plain(heard)))).map(|_| Read { lines: Vec::new(), sure: 0.0, took: Duration::ZERO }))?;
+    let r = ask(least, || situation(heard, "")).or_else(|| plainly(heard).or_else(|| to_phone(polite(&super::callname::plain(heard)))).or_else(|| wont(heard)).map(|_| Read { lines: Vec::new(), sure: 0.0, took: Duration::ZERO }))?;
     as_said(heard, r)
 }
 /// "Close all windows but keep Notepad open", "minimize everything except the browser".
@@ -447,6 +451,12 @@ pub(super) fn how_to(heard: &str) -> bool {
 fn polite(t: &str) -> &str {
     ["please ", "no ", "ok ", "okay ", "wait ", "oh ", "hey ", "buddy ", "and ", "but "].iter().fold(t, |t, l| t.strip_prefix(l).unwrap_or(t))
 }
+/// "Don't close the notes": what comes after it is something he'd do, so the answer is that he won't.
+fn wont(heard: &str) -> Option<String> {
+    let p = super::callname::plain(heard);
+    let rest = ["dont ", "don't ", "do not ", "never "].iter().find_map(|n| polite(&p).strip_prefix(n))?;
+    (super::control::claims(rest) || super::voicecmd::parse(rest, &super::voicecmd::ctx(None)).is_some()).then(|| "say | text=OK, I won't.".into())
+}
 /// "Send me the zebra parade plan on my phone": the file it names. Only your own linked chat gets it.
 fn to_phone(t: &str) -> Option<String> {
     let t = ["can you ", "could you ", "please "].iter().fold(t, |t, l| t.strip_prefix(l).unwrap_or(t));
@@ -470,6 +480,9 @@ fn as_said(heard: &str, r: Read) -> Option<Read> {
         return Some(Read { lines: vec!["say | text=OK, I won't.".into()], sure: 0.95, ..r });
     }
     if r.sure < 0.8 {
+        if let Some(l) = wont(heard) {
+            return Some(Read { lines: vec![l], sure: 0.95, ..r });
+        }
         if let Some(l) = to_phone(t) {
             return Some(Read { lines: vec![l], sure: 0.7, ..r }); // (asked first)
         }
@@ -480,7 +493,7 @@ fn as_said(heard: &str, r: Read) -> Option<Read> {
             return Some(Read { lines: vec![format!("file_ask | ask=how many{rest}")], sure: r.sure.max(0.8), ..r });
         }
     }
-    if how_to(heard) && !r.lines.iter().any(|l| talk(&parse(l).0) || ["where", "web", "look", "file_ask", "calc"].contains(&parse(l).0.as_str())) {
+    if how_to(heard) && !r.lines.iter().any(|l| talk(&parse(l).0) || ["where", "web", "look", "file_ask", "calc", "table", "use"].contains(&parse(l).0.as_str())) {
         // (typed: "Take a screenshot?")
         return Some(Read { sure: r.sure.min(0.55), ..r });
     }
@@ -523,6 +536,30 @@ pub fn tell(text: &str, task: &str, most: u32, on: &mut dyn FnMut(&str) -> bool)
     }
     let body = json!({ "messages": [{ "role": "system", "content": super::textfx::SYSTEM }, { "role": "user", "content": super::textfx::user_turn(text, task) }], "temperature": 0, "max_tokens": most, "stream": true, "chat_template_kwargs": { "enable_thinking": false } }).to_string();
     engine::stream(PORT, "/v1/chat/completions", &body, Duration::from_secs(40), &mut |v| v["choices"][0]["delta"]["content"].as_str().is_none_or(&mut *on))
+}
+/// How files dropped on him should end up, in words the rules (filedo.rs) don't know. He asks before he
+/// does it: it leaves details out at times.
+pub fn file_want(text: &str, files: &str) -> Option<serde_json::Value> {
+    let (yes, words, n) = (json!({ "type": "boolean", "enum": [true] }), json!({ "type": "string", "maxLength": 30 }), json!({ "type": "integer" }));
+    let schema = json!({ "type": "object", "additionalProperties": false, "properties": {
+        "no": yes, "one": yes, "pages": words, "without": yes, "split": yes, "turn": { "enum": [90, 180, 270] },
+        "to": { "enum": ["pdf", "jpg", "png", "webp", "gif", "mp4", "mp3", "wav", "docx"] },
+        "w": n, "h": n, "percent": n, "most": words, "least": words, "smaller": yes, "from": n, "until": n, "mute": yes } });
+    form(include_str!("file_want.txt").trim(), &format!("{files}: {}", text.chars().take(300).collect::<String>()), schema, 90)
+}
+/// It fills in a form: the answer has the shape of `schema`. What's in it still has to be checked.
+pub fn form(system: &str, user: &str, schema: serde_json::Value, most: u32) -> Option<serde_json::Value> {
+    if !on() {
+        return None;
+    }
+    AHEAD_OF.fetch_add(1, Ordering::SeqCst);
+    if !up() {
+        return None;
+    }
+    let body = json!({ "messages": [{ "role": "system", "content": system }, { "role": "user", "content": user }], "temperature": 0, "max_tokens": most, "chat_template_kwargs": { "enable_thinking": false },
+        "response_format": { "type": "json_schema", "json_schema": { "name": "out", "schema": schema } } }).to_string();
+    let v = engine::post_json(PORT, "/v1/chat/completions", &body, Duration::from_secs(45)).ok()?;
+    serde_json::from_str(v["choices"][0]["message"]["content"].as_str()?).ok()
 }
 /// `least`: less sure than this, its answer isn't used. It only gets less sure as it writes, so then it
 /// stops there (one went on for 5 s to come out 10% sure, 2026-12-23).
@@ -751,6 +788,8 @@ mod tests {
     #[ignore]
     fn reads_orders() {
         let screen = "front: Brave | Inbox - Gmail\nopen: Brave (YouTube, Docs, Calendar), Teams (General), Notepad (notes.txt), File Explorer (Downloads)\nview: button Compose | link Inbox | link Sent | link Drafts | edit Search mail | button Settings | button Reply | button Forward | button Archive | button Delete | tab Primary | tab Promotions | button Refresh page";
+        let other = std::env::var("MIND_SCREEN").map(|s| s.replace(" / ", "\n")).ok(); // ("front: File Explorer | Taxes / open: - / view: -")
+        let screen = other.as_deref().unwrap_or(screen);
         let (mut right, mut all, mut unsure) = (0, 0, 0);
         for l in std::fs::read_to_string(std::env::var("MIND_ORDERS").unwrap()).unwrap().lines() {
             let Some((t, want)) = l.split_once('\t') else { continue };
@@ -797,6 +836,13 @@ mod tests {
         crate::odd::each("all_but", &|t: &str| { let _ = all_but(&format!("close all but {t}")); });
     }
     /// What the live test of 2026-12-24 got wrong.
+    #[test]
+    fn a_dont_he_isnt_sure_of() {
+        for (t, w) in [("don't close the scratch test box", true), ("Please do not mute it", true), ("never lock the pc", true), ("don't know what to do", false), ("do not disturb", false), ("close teams", false)] {
+            assert_eq!(wont(t).is_some(), w, "{t}");
+        }
+        crate::odd::each("wont", &|t: &str| { let _ = wont(&format!("don't {t}")); });
+    }
     #[test]
     fn to_your_phone_and_do_i_have() {
         let weak = |l: &str| Read { lines: vec![l.into()], sure: 0.36, took: Duration::ZERO };

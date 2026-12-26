@@ -471,6 +471,17 @@ fn handle(m: &Value, gen: u64) {
             }
         }
     }
+    // files by name, a spreadsheet question, a plugged-in tool (toolbox.rs)
+    if !text.starts_with('/') && !super::claude::conversing() {
+        if let Some(t) = super::toolbox::hear(&text, true).and_then(|d| phone_did(m, d)) {
+            remember(true, &text);
+            if !t.is_empty() {
+                remember(false, &t);
+                reply_done(m, &t);
+            }
+            return;
+        }
+    }
     // "…and send me a screenshot": first that, then the picture
     if let Some((first, shot)) = then_shot(&text) {
         log(&format!("first {first:?}, then a screenshot"));
@@ -4131,6 +4142,9 @@ pub(super) fn by_voice(ask: &str, unsure: bool) -> Voiced {
     carry(ask, Plan { ask: ask.to_string(), ..p }, unsure)
 }
 
+/// Nothing in it he knows. (Typed, he asks what you mean instead: voice.rs)
+pub(super) const LOST: &str = "I didn't get that one. Try saying it another way?";
+
 /// Sending things to your phone makes no sense here: files open instead.
 fn carry(ask: &str, p: Plan, unsure: bool) -> Voiced {
     // the same again, once you've said yes
@@ -4230,7 +4244,7 @@ fn carry(ask: &str, p: Plan, unsure: bool) -> Voiced {
                 }
                 _ => true,
             };
-            let lost = || Voiced::Cant("I didn't get that one. Try saying it another way?".into());
+            let lost = || Voiced::Cant(LOST.into());
             match wanted(ask, &p.text) {
                 o if too_much(&o, ask) => if asks { return doer() } else { lost() },
                 Outcome::Run(c) if !meant(&c) => lost(),

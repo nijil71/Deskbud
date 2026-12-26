@@ -874,6 +874,34 @@ fn mistake(h: &Heard) {
 
 fn answer(h: &Heard) -> End {
     MIND_KNEW.set(false);
+    // "merge these", with files just dropped on him (filedo.rs): theirs, unless he's waiting for an answer
+    if (h.named || h.near) && WAITING.lock().unwrap().is_none() {
+        // "merge these and email it to Anna": before the first half is taken for all of it
+        if let Some(d) = super::toolbox::chain(&bare(&h.text), false) {
+            show(json!({ "ev": "heard", "text": h.text }));
+            return settle(d);
+        }
+        // "make these one PDF" with files selected in Explorer: those (toolbox.rs)
+        let these = match crate::filedo::heard(&bare(&h.text)) {
+            None => match super::toolbox::these(bare(&h.text).trim_end_matches(['.', '!', '?'])) { Some(Err(e)) => return settle(Did::Cant(e)), x => x.and_then(Result::ok) },
+            x => x,
+        };
+        if let Some((paths, want)) = these {
+            if let Some(app) = APP.get().cloned() {
+                std::thread::spawn(move || {
+                    // (after his "On it", or that would cover the result of a quick one)
+                    std::thread::sleep(Duration::from_millis(900));
+                    let _ = app.emit_to("main", "file-said", json!({ "paths": paths, "want": want }));
+                });
+                return End::Done("On it.".into());
+            }
+        }
+        // files by name, a spreadsheet question, a plugged-in tool (toolbox.rs)
+        if let Some(d) = super::toolbox::hear(&bare(&h.text), false) {
+            show(json!({ "ev": "heard", "text": h.text }));
+            return settle(d);
+        }
+    }
     mistake(h);
     super::mind::said(&h.text);
     let asked = ASKED.swap(false, Ordering::SeqCst);
@@ -1285,7 +1313,7 @@ fn after(t: String) -> End {
 fn go_on(e: End) -> End {
     let t = match e {
         End::Asked | End::Later => return e,
-        End::Done(t) if !t.starts_with("OK, I left it") => t,
+        End::Done(t) if !t.contains("OK, I left it") => t,
         e => {
             *REST.lock().unwrap() = None;
             return e;
@@ -1419,7 +1447,7 @@ fn carry_on(heard: &str, mut said: Vec<String>, done: usize, failed: Option<Stri
 fn settle(d: Did) -> End {
     match d {
         Did::Done(t) | Did::Opened(t) => End::Done(t),
-        Did::Cant(t) if t.starts_with("OK, I left it") => End::Done(t),
+        Did::Cant(t) if t.contains("OK, I left it") => End::Done(t),
         Did::Cant(t) => End::Huh(t),
         Did::Say(o) => quick(&o).unwrap_or_else(|| End::Huh(format!("I couldn't work out how to do “{o}”."))),
         Did::Screen(a) => {
@@ -1595,6 +1623,10 @@ fn ask_away(q: &str, w: Wait) -> Option<Wait> {
     })
 }
 /// A step for your phone: done, or not, or a question with what each answer does.
+/// What's being done now was asked from your phone.
+pub(super) fn for_phone() -> bool {
+    PHONE.with(|p| p.borrow().is_some())
+}
 pub(super) fn from_phone(d: Did) -> Did {
     away(Box::new(move || settle(d)))
 }
@@ -1644,6 +1676,14 @@ pub(super) fn bubble(ev: &str, text: &str) {
     show(json!({ "ev": ev, "text": text }));
 }
 /// A question of his own, nothing you'd just said.
+/// What came of something you did with the mouse (a button on his bubble): his question, or how it went.
+pub fn shown(d: Did) {
+    match d {
+        Did::Choose(q, v) => put(&q, v, 120_000),
+        Did::Done(t) | Did::Cant(t) | Did::Opened(t) => finished(&t),
+        _ => {}
+    }
+}
 pub(super) fn put(q: &str, v: Vec<(String, tasks::Act)>, ms: u64) {
     let v = v.into_iter().map(|(n, f)| (n, Box::new(move || then(settle(f()))) as Do)).collect();
     ask_ms(q, v, ms);
@@ -1690,6 +1730,8 @@ fn ask(q: &str, v: Vec<(String, Do)>) -> End {
     ask_ms(q, v, ms)
 }
 fn ask_ms(q: &str, v: Vec<(String, Do)>, ms: u64) -> End {
+    // (a whole form to check takes longer to read than "Print it?")
+    let ms = ms.max(q.chars().count() as u64 * 250).min(180_000);
     let Some(Wait::Pick(v)) = ask_away(q, Wait::Pick(v)) else { return End::Asked };
     *QUESTION.lock().unwrap() = q.to_string();
     show(json!({ "ev": "ask", "text": q, "options": v.iter().map(|x| &x.0).collect::<Vec<_>>(), "ms": ms }));
@@ -2316,7 +2358,11 @@ fn think(text: &str, unsure: bool) -> End {
     }
     // (you want to be told how: not one of your files opened because it's called that)
     if by_hand() && unsure && super::mind::how_to(text) {
-        return lost(text, "");
+        let q = format!("search google for {}", text.trim_end_matches(['.', '?', '!']));
+        return ask("I'm not sure how. Shall I look it up on the web?", vec![
+            ("Yes".into(), Box::new(move || then(quick(&q).unwrap_or_else(|| End::Huh("The browser didn't open.".into()))))),
+            ("No".into(), Box::new(|| "OK, I left it.".into())),
+        ]);
     }
     // about what you're looking at: the one that can look at it. ("It's too loud in here" isn't:
     // the model here tells which, in about a second)
@@ -2360,6 +2406,7 @@ fn came(v: Voiced, text: &str) -> End {
             ASKED.store(t.trim_end().ends_with('?'), Ordering::SeqCst);
             End::Done(t)
         }
+        Voiced::Cant(t) if t == agent::LOST => lost(text, &t),
         Voiced::Cant(t) => End::Huh(t),
         Voiced::Pick(q, v) => ask(&q, v),
         // typed, "Shall I do that?" asks nothing: he doesn't know what "that" is

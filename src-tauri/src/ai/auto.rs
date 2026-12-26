@@ -18,7 +18,7 @@ use super::happens::{self, cap, describe, you, It, Seen};
 use super::orders::Step;
 use super::tasks::{self, Act, Did};
 use super::when::{self, Found, Moment, Rule};
-use super::{agent, buddycmd, filejobs, mind, voice};
+use super::{agent, buddycmd, filejobs, mind, toolbox, voice};
 use crate::win;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -274,13 +274,13 @@ fn power(s: &Step) -> Option<(Cmd, &'static str)> {
 }
 /// He'll ask before this one, every time it runs (people.rs, filejobs.rs and tasks.rs do the asking).
 fn asks(s: &Step) -> bool {
-    ["message", "email", "reply", "forward", "share", "send", "call", "meet", "mail", "file_trash", "empty_bin", "uninstall", "print"].contains(&s.intent.as_str())
+    ["message", "email", "reply", "forward", "share", "send", "call", "meet", "mail", "file_trash", "empty_bin", "uninstall", "print", "use"].contains(&s.intent.as_str())
 }
 /// Needs the screen: windows to open or work in. The rest is done quietly, locked or not.
 fn on_screen(s: &Step) -> bool {
     const QUIET: &[&str] = &[
         "tell", "to_phone", "speak", "volume_set", "volume_up", "volume_down", "mute", "unmute", "dark_on", "dark_off", "bt_on", "bt_off", "wifi_on", "wifi_off", "bright_set", "bright_up", "bright_down", "mic_mute", "mic_unmute", "media_toggle", "media_next", "media_prev", "screen_off", "lock", "empty_bin", "sleep", "restart",
-        "shutdown", "signout", "kill", "file_new", "file_rename", "file_move", "file_copy", "file_trash", "switch_on", "switch_off", "app_vol", "note", "remind", "wallpaper", "zip", "win_close", "weather", "clock", "battery", "disk", "uptime", "wait", "event",
+        "shutdown", "signout", "kill", "file_new", "file_rename", "file_move", "file_copy", "file_trash", "switch_on", "switch_off", "app_vol", "note", "remind", "wallpaper", "zip", "win_close", "weather", "clock", "battery", "disk", "uptime", "wait", "event", "make", "table", "use",
     ];
     if s.intent != "words" {
         return !QUIET.contains(&s.intent.as_str());
@@ -353,6 +353,9 @@ fn plan_any(doing: &str, ms: &[Moment]) -> Result<Vec<Step>, String> {
 }
 /// Each part known on its own, or all of it as one ("search for salt and pepper").
 fn by_rules(doing: &str, ms: &[Moment]) -> Option<Vec<Step>> {
+    if let Some(s) = tool(doing, ms) {
+        return Some(vec![s]);
+    }
     let mut flat = doing.trim().to_string();
     for s in [". ", ", and then ", " and then ", ", then ", " then ", ", and ", ", "] {
         flat = flat.replace(s, " and ");
@@ -380,7 +383,10 @@ fn by_rules(doing: &str, ms: &[Moment]) -> Option<Vec<Step>> {
             }
             None => p,
         };
-        let s = one_part(p, ms).or_else(|| again.and_then(|a| one_part(&a, ms)))?;
+        // what a file job made is "it" from then on
+        let made: Vec<Moment> = if out.iter().any(|s| s.intent == "make") { vec![Moment { on: "file".into(), ..Default::default() }] } else { Vec::new() };
+        let ms = if made.is_empty() { ms } else { &made[..] };
+        let s = tool(p, ms).or_else(|| one_part(p, ms)).or_else(|| again.and_then(|a| one_part(&a, ms)))?;
         // (somebody's words can hold an "and": those are read whole)
         if ["message", "email", "reply"].contains(&s.intent.as_str()) || s.intent == "words" && ["type ", "write ", "search ", "google "].iter().any(|v| plain(&s.said).starts_with(v)) && i + 1 < parts.len() {
             return None;
@@ -388,6 +394,11 @@ fn by_rules(doing: &str, ms: &[Moment]) -> Option<Vec<Step>> {
         out.push(s);
     }
     Some(out)
+}
+/// A file job, a question about a spreadsheet, a plugged-in tool (toolbox.rs).
+fn tool(p: &str, ms: &[Moment]) -> Option<Step> {
+    let file = ms.iter().find(|m| ["download", "file", "screenshot"].contains(&m.on.as_str()));
+    toolbox::as_step(p).or_else(|| toolbox::as_step_for(p, file.map(|m| if m.on == "screenshot" { "image" } else { m.of.as_str() })?))
 }
 fn one_part(p: &str, ms: &[Moment]) -> Option<Step> {
     let s = own(p, ms).or_else(|| {
@@ -505,6 +516,7 @@ fn step_says(s: &Step, ms: &[Moment]) -> String {
             if p.contains(" unmute ") { format!("unmute {app}") } else if p.contains(" mute ") { format!("mute {app}") } else if s.slot("n").is_empty() { you(&s.said) } else { format!("set {app}'s sound to {}", s.slot("n")) }
         }
         "words" => you(&s.said),
+        "make" | "table" | "use" if s.sure == 1.0 => you(&s.said),
         "read_aloud" if brings(ms) => "read it out loud".into(),
         "open" if s.slot("app") == "it" => "open it".into(),
         "win_close" if !s.slot("app").is_empty() => format!("close {}", s.slot("app")),
@@ -781,6 +793,38 @@ fn moved_to(f: &std::path::Path) -> PathBuf {
     }
     p
 }
+/// File jobs under way: until they're done, a new file may be one of theirs.
+static MAKING: AtomicU64 = AtomicU64::new(0);
+struct Making;
+impl Making {
+    fn new() -> Making {
+        MAKING.fetch_add(1, Ordering::SeqCst);
+        Making
+    }
+}
+impl Drop for Making {
+    fn drop(&mut self) {
+        MAKING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+/// What such jobs made, the last 500, kept over restarts: never the start of the same job again.
+fn made_file() -> PathBuf {
+    file().with_file_name("automation-files.json")
+}
+fn made_before() -> Vec<PathBuf> {
+    std::fs::read_to_string(made_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+fn made_now(l: &[PathBuf]) {
+    OURS.lock().unwrap().extend(l.iter().map(|p| (p.clone(), Instant::now())));
+    let mut v = made_before();
+    v.retain(|p| !l.contains(p));
+    v.extend(l.iter().cloned());
+    let n = v.len().saturating_sub(500);
+    v.drain(..n);
+    if let Ok(t) = serde_json::to_string(&v) {
+        let _ = std::fs::write(made_file(), t);
+    }
+}
 static LATELY: Mutex<Option<HashMap<u64, VecDeque<Instant>>>> = Mutex::new(None);
 const HOURLY: usize = 60;
 
@@ -968,7 +1012,7 @@ fn in_sight() -> bool {
     voice::app().and_then(|a| a.get_webview_window("main")).is_some_and(|w| w.is_visible().unwrap_or(false))
 }
 fn ready(j: &Job) -> bool {
-    if super::doer::busy() || voice::occupied() {
+    if super::doer::busy() || voice::occupied() || j.it.file.is_some() && MAKING.load(Ordering::SeqCst) > 0 {
         return false;
     }
     if j.hand {
@@ -1008,7 +1052,7 @@ fn running() {
         }
         if let Some(f) = &mut j.it.file {
             let mut o = OURS.lock().unwrap();
-            o.retain(|x| x.1.elapsed() < Duration::from_secs(120));
+            o.retain(|x| x.1.elapsed() < Duration::from_secs(600));
             if o.iter().any(|x| x.0 == *f) {
                 continue;
             }
@@ -1081,6 +1125,22 @@ fn go(mut r: Run) {
             r.said.push(t);
             continue;
         }
+        // (on its own, too: a video takes minutes)
+        if s.intent == "make" {
+            let busy = Making::new();
+            std::thread::spawn(move || {
+                voice::stoppable();
+                let (d, made) = toolbox::make_now(&s, r.it.file.as_deref(), &made_before());
+                made_now(&made);
+                // "…and send it to my phone": what came out
+                if let [one] = &made[..] {
+                    r.it.file = Some(one.clone());
+                }
+                drop(busy);
+                took(r, d);
+            });
+            return;
+        }
         let d = special(&s, &r.it).unwrap_or_else(|| voice::one_step(&s, !r.steps.is_empty()));
         return took(r, d); // (it goes on from there)
     }
@@ -1130,7 +1190,7 @@ fn finish(r: Run, end: Result<(), String>) {
         remove(r.auto.id);
     }
     // what it did, in a small bubble; when it only told you something, you've read that already
-    let told = r.auto.steps.iter().any(|s| tasks::tells(s) || s.intent == "weather" || s.intent == "words" && ["tell me ", "what"].iter().any(|w| plain(&s.said).starts_with(w)));
+    let told = r.auto.steps.iter().any(|s| tasks::tells(s) || ["weather", "use"].contains(&s.intent.as_str()) || s.intent == "words" && ["tell me ", "what"].iter().any(|w| plain(&s.said).starts_with(w)));
     if ok && told {
         tell_you(&text, false);
     } else if !ok && !left_it {
@@ -1214,7 +1274,9 @@ fn filled(a: &Auto, it: &It) -> Vec<Step> {
     const IT: &[&str] = &["it", "that", "this", "them", "the message", "the email", "the link", "the text", "that link", "the mail", "that message", "that text"];
     let known: Vec<String> = a.when.iter().flat_map(|m| plain(&m.of).split(' ').map(String::from).collect::<Vec<_>>()).collect();
     a.steps.iter().cloned().map(|mut s| {
-        if it.file.is_some() && (s.intent.starts_with("file_") || ["find", "print", "unzip", "zip", "share", "attach", "wallpaper"].contains(&s.intent.as_str())) {
+        // ("merge the last two PDFs" is about more than the one that came)
+        let many = !s.slot("n").is_empty() || s.intent == "make" && filejobs::plural(&s);
+        if it.file.is_some() && !many && (s.intent.starts_with("file_") || ["find", "print", "unzip", "zip", "share", "attach", "wallpaper", "make", "table"].contains(&s.intent.as_str())) {
             // "move the invoice to Bills", when an invoice came: this one, not the newest of them
             let v = plain(&format!("{} {} {}", s.slot("name"), s.slot("kind"), s.slot("when")));
             let same = |w: &str| ["", "it", "that", "this", "file", "the", "new", "newest", "latest", "last", "download", "downloaded", "just", "a", "one", "screenshot"].contains(&w) || known.iter().any(|k| k == w || k.trim_end_matches('s') == w.trim_end_matches('s'));
@@ -1425,6 +1487,10 @@ mod tests {
             ("when i unlock the pc empty the recycle bin", "When you unlock the PC: empty the Recycle Bin. Every time. I'll ask you before I do that, each time."),
             ("when i lock the pc mute it and when i unlock the pc unmute it", "When you lock the PC: mute it. Every time.\nWhen you unlock the PC: unmute it. Every time."),
             ("when i open spotify text me", "When spotify opens: message your phone. Just once."),
+            ("every friday at five merge the last two PDFs, under 2 MB", "Every friday at five: merge the last two PDFs, under 2 MB."),
+            ("when a PDF lands in Downloads make it under 1 MB and send it to my phone", "When a PDF finishes downloading: make it under 1 MB and send it to your phone. Every time."),
+            ("when i take a screenshot turn it into a jpg", "When you take a screenshot: turn it into a jpg. Every time."),
+            ("every monday at nine tell me how much is food in budget.xlsx", "Every monday at nine: tell you how much is food in budget.xlsx."),
             ("open chrome", "-"),
         ] {
             let got = cards(t);
@@ -1452,6 +1518,10 @@ mod tests {
         assert_eq!((s[0].slot("name"), s[0].slot("to")), ("it", "Bills"));
         let s = filled(&a("file_move", &[("name", "budget"), ("to", "Bills")], "pdf"), &f);
         assert_eq!(s[0].slot("name"), "budget", "another file");
+        let s = filled(&a("make", &[("kind", "pdf"), ("result", "make it smaller")], "pdf"), &f);
+        assert_eq!(s[0].slot("name"), "it");
+        let s = filled(&a("make", &[("kind", "pdfs"), ("n", "2"), ("result", "merge them")], "pdf"), &f);
+        assert_eq!((s[0].slot("name"), s[0].slot("kind")), ("", "pdfs"));
         // a message fills in "it", and never who it goes to
         let t = It { text: "send this to bob".into(), ..Default::default() };
         let s = filled(&a("message", &[("to", "anna"), ("text", "it")], ""), &t);

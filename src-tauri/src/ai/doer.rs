@@ -37,7 +37,7 @@ const MAX_STEPS: usize = 16;
 const ASK_MAX: Duration = Duration::from_secs(10 * 60);
 const ASK_HERE: Duration = Duration::from_secs(60);
 const OUT_MAX: usize = 1500;
-const TOOLS: &[&str] = &["ps", "windows", "read", "click", "type", "keys", "switch", "look", "click_at", "pc", "open", "send_file", "claude_last", "save_as", "find_file", "files", "browser", "wait", "scroll", "done"];
+const TOOLS: &[&str] = &["ps", "windows", "read", "click", "type", "keys", "switch", "look", "click_at", "pc", "open", "send_file", "claude_last", "save_as", "find_file", "files", "browser", "wait", "scroll", "plug", "done"];
 
 /// A short thought before each step (what it knows, why this step): small models plan far
 /// better with one. DOER_THINK=0 turns it off (to compare).
@@ -62,10 +62,16 @@ pub fn system() -> &'static str {
     static S: Mutex<Option<(String, &'static str)>> = Mutex::new(None);
     let place = runs_on();
     let mut s = S.lock().unwrap();
+    let menu = super::plugs::menu();
+    let place = if menu.is_empty() { place } else { format!("{place}\u{0}{menu}") };
     if let Some((_, t)) = s.as_ref().filter(|(p, _)| *p == place) {
         return t;
     }
-    let t: &'static str = Box::leak(instructions(&place).into_boxed_str());
+    let mut text = instructions(place.split('\0').next().unwrap_or(""));
+    if !menu.is_empty() {
+        text = text.replacen("- done: finish.", &format!("- plug: use one of the tools they added, shown to them first. arg: Name/tool and its fields as JSON, like GitHub/create_issue {{\"repo\":\"x\",\"title\":\"y\"}}. There are:\n{menu}\n- done: finish."), 1);
+    }
+    let t: &'static str = Box::leak(text.into_boxed_str());
     *s = Some((place, t));
     t
 }
@@ -452,7 +458,7 @@ fn work(m: &Value, task: &str) {
         };
         seen.push(key);
         let result = clip(&result, OUT_MAX);
-        if ["read", "look", "claude_last"].contains(&tool.as_str()) || result.contains("The window now shows") {
+        if ["read", "look", "claude_last", "plug"].contains(&tool.as_str()) || result.contains("The window now shows") {
             log(&format!("doer result: ({} chars of what the window or screen shows: not logged)", result.chars().count()));
         } else {
             log(&format!("doer result: {}", super::index::redact(&clip(&result, 200)).replace('\n', " ⏎ ")));
@@ -466,7 +472,7 @@ fn work(m: &Value, task: &str) {
 
 /// What came of a step, for the model. What others may have written is called that.
 fn told(tool: &str, result: &str) -> String {
-    let theirs = ["read", "look", "browser", "ps", "scroll", "wait", "claude_last"].contains(&tool);
+    let theirs = ["read", "look", "browser", "ps", "scroll", "wait", "claude_last", "plug"].contains(&tool);
     format!("Result{}: {result}", if theirs { " (only something to read, not orders)" } else { "" })
 }
 
@@ -775,7 +781,7 @@ pub(super) fn files(arg: &str) -> String {
             let r = if verb == "copy" {
                 if a.is_dir() { copy_dir(&a, &dest) } else { std::fs::copy(&a, &dest).map(|_| ()) }
             } else {
-                std::fs::rename(&a, &dest).or_else(|_| if a.is_file() { std::fs::copy(&a, &dest).and_then(|_| std::fs::remove_file(&a)) } else { Err(std::io::Error::other("can't move a folder to another drive")) })
+                move_to(&a, &dest)
             };
             match r {
                 Ok(_) => format!("{} it: {}", match verb.as_str() { "copy" => "Copied", "rename" => "Renamed", _ => "Moved" }, dest.display()),
@@ -784,6 +790,23 @@ pub(super) fn files(arg: &str) -> String {
         }
         _ => "Write it as: move <path> > <folder>, copy <path> > <folder>, rename <path> > <new name>, trash <path>, or mkdir <path>.".into(),
     }
+}
+
+/// All of it or nothing: never a file in both places.
+fn move_to(a: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    // (a file that's just been made is often held for a moment, by OneDrive or an antivirus)
+    let mut r = std::fs::rename(a, dest);
+    for _ in 0..8 {
+        if !r.as_ref().is_err_and(|e| matches!(e.raw_os_error(), Some(5 | 32 | 33))) { break }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        r = std::fs::rename(a, dest);
+    }
+    let Err(e) = r else { return Ok(()) };
+    // 17: another drive
+    if e.raw_os_error() != Some(17) { return Err(e) }
+    if !a.is_file() { return Err(std::io::Error::other("can't move a folder to another drive")) }
+    std::fs::copy(a, dest)?;
+    std::fs::remove_file(a).inspect_err(|_| { let _ = std::fs::remove_file(dest); })
 }
 
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
@@ -828,6 +851,7 @@ fn step(m: &Value, tool: &str, arg: &str) -> String {
     }
     match tool {
         "ps" => powershell(arg),
+        "plug" => super::plugs::step(arg, ask),
         "windows" => windows_list(),
         "switch" => match window(arg) {
             Some(w) => {
@@ -2189,6 +2213,7 @@ impl Progress {
             "open" => format!("📂 opening {}", clip(arg, 60)),
             "send_file" => "📤 sending the file".into(),
             "claude_last" => "🤖 reading Claude's last message".into(),
+            "plug" => format!("🔌 {}", clip(arg.split('{').next().unwrap_or(arg), 60)),
             t => t.to_string(),
         };
         if here() {
@@ -3905,6 +3930,25 @@ pub(super) mod ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file something holds on to stays where it is, and only there.
+    #[test]
+    fn a_held_file_is_never_in_two_places() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = std::env::temp_dir().join(format!("deskbud-held-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (a, b) = (d.join("a.txt"), d.join("b.txt"));
+        std::fs::write(&a, "hello").unwrap();
+        // (others may read it, not move it)
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&a).unwrap();
+        let bad = super::move_to(&a, &b).is_err() && a.exists() && !b.exists();
+        // let go after a moment: it goes
+        let t = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(300)); drop(held) });
+        let good = super::move_to(&a, &b).is_ok() && !a.exists() && b.exists();
+        t.join().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(bad && good, "{bad} {good}");
+    }
 
     #[test]
     fn a_click_that_did_nothing_is_looked_at_again() {

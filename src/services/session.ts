@@ -5,8 +5,10 @@
 import { store } from "../shared/settings";
 import type { FocusState } from "./focus";
 import type { TrackerSnap } from "../buddy/state";
+import type { Place } from "../buddy/place";
 
-export interface Session { at: number; focus: FocusState; work: TrackerSnap }
+/** `place`: only while he's holding your place (its name and your note; an update can install while you're out) */
+export interface Session { at: number; focus: FocusState; work: TrackerSnap; place?: Place | null }
 
 export const loadSession = async (): Promise<Session | null> => ((await (await store()).get<Session>("session")) ?? null);
 

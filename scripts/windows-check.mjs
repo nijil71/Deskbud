@@ -59,6 +59,9 @@ function bridge(T) {
   const tg = { linked: T.data !== "empty", bot: names[0] ?? "", low: true, unplug: true, full: false, claude: true, inbox: true, approvals: true, handoff: true, status: true, reply: true, error: T.data === "bad" ? H : "", levels: [20, 10, 6], hasBattery: true };
   const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0)).buffer;
   const reply = {
+    plugs_list: () => names.map((x, i) => ({ id: "p" + i, name: x, on: i % 2 === 0, how: x, tools: names.map((y) => ({ name: y, about: y, looks: true })) })),
+    plugs_found: () => names.map((x) => ({ name: x, command: x, args: [], env: {} })),
+    my_details: () => (T.data === "empty" ? [] : [["Full name", names[0]], ["Email", "asha@example.com"], ["Date of birth", "1990-04-23"], ["Member number", names[1]]]),
     installed_apps: () => [["Excel", "x"], ["Visual Studio Code", "v"], ["Paint", "p"], ...names.map((x) => [x + " app", x])], typed_state: () => T.typed ?? null, work_out: (a) => (a.q === "12*7" ? "84" : null),
     get_monitors: () => [{ bounds: { x: 0, y: 0, w: 1920, h: 1080 }, work: { x: 0, y: 0, w: 1920, h: 1040 }, scale: 1, primary: true }],
     clip_history: () => names, clip_pins: () => names.slice(0, 1), tg_status: () => tg, claude_hooks_status: () => T.data !== "empty", claude_approvals_status: () => T.data !== "empty",

@@ -5,7 +5,7 @@
 //! PC off, throwing files away, force-closing and sending always are.
 use super::control::{self, Cmd, Info, Outcome, WinOp};
 use super::orders::Step;
-use super::{agent, buddycmd, doer, edit, filejobs, goals, long, people, point, screen, voicecmd};
+use super::{agent, buddycmd, doer, edit, filejobs, goals, long, people, plugs, point, screen, toolbox, voicecmd};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -261,6 +261,9 @@ pub fn question(s: &Step) -> Option<String> {
         "file_move" => format!("move {} to {}", [d("when"), d("name"), d("kind")].join(" "), d("to")),
         "file_copy" => format!("copy {} to {}", [d("when"), d("name"), d("kind")].join(" "), d("to")),
         "file_ask" => format!("look up {} for {}", d("ask"), [d("name"), d("kind"), d("folder")].join(" ")),
+        "make" => format!("make {} into {}", [d("when"), d("n"), d("name"), d("kind")].join(" "), d("result")),
+        "table" => format!("look in {} for {}", if d("name").is_empty() { "the spreadsheet".into() } else { d("name") }, d("q")),
+        "use" => format!("use {}", d("tool").replace('/', ": ").replace(['_', '-'], " ")),
         "key" => format!("press {}", d("q")),
         "media_toggle" => "play or pause".into(),
         "media_next" => "skip to the next one".into(),
@@ -328,11 +331,11 @@ pub fn mine(s: &Step) -> bool {
 
 /// It only looks, or moves the page: nothing to lose when it's the wrong thing.
 pub fn harmless(s: &Step) -> bool {
-    ["volume_ask", "top", "disk", "ip", "uptime", "wifi_info", "status", "timers", "clock", "weather", "file_ask", "is_on", "calc", "where", "read", "next", "scroll_down", "scroll_up", "scroll_top", "scroll_bottom", "zoom_in", "zoom_out"].contains(&s.intent.as_str())
+    ["volume_ask", "top", "disk", "ip", "uptime", "wifi_info", "status", "timers", "clock", "weather", "file_ask", "is_on", "calc", "table", "where", "read", "next", "scroll_down", "scroll_up", "scroll_top", "scroll_bottom", "zoom_in", "zoom_out"].contains(&s.intent.as_str())
 }
 /// What it says is what you asked for.
 pub fn tells(s: &Step) -> bool {
-    ["volume_ask", "top", "disk", "ip", "uptime", "wifi_info", "status", "clipboard", "timers", "clock", "file_ask", "is_on", "calc", "read"].contains(&s.intent.as_str())
+    ["volume_ask", "top", "disk", "ip", "uptime", "wifi_info", "status", "clipboard", "timers", "clock", "file_ask", "is_on", "calc", "table", "read"].contains(&s.intent.as_str())
 }
 
 /// "Turn off the PC in half an hour": how many minutes from now. None: now, or it's a reminder's time.
@@ -467,10 +470,13 @@ pub fn run(s: &Step) -> Did {
         "shutdown" => asks(Cmd::Shutdown),
         "signout" => asks(Cmd::SignOut),
         "kill" => if s.slot("app").is_empty() { Did::Model } else { outcome(control::plan(&format!("force close {}", s.slot("app")))) },
-        "open" if it(s.slot("app")) => filejobs::last().map_or(Did::Model, |p: PathBuf| filejobs::show(&p)),
+        "open" if it(s.slot("app")) => (match &filejobs::picked(&Step { slots: Vec::new(), ..s.clone() })[..] { [p] => Some(p.clone()), _ => filejobs::last() }).map_or(Did::Model, |p: PathBuf| filejobs::show(&p)),
         "find" => filejobs::open(s),
         "search" => filejobs::search(s),
         "file_ask" => filejobs::ask(s),
+        "make" => toolbox::make(s),
+        "table" => toolbox::table_step(s),
+        "use" => plugs::used(s),
         "file_new" => filejobs::new_folder(s),
         "file_rename" => filejobs::rename(s),
         "file_move" => filejobs::carry(s, false),

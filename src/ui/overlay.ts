@@ -210,7 +210,9 @@ export class Overlay {
   }
 
   private show({ text, opts, at }: Queued) {
+    const before = this.bubbleVisible ? this.current : null;
     this.current = { text, opts, at };
+    before?.opts.onHide?.();
     this.sayCount++;
     clearTimeout(this.hideTimer);
     this.currentKey = opts.key ?? "";
@@ -260,7 +262,9 @@ export class Overlay {
     this.b.talkUntil = 0;
     this.bubble.classList.remove("show");
     this.sticky = false;
+    const gone = this.current;
     this.current = null;
+    if (was) gone?.opts.onHide?.();
     clearTimeout(this.stayTimer);
     this.b.stayPut(false);
     if (!was) return; // already hidden: the next one, if any, is on its way

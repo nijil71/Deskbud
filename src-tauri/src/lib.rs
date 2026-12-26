@@ -9,6 +9,8 @@ mod convert;
 mod dl;
 mod estimate;
 mod expand;
+mod filedo;
+mod form;
 mod gh;
 mod hush;
 mod inbox;
@@ -16,18 +18,23 @@ mod insight;
 mod input;
 mod locks;
 mod loose;
+mod mcp;
 mod media;
 mod net;
 mod notify;
 mod ocr;
 #[cfg(test)]
 mod odd;
+mod office;
+mod picked;
+mod pdf;
 mod pin;
 mod ports;
 mod apps;
 mod bright;
 mod hearing;
 mod hotkeys;
+mod sheet;
 mod shelf;
 mod trash;
 mod update;
@@ -436,9 +443,124 @@ async fn convert_targets(path: String) -> convert::Targets {
 /// Convert a file; the copy is written next to the original. Returns the new file's path.
 #[tauri::command]
 async fn convert_file(path: String, to: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || { let _awake = win::KeepAwake::new(); convert::convert(&path, &to) }).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || { let _awake = win::KeepAwake::new(); filedo::afresh(); convert::convert(&path, &to) }).await.map_err(|e| e.to_string())?
 }
 
+/// "Drop it, say it" (filedo.rs): one-click results for dropped files, which he now holds.
+#[tauri::command]
+fn file_ideas(paths: Vec<String>) -> Option<filedo::Ideas> {
+    let i = filedo::ideas(&paths);
+    filedo::hold(if i.is_some() { paths } else { vec![] });
+    i
+}
+/// "Fill it in" on a dropped form (ai/forms.rs). False: the line is about something else.
+#[tauri::command]
+async fn form_say(paths: Vec<String>, text: String) -> bool {
+    ai::due::dropped(&paths, &text) || ai::forms::dropped(paths, &text)
+}
+/// The date that matters in a new download (ai/due.rs), with when to remind you of it.
+#[tauri::command]
+async fn due_find(path: String) -> Option<ai::due::Offer> {
+    ai::due::fresh(&path)
+}
+#[tauri::command]
+fn due_remind(what: String, at: u64) {
+    ai::due::remind(&what, at);
+}
+/// My details, for filling in forms: kept encrypted, on this PC.
+#[tauri::command]
+fn my_details() -> Vec<(String, String)> {
+    ai::forms::details()
+}
+#[tauri::command]
+fn my_details_keep(list: Vec<(String, String)>) -> Result<(), String> {
+    ai::forms::keep(list)
+}
+#[tauri::command]
+fn file_let_go() {
+    filedo::hold(vec![]);
+}
+/// What a line about those files asks for: (the result, whether he's sure, in words). None: not understood.
+#[tauri::command]
+async fn file_say(paths: Vec<String>, text: String, exact: Option<bool>) -> Option<(filedo::Want, bool, String)> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let kinds = filedo::kinds(&paths);
+        if let Some(w) = filedo::understand(&text, &kinds) {
+            let t = filedo::tell(&w, paths.len());
+            return Some((w, true, t));
+        }
+        if exact == Some(true) {
+            return None;
+        }
+        let what = match kinds.first()? { k if !kinds.iter().all(|x| x == k) => "file", filedo::Kind::Pdf => "PDF", filedo::Kind::Picture => "picture", filedo::Kind::Video => "video", filedo::Kind::Sound => "sound recording", _ => "document" };
+        let files = format!("{} {what}{}", kinds.len(), if kinds.len() == 1 { "" } else { "s" });
+        let w = filedo::from_model(&ai::mind::file_want(&text, &files)?, &text, &kinds)?;
+        let t = filedo::tell(&w, paths.len());
+        Some((w, false, t))
+    }).await.ok()?
+}
+#[tauri::command]
+async fn file_do(paths: Vec<String>, want: filedo::Want) -> Result<filedo::Out, String> {
+    filedo::hold(vec![]);
+    tauri::async_runtime::spawn_blocking(move || { let _awake = win::KeepAwake::new(); filedo::run(&paths, &want) }).await.map_err(|_| "Something in that file tripped me up".to_string())?
+}
+#[tauri::command]
+fn file_stop() {
+    filedo::stop();
+}
+
+/// A question about a dropped spreadsheet (sheet.rs), answered with the sums done in code.
+#[tauri::command]
+async fn table_ask(path: String, question: String, model: bool) -> Result<sheet::Answer, String> {
+    tauri::async_runtime::spawn_blocking(move || ai::toolbox::ask_table(std::path::Path::new(&path), &question, model)).await.map_err(|_| "Something in that file tripped me up".to_string())?
+}
+/// Questions for this file as buttons (short, the line). None: not a spreadsheet he can read.
+#[tauri::command]
+async fn table_ideas(path: String) -> Option<Vec<(String, String)>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = std::path::Path::new(&path);
+        if !p.extension().is_some_and(|e| sheet::KINDS.contains(&e.to_string_lossy().to_lowercase().as_str())) || p.metadata().ok()?.len() > 60 << 20 {
+            return None;
+        }
+        let t = sheet::load(p).ok()?;
+        ai::toolbox::holds(p);
+        Some(sheet::ideas(t.first()?))
+    }).await.ok()?
+}
+/// The rows of an answer as a CSV next to the file. Its path.
+#[tauri::command]
+fn table_save(path: String, answer: sheet::Answer) -> Result<String, String> {
+    let p = std::path::Path::new(&path);
+    let dst = filedo::free(p.with_file_name(format!("{} answer.csv", p.file_stem().unwrap_or_default().to_string_lossy())));
+    std::fs::write(&dst, sheet::to_csv(&answer)).map_err(|e| format!("Couldn't save it: {e}"))?;
+    Ok(dst.to_string_lossy().to_string())
+}
+
+/// Tools of other makers (ai/plugs.rs): the list, what you pasted, add, remove, on or off.
+#[tauri::command]
+fn plugs_list() -> Vec<ai::plugs::Plug> {
+    ai::plugs::all()
+}
+#[tauri::command]
+fn plugs_found() -> Vec<mcp::Server> {
+    ai::plugs::found()
+}
+#[tauri::command]
+fn plugs_read(text: String) -> Result<Vec<mcp::Server>, String> {
+    mcp::read(&text)
+}
+#[tauri::command]
+async fn plugs_add(server: mcp::Server) -> Result<ai::plugs::Plug, String> {
+    tauri::async_runtime::spawn_blocking(move || ai::plugs::add(server)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn plugs_remove(id: u64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || ai::plugs::remove(id)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn plugs_switch(id: u64, on: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || ai::plugs::switch(id, on)).await.map_err(|e| e.to_string())?
+}
 /// Install an optional helper tool (FFmpeg, yt-dlp, pandoc, LibreOffice) with winget.
 #[tauri::command]
 async fn install_tool(tool: String) -> Result<(), String> {
@@ -773,6 +895,12 @@ fn focus_me(window: tauri::WebviewWindow) {
 #[tauri::command]
 fn window_focus(id: isize) -> bool {
     locks::focus_window(id)
+}
+
+/// Is the window you were in before a call or a break still open? ("He holds your place", src/buddy/place.ts)
+#[tauri::command]
+fn window_there(id: isize, exe: String) -> bool {
+    win::window_there(id, &exe)
 }
 
 /// Drag files off the shelf into another app. Resolves when you let go: true if they were dropped
@@ -1492,6 +1620,7 @@ pub fn run() {
             file_lockers,
             app_focus,
             window_focus,
+            window_there,
             menu_focus,
             shelf_drag,
             paths_exist,
@@ -1552,6 +1681,25 @@ pub fn run() {
             shell_open,
             convert_targets,
             convert_file,
+            file_ideas,
+            file_let_go,
+            form_say,
+            due_find,
+            due_remind,
+            my_details,
+            my_details_keep,
+            file_say,
+            file_do,
+            file_stop,
+            table_ask,
+            table_ideas,
+            table_save,
+            plugs_list,
+            plugs_found,
+            plugs_read,
+            plugs_add,
+            plugs_remove,
+            plugs_switch,
             install_tool,
             reveal_file,
             ocr_file,

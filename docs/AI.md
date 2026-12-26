@@ -90,6 +90,18 @@ API keys are never stored in Deskbud's settings. Each is encrypted with Windows 
 - **Stop at any time:** send `cancel` or `/stop` and a running task stops before its next step. Turning **Phone assistant** off in Settings → AI does the same.
 - Its log (`%LOCALAPPDATA%\Deskbud\agent\agent.log`) has tokens and keys hidden.
 
+## Tools for other apps
+
+Settings → AI → Tools connects MCP servers (small programs that give an AI tools for one app). `src-tauri/src/ai/plugs.rs` picks and guards, `src-tauri/src/mcp.rs` talks to them.
+
+- A server is a program that runs with your rights. Its command is shown before it first runs; add only ones you trust.
+- Deskbud Mind picks one tool and fills in its form. It never sends anything a tool answered to another tool.
+- You're asked first, with everything that will be sent, unless the tool says it only reads and every value is something you said. In tasks he works out step by step, every tool use asks.
+- What you ask a tool for goes to that app or service. A tool on the web runs through `mcp-remote`, which signs you in in your browser.
+- Values under `env` and `headers` are encrypted with Windows' DPAPI. Anything in the command itself is saved as text in `%LOCALAPPDATA%\Deskbud\tools.json`: keep keys out of it.
+
+A Mind trained for it (`"tools": true` in its .json) does this in one line instead of two forms: `use | tool=GitHub/create_issue | title=…`. It does the same for files (`make | name=lease | result=under 2 MB`) and spreadsheets (`table | name=expenses | q=…`). The questions before anything is changed stay in the code. The plan: [agent-plan.md](agent-plan.md).
+
 ## Turn it all off
 
 **Settings → AI → AI helpers** switches everything off at once. When off, Deskbud registers no AI hotkeys, starts no model, reads no files for the index and downloads nothing. To free the disk space too, press **Remove** on each download.
