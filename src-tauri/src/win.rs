@@ -361,6 +361,9 @@ pub fn windows() -> Vec<WinInfo> {
 }
 
 /// The foreground window's handle (0 if none), ours included.
+pub fn is_minimized(hwnd: isize) -> bool {
+    unsafe { IsIconic(HWND(hwnd as *mut _)).as_bool() }
+}
 pub fn foreground_hwnd() -> isize {
     unsafe { GetForegroundWindow().0 as isize }
 }
@@ -593,7 +596,15 @@ unsafe fn clipboard_flags() -> crate::clip::Flags {
 }
 
 /// The clipboard text plus whether the copying app asked monitors to ignore it.
+/// The start of it when it's enormous: this is for looking at, not for putting back.
 pub fn clipboard_text() -> Option<(String, crate::clip::Flags)> {
+    clipboard_text_to(200_000)
+}
+/// All of it.
+pub fn clipboard_text_whole() -> Option<(String, crate::clip::Flags)> {
+    clipboard_text_to(usize::MAX)
+}
+fn clipboard_text_to(most: usize) -> Option<(String, crate::clip::Flags)> {
     unsafe {
         let mut opened = false;
         for _ in 0..5 {
@@ -615,7 +626,7 @@ pub fn clipboard_text() -> Option<(String, crate::clip::Flags)> {
                 return None;
             }
             let mut len = 0usize;
-            while *p.add(len) != 0 && len < 200_000 {
+            while len < most && *p.add(len) != 0 {
                 len += 1;
             }
             let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
@@ -628,6 +639,10 @@ pub fn clipboard_text() -> Option<(String, crate::clip::Flags)> {
 }
 
 const CF_DIB: u32 = 8;
+
+pub fn clipboard_has_image() -> bool {
+    unsafe { windows::Win32::System::DataExchange::IsClipboardFormatAvailable(CF_DIB).is_ok() }
+}
 
 /// The clipboard image (e.g. a fresh snip) as a complete .bmp file, if there is one.
 pub fn clipboard_bmp() -> Option<Vec<u8>> {
@@ -780,7 +795,8 @@ pub fn set_clipboard_passing(text: &str) -> bool {
 
 pub fn set_clipboard_text(text: &str) -> bool {
     unsafe {
-        if OpenClipboard(None).is_err() {
+        // another app (a clipboard manager, a remote desktop) often holds it for a moment
+        if !(0..6).any(|_| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(30)); false }) {
             return false;
         }
         let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -797,28 +813,6 @@ pub fn set_clipboard_text(text: &str) -> bool {
             Some(())
         })()
         .is_some();
-        let _ = CloseClipboard();
-        ok
-    }
-}
-
-/// A PNG on the clipboard as a DIB, so Paint, Word and chats can paste it.
-pub fn set_clipboard_png(png: &[u8]) -> bool {
-    let Ok(img) = image::load_from_memory(png) else { return false };
-    let mut bmp = std::io::Cursor::new(Vec::new());
-    if img.write_to(&mut bmp, image::ImageFormat::Bmp).is_err() {
-        return false;
-    }
-    let bytes = bmp.into_inner();
-    if bytes.len() < 14 {
-        return false;
-    }
-    let dib = &bytes[14..];
-    unsafe {
-        if !(0..6).any(|_| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(30)); false }) {
-            return false;
-        }
-        let ok = EmptyClipboard().is_ok() && clipboard_put(CF_DIB, dib);
         let _ = CloseClipboard();
         ok
     }
@@ -957,10 +951,27 @@ pub fn is_remote_desktop(exe: &str) -> bool {
         || ["mstsc", "msrdc", "rdcman", "workspaces", "windows365"].contains(&e)
 }
 
+/// This window is a remote desktop, its own program or a browser tab: he never reads it, types or
+/// pastes there.
+pub fn remote_window(h: isize) -> bool {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(HWND(h as *mut _), Some(&mut pid)) };
+    let exe = process_name(pid).to_lowercase();
+    is_remote_desktop(&exe) || ["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe", "arc.exe"].contains(&exe.as_str()) && names_remote_desktop(&window_title(HWND(h as *mut _)))
+}
+
+/// Is this still the window it was? Closed windows' handles get reused, so its program must match too.
+pub fn window_there(h: isize, exe: &str) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(HWND(h as *mut c_void), Some(&mut pid)) };
+    h != 0 && pid != 0 && !exe.is_empty() && process_name(pid).eq_ignore_ascii_case(exe) && !remote_window(h)
+}
+
 /// Whether some text names a remote desktop client ("close horizon", "type into citrix").
 pub fn names_remote_desktop(text: &str) -> bool {
     let l = text.to_lowercase();
-    l.contains("remote desktop") || l.split(|c: char| !c.is_alphanumeric() && c != '-').any(is_remote_desktop)
+    ["remote desktop", "azure virtual desktop", "windows 365"].iter().any(|x| l.contains(x)) || l.split(|c: char| !c.is_alphanumeric() && c != '-').any(is_remote_desktop)
 }
 
 /// It runs as administrator and we don't: Windows drops our keys on their way there, without a word.
@@ -1156,13 +1167,16 @@ pub fn send_ctrl_v() {
 /// Call it before set_focus: once we're in front, set_focus skips its own trick.
 pub fn bring_to_front(hwnd: isize) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+    let h = HWND(hwnd as *mut c_void);
+    unsafe { GetForegroundWindow() == h || SetForegroundWindow(h).as_bool() || push_to_front(hwnd) }
+}
+/// The keystroke half of bring_to_front, for when asking nicely did nothing.
+pub fn push_to_front(hwnd: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
     const VK_MENU: u16 = 0x12;
     const VK_NOTHING: u16 = 0xE8;
     let h = HWND(hwnd as *mut c_void);
     unsafe {
-        if GetForegroundWindow() == h || SetForegroundWindow(h).as_bool() {
-            return true;
-        }
         let seq = [vk_input(VK_MENU, false), vk_input(VK_NOTHING, false), vk_input(VK_NOTHING, true), vk_input(VK_MENU, true)];
         SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
         SetForegroundWindow(h).as_bool()
@@ -1324,6 +1338,7 @@ mod tests {
         for e in ["chrome.exe", "ms-teams.exe", "code.exe", "explorer.exe"] {
             assert!(!super::is_remote_desktop(e), "{e}");
         }
+        assert!(super::names_remote_desktop("VMware Horizon - Google Chrome") && super::names_remote_desktop("Azure Virtual Desktop") && !super::names_remote_desktop("Desktop icons - Google Chrome"));
         assert!(super::names_remote_desktop("close Horizon") && super::names_remote_desktop("type in the remote desktop"));
         assert!(!super::names_remote_desktop("close notepad > ctrl+s"));
     }
@@ -1363,7 +1378,16 @@ mod drag_tests {
             SetLayeredWindowAttributes(h, Default::default(), 1, LWA_ALPHA).unwrap();
             let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
             let p = POINT { x: 100, y: 100 };
-            assert_eq!(WindowFromPoint(p), h, "a solid window catches the drop");
+            // something of another program lies over everything (a Windows picker dims the whole screen)
+            let over = WindowFromPoint(p);
+            let mut pid = 0u32;
+            super::GetWindowThreadProcessId(over, Some(&mut pid));
+            if over != h && pid != std::process::id() {
+                println!("skipped: another program covers the spot");
+                let _ = DestroyWindow(h);
+                return;
+            }
+            assert_eq!(over, h, "a solid window catches the drop");
             {
                 let _through = super::MouseThrough::new(h.0 as isize);
                 assert_ne!(WindowFromPoint(p), h, "while dragging from the shelf, the drop goes beneath");
@@ -1581,6 +1605,79 @@ pub fn pick_one_file(owner: isize, title: &str) -> String {
             Ok(s)
         };
         let out = run().unwrap_or_default();
+        if init.is_ok() {
+            CoUninitialize();
+        }
+        out
+    }
+}
+
+/// PNG bytes on the clipboard (CF_DIB + registered "PNG"), so Copy image pastes into chat and docs.
+pub fn set_clipboard_png(png: &[u8]) -> bool {
+    let Ok(img) = image::load_from_memory(png) else { return false };
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+        return false;
+    }
+    // CF_DIB: BITMAPINFOHEADER + bottom-up BGRA
+    let mut dib = Vec::with_capacity(40 + (w * h * 4) as usize);
+    dib.extend_from_slice(&40u32.to_le_bytes());
+    dib.extend_from_slice(&(w as i32).to_le_bytes());
+    dib.extend_from_slice(&(h as i32).to_le_bytes());
+    dib.extend_from_slice(&1u16.to_le_bytes());
+    dib.extend_from_slice(&32u16.to_le_bytes());
+    dib.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+    dib.extend_from_slice(&(w * h * 4).to_le_bytes());
+    dib.extend_from_slice(&[0u8; 16]);
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let p = rgba.get_pixel(x, y).0;
+            dib.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
+        }
+    }
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return false;
+        }
+        let ok = EmptyClipboard().is_ok() && clipboard_put(8, &dib);
+        let fmt = RegisterClipboardFormatW(PCWSTR(wide("PNG").as_ptr()));
+        let png_ok = fmt != 0 && clipboard_put(fmt, png);
+        let _ = CloseClipboard();
+        ok || png_ok
+    }
+}
+
+/// Native Save dialog for a PNG. `Ok(None)` when the user cancelled; `Err` if the dialog couldn't open.
+pub fn save_png_dialog(owner: isize, default_name: &str) -> Result<Option<String>, String> {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::UI::Shell::{
+        FileSaveDialog, IFileSaveDialog, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, SIGDN_FILESYSPATH,
+    };
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let run = || -> windows::core::Result<String> {
+            let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+            d.SetOptions(d.GetOptions()? | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM)?;
+            d.SetTitle(&HSTRING::from("Save day card"))?;
+            d.SetDefaultExtension(&HSTRING::from("png"))?;
+            d.SetFileName(&HSTRING::from(default_name))?;
+            d.Show((owner != 0).then(|| HWND(owner as *mut c_void)))?;
+            let item = d.GetResult()?;
+            let p = item.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let s = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0 as *const c_void));
+            Ok(s)
+        };
+        let out = match run() {
+            Ok(s) if !s.is_empty() => Ok(Some(s)),
+            Ok(_) => Ok(None),
+            Err(e) if e.code().0 as u32 == 0x8007_04C7 => Ok(None), // ERROR_CANCELLED
+            Err(e) => Err(e.to_string()),
+        };
         if init.is_ok() {
             CoUninitialize();
         }

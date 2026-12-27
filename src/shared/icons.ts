@@ -58,6 +58,7 @@ const P: Record<string, string> = {
   party: '<path d="M3 21l5-14 9 9z"/><path d="M14 4l1 2M19 3l-1 3M20 9l-2 .5M13 8c1-1 3-1 4 0M16 12c1-1 3-1 4 0"/>',
   heart: '<path d="M12 20s-8-4.8-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 9c0 6.2-8 11-8 11z"/>',
   pointer: '<path d="M3 12h11M10 8l4 4-4 4M17 6v12"/>',
+  bookmark: '<path d="M6.5 3.5h11V21L12 16.5 6.5 21z"/>',
   book: '<path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H20v15H5.5A1.5 1.5 0 0 0 4 19.5zM4 19.5A1.5 1.5 0 0 0 5.5 21H20v-3"/>',
   juggle: '<circle cx="6" cy="16" r="2.5"/><circle cx="12" cy="6" r="2.5"/><circle cx="18" cy="16" r="2.5"/><path d="M8 13.5l2-5M14 8.5l2 5" stroke-dasharray="1.5 2"/>',
   // From Lucide (lucide.dev), ISC License, Copyright (c) 2026 Lucide Icons and Contributors:
@@ -119,7 +120,7 @@ const P: Record<string, string> = {
 /** Inline SVG for an icon name (unknown → empty). */
 export function icon(name: string, cls = "i") {
   const d = P[name];
-  return d ? `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>` : "";
+  return d ? `<svg class="${cls}" data-icon="${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>` : "";
 }
 
 // Emoji that might appear in speech → closest icon. Anything else gets dropped.

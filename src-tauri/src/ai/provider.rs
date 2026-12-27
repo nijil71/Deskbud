@@ -37,7 +37,8 @@ pub struct Remote {
 pub fn remote(role: Role) -> Option<Remote> {
     match aicfg::get().models.get(role).clone() {
         Choice::Default | Choice::File { .. } => None,
-        Choice::Local { url, model, vision } => Some(Remote { api: Api::OpenAi, url: trim_url(&url), model, key: super::keys::get(role.name()), vision, cloud: false }),
+        // no key: the saved one belongs to the cloud service, not to whatever runs at this address
+        Choice::Local { url, model, vision } => Some(Remote { api: Api::OpenAi, url: trim_url(&url), model, key: None, vision, cloud: false }),
         Choice::Cloud { provider, url, model, vision } => {
             let api = if provider == "anthropic" { Api::Anthropic } else { Api::OpenAi };
             let url = if url.trim().is_empty() && api == Api::Anthropic { "https://api.anthropic.com".into() } else { trim_url(&url) };
@@ -493,6 +494,18 @@ mod tests {
     fn drops_written_out_thinking() {
         assert_eq!(drop_thinking("<think>hmm</think>\n\nHello"), "Hello");
         assert_eq!(drop_thinking("Hello"), "Hello");
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("trim_url", |t| { let _ = trim_url(t); }),
+            ("drop_thinking", |t| { let _ = drop_thinking(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }
 

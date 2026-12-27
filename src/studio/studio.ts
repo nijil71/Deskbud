@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { icon } from "../shared/icons";
 import {
-  BACKDROPS, boxesForLine, dragToNorm, findSecrets, inflateBox, mergeBoxes, smartName,
+  BACKDROPS, coversForLine, dragToNorm, exportScale, findSecretsInLines, inflateBox, layoutShot, smartName,
   type Aspect, type BackdropId, type Box, type CaptureMeta, type OcrWord, type Pad, type Radius, type Shadow,
 } from "../services/capture";
 import { drawStudio, type DrawOpts, type RedactStyle } from "./draw";
@@ -31,6 +31,19 @@ let redacts: Redact[] = [];
 let undo: Redact[][] = [];
 let imgView = { x: 0, y: 0, w: 0, h: 0 };
 let drag: { x: number; y: number } | null = null;
+/** what the last Auto-redact, Copy or Save came to */
+let told = { redact: "", out: "" };
+/** which opening of a picture this is: whatever comes back for an earlier one is dropped */
+let turn = 0;
+
+// (names, and above all what was read in a picture, are other people's text)
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+const why = (e: unknown) => (typeof e === "string" && e ? e : "Something went wrong");
+function say(where: "redact" | "out", text: string) {
+  told[where] = text;
+  const p = document.querySelector<HTMLElement>(`#say-${where}`);
+  if (p) { p.textContent = text; p.hidden = !text; }
+}
 
 const opts: DrawOpts = {
   backdrop: "paper", pad: "m", radius: 16, shadow: "soft", aspect: "auto", frame: false,
@@ -52,6 +65,7 @@ function pills<T extends string | number>(items: { id: T; label: string }[], cur
 
 function renderSide() {
   const n = redacts.filter((r) => r.on).length;
+  const was = side.querySelector(".side-scroll")?.scrollTop ?? 0; // (it stays where you scrolled it)
   side.innerHTML = `<div class="side-scroll">
     <div class="group"><div class="lbl">Backdrop</div>
       <div class="pills">${BACKDROPS.map((b) =>
@@ -80,18 +94,22 @@ function renderSide() {
         <button type="button" class="pill${opts.redactStyle === "pixel" ? " on" : ""}" data-rs="pixel">Pixelate</button>
       </div>
       <div class="hits">${redacts.map((r) =>
-        `<label class="hit"><input type="checkbox" data-rid="${r.id}" ${r.on ? "checked" : ""}><span>${r.label}</span></label>`).join("")}</div>
+        `<label class="hit"><input type="checkbox" data-rid="${r.id}" ${r.on ? "checked" : ""}><span title="${esc(r.label)}">${esc(r.label)}</span></label>`).join("")}</div>
+      <p class="hint say" id="say-redact" role="status" ${told.redact ? "" : "hidden"}>${esc(told.redact)}</p>
       <div class="row" style="margin-top:8px">
         <button class="btn" id="undo">Undo</button>
         <button class="btn" id="clear">Clear</button>
       </div>
-      <p class="hint">Drag on the picture to cover more.</p>
+      <p class="hint">Drag on the picture to cover more. Solid ink hides better than Pixelate.</p>
     </div>
     </div>
     <div class="side-out">
       <button class="btn primary" id="copy">${copySwap()} Copy PNG</button>
       <button class="btn" id="save">${icon("download")} Save PNG</button>
+      <p class="hint say" id="say-out" role="status" ${told.out ? "" : "hidden"}>${esc(told.out)}</p>
     </div>`;
+
+  side.querySelector(".side-scroll")!.scrollTop = was;
 
   side.querySelectorAll<HTMLButtonElement>("[data-bd]").forEach((b) => b.onclick = () => { opts.backdrop = b.dataset.bd as BackdropId; paint(); renderSide(); });
   const bind = (sel: string, apply: (v: string) => void) => {
@@ -107,7 +125,7 @@ function renderSide() {
   side.querySelectorAll<HTMLButtonElement>("[data-rs]").forEach((b) => b.onclick = () => { opts.redactStyle = b.dataset.rs as RedactStyle; paint(); renderSide(); });
   $("#auto").onclick = () => void autoRedact();
   $("#undo").onclick = () => { const prev = undo.pop(); if (prev) { redacts = prev; paint(); renderSide(); } };
-  $("#clear").onclick = () => { pushUndo(); redacts = []; paint(); renderSide(); };
+  $("#clear").onclick = () => { pushUndo(); redacts = []; told.redact = ""; paint(); renderSide(); };
   $("#copy").onclick = () => void copyPng($("#copy"));
   $("#save").onclick = () => void savePng();
   side.querySelectorAll<HTMLInputElement>("[data-rid]").forEach((c) => c.onchange = () => {
@@ -136,19 +154,30 @@ function paint() {
 
 function renderTray() {
   listEl.innerHTML = captures.map((c) => `
-    <div class="shot${current?.id === c.id ? " on" : ""}" data-id="${c.id}" tabindex="0">
+    <div class="shot${current?.id === c.id ? " on" : ""}" data-id="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(c.name)}">
       <img alt="" src="${thumbs.get(c.id) ?? ""}">
       <div class="meta">
-        <div class="name" title="${c.name}">${c.name.replace(/-/g, "-<wbr>")}</div>
+        <div class="name" title="${esc(c.name)}">${esc(c.name).replace(/-/g, "-<wbr>")}</div>
         <div class="dim">${c.w} × ${c.h}</div>
         <div class="acts">
           <button class="mini copy" data-act="copy" title="Copy">${copySwap()}</button>
           <button class="mini" data-act="pin" title="Pin">${icon("monitor")}</button>
-          <button class="mini" data-act="reveal" title="Reveal / Save">${icon("folder")}</button>
+          <button class="mini" data-act="reveal" title="Save the original to Downloads">${icon("folder")}</button>
           <button class="mini" data-act="del" title="Delete">${icon("trash")}</button>
         </div>
       </div>
     </div>`).join("") || `<p class="hint">No captures yet.</p>`;
+  if (captures.length > 1) {
+    listEl.insertAdjacentHTML("beforeend", `<button class="btn all" id="all">Delete all</button>`);
+    const b = $<HTMLButtonElement>("#all");
+    b.onclick = async () => {
+      if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = `Delete all ${captures.length}?`; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = "Delete all"; } }, 3000); return; }
+      if (!preview) await invoke("capture_clear").catch(() => {});
+      captures = []; thumbs.forEach((u) => URL.revokeObjectURL(u)); thumbs.clear();
+      turn++; current = null; image = null; redacts = []; undo = []; told = { redact: "", out: "" };
+      renderTray(); renderSide(); paint();
+    };
+  }
 
   listEl.querySelectorAll<HTMLElement>(".shot").forEach((row) => {
     const id = row.dataset.id!;
@@ -157,6 +186,7 @@ function renderTray() {
       if (act) { e.stopPropagation(); void trayAct(id, act, e.target as HTMLElement); return; }
       void openCapture(id);
     };
+    row.onkeydown = (e) => { if (e.target === row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); void openCapture(id); } };
   });
 }
 
@@ -165,9 +195,9 @@ async function trayAct(id: string, act: string, el: HTMLElement) {
     await openCapture(id);
     await copyPng(el.closest("button") ?? el);
   } else if (act === "pin") {
-    if (!preview) await invoke("capture_pin", { id }).catch(() => {});
+    if (!preview) await invoke("capture_pin", { id }).catch((e) => say("out", why(e)));
   } else if (act === "reveal") {
-    if (!preview) await invoke("capture_reveal", { id }).catch(() => {});
+    if (!preview) await invoke("capture_reveal", { id }).then(() => say("out", "The original is in Downloads, with nothing covered."), (e) => say("out", why(e)));
   } else if (act === "del") {
     const row = listEl.querySelector<HTMLElement>(`.shot[data-id="${id}"]`);
     if (row && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -197,15 +227,18 @@ async function loadBytes(id: string): Promise<Blob> {
 async function openCapture(id: string) {
   const meta = captures.find((c) => c.id === id);
   if (!meta) return;
-  current = meta;
-  const blob = await loadBytes(id);
-  const url = URL.createObjectURL(blob);
+  const my = ++turn;
   const img = new Image();
-  await new Promise<void>((res, rej) => { img.onload = () => res(); img.onerror = () => rej(); img.src = url; });
+  try {
+    const url = URL.createObjectURL(await loadBytes(id));
+    await new Promise<void>((res, rej) => { img.onload = () => res(); img.onerror = () => rej("That picture couldn't be opened"); img.src = url; }).finally(() => URL.revokeObjectURL(url));
+  } catch (e) { if (my === turn) say("out", why(e)); return; }
+  if (my !== turn) return; // another one was opened meanwhile
   image = img;
   current = { ...meta, w: img.naturalWidth, h: img.naturalHeight };
   redacts = [];
   undo = [];
+  told = { redact: "", out: "" };
   if (!preview) ocrLines = [];
   renderTray();
   renderSide();
@@ -247,25 +280,27 @@ async function addBlob(blob: Blob, app = "dropped") {
 
 async function autoRedact() {
   if (!current) return;
-  pushUndo();
+  const my = turn;
   if (!preview) {
-    try { ocrLines = await invoke<OcrLine[]>("ocr_boxes", { id: current.id }); }
-    catch { ocrLines = []; }
+    say("redact", "Reading the picture…");
+    try {
+      const lines = await invoke<OcrLine[]>("ocr_boxes", { id: current.id });
+      if (my !== turn) return; // that was for the picture you had open before
+      ocrLines = lines;
+    } catch (e) {
+      if (my === turn) say("redact", `${why(e)}. Nothing new is covered.`);
+      return;
+    }
   }
-  const found: Redact[] = [];
-  for (const line of ocrLines) {
-    const hits = findSecrets(line.text);
-    const boxes = boxesForLine(line.text, line.words, hits);
-    boxes.forEach((box, i) => {
-      found.push({
-        id: `a${found.length}`,
-        box: inflateBox(box, 0.006),
-        on: true,
-        label: hits[i]?.text ?? "secret",
-      });
-    });
-  }
+  const secrets = findSecretsInLines(ocrLines.map((l) => l.text));
+  const found: Redact[] = ocrLines
+    .flatMap((line, i) => coversForLine(line.text, line.words, secrets[i]))
+    .map(({ box, label }, i) => ({ id: `a${i}`, box: inflateBox(box, 0.006), on: true, label }));
+  pushUndo();
   redacts = [...redacts.filter((r) => r.manual), ...found];
+  told.redact = found.length ? "Look it over before you share it: I can miss one, above all long numbers."
+    : ocrLines.length ? "Nothing here looks like a secret to me. Look it over yourself, too: I can miss one, above all long numbers."
+    : "I couldn't read any text in this picture. Cover secrets by hand.";
   paint();
   renderSide();
 }
@@ -273,7 +308,8 @@ async function autoRedact() {
 async function exportPng(): Promise<{ blob: Blob; bytes: Uint8Array }> {
   if (!image || !current) throw new Error("nothing to export");
   const out = document.createElement("canvas");
-  drawStudio(out, image, current.w, current.h, { ...opts, redacts, scale: 2 });
+  const scale = exportScale(layoutShot(current.w, current.h, opts.pad, opts.aspect, opts.frame));
+  drawStudio(out, image, current.w, current.h, { ...opts, redacts, scale });
   const blob = await new Promise<Blob>((res, rej) => out.toBlob((b) => b ? res(b) : rej(), "image/png"));
   return { blob, bytes: new Uint8Array(await blob.arrayBuffer()) };
 }
@@ -284,13 +320,19 @@ async function copyPng(btn: HTMLElement) {
     if (preview) {
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
     } else {
-      await invoke("clip_png", { bytes: Array.from(bytes) });
+      if (!await invoke<boolean>("clip_set_png", { bytes: Array.from(bytes) })) throw "Another app is using the clipboard. Try again";
     }
     flashCopied(btn);
-  } catch { /* copy can fail without clipboard permission in preview */ }
+    say("out", "Copied");
+  } catch (e) { say("out", `Couldn't copy it. ${why(e)}.`); }
 }
 
 async function savePng() {
+  if (!current) return;
+  try { await savePngNow(); } catch (e) { say("out", `Couldn't save it. ${why(e)}.`); }
+}
+
+async function savePngNow() {
   if (!current) return;
   const { blob, bytes } = await exportPng();
   const name = current.name.replace(/\.png$/i, "") + "-studio.png";
@@ -301,7 +343,8 @@ async function savePng() {
     a.click();
     return;
   }
-  await invoke("capture_save_png", { name, bytes: Array.from(bytes) });
+  const path = await invoke<string>("capture_save_png", { name, bytes: Array.from(bytes) });
+  say("out", `Saved to Downloads: ${path.split(/[\\/]/).pop()}`);
 }
 
 function wireDrop() {
@@ -312,14 +355,13 @@ function wireDrop() {
   const take = async (files: FileList | File[] | null) => {
     dropEl.classList.remove("on");
     const file = [...(files ?? [])].find((f) => f.type.startsWith("image/"));
-    if (file) await addBlob(file);
+    if (file) await addBlob(file).catch((e) => say("out", why(e)));
   };
-  dropEl.addEventListener("drop", (e) => { e.preventDefault(); void take(e.dataTransfer?.files ?? null); });
   document.addEventListener("drop", (e) => { e.preventDefault(); void take(e.dataTransfer?.files ?? null); });
   document.addEventListener("paste", (e) => {
     const item = [...(e.clipboardData?.items ?? [])].find((i) => i.type.startsWith("image/"));
     const file = item?.getAsFile();
-    if (file) void addBlob(file, "paste");
+    if (file) void addBlob(file, "paste").catch((e) => say("out", why(e)));
   });
 }
 
@@ -387,6 +429,3 @@ else {
   void refresh(new URLSearchParams(location.hash.slice(1)).get("id") ?? undefined);
   void listen<string>("studio-open", (e) => void refresh(e.payload));
 }
-
-// keep mergeBoxes referenced for the studio's OCR path (overlapping hits)
-void mergeBoxes;

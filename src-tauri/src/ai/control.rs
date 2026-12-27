@@ -209,8 +209,12 @@ fn parse(text: &str) -> Option<Want> {
         return Some(Want::Do(Cmd::Undo));
     }
     // power
-    if has(&["shutdown", "restart", "reboot"]) && has(&["cancel", "abort", "stop", "dont", "no"]) {
+    if has(&["shutdown", "restart", "reboot"]) && (has(&["cancel", "abort", "stop", "dont", "no"]) || phrase(&["do not"])) {
         return Some(Want::Do(Cmd::CancelShutdown));
+    }
+    // "don't close Teams", "close everything except Notepad": the opposite of the order in it
+    if !has(&["disturb"]) && (has(&["dont", "never", "except", "without", "besides"]) || phrase(&["do not", "apart from", "other than", "but not", "but keep", "but leave", "all but", "everything but"])) {
+        return None;
     }
     if has(&["restart", "reboot"]) && s.only(&["restart", "reboot"]) {
         return Some(Want::Do(Cmd::Restart));
@@ -420,6 +424,46 @@ pub struct AppWin {
     pub remote: bool,
 }
 
+/// Every window but these: what to do, which they are, and what stays. Remote desktops always stay.
+pub fn others(op: WinOp, keep: &str) -> Result<(Cmd, String, String), String> {
+    pick_others(op, keep, &app_windows())
+}
+fn pick_others(op: WinOp, keep: &str, all: &[AppWin]) -> Result<(Cmd, String, String), String> {
+    const BROWSERS: &[&str] = &["brave", "chrome", "msedge", "firefox", "opera", "vivaldi", "arc"];
+    let low = keep.to_lowercase();
+    let words: Vec<&str> = low.split_whitespace().collect();
+    let is = |w: &AppWin, x: &str| {
+        let exe = w.exe.to_lowercase();
+        let exe = exe.trim_end_matches(".exe");
+        x == "browser" && BROWSERS.contains(&exe) || exe == x || w.app.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|a| a == x)
+    };
+    // (one word that fits nothing open, and nothing is touched: it may be the one that matters)
+    if let Some(x) = words.iter().find(|x| !all.iter().any(|w| is(w, x))) {
+        return Err(format!("I don't see “{x}” open, so I left everything as it is."));
+    }
+    let stays = |w: &AppWin| w.remote || words.iter().any(|x| is(w, x));
+    let go: Vec<&AppWin> = all.iter().filter(|w| !stays(w) && (op != WinOp::Minimize || !w.minimized)).collect();
+    if words.is_empty() || go.is_empty() {
+        return Err("There's nothing else open.".into());
+    }
+    let list = |v: Vec<&AppWin>| {
+        let mut n: Vec<String> = Vec::new();
+        for w in v {
+            if !n.contains(&w.app) {
+                n.push(w.app.clone());
+            }
+        }
+        match n.len() {
+            0 => String::new(),
+            1 => n[0].clone(),
+            k if k <= 4 => format!("{} and {}", n[..k - 1].join(", "), n[k - 1]),
+            k => format!("{} and {} more", n[..3].join(", "), k - 3),
+        }
+    };
+    let (names, kept) = (list(go.clone()), list(all.iter().filter(|w| stays(w) && !w.remote).collect()));
+    Ok((Cmd::Win { op, hwnds: go.iter().map(|w| w.hwnd).collect(), label: names.clone() }, names, kept))
+}
+
 fn is_remote(exe: &str) -> bool {
     win::is_remote_desktop(exe)
 }
@@ -465,6 +509,9 @@ pub fn app_windows() -> Vec<AppWin> {
         let mut class = [0u16; 64];
         let n = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
         let class = String::from_utf16_lossy(&class[..n.min(64)]);
+        let mut buf = [0u16; 512];
+        let len = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
+        let title = String::from_utf16_lossy(&buf[..len.min(512)]);
         let app = if le == "explorer.exe" {
             if class != "CabinetWClass" {
                 continue; // the desktop and the taskbar
@@ -472,12 +519,12 @@ pub fn app_windows() -> Vec<AppWin> {
             "File Explorer".to_string()
         } else if ["textinputhost.exe", "shellexperiencehost.exe", "searchhost.exe", "startmenuexperiencehost.exe", "lockapp.exe"].contains(&le.as_str()) {
             continue;
+        } else if le == "applicationframehost.exe" {
+            // Calculator, Settings, Clock…: Windows hosts them, and only the title says which it is
+            title.rsplit(" - ").next().unwrap_or(&title).trim().to_string()
         } else {
             super::agent::app_label(pid)
         };
-        let mut buf = [0u16; 512];
-        let len = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
-        let title = String::from_utf16_lossy(&buf[..len.min(512)]);
         let minimized = unsafe { IsIconic(hwnd).as_bool() };
         out.push(AppWin { hwnd: h, pid, remote: is_remote(&exe) || in_tab(&exe, &title), exe, app, title, minimized });
     }
@@ -827,6 +874,35 @@ fn decide(w: Want, full: &str) -> Outcome {
             }
         }
     }
+}
+
+/// The open windows some words name, front-most first.
+pub(super) fn called(name: &str) -> Vec<AppWin> {
+    let words: Vec<String> = norm(name).split(' ').filter(|w| !w.is_empty()).map(String::from).collect();
+    if words.is_empty() { Vec::new() } else { find_windows(&words, &app_windows()) }
+}
+
+/// A window over to screen `n`, counted left to right from 1, as big as it was. False: it isn't there now.
+pub(super) fn to_screen(h: isize, n: usize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{IsZoomed, ShowWindow, SW_MAXIMIZE};
+    let mut mons = win::monitors();
+    mons.sort_by_key(|m| (m.bounds.x, m.bounds.y));
+    let Some(to) = n.checked_sub(1).filter(|i| *i < mons.len()) else { return false };
+    if remote_win(h) {
+        return false;
+    }
+    if monitor_of(h, &mons) == to {
+        return true;
+    }
+    let max = unsafe { IsZoomed(hwnd(h)).as_bool() };
+    let Some(r) = window_rect(h) else { return false };
+    let b = &mons[to].work;
+    let (w, t) = (r.w.min(b.w), r.h.min(b.h));
+    put(h, win::Rect { x: b.x + (b.w - w) / 2, y: b.y + (b.h - t) / 2, w, h: t });
+    if max {
+        unsafe { let _ = ShowWindow(hwnd(h), SW_MAXIMIZE); }
+    }
+    monitor_of(h, &mons) == to
 }
 
 /// One of an app's windows: "the other edge", "the chrome with my resume", "the one called notes".
@@ -1179,14 +1255,35 @@ pub(super) fn focus(h: isize) -> bool {
         if IsIconic(hwnd(h)).as_bool() {
             let _ = ShowWindow(hwnd(h), SW_RESTORE);
         }
-        if SetForegroundWindow(hwnd(h)).as_bool() {
+        // (Windows can say yes and leave it behind: only what's really in front counts)
+        if SetForegroundWindow(hwnd(h)).as_bool() && came_up(h) {
             return true;
         }
     }
-    if remote_in_front() {
-        return false;
+    for _ in 0..2 {
+        if remote_in_front() {
+            return false;
+        }
+        win::push_to_front(h);
+        if came_up(h) {
+            return true;
+        }
     }
-    win::bring_to_front(h)
+    false
+}
+/// It's in front, or a dialog of its own is, within a moment.
+fn came_up(h: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOTOWNER};
+    for i in 0..8 {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        let f = win::foreground_hwnd();
+        if f == h || f != 0 && unsafe { GetAncestor(hwnd(f), GA_ROOTOWNER) } == hwnd(h) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The window's visible frame vs its rect (Windows 10/11 windows have invisible resize borders).
@@ -1365,6 +1462,12 @@ fn kill_exe(exe: &str) -> usize {
     n
 }
 
+/// Windows' own timer for it: it holds even when Deskbud is closed.
+pub fn power_in(restart: bool, minutes: u32, words: &str) -> String {
+    let (t, what) = ((minutes * 60).to_string(), if restart { "restart" } else { "shutdown" });
+    let done = format!("{} in {words}. Say “cancel {what}” to stop it.", if restart { "🔄 Restarting" } else { "⏻ Shutting down" });
+    shutdown_exe(&[if restart { "/r" } else { "/s" }, "/t", &t, "/c", "Deskbud: you asked for this. Run 'shutdown /a' to stop it."], &done)
+}
 fn shutdown_exe(args: &[&str], ok: &str) -> String {
     use std::os::windows::process::CommandExt;
     match std::process::Command::new("shutdown.exe").args(args).creation_flags(0x0800_0000).output() {
@@ -1542,7 +1645,7 @@ fn disk_line() -> String {
         let (mut free, mut total) = (0u64, 0u64);
         if unsafe { GetDiskFreeSpaceExW(windows::core::PCWSTR(w.as_ptr()), Some(&mut free), Some(&mut total), None) }.is_ok() && total > 0 {
             let gb = |b: u64| b as f64 / (1u64 << 30) as f64;
-            out.push(format!("💽 {}: {:.0} GB free of {:.0} GB", &root[..2], gb(free), gb(total)));
+            out.push(format!("💽 {}: {:.0} GB free of {:.0} GB", &root[..1], gb(free), gb(total)));
         }
     }
     if out.is_empty() { "💽 Couldn't read the disks.".into() } else { out.join("\n") }
@@ -1690,6 +1793,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn everything_but() {
+        let w = |h, app: &str, exe: &str, remote| AppWin { hwnd: h, pid: 1, exe: exe.into(), app: app.into(), title: String::new(), minimized: false, remote };
+        let all = [w(1, "Brave", "brave.exe", false), w(2, "Notepad", "Notepad.exe", false), w(3, "Word", "winword.exe", false), w(4, "Omnissa Horizon Client", "horizon-client.exe", true), w(5, "Notepad", "Notepad.exe", false)];
+        let go = |k: &str| pick_others(WinOp::Close, k, &all).map(|(c, n, s)| (match c { Cmd::Win { hwnds, .. } => hwnds, _ => vec![] }, n, s));
+        assert_eq!(go("notepad"), Ok((vec![1, 3], "Brave and Word".into(), "Notepad".into())));
+        assert_eq!(go("browser"), Ok((vec![2, 3, 5], "Notepad and Word".into(), "Brave".into())));
+        assert!(go("photoshop").is_err() && go("notepad photoshop").is_err() && go("").is_err());
+        assert!(go("brave notepad word").is_err());
+    }
     #[test]
     fn power_and_toggles() {
         assert_eq!(p("restart my pc"), Some(Want::Do(Cmd::Restart)));
@@ -1944,6 +2057,20 @@ mod tests {
         match plan(t) {
             Some(Outcome::Run(c)) => c.run(),
             o => panic!("{t:?} → {o:?}"),
+        }
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("norm", |t| { let _ = norm(t); }),
+            ("parse", |t| { let _ = parse(t); }),
+            ("alias", |t| { let _ = alias(t); }),
+            ("claims", |t| { let _ = claims(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
         }
     }
 }

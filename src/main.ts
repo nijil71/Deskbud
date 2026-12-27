@@ -12,8 +12,10 @@ import { registerDance } from "./buddy/anims/dance";
 import { registerClaude } from "./buddy/anims/claude";
 import { registerCrazy, STUNTS } from "./buddy/anims/crazy";
 import { registerDesk } from "./buddy/anims/desk";
+import { registerPlace } from "./buddy/anims/place";
 import { wireDesk } from "./ui/deskwatch";
 import { Helpers } from "./ui/helpers";
+import { AttentionHud } from "./ui/attention";
 import { rhythm } from "./services/rhythm";
 import { offerDownload, setupDrop } from "./ui/drop";
 import { Shelf } from "./ui/shelf";
@@ -33,6 +35,7 @@ import { icon } from "./shared/icons";
 import { chime } from "./services/focus";
 import { NOISE_KINDS } from "./services/noise";
 import { menuShows, menuPlace, splitMenu, type MenuItemId } from "./shared/menu";
+import { magneticSnapPoint } from "./shared/polish";
 import { flushBeforeQuit, loadSession, onBeforeQuit, saveSession } from "./services/session";
 import { ocrSnip } from "./ui/ocr";
 import { Quests } from "./ui/quests";
@@ -64,9 +67,11 @@ registerDance(buddy);
 registerClaude(buddy);
 registerCrazy(buddy);
 registerDesk(buddy);
+registerPlace(buddy);
 const ui = new Overlay(stage, buddy);
 /** a little helper beside him for each Claude Code session he isn't acting out himself */
 const helpers = new Helpers(stage, ui);
+const attention = new AttentionHud(stage, ui, buddy, { openDay: () => openPanel("day") });
 // actions speak through here: reactions may be silenced, and carry their suggestion key
 buddy.say = (text, opts = {}) => {
   if (buddy.silent) return;
@@ -285,7 +290,10 @@ function menuModel(): MenuModel {
   const shushed = voice.shushed;
   const asleep = buddy.actionName === "sleep";
   const snip = () => buddy.play("camera", {
-    then: () => invoke<{ id: string }>("capture_snip")
+    // (without kept snips it's just the screenshot, as Windows takes it)
+    then: () => !settings.keepSnips ? invoke<boolean>("shell_open", { target: "ms-screenclip:" })
+      .then((ok) => { if (!ok) oops("open the snipping tool")(null); }).catch(oops("open the snipping tool"))
+      : invoke<{ id: string }>("capture_snip")
       .then((c) => invoke("open_studio", { id: c.id }))
       .catch((e) => { if (!/No snip taken/.test(String(e))) oops("open the snipping tool")(e); }),
   }, { force: true });
@@ -424,6 +432,7 @@ function menuAlerts(meetingOnTop: boolean): MenuAct[] {
     inbox?.pending() ? { label: `Answer: ${inbox.pending()}`, icon: "chat", fn: () => inbox!.reshow(), tip: "The question that's waiting for you" } : null,
     cc && menuShows(settings.menu, "claude") ? { label: `Claude · ${cc}`, icon: "laptop", fn: showClaudeSessions, tip: "Which Claude Code sessions are working or waiting for you" } : null,
     plan ? { label: plan, icon: "zap", fn: () => brain.showUsage(), tip: "Your Claude 5-hour window: when it resets and how much is used" } : null,
+    brain.placeHeld ? { label: `Back to: ${short(brain.placeHeld.what || brain.placeHeld.note, 22)}`, icon: "bookmark", fn: () => brain.showHeldPlace(), tip: "The place I'm holding for you, and your note" } : null,
     shelf.count ? { label: `Shelf · ${shelf.count}`, icon: "box", fn: () => void shelf.show(), tip: "Files I'm holding for you. Drag them out onto any app" } : null,
     github?.todo.length ? { label: `GitHub · ${github.todo.length}`, icon: "branch", fn: showGitHub, tip: "Pull requests and checks waiting for you" } : null,
     brain.loose.length ? { label: `Loose ends · ${brain.loose.length}`, icon: "folder", fn: () => void brain.checkLoose(true, true), tip: "Repos with uncommitted or unpushed work" } : null,
@@ -439,43 +448,53 @@ function menuAlerts(meetingOnTop: boolean): MenuAct[] {
   }];
 }
 
+const short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
 /** "More…" was opened (until the menu closes) */
 let menuMore = false;
 /** …and so was "n more" under what needs you */
 let alertsMore = false;
 
+const MENU_BAND: Record<MenuItemId, string> = {
+  claude: "Now", ports: "Tools", updates: "Tools", bright: "Tools", copytext: "Tools", pinsnip: "Tools", studio: "Tools",
+  phone: "Tools", clipboard: "Tools", launcher: "Tools", reminders: "Day", day: "Day", place: "Day", brief: "Day",
+  weather: "Day", news: "Day", nap: "Play", surprise: "Play", crazy: "Play", lab: "Play", noise: "Play",
+};
+
 /** The list section: the entries you put in the menu in Settings → Right-click menu, then "More…" with the
  *  ones you put there, so the menu stays short. "…" = opens more. */
 function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (e: unknown) => void, asleep: boolean): MenuAct[] {
   const all: [MenuItemId, MenuAct][] = [
-    ...(devPorts.length ? [["ports", { label: `Dev servers · ${devPorts.length}`, icon: "plug", fn: showPorts, tip: "What's running on which port. Open it, or stop the one in your way" }]] as [MenuItemId, MenuAct][] : []),
-    ...(updates?.pending.length ? [["updates", { label: `Updates · ${updates.pending.length}`, icon: "download", fn: () => showUpdates(), tip: "Apps with a newer version. Update them from here" }]] as [MenuItemId, MenuAct][] : []),
+    ...(devPorts.length ? [["ports", { label: `Dev servers · ${devPorts.length}`, icon: "plug", fn: showPorts, tip: "What's running on which port. Open it, or stop the one in your way", band: "Tools" }]] as [MenuItemId, MenuAct][] : []),
+    ...(updates?.pending.length ? [["updates", { label: `Updates · ${updates.pending.length}`, icon: "download", fn: () => showUpdates(), tip: "Apps with a newer version. Update them from here", band: "Tools" }]] as [MenuItemId, MenuAct][] : []),
     // only with a second screen: on a laptop alone, Windows' own slider already does this
-    ...(brain.multiScreen ? [["bright", { label: "Brightness…", icon: "sun", fn: () => void showBrightness(), tip: "Every screen's brightness, external monitors too" }]] as [MenuItemId, MenuAct][] : []),
-    ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
-    ["pinsnip", { label: "Pin a snip…", icon: "monitor", fn: pinSnip, tip: `Snip an area and keep it floating on top.${settings.pinHotkey ? ` ${keysOf("pin")} keeps any window on top` : ""}` }],
+    ...(brain.multiScreen ? [["bright", { label: "Brightness…", icon: "sun", fn: () => void showBrightness(), tip: "Every screen's brightness, external monitors too", band: "Tools" }]] as [MenuItemId, MenuAct][] : []),
+    ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard", band: "Tools" }],
+    ["pinsnip", { label: "Pin a snip…", icon: "monitor", fn: pinSnip, tip: `Snip an area and keep it floating on top.${settings.pinHotkey ? ` ${keysOf("pin")} keeps any window on top` : ""}`, band: "Tools" }],
     ["studio", { label: "Capture Studio…", icon: "camera", fn: () => invoke("open_studio", { id: null }).catch(oops("open Capture Studio")), tip: "Recent snips, backdrops, and local OCR redaction" }],
-    ...(phoneLinked() ? [["phone", { label: "Phone…", icon: "phone", fn: panel("phone"), tip: "Send text, links and files to your phone, and see what came from it" }]] as [MenuItemId, MenuAct][] : []),
-    ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: `Your last 30 copies.${settings.plainPaste ? ` ${keysOf("paste")} pastes as plain text` : ""}` }],
-    ["launcher", { label: "Launcher…", icon: "rocket", fn: panel("launcher"), tip: `Open apps, folders and sites.${settings.launcherHotkey ? ` ${keysOf("launcher")} from anywhere` : ""}` }],
-    ["reminders", { label: "Reminders…", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns" }],
-    ["day", { label: "My day…", icon: "comic", fn: panel("day"), tip: "Your day as a comic, standup notes and the weekly report" }],
-    ["brief", { label: "Today's brief", icon: "calendar", fn: () => void brain.showBrief(true), tip: "Meetings ahead, your longest free stretch, GitHub and loose ends" }],
-    ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")), tip: "The weather where you are (set your city in Settings)" }],
-    ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")), tip: "A story from Hacker News" }],
-    ["nap", { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }), tip: asleep ? "Wake him up" : "He naps until you wake him" }],
-    ["surprise", { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }), tip: "A random trick" }],
-    ["crazy", { label: "Go crazy", icon: "zap", fn: () => void goCrazy(), tip: "A stunt: jetpack, headspin, DVD bounce, zoomies, ninja or fireworks" }],
-    ["lab", { label: "Animations…", icon: "film", fn: panel("lab"), tip: "Play any of his animations" }],
+    ...(phoneLinked() ? [["phone", { label: "Phone…", icon: "phone", fn: panel("phone"), tip: "Send text, links and files to your phone, and see what came from it", band: "Tools" }]] as [MenuItemId, MenuAct][] : []),
+    ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: `Your last 30 copies.${settings.plainPaste ? ` ${keysOf("paste")} pastes as plain text` : ""}`, band: "Tools" }],
+    ["launcher", { label: "Launcher…", icon: "rocket", fn: panel("launcher"), tip: `Open apps, folders and sites.${settings.launcherHotkey ? ` ${keysOf("launcher")} from anywhere` : ""}`, band: "Tools" }],
+    ["reminders", { label: "Reminders…", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns", band: "Day" }],
+    ["day", { label: "My day…", icon: "comic", fn: panel("day"), tip: "Your day as a comic, standup notes and the weekly report", band: "Day" }],
+    ...(settings.place ? [["place", { label: "Hold my place…", icon: "bookmark", fn: () => brain.askPlace(), tip: "Someone needs you? Leave yourself a line, and I'll bring you back here", band: "Day" }]] as [MenuItemId, MenuAct][] : []),
+    ["brief", { label: "Today's brief", icon: "calendar", fn: () => void brain.showBrief(true), tip: "Meetings ahead, your longest free stretch, GitHub and loose ends", band: "Day" }],
+    ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")), tip: "The weather where you are (set your city in Settings)", band: "Day" }],
+    ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")), tip: "A story from Hacker News", band: "Day" }],
+    ["nap", { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }), tip: asleep ? "Wake him up" : "He naps until you wake him", band: "Play" }],
+    ["surprise", { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }), tip: "A random trick", band: "Play" }],
+    ["crazy", { label: "Go crazy", icon: "zap", fn: () => void goCrazy(), tip: "A stunt: jetpack, headspin, DVD bounce, zoomies, ninja or fireworks", band: "Play" }],
+    ["lab", { label: "Animations…", icon: "film", fn: panel("lab"), tip: "Play any of his animations", band: "Play" }],
   ];
   // what the AI helpers add sits with the entries that show straight away
-  const ai = extraMenu.flatMap((f) => { const it = f(); return it ? [it] : []; });
+  const ai = extraMenu.flatMap((f) => { const it = f(); return it ? [{ ...it, band: it.band ?? "Tools" }] : []; });
   const { first, rest } = splitMenu(all, ([id]) => menuPlace(settings, id));
   const top = first.filter(([id]) => menuPlace(settings, id) === "menu"), last = first.filter(([id]) => menuPlace(settings, id) !== "menu");
-  if (menuMore || !rest.length) return [...top.map(([, it]) => it), ...ai, ...[...last, ...rest].map(([, it]) => it)];
-  return [...top.map(([, it]) => it), ...ai, {
+  const tagged = (rows: [MenuItemId, MenuAct][]) => rows.map(([id, it]) => ({ ...it, band: it.band ?? MENU_BAND[id] }));
+  if (menuMore || !rest.length) return [...tagged(top), ...ai, ...tagged([...last, ...rest])];
+  return [...tagged(top), ...ai, {
     label: `More (${rest.length})…`, icon: "dots", expands: true, tip: rest.map(([, it]) => it.label.replace(/…$/, "")).join(", "),
-    more: rest.map(([, it]) => it), fn: () => { menuMore = true; ui.refreshMenu(); },
+    more: tagged(rest), fn: () => { menuMore = true; ui.refreshMenu(); }, band: tagged(top).at(-1)?.band ?? "Tools",
   }];
 }
 
@@ -990,6 +1009,14 @@ buddy.onFrame = (dt) => {
       if (!down || Number.isNaN(down.offX)) return;
       w.fx = x + down.offX;
       w.fy = y + down.offY;
+      const m = w.monitorAt(w.fx, w.fy);
+      const pad = w.edgePad();
+      const snapped = magneticSnapPoint(w.fx, w.fy, {
+        x: [m.bounds.x + pad, m.bounds.x + m.bounds.w - pad, m.work.x + pad, m.work.x + m.work.w - pad],
+        y: [m.bounds.y, m.work.y, w.floorY(w.fx), m.bounds.y + m.bounds.h],
+      });
+      w.fx = snapped.x;
+      w.fy = snapped.y;
       dragSamples.push({ x: w.fx, y: w.fy, t: performance.now() });
       if (dragSamples.length > 12) dragSamples.shift();
       // a swing = 30 px or more in the other direction from the last one
@@ -1010,6 +1037,7 @@ buddy.onFrame = (dt) => {
   const stunt = STUNT_NAMES.has(buddy.actionName);
   if (stunt !== document.body.classList.contains("stunt")) document.body.classList.toggle("stunt", stunt);
   ui.place();
+  attention.place();
   hitAcc += dt;
   if (hitAcc > 0.1) { hitAcc = 0; buddy.syncHitbox(ui.interactiveRect(), buddy.dragging || !!down || ui.menuOpen); }
 };
@@ -1123,6 +1151,7 @@ async function boot() {
   brain.activity.on = settings.activity.on; brain.activity.ignore = settings.activity.ignore;
   await brain.activity.load();
   // the panel asks for fresh numbers / to forget a day; the diary lives here, so we do the writing
+  await listen("unmute-all", () => voice.unmuteAll());
   await listen("activity-flush", () => brain.activity.flush().then(() => emit("activity-flushed")));
   await listen<string | null>("activity-forget", (e) => {
     brain.activity.forget(e.payload ?? undefined);
@@ -1134,7 +1163,7 @@ async function boot() {
   pushKeepalive(settings);
 
   await listen<[number, number]>("cursor", (e) => { ui.onCursor(e.payload[0], e.payload[1]); buddy.setCursor(e.payload[0], e.payload[1]); brain.play.onCursor(e.payload[0], e.payload[1]); brain.onCursorSense(e.payload[0], e.payload[1]); });
-  const desk = await wireDesk({ buddy, ui, voice, shelf, on: () => settings.deskReact !== false });
+  const desk = await wireDesk({ buddy, ui, voice, shelf, on: () => settings.deskReact !== false, dates: () => settings.dueDates !== false });
   await listen<[number, number, boolean?]>("keys", (e) => { brain.onKeys(e.payload[0], e.payload[1]); desk.onKeys(e.payload[0], !!e.payload[2]); });
   // what you're doing right now; the Lab tab can watch it live (heartbeat, so a closed panel stops the feed)
   let workWatchUntil = 0;
@@ -1202,14 +1231,21 @@ async function boot() {
     changed: () => ui.refreshMenu(),
     asking: () => inbox?.permSessions() ?? new Set(),
     fg: () => brain.fgId,
+    idleMs: () => brain.presence.youIdleMs ?? brain.presence.idleMs,
     sound: () => settings.claudeWait,
     hush: () => voice.inCall || voice.mode === "quiet" || brain.presence.locked,
     helpers,
     onActivity: () => brain.onClaudeActivity(),
   });
+  brain.placeNews = (since) => {
+    const { done, waiting } = claude?.news(since) ?? { done: [], waiting: [] };
+    const names = (l: string[]) => l.length > 2 ? `${l.length} projects` : l.join(" and ");
+    return [waiting.length ? `Claude needs you in ${names(waiting)}` : "", done.length ? `Claude finished in ${names(done)}` : ""].filter(Boolean).join(". ");
+  };
   // he acts out the session he follows; helpers hide while he's carried or flying
   brain.claudeNow = () => claude?.lead() ?? null;
   helpers.visible = () => settings.claudeShow && !buddy.dragging && buddy.world.surface.kind !== "air" && !buddy.hidden;
+  await attention.start().catch((e) => console.warn("attention inbox:", e));
   invoke("set_typing", { on: settings.play.typing }).catch(() => {});
   let wasInCall = false;
   await listen<Presence>("presence", (e) => {
@@ -1244,6 +1280,7 @@ async function boot() {
   setInterval(() => { chipsTick(); void singTick(); }, 250);
   await listen<UpdProgress>("app-update-progress", (e) => onUpdProgress(e.payload));
   invoke("hearing_set", { on: settings.hearing }).catch(() => {});
+  invoke("capture_keep", { on: settings.keepSnips }).catch(() => {});
   setInterval(() => void hearTick(), 10_000);
   await listen<boolean>("visibility", (e) => { brain.userVisible = e.payload; buddy.setHidden(!e.payload); });
   await listen<{ x: number; y: number; w: number; h: number }[]>("taskbars", (e) => { buddy.world.taskbars = e.payload; });
@@ -1324,6 +1361,7 @@ async function boot() {
       invoke("snippets_set", { on: s.snippets.on, list: s.snippets.list }).catch((e) => console.warn("text shortcuts:", e));
     if (menuShows(s.menu, "ports") !== menuShows(settings.menu, "ports")) setTimeout(() => void refreshPorts(), 0);
     if (menuShows(s.menu, "updates") && !menuShows(settings.menu, "updates")) updates?.soon();
+    if (s.keepSnips !== settings.keepSnips) invoke("capture_keep", { on: s.keepSnips }).catch(() => {});
     if (s.hearing !== settings.hearing) invoke("hearing_set", { on: s.hearing }).catch(() => {});
     if (!s.singAlong && ui.currentKey === "♪") ui.hideBubble();
     settings = s;
@@ -1406,7 +1444,16 @@ async function boot() {
   if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, quests, github, updates, refreshPorts, showPorts, showUpdates, showBrightness, singTick, hearTick, tellHearing, get sing() { return sing; }, get hear() { return hear; }, chipsTick, onUpdProgress, tellUpdating, showFocusControls, chipTest: { mic: (v: boolean) => { micMuted = v; }, ports: (v: Listener[]) => { devPorts = v; }, upd: (on: boolean, name = "") => { updating = on; updNow = name; }, hear: (v: HearState) => { hear = v; } }, patchSettings, get settings() { return settings; } };
 }
 
-boot();
+// Something at start-up failed (a file in use, a busy PC): try once more rather than stay invisible.
+boot().then(() => sessionStorage.removeItem("boot-again")).catch((e) => {
+  console.error("start-up:", e);
+  if (!sessionStorage.getItem("boot-again")) {
+    sessionStorage.setItem("boot-again", "1");
+    setTimeout(() => location.reload(), 3000);
+    return;
+  }
+  void getCurrentWindow().show().then(() => ui.say(`I couldn't start properly: ${String(e).slice(0, 120)}`, { ms: 0, buttons: [{ label: "Try again", primary: true, fn: () => location.reload() }] }));
+});
 
 // keep CX/GROUND imports used for type-checkers / future tweaks
 void CX; void GROUND;

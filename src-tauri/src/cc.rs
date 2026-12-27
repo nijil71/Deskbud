@@ -80,6 +80,7 @@ pub(crate) fn append_event(line: &Value) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = f.write_all(format!("{line}\n").as_bytes());
     }
+    crate::agentdesk::remember_day(line);
 }
 
 pub(crate) fn now_ms() -> u64 {
@@ -318,6 +319,39 @@ const PERM_WAIT: Duration = Duration::from_secs(60);
 pub const PERM_PHONE_WAIT: Duration = Duration::from_secs(10 * 60);
 const PERM_HOOK_TIMEOUT: u64 = 630;
 
+/// The one thing that matters about a tool call: its command, file, address…
+fn call_detail(ti: &Value) -> String {
+    ["command", "file_path", "url", "path", "pattern", "query", "description"].iter().find_map(|k| ti[*k].as_str()).unwrap_or_default().to_string()
+}
+
+/// A fingerprint of a tool call, the same when it's asked about and when it has run, so an answer
+/// given in Claude Code itself takes the right bubble down. (A permission request has no call id,
+/// and a question comes back with your answers in it: so by the tool and its `call_detail`.)
+fn call_id(v: &Value) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (v["tool_name"].as_str().unwrap_or(""), call_detail(&v["tool_input"])).hash(&mut h);
+    format!("{:x}", h.finish())
+}
+
+/// Claude's own questions (AskUserQuestion): each with its choices. None: not in a shape we know, so
+/// they're answered in Claude Code itself.
+fn questions(v: &Value) -> Option<Value> {
+    let l = v["tool_input"]["questions"].as_array().filter(|_| v["tool_name"] == "AskUserQuestion")?;
+    let text = |x: &Value, n: usize| x.as_str().map(|t| t.trim().chars().take(n).collect::<String>()).filter(|t| !t.is_empty());
+    let mut seen = std::collections::HashSet::new();
+    let out: Vec<Value> = l.iter().filter_map(|q| {
+        // the answer goes back under the question's exact words, so those come whole or not at all
+        let ask = q["question"].as_str().filter(|t| !t.trim().is_empty() && t.chars().count() <= 1500 && seen.insert(t.to_string()))?;
+        let opts: Vec<Value> = q["options"].as_array()?.iter().map(|o| {
+            let label = o["label"].as_str().filter(|t| !t.trim().is_empty() && t.chars().count() <= 200)?;
+            Some(json!({ "label": label, "about": text(&o["description"], 250).unwrap_or_default() }))
+        }).collect::<Option<_>>()?;
+        (1..=8).contains(&opts.len()).then(|| json!({ "ask": ask, "options": opts, "many": q["multiSelect"].as_bool() == Some(true) }))
+    }).collect();
+    (!out.is_empty() && out.len() == l.len() && out.len() <= 6).then(|| json!(out))
+}
+
 /// A short unified-style snippet of an edit: old lines, then new lines. Empty when there's nothing to show.
 fn edit_preview(tool: &str, ti: &Value) -> String {
     let clip = |s: &str, lines: usize, chars: usize| {
@@ -397,7 +431,9 @@ pub(crate) fn perm_request_for(input: &str, id: &str, ts: u64, agent: &str) -> V
     let path = pick("file_path").or_else(|| pick("path")).or_else(|| pick("notebook_path"));
     let preview = edit_preview(&tool, ti);
     // shell: the whole command. edits: the file, with the diff in `preview`. otherwise the one useful field.
-    let detail = if preview.is_empty() {
+    let detail = if let Some(p) = ti["plan"].as_str().filter(|_| tool == "ExitPlanMode") {
+        p.trim().to_string() // (a plan is what you'd be agreeing to)
+    } else if preview.is_empty() {
         command.clone()
             .or_else(|| path.clone())
             .or_else(|| pick("url"))
@@ -420,21 +456,60 @@ pub(crate) fn perm_request_for(input: &str, id: &str, ts: u64, agent: &str) -> V
     let session = v["session_id"].as_str().or_else(|| v["conversation_id"].as_str()).unwrap_or("");
     let mut out = json!({
         "kind": "perm", "id": id, "tool": tool, "detail": detail, "project": project,
-        "session": session, "ts": ts, "agent": agent,
+        "session": session, "ts": ts, "agent": agent, "call": call_id(&v),
     });
+    if let Some(a) = v["agent_id"].as_str() { out["sub"] = json!(a); }
     if !preview.is_empty() {
         out["preview"] = json!(preview);
     }
     if cut { out["cut"] = json!(true); }
+    if let Some(q) = questions(&v) { out["questions"] = q; }
     out
 }
 
+/// How a request ended, for the event log: "allow", "deny", or "cancel" when nobody answered in time
+/// or you chose to answer in the terminal. `no:…` and `answers:…` count too, once those answers exist.
+pub(crate) fn perm_event(answer: Option<&str>) -> &'static str {
+    match answer {
+        Some(a) if a == "yes" || a.starts_with("answers:") => "allow",
+        Some(a) if a == "no" || a.starts_with("no:") => "deny",
+        _ => "cancel",
+    }
+}
+
+/// The same, for a request whose answer may not fit it: a bare yes to a question allows nothing, and the
+/// terminal asks again.
+fn perm_ended(answer: Option<&str>, input: &str) -> &'static str {
+    if perm_output(answer, input).is_some() { perm_event(answer) } else { "cancel" }
+}
+
 /// The hook's stdout for an answer, or None to let Claude Code ask in the terminal.
-pub(crate) fn perm_output(answer: Option<&str>) -> Option<Value> {
+/// `input`: the request itself. "answers:{question: answer}" are your picks, "no:<words>" is a no with
+/// what Claude should do instead.
+fn perm_output(answer: Option<&str>, input: &str) -> Option<Value> {
+    let v: Value = serde_json::from_str(input.trim_start_matches('\u{feff}').trim()).unwrap_or(Value::Null);
+    let (asks, plan) = (v["tool_name"] == "AskUserQuestion", v["tool_name"] == "ExitPlanMode");
     let decision = match answer? {
+        // a bare yes would tell Claude you answered with nothing
+        "yes" if asks => return None,
+        // (Claude Code wants a plan's own input back with the yes)
+        "yes" if plan => json!({ "behavior": "allow", "updatedInput": v["tool_input"] }),
         "yes" => json!({ "behavior": "allow" }),
         "no" => json!({ "behavior": "deny", "message": "The user denied this from Deskbud." }),
-        _ => return None,
+        a => if let Some(p) = a.strip_prefix("answers:").filter(|_| asks) {
+            let picks: Value = serde_json::from_str(p).ok().filter(Value::is_object)?;
+            // every question answered, or it's asked again in Claude Code
+            if !questions(&v)?.as_array()?.iter().all(|q| picks[q["ask"].as_str().unwrap_or_default()].as_str().is_some_and(|a| !a.trim().is_empty())) {
+                return None;
+            }
+            let mut ti = v["tool_input"].clone();
+            ti["answers"] = picks;
+            json!({ "behavior": "allow", "updatedInput": ti })
+        } else if let Some(why) = a.strip_prefix("no:") {
+            json!({ "behavior": "deny", "message": format!("The user said no to this, and wrote: {}", why.trim()) })
+        } else {
+            return None;
+        },
     };
     Some(json!({ "hookSpecificOutput": { "hookEventName": PERM_EVENT, "decision": decision } }))
 }
@@ -450,14 +525,22 @@ pub(crate) fn perm_hook_for(input: &str, agent: &str) {
         return;
     }
     let id = format!("p{:x}{:04x}", now_ms(), std::process::id() & 0xffff);
-    if crate::inbox::post(&perm_request_for(input, &id, now_ms(), agent)).is_err() {
+    let req = perm_request_for(input, &id, now_ms(), agent);
+    if crate::inbox::post(&req).is_err() {
         return;
     }
+    append_event(&json!({
+        "event": "perm", "id": id, "agent": agent, "project": req["project"], "session": req["session"],
+        "tool": req["tool"], "detail": req["detail"], "cut": req["cut"], "ts": req["ts"], "win": 0,
+    }));
     let got = crate::inbox::wait_answer_or_phone(&id, PERM_WAIT, PERM_PHONE_WAIT);
     if got.is_none() {
         let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": id, "ts": now_ms() }));
     }
-    if let Some(out) = perm_output(got.as_deref()) {
+    append_event(&json!({
+        "event": perm_ended(got.as_deref(), input), "id": id, "agent": agent, "project": req["project"], "session": req["session"], "ts": now_ms(),
+    }));
+    if let Some(out) = perm_output(got.as_deref(), input) {
         println!("{out}");
     }
 }
@@ -470,17 +553,27 @@ pub(crate) fn cursor_perm_hook(input: &str) {
         return;
     }
     let id = format!("p{:x}{:04x}", now_ms(), std::process::id() & 0xffff);
-    if crate::inbox::post(&perm_request_for(input, &id, now_ms(), "cursor")).is_err() {
+    let req = perm_request_for(input, &id, now_ms(), "cursor");
+    if crate::inbox::post(&req).is_err() {
         println!("{ask}");
         return;
     }
+    append_event(&json!({
+        "event": "perm", "id": id, "agent": "cursor", "project": req["project"], "session": req["session"],
+        "tool": req["tool"], "detail": req["detail"], "cut": req["cut"], "ts": req["ts"], "win": 0,
+    }));
     let got = crate::inbox::wait_answer_or_phone(&id, PERM_WAIT, PERM_PHONE_WAIT);
     if got.is_none() {
         let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": id, "ts": now_ms() }));
     }
+    append_event(&json!({
+        "event": perm_event(got.as_deref()), "id": id, "agent": "cursor", "project": req["project"], "session": req["session"], "ts": now_ms(),
+    }));
     let out = match got.as_deref() {
         Some("yes") => json!({ "permission": "allow" }),
         Some("no") => json!({ "permission": "deny", "user_message": "Denied from Deskbud.", "agent_message": "The user denied this from Deskbud." }),
+        // a no from your phone, with what to do instead
+        Some(a) if a.starts_with("no:") => json!({ "permission": "deny", "user_message": "Denied from Deskbud.", "agent_message": format!("The user said no to this, and wrote: {}", a[3..].trim()) }),
         _ => ask,
     };
     println!("{out}");
@@ -587,6 +680,7 @@ fn record_event(event: &str, input: &str) {
         // interleave their lines; `writeln!` writes in pieces
         let _ = f.write_all(format!("{line}\n").as_bytes());
     }
+    crate::agentdesk::remember_day(&line);
     // what it's doing, in words, for "/claude" on your phone (only while that's switched on)
     crate::ccnow::record(event, input);
 }
@@ -611,6 +705,11 @@ fn event_line(event: &str, input: &str, ts: u64) -> Value {
     });
     if matches!(event, "pre" | "tool") {
         line["act"] = json!(activity(v["tool_name"].as_str().unwrap_or(""), &v["tool_input"]));
+        // which call, so the bubble that asked about it goes once you've answered
+        line["tool"] = json!(v["tool_name"].as_str().unwrap_or(""));
+        line["call"] = json!(call_id(&v));
+        // the helper inside the session that made it ("agent" is the app: Claude, Codex or Cursor)
+        if let Some(a) = v["agent_id"].as_str() { line["sub"] = json!(a); }
     }
     line
 }
@@ -645,7 +744,7 @@ pub fn pick_window(c: &[Candidate], project: &str, at_prompt: bool) -> isize {
 /// The window Claude Code runs in: walk up from this hook process (hook → shell → claude → shell
 /// → terminal / editor) to the first ancestor that owns visible windows. Falls back to the console
 /// window (a classic console's window belongs to conhost, which isn't an ancestor).
-fn host_window(project: &str, at_prompt: bool) -> isize {
+pub(crate) fn host_window(project: &str, at_prompt: bool) -> isize {
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
     };
@@ -854,11 +953,15 @@ pub fn worker(app: AppHandle) {
                 if v["agent"].as_str().unwrap_or("claude") == "claude" {
                     if let Some((project, took)) = tasks.step(&v) {
                         crate::notify::claude_done(&project, v["session"].as_str().unwrap_or(""), took, None);
+                        crate::ai::auto::claude(true, &project);
+                    }
+                    if v["event"] == "notify" {
+                        crate::ai::auto::claude(false, v["project"].as_str().unwrap_or("your project"));
                     }
                 } else {
                     let _ = tasks.step(&v); // Codex / Cursor "done" is shown by the buddy window
                 }
-                let _ = app.emit_to("main", "claude-event", v);
+                let _ = app.emit("claude-event", v);
             }
             if done > 0 {
                 pos += done as u64;
@@ -1040,7 +1143,14 @@ fn write_settings(path: &Path, mut root: Value) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let text = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
-    std::fs::write(path, text + "\n").map_err(|e| format!("Couldn't save Claude Code settings: {e}"))
+    // written beside it and swapped in: never half a file, whatever happens. (A linked file, as people
+    // with a dotfiles folder have, stays linked.)
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let new = path.with_extension(format!("json.deskbud-{}", std::process::id()));
+    std::fs::write(&new, text + "\n").and_then(|_| std::fs::rename(&new, &path)).map_err(|e| {
+        let _ = std::fs::remove_file(&new);
+        format!("Couldn't save Claude Code settings: {e}")
+    })
 }
 
 fn read_settings(path: &Path) -> Value {
@@ -1070,7 +1180,13 @@ fn upgrade_hooks_at(path: &Path) {
     let sync_pre = root["hooks"]["PreToolUse"].as_array().is_some_and(|l| {
         l.iter().filter(|e| is_ours(e)).any(|e| e["hooks"][0]["async"] != json!(true))
     });
-    if n > 0 && (n < EVENTS.len() || sync_pre) {
+    // the Deskbud they start is gone (moved, or it was a test build): start this one
+    let gone = root["hooks"].as_object().is_some_and(|h| {
+        h.values().filter_map(Value::as_array).flatten().filter(|e| is_ours(e)).any(|e| {
+            e["hooks"][0]["command"].as_str().and_then(|c| c.split('"').nth(1)).is_some_and(|x| Path::new(x).is_absolute() && !Path::new(x).exists())
+        })
+    });
+    if n > 0 && (n < EVENTS.len() || sync_pre || gone) {
         let _ = set_hooks_at(path, true);
     }
     // approvals from a build whose hook gave up before your phone could answer
@@ -1238,6 +1354,20 @@ mod tests {
     }
 
     #[test]
+    fn a_request_and_the_call_that_ran_have_the_same_fingerprint() {
+        let id = |tool: &str, input: Value| json!({ "session_id": "s", "agent_id": "a1", "tool_name": tool, "tool_input": input }).to_string();
+        let ask = perm_request(&id("Bash", json!({ "command": "npm test", "timeout": 5 })), "p1", 1);
+        let ran = event_line("tool", &id("Bash", json!({ "command": "npm test" })), 2);
+        assert_eq!((&ask["call"], &ask["sub"], &ask["agent"]), (&ran["call"], &ran["sub"], &ran["agent"]));
+        assert_eq!((&ran["sub"], &ran["agent"]), (&json!("a1"), &json!("claude")), "a helper is still Claude");
+        assert_ne!(ask["call"], event_line("tool", &id("Bash", json!({ "command": "npm run build" })), 2)["call"]);
+        // a question comes back with your answers added
+        let q = json!([{ "question": "Which?" }]);
+        let ask = perm_request(&id("AskUserQuestion", json!({ "questions": q })), "p2", 1);
+        assert_eq!(ask["call"], event_line("tool", &id("AskUserQuestion", json!({ "questions": q, "answers": { "Which?": "A" } })), 2)["call"]);
+    }
+
+    #[test]
     fn tool_calls_become_one_word_and_nothing_else() {
         let pre = r#"{"session_id":"t1","cwd":"C:\\x\\demo","tool_name":"Bash","tool_input":{"command":"cd SECRET && npm test"}}"#;
         let v = event_line("pre", pre, 5);
@@ -1270,7 +1400,7 @@ mod tests {
     fn permission_requests_show_the_command_and_answer_in_claudes_format() {
         let input = r#"{"session_id":"s9","cwd":"C:\\x\\demo","tool_name":"Bash","tool_input":{"command":"rm -rf node_modules","description":"Remove"},"transcript_path":"SECRET"}"#;
         let v = perm_request(input, "p1", 7);
-        assert_eq!(v, json!({"kind":"perm","id":"p1","tool":"Bash","detail":"rm -rf node_modules","project":"demo","session":"s9","ts":7,"agent":"claude"}));
+        assert_eq!(v, json!({"kind":"perm","id":"p1","tool":"Bash","detail":"rm -rf node_modules","project":"demo","session":"s9","ts":7,"agent":"claude","call":v["call"]}));
         assert!(!v.to_string().contains("SECRET"));
         let edit = perm_request(r#"{"tool_name":"Edit","tool_input":{"file_path":"C:/a/b.rs","old_string":"fn old() {}","new_string":"fn new() {}"}}"#, "p2", 0);
         assert_eq!(edit["detail"], "C:/a/b.rs");
@@ -1285,11 +1415,45 @@ mod tests {
         let huge = "a".repeat(5000);
         let v = perm_request(&json!({"tool_name":"Bash","tool_input":{"command":huge}}).to_string(), "p4", 0);
         assert_eq!(v["cut"], true);
-        assert_eq!(perm_output(Some("yes")).unwrap()["hookSpecificOutput"]["decision"]["behavior"], "allow");
-        let deny = perm_output(Some("no")).unwrap();
+        assert_eq!(perm_output(Some("yes"), input).unwrap()["hookSpecificOutput"]["decision"]["behavior"], "allow");
+        let deny = perm_output(Some("no"), input).unwrap();
         assert_eq!(deny["hookSpecificOutput"]["hookEventName"], "PermissionRequest");
         assert_eq!(deny["hookSpecificOutput"]["decision"]["behavior"], "deny");
-        assert!(perm_output(Some("dismiss")).is_none() && perm_output(None).is_none(), "anything else: ask in the terminal");
+        assert!(perm_output(Some("dismiss"), input).is_none() && perm_output(None, input).is_none(), "anything else: ask in the terminal");
+        let why = perm_output(Some("no:use pnpm instead"), input).unwrap();
+        assert_eq!(why["hookSpecificOutput"]["decision"]["behavior"], "deny");
+        assert!(why.to_string().contains("use pnpm instead"));
+        assert!(perm_output(Some("answers:{\"a\":\"b\"}"), input).is_none(), "answers are only for questions");
+    }
+
+    #[test]
+    fn claudes_questions_go_out_with_their_choices_and_come_back_answered() {
+        let ti = json!({ "questions": [
+            { "question": "Which framework?", "header": "Framework", "options": [{ "label": "React", "description": "The usual" }, { "label": "Vue" }], "multiSelect": false },
+            { "question": "Which tests?", "header": "Tests", "options": [{ "label": "Unit" }, { "label": "E2E" }], "multiSelect": true },
+        ] });
+        let input = json!({ "tool_name": "AskUserQuestion", "tool_input": ti, "session_id": "s" }).to_string();
+        let q = &perm_request(&input, "p1", 1)["questions"];
+        assert_eq!((&q[0]["ask"], &q[0]["options"][0], &q[1]["many"]), (&json!("Which framework?"), &json!({ "label": "React", "about": "The usual" }), &json!(true)));
+        // the exact input goes back, with the answers in it
+        let out = perm_output(Some(r#"answers:{"Which framework?":"Svelte, please","Which tests?":"Unit, E2E"}"#), &input).unwrap();
+        let d = &out["hookSpecificOutput"]["decision"];
+        assert_eq!((&d["behavior"], &d["updatedInput"]["questions"], &d["updatedInput"]["answers"]["Which framework?"]), (&json!("allow"), &ti["questions"], &json!("Svelte, please")));
+        // one left out, or a bare yes: Claude Code asks itself, never an empty answer
+        for a in [r#"answers:{"Which framework?":"React"}"#, r#"answers:{"Which framework?":"React","Which tests?":" "}"#, "answers:", "answers:[]", "yes"] {
+            assert!(perm_output(Some(a), &input).is_none(), "{a}");
+        }
+        // a shape we don't know has no choices to show
+        for bad in [json!([]), json!([{ "question": "", "options": [{ "label": "A" }] }]), json!([{ "question": "Q", "options": [] }]), json!([{ "question": "Q", "options": [{ "label": "A" }] }, { "question": "Q", "options": [{ "label": "B" }] }]), json!("x")] {
+            assert!(perm_request(&json!({ "tool_name": "AskUserQuestion", "tool_input": { "questions": bad } }).to_string(), "p", 0).get("questions").is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_plan_is_shown_whole() {
+        let input = json!({ "tool_name": "ExitPlanMode", "tool_input": { "plan": "1. Move the parser\n2. Test it" } }).to_string();
+        assert_eq!(perm_request(&input, "p", 0)["detail"], "1. Move the parser\n2. Test it");
+        assert_eq!(perm_output(Some("yes"), &input).unwrap()["hookSpecificOutput"]["decision"]["updatedInput"]["plan"], "1. Move the parser\n2. Test it");
     }
 
     #[test]
@@ -1456,5 +1620,31 @@ mod tests {
         let mut buf = [0u16; 256];
         let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowTextW(windows::Win32::Foundation::HWND(h as *mut _), &mut buf) } as usize;
         println!("host window: {h:#x} \"{}\"", String::from_utf16_lossy(&buf[..n]));
+    }
+
+    #[test]
+    fn permission_answers_beyond_yes_and_no_still_count() {
+        assert_eq!(perm_event(Some("yes")), "allow");
+        assert_eq!(perm_event(Some("answers:{\"Which?\":\"This\"}")), "allow");
+        assert_eq!(perm_event(Some("no")), "deny");
+        assert_eq!(perm_event(Some("no:use pnpm instead")), "deny");
+        assert_eq!(perm_event(Some("dismiss")), "cancel");
+        assert_eq!(perm_event(None), "cancel");
+        // a bare yes to one of Claude's questions answers nothing
+        let (bash, ask) = (r#"{"tool_name":"Bash"}"#, r#"{"tool_name":"AskUserQuestion"}"#);
+        assert_eq!((perm_ended(Some("yes"), bash), perm_ended(Some("yes"), ask), perm_ended(Some("no"), ask)), ("allow", "cancel", "deny"));
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("shell_activity", |t| { let _ = shell_activity(t); }),
+            ("reply_reason", |t| { let _ = reply_reason(t); }),
+            ("events", |t| { let _ = usage_from(t, 1); let _ = event_line("stop", t, 1); let _ = perm_request(t, "a", 1); let _ = status_hook(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

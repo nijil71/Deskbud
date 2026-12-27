@@ -20,6 +20,7 @@ export const MENU_ITEMS = [
   { id: "launcher", label: "Launcher", icon: "rocket", on: true, first: true, hint: "Open apps, folders and sites" },
   { id: "reminders", label: "Reminders", icon: "clock", on: false, hint: "Water, stretch and eye breaks" },
   { id: "day", label: "My day", icon: "comic", on: true, first: true, hint: "Comic, standup notes, weekly report" },
+  { id: "place", label: "Hold my place", icon: "bookmark", on: true, first: true, hint: "Leave yourself a line, and he brings you back" },
   { id: "brief", label: "Today's brief", icon: "calendar", on: true, hint: "Meetings, free time and loose ends" },
   { id: "weather", label: "Weather", icon: "cloud", on: true, hint: "The weather in your city" },
   { id: "news", label: "News", icon: "news", on: true, hint: "A story from Hacker News" },

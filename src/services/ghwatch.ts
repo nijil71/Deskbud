@@ -1,6 +1,7 @@
 // GitHub alerts, the live part: look at GitHub every few minutes (through gh.rs) and hand what
 // changed to the buddy at a good moment. The rules (what counts as news) are in github.ts.
 import { invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
 import { ghDiff, ghTodo, parseSnap, type GhAlert, type GhSnap, type GhTodo } from "./github";
 import type { Settings } from "../shared/settings";
 
@@ -48,6 +49,9 @@ export class GitHubWatch {
       for (const a of ghDiff(this.snap, s)) {
         this.queue = this.queue.filter((q) => !(q.a.key === a.key && q.a.kind === a.kind));
         this.queue.push({ a, at: now });
+        // an automation may wait for it (auto.rs), whether or not it's a good moment to talk
+        const on = /^(ci|main)-failed$/.test(a.kind) ? "ci_fail" : a.kind === "review" ? "review" : "";
+        if (on) void emit("auto:event", { on, what: on === "review" ? `${a.who || "Someone"} asked for your review: ${a.title} (${a.repo}).` : `Checks failed: ${a.title || a.branch || ""} (${a.repo}).` });
       }
       this.snap = s;
       this.error = "";

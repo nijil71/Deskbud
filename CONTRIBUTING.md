@@ -72,7 +72,11 @@ src/                      the buddy and the settings panel (TypeScript)
 src-tauri/src/            the Windows side (Rust)
   lib.rs                  app state, background workers, tray menu, commands the UI can call
   win.rs                  Win32: idle time, input, monitors, windows, CPU/RAM/battery, clipboard
-  convert.rs              file conversion (built-in images, FFmpeg, pandoc, LibreOffice)
+  filedo.rs, pdf.rs       "merge, under 2 MB": what a line asks for, done and checked
+  sheet.rs                exact answers from spreadsheets
+  mcp.rs                  using other makers' tools over MCP (ai/plugs.rs picks and guards)
+  convert.rs              file conversion (built-in images, FFmpeg, pandoc, Office, LibreOffice)
+  office.rs, picked.rs    the Office on the PC as a converter; the files selected in Explorer or on the desktop
   ocr.rs                  text from images (Windows.Media.Ocr)
   dl.rs                   video/audio downloads (yt-dlp)
   cc.rs                   Claude Code hooks

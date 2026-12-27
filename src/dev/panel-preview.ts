@@ -7,13 +7,27 @@ const notes = [
   { id: "n1", text: "Buy oat milk", color: "#fff4a8", ts: Date.now() - 3600_000 },
   { id: "n2", text: "Standup: menu flyout", color: "#cdeffd", ts: Date.now() - 1800_000 },
   { id: "n3", text: "Call the dentist", color: "#ffd6e0", ts: Date.now() - 600_000 },
+  { id: "n4", text: "Print the boarding pass", color: "#d7f5d0", ts: Date.now() - 500_000 },
+  { id: "n5", text: "Water the plants", color: "#eadcff", ts: Date.now() - 400_000 },
+  { id: "n6", text: "Reply to the landlord", color: "#fff4a8", ts: Date.now() - 300_000 },
+  { id: "n7", text: "Pack a charger", color: "#cdeffd", ts: Date.now() - 200_000 },
+  { id: "n8", text: "Book the dentist follow-up", color: "#ffd6e0", ts: Date.now() - 100_000 },
 ];
-const clips = ["Deskbud panel preview", "npm test && npm run build", "Hold to clear recent copies"];
+const clips = [
+  "Deskbud panel preview", "npm test && npm run build", "Hold to clear recent copies",
+  "Soft layered shadows on the menu", "Scroll-edge fade on long lists", "Undo a deleted note",
+  "Save as skin", "Focus for 25m", "Pin a snip near the taskbar", "Clipboard history item ten",
+  "Another recent copy for the fade", "Last preview clip so the list overflows",
+];
 
 const q = new URLSearchParams(location.search);
 const previewSettings: Record<string, unknown> = { firstRun: false };
 if (q.get("face")) previewSettings.focusFace = q.get("face");
 if (q.get("theme")) previewSettings.focusDialTheme = q.get("theme");
+if (q.get("card")) previewSettings.agentCardTheme = q.get("card") === "paper" ? "paper" : "dark";
+if (q.get("char")) previewSettings.character = q.get("char");
+if (q.get("skin")) previewSettings.skin = q.get("skin");
+if (q.get("tab") && !location.hash) location.hash = q.get("tab")!;
 
 const cbs = new Map<number, (payload: unknown) => void>();
 let cbId = 1;
@@ -48,6 +62,9 @@ w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
   }
   if (cmd === "plugin:store|set") {
     if (args?.key === "settings") Object.assign(previewSettings, args.value ?? {});
+    if (args?.key === "notes" && Array.isArray(args.value)) {
+      notes.splice(0, notes.length, ...args.value);
+    }
     return real(cmd, args);
   }
   if (cmd === "plugin:event|listen") {
@@ -83,8 +100,38 @@ w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
   }
   if (cmd === "clip_history") return clips;
   if (cmd === "clip_pins") return [];
-  if (cmd === "clip_set" || cmd === "clip_remove" || cmd === "clip_pin") return true;
+  if (cmd === "clip_remove") {
+    if (args?.text == null) clips.splice(0, clips.length);
+    else {
+      const i = clips.indexOf(args.text);
+      if (i >= 0) clips.splice(i, 1);
+    }
+    return true;
+  }
+  if (cmd === "clip_restore") {
+    const text = String(args?.text ?? "");
+    const i = Math.max(0, Math.min(Number(args?.index ?? clips.length), clips.length));
+    if (text && !clips.includes(text)) clips.splice(i, 0, text);
+    return true;
+  }
+  if (cmd === "clip_set" || cmd === "clip_pin") return true;
+  if (cmd === "skins_save_pack") return "";
   if (cmd === "focus_me") return true;
+  if (cmd === "claude_hooks_status" || cmd === "agent_hooks_status") return q.get("hooks") !== "0";
+  if (cmd === "agent_events" || cmd === "agent_day_events") {
+    if (q.get("empty") === "1") return [];
+    const { previewAgentSeed } = await import("../panel/agentdesk");
+    return previewAgentSeed().events;
+  }
+  if (cmd === "inbox_pending") {
+    if (q.get("empty") === "1") return [];
+    const { previewAgentSeed } = await import("../panel/agentdesk");
+    return previewAgentSeed().perms.map((p) => ({ kind: "perm", ...p }));
+  }
+  if (cmd === "claude_usage") return q.get("empty") === "1" ? null : { cost_usd: 1.84 };
+  if (cmd === "agent_focus" || cmd === "clip_set_png") return true;
+  if (cmd === "save_day_png") return "Downloads\\\\deskbud-agents.png";
+  if (cmd === "inbox_answer") return null;
   return real(cmd, args);
 };
 

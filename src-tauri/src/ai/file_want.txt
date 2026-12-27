@@ -1,0 +1,22 @@
+Someone dropped files on you and said what they want to end up with. Write it as JSON with only the keys that apply.
+one: true = all files joined into one PDF
+pages: which pages, like "3-5,8,last"
+without: true = those pages are taken out instead of kept
+split: true = a file for each page
+turn: 90, 180 or 270, clockwise
+to: the new format, like "jpg", "pdf", "mp4", "mp3"
+w, h: width and height in pixels
+percent: size in percent of now
+most, least: file size limit, like "2 MB", "50 KB"
+smaller: true = a smaller file, no limit said
+from, until: seconds of a video or sound to keep. until below 0 = that long before the end
+mute: true = no sound
+no: true = it needs anything that isn't in this list (editing what's in it, removing a background, translating, signing, passwords, renaming, reading it, leaving out some of the files)
+Examples:
+2 PDFs: stick those onto each other, tiny file please → {"one":true,"smaller":true}
+1 PDF: i dont need page 4 → {"pages":"4","without":true}
+1 picture: das Bild soll 800 Pixel breit sein, höchstens 200 KB → {"w":800,"most":"200 KB"}
+1 picture: cut out the person → {"no":true}
+1 video: lose the first five seconds and the audio → {"from":5,"mute":true}
+3 pictures: todas en un solo pdf → {"one":true,"to":"pdf"}
+1 PDF: what does it say about rent → {"no":true}

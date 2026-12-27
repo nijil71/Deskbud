@@ -6,13 +6,21 @@ export type Phase = "idle" | "work" | "short" | "long";
 export interface FocusState { phase: Phase; endsAt: number; remaining: number; total: number; round: number; rounds: number; paused: boolean; task?: string; }
 export interface FocusCfg { work: number; short: number; long: number; rounds: number; }
 
+/** How long this round has really run (ms): less than planned when you skip or stop it. */
+export const spentMs = (s: FocusState, now: number) =>
+  s.phase === "idle" ? 0 : Math.max(0, Math.min(s.total, s.total - (s.paused ? s.remaining : s.endsAt - now)));
+
 export class Focus {
+  /** the round that just ended: how long it ran, and whether that's (nearly) all of it */
+  last = { ms: 0, whole: false };
   s: FocusState = { phase: "idle", endsAt: 0, remaining: 0, total: 0, round: 1, rounds: 4, paused: false };
   private timer = 0;
   onPhase?: (next: Phase, prev: Phase) => void;
   onTick?: (s: FocusState) => void;
 
-  constructor(public cfg: FocusCfg) {
+  cfg: FocusCfg;
+  constructor(cfg: FocusCfg) {
+    this.cfg = cfg;
     listen<{ action: string; minutes?: number; task?: string }>("focus-cmd", (e) => this.cmd(e.payload.action, e.payload.minutes, e.payload.task));
     listen("focus-query", () => this.broadcast());
   }
@@ -57,7 +65,8 @@ export class Focus {
   }
 
   private set(phase: Phase, ms: number) {
-    const prev = this.s.phase;
+    const prev = this.s.phase, ran = spentMs(this.s, Date.now());
+    this.last = { ms: ran, whole: ran >= this.s.total * 0.8 };
     this.s.phase = phase;
     this.s.total = ms;
     this.s.remaining = ms;

@@ -208,7 +208,7 @@ test("spring: frame-rate independent and stable at the 10 fps idle rate", () => 
   const s = new Spring(0, 120, 12); s.step(Number.NaN, 0.1); assert.ok(Number.isFinite(s.x));
 });
 
-import { Inertializer, basePose, copyPose } from "../src/buddy/pose.ts";
+import { Inertializer, basePose, copyPose, once } from "../src/buddy/pose.ts";
 
 test("inertialization: no jump at the switch, momentum carries over, then settles on the new pose", () => {
   // an arm swinging up at 300°/s when a new action (arm down at 0°) takes over
@@ -292,7 +292,7 @@ test("legs: the planted foot doesn't slide, and it reaches the floor", () => {
   }
 });
 
-import { InboxQueue, stepAside, type InboxItem } from "../src/services/inbox.ts";
+import { Answers, InboxQueue, stepAside, type InboxItem } from "../src/services/inbox.ts";
 
 test("inbox: one at a time in order; cancels and answers move to the next", () => {
   const q = new InboxQueue();
@@ -490,4 +490,70 @@ test("menu's top line: the one thing worth knowing now", () => {
   assert.equal(t({ meeting: { ...soon, mins: 5 }, inCall: true }), "Standup | In 5 min, at 2:00 PM");
   assert.equal(t({ quiet: "" }), "Keeping quiet | Until you say so");
   assert.equal(t({ focus: { work: true, paused: false, left: "18:42" }, meeting: soon }), "Focusing | 18:42 left");
+});
+
+test("claude: answering in Claude Code itself takes the request down, other calls running beside it don't", () => {
+  // the real trace of 24 Dec 2026: a question, with a build running beside it
+  const call = (event: ClaudeEvent["event"], ts: number, tool: string, sub?: string): ClaudeEvent => ({ ...ev(event, ts), tool, call: `#${tool}`, sub });
+  const q = new InboxQueue();
+  q.add({ id: "p1", kind: "perm", ts: 2_961, session: "s1", tool: "AskUserQuestion", call: "#AskUserQuestion" });
+  const w = new ClaudeWatcher();
+  w.handle(ev("prompt", 0));
+  const send = (e: ClaudeEvent) => { w.handle(e); return q.answered(e).map((x) => x.id); };
+  assert.deepEqual(send(call("pre", 2_999, "AskUserQuestion")), [], "its own start");
+  assert.deepEqual(send(call("pre", 4_823, "Bash")), [], "started along with it");
+  assert.deepEqual(send(ev("notify", 8_954, "Claude needs your permission to use AskUserQuestion")), []);
+  assert.ok(w.isWaiting("s1"));
+  assert.deepEqual(send(call("tool", 9_090, "Bash")), []);
+  assert.deepEqual(send(call("pre", 15_000, "Read", "helper")), [], "an agent's own work");
+  assert.ok(w.isWaiting("s1"), "still needs you");
+  assert.deepEqual(send({ ...call("tool", 19_722, "AskUserQuestion"), session: "other" }), []);
+  assert.deepEqual(send(call("tool", 19_722, "AskUserQuestion")), ["p1"]);
+  assert.ok(!w.isWaiting("s1"), "answered");
+});
+
+test("claude: a request that was refused goes with its next step, or when the turn ends", () => {
+  const p = (sub?: string): InboxItem => ({ id: "p", kind: "perm", ts: 1_000, session: "s1", call: "#x", sub });
+  const by = (it: InboxItem, e: ClaudeEvent) => { const q = new InboxQueue(); q.add(it); return q.answered(e).length === 1; };
+  assert.ok(by(p(), ev("pre", 9_000)));
+  assert.ok(by(p(), ev("stop", 2_000)) && by(p(), ev("prompt", 2_000)) && by(p(), ev("end", 2_000)));
+  assert.ok(!by(p("a1"), ev("stop", 2_000)), "an agent in the background still waits");
+  assert.ok(by(p("a1"), { ...ev("pre", 9_000), sub: "a1" }));
+  assert.ok(!by(p(), ev("prompt", 500)), "from before it asked");
+  const q = new InboxQueue();
+  q.add({ ...p(), id: "a" }); q.add({ ...p(), id: "b" });
+  assert.deepEqual(q.answered({ ...ev("tool", 5_000), call: "#x" }).map((x) => x.id), ["a"], "one run answers one request");
+  // the window rule: only when it's the only session there
+  const w = new ClaudeWatcher();
+  w.handle({ ...ev("prompt", 0), win: 7 });
+  assert.ok(w.aloneIn(7, "s1"));
+  w.handle({ ...ev("prompt", 0, "", "s2"), win: 7 });
+  assert.ok(!w.aloneIn(7, "s1"));
+});
+
+test("Claude's questions: one after the other, and only whole answers go back", () => {
+  const a = new Answers([
+    { ask: "Which framework?", options: [{ label: "React" }, { label: "Vue" }] },
+    { ask: "Which tests?", options: [{ label: "Unit" }, { label: "E2E" }, { label: "None" }], many: true },
+  ]);
+  a.pick(7);
+  assert.equal(a.said.length, 0, "no such choice");
+  assert.equal(a.done(), false);
+  a.pick(1);
+  assert.equal(a.now!.ask, "Which tests?");
+  assert.equal(a.done(), false, "nothing picked yet");
+  a.pick(2); a.pick(1); a.pick(0); a.pick(2);
+  assert.equal(a.result, undefined);
+  assert.equal(a.done(), true);
+  assert.equal(a.result, 'answers:{"Which framework?":"Vue","Which tests?":"Unit, E2E"}');
+  a.pick(0);
+  assert.equal(a.said.length, 2, "a late click changes nothing");
+});
+
+test("once fires on exactly one frame at any frame rate", () => {
+  for (const fps of [120, 60, 30, 20, 10]) {
+    const dt = 1 / fps; let n = 0;
+    for (let i = 1; i <= fps * 2; i++) if (once(i * dt, dt, 0.61)) n++;
+    assert.equal(n, 1, `${fps} fps`);
+  }
 });

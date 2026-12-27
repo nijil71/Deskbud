@@ -182,7 +182,7 @@ try {
     const text = ui.bubble.textContent, buttons = [...ui.bubble.querySelectorAll("button")].map((b) => b.textContent);
     const sign = window.__changes.slice(before).some((c) => c.to === "holdSign");
     ui.hideBubble();
-    const menu = A.menuModel().alerts.map((a) => a.label);
+    const mm = A.menuModel(), menu = [...mm.alerts.map((a) => a.label), mm.title + " · " + mm.status];
     const opened = []; const orig = window.__TAURI_INTERNALS__.invoke;
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => { if (cmd === "shell_open") { opened.push(args.target); return true; } return orig(cmd, args); };
     B.showNextMeeting(); await sleep(100);
@@ -195,34 +195,16 @@ try {
   check("calendar: T-5 bubble names the meeting, with Join", /Design review/.test(cal.text) && /5 minutes/.test(cal.text) && cal.buttons.includes("Join"), `"${cal.text}" [${cal.buttons.join(", ")}]`);
   check("calendar: he holds up the sign", cal.sign);
   check("calendar: declined meetings are left out", !/Declined/.test(cal.menu.join()), cal.menu.join(" | "));
-  check("calendar: the menu shows the next meeting", cal.menu.some((l) => /^In [45] min: Design review/.test(l)), cal.menu.join(" | "));
+  check("calendar: the menu shows the next meeting", cal.menu.some((l) => /^Design review · In [45] min/.test(l)), cal.menu.join(" | "));
   check("calendar: Join opens the Teams app (msteams:)", cal.opened[0]?.startsWith("msteams:/l/meetup-join/"), cal.opened.join(", "));
-  // ---- the tour: every step answers Next, and clicking a bubble away ends it
+  // ---- the tour is a window of its own now (src/welcome): here only that asking for it opens it
   const tr = await js(`(async () => {
-    const A = window.__app, ui = A.ui;
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const press = (re) => { const b = [...ui.bubble.querySelectorAll("button")].find((x) => re.test(x.textContent)); b?.click(); return b?.textContent; };
-    ui.hideBubble(); A.buddy.stop();
-    const seen = [];
-    const done = A.tour(true);
-    for (let i = 0; i < 12; i++) {
-      for (let w = 0; w < 40 && !ui.bubbleVisible; w++) await sleep(100);
-      await sleep(200);
-      if (!ui.bubbleVisible) break;
-      seen.push(ui.bubble.textContent.slice(0, 40));
-      if (!press(/^(Show me|Next|Done)/)) break;
-    }
-    await done;
-    const finished = !ui.bubbleVisible;
-    // second run: click the bubble away on step 2
-    const again = A.tour(false);
-    await sleep(900);
-    ui.hideBubble();
-    const ended = await Promise.race([again.then(() => true), sleep(2000).then(() => false)]);
-    return { seen, finished, ended };
+    const A = window.__app, orig = window.__TAURI_INTERNALS__.invoke, asked = [];
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => (cmd === "open_welcome" ? (asked.push(cmd), null) : orig(cmd, args));
+    try { await A.tour(); } finally { window.__TAURI_INTERNALS__.invoke = orig; }
+    return asked;
   })()`);
-  check("tour: intro and every step, through to Done", tr.seen.length >= 6 && tr.finished, `${tr.seen.length} bubbles: ${tr.seen.map((s) => s.split(/[.!:]/)[0]).join(" · ")}`);
-  check("tour: clicking a bubble away ends it", tr.ended);
+  check("tour: opens the welcome window", tr.length === 1, tr.join());
   // ---- Claude waiting sounds: they start, keep playing, and stop cleanly (muted Edge)
   const snd = await js(`(async () => {
     const m = await import(location.origin + "/src/services/waitsound.ts");
@@ -252,7 +234,7 @@ try {
     L.runOne = async () => { if (!ran.length) window.__lifeSeen = window.__changes.length; const p = one(); await sleep(0); ran.push(L.current); return p; };
     // a long-idle buddy who's dying to know what's over there
     // (whatever he's in the middle of, he finishes first: wait for the next pick)
-    for (let i = 0; i < 400 && !ran.length; i++) {
+    for (let i = 0; i < 1000 && !ran.length; i++) {
       L.needs.v = { fun: 0.9, social: 0.9, curiosity: 0.02, rest: 0.95 };
       L.last = {};
       await sleep(100);
@@ -289,7 +271,8 @@ try {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const errs = []; const onErr = (e) => errs.push(String(e.message ?? e)); window.addEventListener("error", onErr);
     A.ui.hideBubble();
-    const settle = async () => { b.stop(); for (let i = 0; i < 80 && b.priority >= 1; i++) await sleep(100); await sleep(200); };
+    // (a hello of his own can start in between: wait until he's idle and stays it)
+    const settle = async () => { for (let k = 0; k < 6; k++) { b.stop(); for (let i = 0; i < 80 && b.priority >= 1; i++) await sleep(100); await sleep(200); if (b.priority < 1) return; } };
     // a window dropped on him, three times
     const head = () => { const o = w.windowOrigin(), s = w.scale, h = b.headPos(); return { x: o.x + h.x * s, y: o.y + h.y * s }; };
     const covered = [], state = [];
@@ -438,8 +421,10 @@ try {
       A.brain.onPresence({ idleMs: 4000, locked: false, fullscreen: false, inCall: false, keepalive: true, inHours: true });
       const t0 = Date.now();
       await A.github.tick(t0);
-      const quiet = !ui.bubbleVisible;
+      // (he may be saying something of his own)
+      const quiet = !ui.bubbleVisible || !/Checks|#12/.test(ui.bubble.textContent);
       ci = "FAILURE";
+      for (let i = 0; i < 6 && ui.bubbleVisible; i++) { ui.hideBubble(); await sleep(300); }
       const before = window.__changes.length;
       await A.github.tick(t0 + 4 * 60_000);
       await sleep(150);
@@ -458,6 +443,57 @@ try {
   check("github: he holds up the sign", gh.sign);
   check("github: the menu shows what's waiting", gh.menu.includes("GitHub · 1"), gh.menu.join(" | "));
   check("github: switched off, it's gone from the menu", !gh.menuOff.some((l) => l.startsWith("GitHub")), gh.menuOff.join(" | "));
+  // ---- Claude asks: answered in Claude Code itself, both kinds of bubble go by themselves
+  const cl = await js(`(async () => {
+    const A = window.__app, ui = A.ui, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const clear = async () => { for (let i = 0; i < 8 && ui.bubbleVisible; i++) { ui.hideBubble(); await sleep(300); } };
+    const shows = (re) => ui.bubbleVisible && re.test(ui.bubble.textContent);
+    const orig = window.__TAURI_INTERNALS__.invoke, answers = [];
+    window.__TAURI_INTERNALS__.invoke = async (cmd, args) => (cmd === "inbox_answer" ? (answers.push(args.id + ":" + args.answer), null) : orig(cmd, args));
+    const t = Date.now(), base = { project: "shop", session: "ccx", message: "" };
+    const say = async (o) => { window.__emit("claude-event", { ...base, ...o }); await sleep(120); };
+    try {
+      A.brain.onPresence({ idleMs: 30000, locked: false, fullscreen: false, inCall: false, keepalive: false, inHours: true });
+      await clear();
+      await say({ event: "prompt", ts: t });
+      await say({ event: "pre", ts: t + 10, act: "run", tool: "Bash", call: "c1" });
+      window.__emit("inbox", { kind: "perm", id: "pp1", tool: "Bash", detail: "npm test", project: "shop", session: "ccx", call: "c1", ts: t + 20 });
+      await sleep(200);
+      const asked = shows(/wants to use/);
+      await say({ event: "tool", ts: t + 3000, act: "read", tool: "Read", call: "c2" });
+      const kept = shows(/wants to use/);
+      await say({ event: "tool", ts: t + 5000, act: "run", tool: "Bash", call: "c1" });
+      const gone = !shows(/wants to use/);
+      await sleep(500); await clear();
+      await say({ event: "pre", ts: t + 6000, act: "tool", tool: "AskUserQuestion", call: "c3" });
+      await say({ event: "notify", ts: t + 12000, message: "Claude needs your permission to use AskUserQuestion" });
+      const told = shows(/needs you/);
+      await say({ event: "tool", ts: t + 15000, act: "tool", tool: "AskUserQuestion", call: "c3" });
+      const untold = !shows(/needs you/);
+      await say({ event: "end", ts: t + 16000 });
+      // his own question: its choices are the buttons, one question after the other
+      await sleep(500); await clear();
+      const press = async (re) => { [...ui.bubbleBtns.querySelectorAll("button")].find((b) => re.test(b.textContent))?.click(); await sleep(250); };
+      window.__emit("inbox", { kind: "perm", id: "pp2", tool: "AskUserQuestion", detail: "", project: "shop", session: "ccy", ts: t + 20000, questions: [
+        { ask: "Which database should the shop use?", options: [{ label: "SQLite (Recommended)", about: "One file, nothing to install" }, { label: "Postgres", about: "Better once there's more than one server" }], many: false },
+        { ask: "Which tests?", options: [{ label: "Unit", about: "" }, { label: "E2E", about: "" }], many: true },
+      ] });
+      await sleep(300);
+      const ask1 = shows(/Which database/) && !shows(/wants to use/);
+      await press(/Postgres/);
+      const ask2 = shows(/Which tests/) && shows(/2 of 2/);
+      await press(/Unit/); await press(/E2E/);
+      const marked = [...ui.bubbleBtns.querySelectorAll("button")].filter((b) => /✓/.test(b.textContent) || b.querySelector("svg")).length;
+      await press(/Done/);
+      const picked = answers.filter((x) => x.startsWith("pp2:")).join();
+      return { asked, kept, gone, told, untold, answers: answers.filter((x) => x.startsWith("pp1:")), ask1, ask2, marked, picked };
+    } finally { window.__TAURI_INTERNALS__.invoke = orig; await clear(); }
+  })()`);
+  check("claude: a permission bubble stays while something else runs", cl.asked && cl.kept, JSON.stringify(cl));
+  check("claude: answered in Claude Code itself, the permission bubble goes", cl.gone && cl.answers.join() === "pp1:dismiss", JSON.stringify(cl));
+  check("claude: its own question shows its choices, one after the other", cl.ask1 && cl.ask2 && cl.marked === 2, JSON.stringify(cl));
+  check("claude: what you picked goes back to it", cl.picked === 'pp2:answers:{"Which database should the shop use?":"Postgres","Which tests?":"Unit, E2E"}', cl.picked);
+  check("claude: answered there, 'Claude needs you' goes too", cl.told && cl.untold, JSON.stringify(cl));
   sock.close();
 } finally {
   await cleanup();

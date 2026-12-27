@@ -98,6 +98,12 @@ header {
 .hit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hint { color: var(--muted); font-size: var(--fs-1); margin: 6px 0 0; line-height: 1.35; }
 
+/* what a button came to: its own line under them */
+.say { color: var(--ink); overflow-wrap: anywhere; }
+.side-out { flex-wrap: wrap; }
+.side-out .say { flex: 1 0 100%; margin: 0; }
+.all { width: 100%; margin-top: 4px; padding: 6px 10px; font-size: var(--fs-2); }
+
 .ico-swap { position: relative; display: inline-grid; width: 14px; height: 14px; }
 .ico-swap > span { grid-area: 1 / 1; display: grid; place-items: center; transition: opacity .18s ease, filter .18s ease; }
 .ico-swap .i { width: 14px; height: 14px; }

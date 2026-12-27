@@ -241,6 +241,17 @@ fn shows(text_low: &str, words: &str) -> bool {
     key.iter().all(|k| tw.contains(k))
 }
 
+/// Does that window show these words (auto.rs)? None: it isn't open. "": the one in front.
+pub fn screen_says(name: &str, words: &str) -> Option<bool> {
+    let wins = if name.is_empty() {
+        let f = win::foreground_hwnd();
+        super::control::app_windows().into_iter().filter(|w| w.hwnd == f && !w.remote).collect()
+    } else {
+        screen_windows(name)
+    };
+    (!wins.is_empty()).then(|| wins.iter().take(3).any(|w| shows(&window_words(w), words)))
+}
+
 /// Process names (without .exe) of running programs whose name has this word.
 fn matching(name: &str) -> Vec<String> {
     let want = name.trim().to_lowercase().replace(' ', "").trim_end_matches(".exe").to_string();

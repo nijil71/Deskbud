@@ -1,14 +1,34 @@
 //! Recent captures: a small ring of snips on disk under %APPDATA%\com.deskbud.app\captures\.
 //! Newest first, at most 24 files. Names look like deskbud-2026-12-27-vscode-1102.png.
+//! The pictures are encrypted with Windows' DPAPI, so only you, signed in on this PC, can open them.
+//! Settings → Buddy → Keep my snips switches it off, and then nothing outlives the studio's window.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const LIMIT: usize = 24;
 
 static SOURCE: Mutex<String> = Mutex::new(String::new());
+/// One change to the list at a time.
+static TURN: Mutex<()> = Mutex::new(());
+/// Keep my snips. Off until the settings are read, so nothing is kept before he knows you want it.
+static KEEP: AtomicBool = AtomicBool::new(false);
+
+pub fn set_keep(on: bool) {
+    KEEP.store(on, Ordering::Relaxed);
+    if !on {
+        clear();
+    }
+}
+
+/// Delete every kept capture.
+pub fn clear() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = std::fs::remove_dir_all(dir());
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +47,10 @@ struct Index {
 }
 
 pub fn dir() -> PathBuf {
+    // (tests never touch your own captures)
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("deskbud-captures-{}", std::process::id()));
+    }
     crate::skins::data_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("captures")
@@ -126,19 +150,25 @@ pub fn ingest_png(bytes: &[u8], app: &str) -> Result<Meta, String> {
     let (w, h) = (img.width(), img.height());
     let mut png = std::io::Cursor::new(Vec::new());
     img.write_to(&mut png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    let png = png.into_inner();
+    let png = crate::win::dpapi_protect(&png.into_inner()).ok_or("Windows couldn't encrypt that capture")?;
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let mut idx = load_index();
     let taken: Vec<String> = idx.items.iter().map(|m| m.name.clone()).collect();
     let fallback = source_app();
     let name = smart_name(if app.is_empty() { &fallback } else { app }, &taken);
-    let id = format!("c{}", now_ms());
-    let path = dir().join(format!("{id}.png"));
+    let mut at = now_ms();
+    while idx.items.iter().any(|m| m.id == format!("c{at}")) {
+        at += 1;
+    }
+    let id = format!("c{at}");
+    std::fs::create_dir_all(dir()).map_err(|e| e.to_string())?;
+    let path = path_of(&id);
     std::fs::write(&path, &png).map_err(|e| e.to_string())?;
     let meta = Meta { id, name, w, h, at: now_ms(), app: slug_app(app) };
     idx.items.insert(0, meta.clone());
     while idx.items.len() > LIMIT {
         if let Some(old) = idx.items.pop() {
-            let _ = std::fs::remove_file(dir().join(format!("{}.png", old.id)));
+            let _ = std::fs::remove_file(path_of(&old.id));
         }
     }
     save_index(&idx)?;
@@ -160,21 +190,33 @@ pub fn ingest_path(path: &Path) -> Result<Meta, String> {
 }
 
 pub fn list() -> Vec<Meta> {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let mut idx = load_index();
-    idx.items.retain(|m| dir().join(format!("{}.png", m.id)).is_file());
-    let _ = save_index(&idx);
+    idx.items.retain(|m| file_of(&m.id).is_some());
     idx.items
 }
 
-pub fn file_of(id: &str) -> Option<PathBuf> {
+fn path_of(id: &str) -> PathBuf {
+    dir().join(format!("{id}.bin"))
+}
+
+/// The capture's PNG.
+pub fn read(id: &str) -> Result<Vec<u8>, String> {
+    let path = file_of(id).ok_or("That capture is gone")?;
+    let raw = std::fs::read(path).map_err(|e| e.to_string())?;
+    crate::win::dpapi_unprotect(&raw).ok_or_else(|| "Windows couldn't open that capture".to_string())
+}
+
+fn file_of(id: &str) -> Option<PathBuf> {
     if !id.chars().all(|c| c.is_ascii_alphanumeric()) {
         return None;
     }
-    let p = dir().join(format!("{id}.png"));
+    let p = path_of(id);
     p.is_file().then_some(p)
 }
 
 pub fn delete(id: &str) -> Result<(), String> {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let mut idx = load_index();
     idx.items.retain(|m| m.id != id);
     if let Some(p) = file_of(id) {
@@ -197,7 +239,7 @@ pub fn open_studio(app: &AppHandle, id: Option<String>) -> Result<(), String> {
         Some(id) => format!("studio.html#id={id}"),
         None => "studio.html".into(),
     };
-    WebviewWindowBuilder::new(app, "studio", WebviewUrl::App(url.into()))
+    let win = WebviewWindowBuilder::new(app, "studio", WebviewUrl::App(url.into()))
         .title("Capture Studio")
         .inner_size(1120.0, 720.0)
         .min_inner_size(860.0, 560.0)
@@ -205,14 +247,24 @@ pub fn open_studio(app: &AppHandle, id: Option<String>) -> Result<(), String> {
         .shadow(true)
         .center()
         .visible(true)
+        // the page takes dropped pictures itself, which Windows only allows without Tauri's own handler
+        .disable_drag_drop_handler()
         .build()
         .map_err(|e| e.to_string())?;
+    win.on_window_event(|e| {
+        if matches!(e, tauri::WindowEvent::Destroyed) && !KEEP.load(Ordering::Relaxed) {
+            clear();
+        }
+    });
     Ok(())
 }
 
-/// After a Deskbud snip: keep a copy in the tray. Failures stay quiet so OCR / pin still work.
+/// After a pinned snip: keep a copy in the tray, if you want them kept. Failures stay quiet so the pin still
+/// works. (Copy text keeps none: you only wanted the words.)
 pub fn ingest_after_snip() {
-    let _ = ingest_clipboard();
+    if KEEP.load(Ordering::Relaxed) {
+        let _ = ingest_clipboard();
+    }
 }
 
 #[cfg(test)]
@@ -231,25 +283,36 @@ mod tests {
         assert!(b.ends_with("-2.png"), "{b}");
     }
 
+    /// The real thing, in its own folder: encrypted on disk, the oldest dropped, and gone when switched off.
     #[test]
-    fn ring_drops_oldest_files() {
-        let root = std::env::temp_dir().join(format!("deskbud-captures-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        // Drive the same trim the real ingest uses, on a private folder.
-        let mut items: Vec<String> = vec![];
-        for i in 0..(LIMIT + 3) {
-            let id = format!("c{i}");
-            std::fs::write(root.join(format!("{id}.png")), b"x").unwrap();
-            items.insert(0, id);
-            while items.len() > LIMIT {
-                let old = items.pop().unwrap();
-                let _ = std::fs::remove_file(root.join(format!("{old}.png")));
-            }
-        }
-        assert_eq!(items.len(), LIMIT);
-        assert!(!root.join("c0.png").is_file());
-        assert!(root.join(format!("c{}.png", LIMIT + 2)).is_file());
-        let _ = std::fs::remove_dir_all(&root);
+    fn keeps_the_newest_encrypted_and_forgets_them() {
+        let _turn = tests_dir();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(8, 6, image::Rgb([200, 30, 30])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        let all: Vec<Meta> = (0..LIMIT + 3).map(|_| ingest_png(&png, "code.exe").unwrap()).collect();
+        let kept = list();
+        assert_eq!(kept.len(), LIMIT);
+        assert_eq!(kept[0].id, all.last().unwrap().id);
+        assert!(read(&all[0].id).is_err() && !path_of(&all[0].id).exists());
+        let ids: std::collections::HashSet<_> = all.iter().map(|m| &m.id).collect();
+        assert_eq!(ids.len(), all.len(), "every one has its own id");
+        // not a picture to anyone who opens the file
+        let raw = std::fs::read(path_of(&kept[0].id)).unwrap();
+        assert!(!raw.windows(4).any(|w| w == b"\x89PNG") && image::load_from_memory(&raw).is_err());
+        let back = image::load_from_memory(&read(&kept[0].id).unwrap()).unwrap();
+        assert_eq!((back.width(), back.height()), (8, 6));
+        delete(&kept[0].id).unwrap();
+        assert_eq!(list().len(), LIMIT - 1);
+        assert!(read("../../x").is_err() && read("").is_err());
+        set_keep(false);
+        assert!(list().is_empty() && !dir().exists());
+    }
+
+    fn tests_dir() -> impl Drop {
+        struct Gone;
+        impl Drop for Gone { fn drop(&mut self) { let _ = std::fs::remove_dir_all(dir()); } }
+        let _ = std::fs::remove_dir_all(dir());
+        Gone
     }
 }

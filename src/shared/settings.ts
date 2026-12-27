@@ -53,6 +53,10 @@ export interface Settings {
   roam: boolean;            // walk around / climb windows
   oneScreen: boolean;
   /** acts out what you do in Windows: files copied, downloads, USB drives, the bin, the internet (ui/deskwatch.ts) */
+  /** a bill, contract or ticket lands in Downloads: he offers a reminder for its date */
+  dueDates: boolean;
+  /** the last 24 screenshots and pinned snips stay in Capture Studio, encrypted (capture.rs) */
+  keepSnips: boolean;
   deskReact: boolean;       // never goes to another monitor on his own (dragging him there still works)
   /** daily life: needs (fun, company, curiosity, rest) drive what he does, as little routines at
    *  places on your desktop. Off = the older moment-to-moment random picks. */
@@ -66,6 +70,8 @@ export interface Settings {
   focusFace: FocusFace;
   /** Focus dial surface: matte dark (default) or warm paper / ink */
   focusDialTheme: FocusDialTheme;
+  /** Agent day card surface: Dark or Paper, same pair as the Focus dial */
+  agentCardTheme: "dark" | "paper";
   /** end-of-day loose ends: repos with uncommitted / unpushed work (recent Claude Code folders + these) */
   looseEnds: { on: boolean; folders: string[] };
   /** text shortcuts: type an abbreviation in any app and it's replaced with its text
@@ -77,6 +83,8 @@ export interface Settings {
   /** start-of-day brief: early in your shift, one bubble with the meetings ahead, the longest free
    *  stretch, GitHub things waiting, loose ends and the weather (services/brief.ts) */
   brief: boolean;
+  /** he holds your place: after a call or a break, where you were and how to get back (buddy/place.ts) */
+  place: boolean;
   /** a fun fact from Wikipedia's "Did you know" at the end of the brief (services/funfact.ts; offline) */
   briefFact: boolean;
   /** sing along: while a song plays he shows its lyrics in time, from LRCLIB (sends the song's
@@ -169,6 +177,8 @@ export const DEFAULTS: Settings = {
   birthday: "",
   roam: true,
   oneScreen: false,
+  dueDates: true,
+  keepSnips: true,
   deskReact: true,
   life: true,
   hideFullscreen: true,
@@ -182,6 +192,7 @@ export const DEFAULTS: Settings = {
   focus: { work: 25, short: 5, long: 15, rounds: 4 },
   focusFace: FOCUS_FACE_DEFAULT,
   focusDialTheme: FOCUS_DIAL_THEME_DEFAULT,
+  agentCardTheme: "dark",
   guard: { on: true, list: [...GUARD_DEFAULTS] },
   hush: { on: true, list: [...HUSH_DEFAULTS] },
   callPause: true,
@@ -193,6 +204,7 @@ export const DEFAULTS: Settings = {
   snippets: { on: false, list: SNIPPET_DEFAULTS.map((s) => ({ ...s })) },
   github: { on: false },
   brief: true,
+  place: true,
   briefFact: true,
   singAlong: false,
   hearing: true,
@@ -264,6 +276,7 @@ export function migrate(v: Settings, raw: any): Settings {
   v.look = normalizeLook(v.look);
   v.focusFace = normalizeFocusFace(v.focusFace);
   v.focusDialTheme = normalizeFocusDialTheme(v.focusDialTheme);
+  v.agentCardTheme = v.agentCardTheme === "paper" ? "paper" : "dark";
   return v;
 }
 

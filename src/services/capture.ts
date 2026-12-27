@@ -19,7 +19,7 @@ export interface OcrWord {
 }
 
 export interface SecretHit {
-  kind: "key" | "email" | "phone" | "ip" | "url" | "env" | "jwt" | "bearer";
+  kind: "key" | "email" | "phone" | "ip" | "url" | "env" | "jwt" | "bearer" | "card";
   text: string;
   start: number;
   end: number;
@@ -113,13 +113,31 @@ const PREFIXES = [
   "AKIA", "ASIA", "AIza", "hf_", "npm_", "pypi-",
 ];
 
-const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+// (OCR reads "example. com" now and then)
+const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.\s?[A-Z0-9-]+)*\.\s?[A-Z]{2,}/gi;
 const IPV4 = /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b/g;
-const PHONE = /(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?)\d{3}[\s.-]?\d{4}\b/g;
+// (never inside a longer word or number: half of a key isn't a phone)
+const PHONE = /(?<![\w+])(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]?)\d{3}[\s.-]?\d{4}(?!\w)/g;
+// "+44 20 7946 0958", "+91 98765 43210"; then without the country: "98765 43210", "020 7946 0958"
+const PHONE_INTL = /(?<![\w+])\+\d{1,3}(?:[\s().-]*\d){6,13}(?!\w)/g;
+const PHONE_HOME = /(?<![\w+.-])(?:\d{5}[\s-]\d{5}|0\d{1,4}(?:[\s/-]\d{2,4}){2,4})(?![\w.-])/g;
+const IPV6 = /(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,6}(?::[0-9a-f]{1,4}){1,6})(?![\w:])/gi;
+const CARD = /(?<![\w-])\d(?:[ -]?\d){12,18}(?![\w-])/g;
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 const BEARER = /\bBearer\s+[A-Za-z0-9._\-+/=]{12,}/gi;
 const URL_CRED = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@[^\s]+/gi;
-const ENV_LINE = /\b(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|PASSWD|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|AUTH)\s*[=:]\s*['"]?([^\s'"]{6,})/gi;
+// What a secret is called, whatever comes before or after it: DB_PASSWORD, "accessToken", AWS_SECRET_ACCESS_KEY.
+// Not tokenCount. (Windows' OCR often reads _ as a space.) Passwords in other languages, too.
+const NAME = "(?:api[ _-]?key|token|secret|password|passwd|pwd|passphrase|passcode|access[ _-]?key|private[ _-]?key|credentials?|auth|authorization"
+  + "|passwort|kennwort|contraseña|mot de passe|senha|wachtwoord|parola|hasło|lösenord|пароль|şifre|密码|密碼|パスワード|비밀번호|पासवर्ड)";
+// Everything after it on that line: a password can have spaces, and OCR puts some into long keys.
+const ENV_LINE = new RegExp(`${NAME}(?:[_-][A-Za-z0-9]+| (?:key|value|token|secret|hash))*["'\`]?\\s*(?:=>|[=:：])\\s*(?:"([^"]{4,})"|'([^']{4,})'|(\\S.{2,}\\S))`, "gi");
+// (code, not a value: what follows is looked at on its own)
+const PLAIN_VALUE = /^(?:(?:null|true|false|none|undefined|string|number|boolean)\b|[{[(](?:\s|$))/i;
+// "password hunter2222", "PIN is 48213"
+const SPOKEN = /(?<!\w)(?:password|passcode|passwort|pin|pwd)\s+(?:is\s+)?((?=\S*\d)\S{4,})/gi;
+// a long run of mixed letters and digits is a key, whoever made it (not a UUID or a git commit: those have no capitals)
+const RANDOM = /(?<![\w/+=-])(?=[\w+=-]*[a-z])(?=[\w+=-]*[A-Z])(?=[\w+=-]*\d)[\w+=-]{32,}/g;
 const PREFIXED = new RegExp(`\\b(?:${PREFIXES.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})[A-Za-z0-9_\\-]{8,}`, "g");
 
 function pushHit(out: SecretHit[], hit: SecretHit) {
@@ -128,30 +146,58 @@ function pushHit(out: SecretHit[], hit: SecretHit) {
   out.push(hit);
 }
 
+/** The check digit every payment card has, so an order number isn't taken for one. */
+function luhn(s: string): boolean {
+  const d = [...s.replace(/\D/g, "")].reverse().map(Number);
+  return new Set(d).size > 1 && d.reduce((n, x, i) => n + (i % 2 ? (x * 2 > 9 ? x * 2 - 9 : x * 2) : x), 0) % 10 === 0;
+}
+
+/** Every line of a picture: also a private key, which goes on for many lines. */
+export function findSecretsInLines(lines: string[]): SecretHit[][] {
+  let key = false;
+  return lines.map((text) => {
+    const begins = /BEGIN[A-Z0-9 ]*PRIVATE ?KEY/i.test(text), ends = /END[A-Z0-9 ]*PRIVATE ?KEY/i.test(text);
+    // (its last line may be cut off or misread: anything with ordinary words ends it, too)
+    if (key && !begins && !ends && !/^[\w+/=\s.:,-]+$/.test(text) || key && /^(?:[A-Za-z]{1,12} ){3,}/.test(text) && !begins && !ends) key = false;
+    if (!key && !begins && !ends) return findSecrets(text);
+    key = !ends;
+    return [{ kind: "key", text: "Private key", start: 0, end: text.length }];
+  });
+}
+
 /** Sensitive spans in a line of OCR (or any) text. Ordinary code identifiers are left alone. */
 export function findSecrets(text: string): SecretHit[] {
   const out: SecretHit[] = [];
-  const scan = (re: RegExp, kind: SecretHit["kind"], group = 0) => {
+  const scan = (re: RegExp, kind: SecretHit["kind"], group = false) => {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(text))) {
-      const raw = group ? m[group] : m[0];
+      const raw = group ? m.slice(1).find(Boolean) : m[0];
       if (!raw) continue;
-      const start = group ? m.index + m[0].indexOf(raw) : m.index;
+      const start = group ? m.index + m[0].lastIndexOf(raw) : m.index;
+      if (kind === "env" && PLAIN_VALUE.test(raw)) { re.lastIndex = start; continue; }
       pushHit(out, { kind, text: raw, start, end: start + raw.length });
     }
   };
   scan(JWT, "jwt");
   scan(BEARER, "bearer");
   scan(PREFIXED, "key");
-  scan(ENV_LINE, "env", 1);
+  scan(ENV_LINE, "env", true);
+  scan(SPOKEN, "env", true);
+  scan(RANDOM, "key");
   scan(EMAIL, "email");
   scan(URL_CRED, "url");
   scan(IPV4, "ip");
+  scan(IPV6, "ip");
+  scan(CARD, "card");
+  scan(PHONE_INTL, "phone");
   scan(PHONE, "phone");
+  scan(PHONE_HOME, "phone");
   return out
+    .filter((h) => h.kind !== "card" || luhn(h.text))
+    .filter((h) => h.kind !== "ip" || /\d/.test(h.text))
     .filter((h) => h.kind !== "phone" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text.trim()))
-    .filter((h) => h.kind !== "phone" || (h.text.replace(/\D/g, "").length >= 10 && h.text.replace(/\D/g, "").length <= 15))
+    .filter((h) => h.kind !== "phone" || (h.text.replace(/\D/g, "").length >= 9 && h.text.replace(/\D/g, "").length <= 15))
     .sort((a, b) => a.start - b.start);
 }
 
@@ -204,6 +250,11 @@ export function dragToNorm(
 
 /** Words whose text overlaps a secret span on this line, unioned into one box. */
 export function boxesForLine(line: string, words: OcrWord[], hits = findSecrets(line)): Box[] {
+  return coversForLine(line, words, hits).map((c) => c.box);
+}
+
+/** The same, each box with what it covers. Secrets that share words share a box. */
+export function coversForLine(line: string, words: OcrWord[], hits = findSecrets(line)): { box: Box; label: string }[] {
   if (!hits.length || !words.length) return [];
   const spans: { start: number; end: number; word: OcrWord }[] = [];
   let cursor = 0;
@@ -213,13 +264,22 @@ export function boxesForLine(line: string, words: OcrWord[], hits = findSecrets(
     spans.push({ start, end: start + word.text.length, word });
     cursor = start + word.text.length;
   }
-  const boxes: Box[] = [];
+  const out: { box: Box; label: string }[] = [];
   for (const hit of hits) {
-    const covered = spans.filter((s) => s.end > hit.start && s.start < hit.end).map((s) => s.word);
-    if (!covered.length) continue;
-    boxes.push(covered.reduce<Box>((a, w) => unionBox(a, w), covered[0]));
+    const at = spans.filter((s) => s.end > hit.start && s.start < hit.end).map((s) => s.word);
+    // (can't tell which words it was: the whole line, rather than none of it)
+    const covered = at.length ? at : words;
+    const w0 = covered[0];
+    let box = covered.reduce<Box>((a, w) => unionBox(a, w), { x: w0.x, y: w0.y, w: w0.w, h: w0.h }), label = hit.text;
+    for (let i = out.length - 1; i >= 0; i--) {
+      if (mergeBoxes([out[i].box, box]).length > 1) continue;
+      box = unionBox(out[i].box, box);
+      if (out[i].label.length > label.length) label = out[i].label;
+      out.splice(i, 1);
+    }
+    out.push({ box, label });
   }
-  return mergeBoxes(boxes);
+  return out;
 }
 
 /** Combine overlapping redaction boxes so one secret isn't painted twice. */
@@ -248,6 +308,11 @@ export interface Layout {
   imgW: number;
   imgH: number;
   frameH: number;
+}
+
+/** How much bigger a copied or saved picture is: 2×, less for a huge one (the clipboard takes 8192 px a side). */
+export function exportScale(lay: { canvasW: number; canvasH: number }): number {
+  return Math.min(2, 8192 / Math.max(1, lay.canvasW, lay.canvasH));
 }
 
 /** Where the screenshot sits on the export canvas, including padding, frame and aspect. */

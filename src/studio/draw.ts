@@ -54,7 +54,8 @@ function paintBackdrop(ctx: CanvasRenderingContext2D, id: BackdropId, w: number,
   }
 }
 
-function pixelate(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+/** `k`: how much the canvas is scaled. Reading from it is in its own pixels, drawing on it isn't. */
+function pixelate(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, k: number) {
   const sx = Math.max(1, Math.round(x));
   const sy = Math.max(1, Math.round(y));
   const sw = Math.max(1, Math.round(w));
@@ -67,7 +68,7 @@ function pixelate(ctx: CanvasRenderingContext2D, x: number, y: number, w: number
   tmp.height = th;
   const t = tmp.getContext("2d")!;
   t.imageSmoothingEnabled = false;
-  t.drawImage(ctx.canvas, sx, sy, sw, sh, 0, 0, tw, th);
+  t.drawImage(ctx.canvas, sx * k, sy * k, sw * k, sh * k, 0, 0, tw, th);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(tmp, 0, 0, tw, th, sx, sy, sw, sh);
   ctx.imageSmoothingEnabled = true;
@@ -122,7 +123,7 @@ export function drawStudio(canvas: HTMLCanvasElement, img: CanvasImageSource, im
     const b = denormBox(item.box, lay.imgW, lay.imgH);
     const x = lay.imgX + b.x;
     const y = lay.imgY + b.y;
-    if (opts.redactStyle === "pixel") pixelate(ctx, x, y, b.w, b.h);
+    if (opts.redactStyle === "pixel") pixelate(ctx, x, y, b.w, b.h, scale);
     else {
       ctx.fillStyle = "#1d1a1a";
       ctx.fillRect(x, y, b.w, b.h);

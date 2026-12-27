@@ -215,6 +215,31 @@ pub fn ready(id: &str) -> bool {
     pack(id).is_some_and(|p| p.files.iter().all(have))
 }
 
+/// It works now: after an update, the Mind you already had does until the newer one is down.
+fn usable(id: &str) -> bool {
+    ready(id) || id == "mind" && !engine::text_models().is_empty()
+}
+
+/// "deskbud-mind-r10.gguf" → 10
+fn round(f: &Path) -> Option<u32> {
+    let n = f.file_name()?.to_string_lossy().to_string();
+    let n = n.strip_prefix("deskbud-mind-r")?;
+    n.strip_suffix(".gguf").or_else(|| n.strip_suffix(".json"))?.parse().ok()
+}
+/// Older rounds of Deskbud Mind (deskbud-mind-r9.gguf and .json), once the one this version asks for
+/// is here. Only names we gave: a model of your own stays.
+fn drop_old_minds(base: &Path) {
+    let Some(p) = pack("mind").filter(|p| p.files.iter().all(|f| have_in(base, f))) else { return };
+    let keep: Vec<PathBuf> = p.files.iter().map(|f| at(base, &f.save)).collect();
+    let Some(Ok(rd)) = keep.first().and_then(|f| f.parent()).map(std::fs::read_dir) else { return };
+    for f in rd.flatten().map(|e| e.path()) {
+        // (a newer one than this version knows stays: an older Deskbud mustn't undo an update)
+        if round(&f).zip(round(&keep[0])).is_some_and(|(this, ours)| this < ours) {
+            let _ = std::fs::remove_file(&f); // (in use: next start)
+        }
+    }
+}
+
 /// Where a file comes down to before it's checked.
 fn part_in(base: &Path, f: &FileSpec) -> PathBuf {
     if f.unzip {
@@ -530,7 +555,7 @@ pub fn waiting(role: Option<Role>) -> Option<String> {
         Some(Role::Embed) => vec!["engine", "search"],
         None => vec!["voice"],
     };
-    let ids: Vec<&str> = ids.into_iter().filter(|id| want.packs.contains(id) && !ready(id)).collect();
+    let ids: Vec<&str> = ids.into_iter().filter(|id| want.packs.contains(id) && !usable(id)).collect();
     if ids.is_empty() {
         let feature = match role {
             Some(Role::Writing) => None,
@@ -583,6 +608,7 @@ pub fn ensure(app: &AppHandle, resume: bool) {
     let app = app.clone();
     std::thread::spawn(move || {
         let fetched = run(&app);
+        drop_old_minds(&engine::base_dir());
         {
             let mut g = st().lock().unwrap();
             g.running = false;
@@ -700,6 +726,7 @@ pub fn setup(app: &AppHandle) {
     let a = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(30));
+        drop_old_minds(&engine::base_dir());
         ensure(&a, false);
     });
 }
@@ -728,6 +755,30 @@ mod tests {
                 assert_eq!(f.unzip, f.check.is_some(), "{}", p.id);
             }
         }
+    }
+
+    #[test]
+    fn an_older_mind_goes_once_the_new_one_is_here() {
+        let base = std::env::temp_dir().join(format!("deskbud-minds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let files = &pack("mind").unwrap().files;
+        let dir = at(&base, &files[0].save).parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["deskbud-mind-r1.gguf", "deskbud-mind-r1.json", "deskbud-mind-r999.gguf", "deskbud-mind-mine.gguf", "my-own.gguf", "off"] {
+            std::fs::write(dir.join(n), "x").unwrap();
+        }
+        drop_old_minds(&base);
+        assert!(dir.join("deskbud-mind-r1.gguf").exists(), "the new one isn't here yet");
+        for f in files {
+            std::fs::File::create(at(&base, &f.save)).unwrap().set_len(f.size).unwrap();
+        }
+        drop_old_minds(&base);
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        left.sort();
+        let mut want: Vec<String> = files.iter().map(|f| f.save.rsplit('/').next().unwrap().to_string()).chain(["deskbud-mind-r999.gguf", "deskbud-mind-mine.gguf", "my-own.gguf", "off"].map(String::from)).collect();
+        want.sort();
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(left, want);
     }
 
     #[test]

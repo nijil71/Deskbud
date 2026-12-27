@@ -38,8 +38,11 @@ import { devServers, portName, portQuery, type Listener } from "../services/port
 import { weekKey } from "../services/hearing";
 import { addPhoneLog, loadPhoneLog, removePhoneLog, clearPhoneLog, PHONE_LOG_EVENT } from "../shared/phonelog";
 import { bindHold, collapseAway, copySwap, flashCopied, mountPill, mountTips, shake, type PillHandle } from "./micro-ui";
+import { bindPatient, bindScrollFade, flashBtn, showUndoToast, slideView } from "./polish-ui";
+import { durationInRange, normalizeHex, parseDuration, slideDir, undoPush, undoRestore, type UndoSlot } from "../shared/polish";
 import { mountFocusDial } from "./focusdial";
 import { FOCUS_FACES, FOCUS_FACE_LABEL, normalizeFocusDialTheme, normalizeFocusFace } from "../shared/focusdial";
+import { agentDeskHtml, mountAgentDesk } from "./agentdesk";
 
 /** " This week: 23% of the safe amount." (what the buddy has counted, same storage as his window) */
 function hearWeek(): string {
@@ -90,7 +93,7 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("contextmenu", (e) => { if (!(e.target as HTMLElement).closest("input,textarea")) e.preventDefault(); });
 
 const TABS = [
-  ["focus", "headphones", "Focus"], ["notes", "note", "Notes"], ["news", "news", "News"], ["day", "comic", "My day"],
+  ["focus", "headphones", "Focus"], ["automations", "zap", "Automations"], ["notes", "note", "Notes"], ["news", "news", "News"], ["day", "comic", "My day"],
   ["clipboard", "clipboard", "Clipboard"], ["phone", "phone", "Phone"], ["launcher", "rocket", "Launcher"], ["settings", "gear", "Settings"], ["help", "book", "Help"], ["lab", "film", "Lab"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -98,6 +101,9 @@ type Tab = (typeof TABS)[number][0];
 let S: Settings;
 let current: Tab = "focus";
 let cleanup: (() => void)[] = [];
+let lastTabIdx = -1;
+let lastSectionIdx = -1;
+const tabIndex = (id: string) => TABS.findIndex((t) => t[0] === id);
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 /** Give SVG thumbs an intrinsic size and viewBox so object-fit can center imported packs. */
@@ -161,6 +167,10 @@ tabsEl.addEventListener("keydown", (e) => {
 /** where links that predate a tab's move land now (the tray, his menu, tips and the tour still say "reminders") */
 const MOVED: Record<string, string> = { reminders: "settings:day" };
 
+/** Copy, and say so only once it's really on the clipboard (another app can be holding it). */
+const copyText = (text: string, said = "Copied", btn?: HTMLElement | null) =>
+  invoke("clip_set", { text }).then(() => { if (btn) flashCopied(btn); toast(said); }, () => toast("Couldn't copy: another app is using the clipboard. Try again"));
+
 /** Open a tab: "notes", "week" (My day's week), or a Settings section like "settings:phone". */
 function show(route: string) {
   route = MOVED[route] ?? route;
@@ -171,10 +181,14 @@ function show(route: string) {
   cleanup.forEach((f) => f()); cleanup = [];
   if (current !== "settings") view.classList.remove("two");
   renderTabs();
-  // a quick rise when you switch tabs; none for the launcher, which you open with a hotkey to type into
-  view.classList.remove("enter");
-  if (current !== "launcher") { void view.offsetWidth; view.classList.add("enter"); }
-  ({ focus, notes, news, day, clipboard, phone, launcher, settings, help, lab: labTab } as Record<Tab, () => void>)[current]();
+  const nextIdx = tabIndex(current);
+  const dir = slideDir(lastTabIdx, nextIdx);
+  lastTabIdx = nextIdx;
+  // incoming content slides from the direction of travel; the launcher stays still so you can type
+  view.classList.remove("enter", "slide-fwd", "slide-back");
+  if (current !== "launcher" && dir !== "none") slideView(view, dir);
+  ({ focus, automations, notes, news, day, clipboard, phone, launcher, settings, help, lab: labTab } as Record<Tab, () => void>)[current]();
+  cleanup.push(bindScrollFade(view));
 }
 
 // ------------------------------------------------------------------ Focus
@@ -214,9 +228,9 @@ async function focus() {
     <section class="card">
       <h3>Timer lengths</h3>
       <div class="grid2">
-        <label>Focus <span><input type="number" id="fw" min="5" max="180" value="${S.focus.work}"> min</span></label>
-        <label>Short break <span><input type="number" id="fs" min="1" max="30" value="${S.focus.short}"> min</span></label>
-        <label>Long break <span><input type="number" id="fl" min="5" max="60" value="${S.focus.long}"> min</span></label>
+        <label>Focus <span><input type="text" id="fw" inputmode="text" value="${S.focus.work}" aria-label="Focus length"> min</span></label>
+        <label>Short break <span><input type="text" id="fs" inputmode="text" value="${S.focus.short}" aria-label="Short break length"> min</span></label>
+        <label>Long break <span><input type="text" id="fl" inputmode="text" value="${S.focus.long}" aria-label="Long break length"> min</span></label>
         <label>Rounds before long <span><input type="number" id="fr" min="2" max="8" value="${S.focus.rounds}"></span></label>
       </div>
     </section>
@@ -274,11 +288,25 @@ async function focus() {
   $$("#presets .chip").forEach((b) => (b.onclick = () => emit("focus-cmd", { action: "start", minutes: +b.dataset.m!, task: $<HTMLInputElement>("#ftask").value })));
   $$("#frecent .chip").forEach((b) => (b.onclick = () => { $<HTMLInputElement>("#ftask").value = b.dataset.t!; }));
   $<HTMLInputElement>("#ftask").onkeydown = (e) => { if (e.key === "Enter") emit("focus-cmd", { action: "start", task: (e.target as HTMLInputElement).value }); };
-  const bind = (id: string, key: keyof Settings["focus"]) => {
+  const bindDur = (id: string, key: "work" | "short" | "long", min: number, max: number) => {
     const i = $<HTMLInputElement>(id);
-    i.onchange = () => { S.focus[key] = Math.max(+i.min, Math.min(+i.max, +i.value || S.focus[key])); i.value = String(S.focus[key]); save(); };
+    const field = bindPatient(i, (v) => durationInRange(parseDuration(v), min, max) ? null : `${min} to ${max} minutes, like 25, 25m or 1h 30m`);
+    const commit = () => {
+      const mins = parseDuration(i.value);
+      if (!durationInRange(mins, min, max)) { field.show(); shake(i); return; }
+      S.focus[key] = Math.round(mins);
+      i.value = String(S.focus[key]);
+      save();
+    };
+    i.onchange = commit;
+    i.onblur = commit;
   };
-  bind("#fw", "work"); bind("#fs", "short"); bind("#fl", "long"); bind("#fr", "rounds");
+  bindDur("#fw", "work", 5, 180); bindDur("#fs", "short", 1, 30); bindDur("#fl", "long", 5, 60);
+  $<HTMLInputElement>("#fr").onchange = () => {
+    const i = $<HTMLInputElement>("#fr");
+    S.focus.rounds = Math.max(+i.min, Math.min(+i.max, +i.value || S.focus.rounds));
+    i.value = String(S.focus.rounds); save();
+  };
   $("#fset").onclick = (e) => { e.preventDefault(); show("settings:focus"); };
 }
 
@@ -288,6 +316,44 @@ const BREAKS: [keyof Settings["reminders"], string, string][] = [
   ["water", "droplet", "Drink water"], ["stretch", "stretch", "Stand & stretch"], ["eyes", "eye", "Eye break (20-20-20)"], ["posture", "chair", "Posture check"],
 ];
 
+/** the usual questions on forms; ai/forms.rs knows other ways to say them */
+const DETAILS: [string, string][] = [
+  ["Full name", "text"], ["Email", "email"], ["Phone", "tel"], ["Date of birth", "date"], ["Street", "text"], ["Address line 2", "text"],
+  ["City", "text"], ["State", "text"], ["Postcode", "text"], ["Country", "text"], ["Company", "text"], ["Job title", "text"],
+];
+async function bindDetails() {
+  const box = $("#mdl"), list = await invoke<[string, string][]>("my_details").catch(() => [] as [string, string][]);
+  if (!box.isConnected) return;
+  const line = (name: string, value: string, type: string, own: boolean) => {
+    const el = document.createElement("div");
+    el.className = "setting";
+    el.innerHTML = `<label class="grow">${esc(name)}</label>${own ? `<button class="mini" title="Remove">${icon("x")}</button>` : ""}<input type="${type}" maxlength="400" autocomplete="off" spellcheck="false" style="width:230px">`;
+    const inp = el.querySelector("input")!;
+    el.dataset.name = name;
+    inp.value = value;
+    inp.setAttribute("aria-label", name);
+    inp.onchange = () => void keep();
+    const x = el.querySelector("button");
+    if (x) x.onclick = () => { el.remove(); void keep(); };
+    box.append(el);
+    return inp;
+  };
+  const keep = async () => {
+    const all = [...box.querySelectorAll<HTMLElement>("[data-name]")].map((e) => [e.dataset.name!, e.querySelector("input")!.value.trim()]).filter((x) => x[1]);
+    try { await invoke("my_details_keep", { list: all }); toast("Saved on this PC"); } catch (e) { toast(String(e)); }
+  };
+  for (const [n, type] of DETAILS) line(n, list.find((x) => x[0] === n)?.[1] ?? "", type, false);
+  for (const [n, v] of list) if (!DETAILS.some((x) => x[0] === n)) line(n, v, "text", true);
+  const add = () => {
+    const k = $<HTMLInputElement>("#mdk"), n = k.value.trim();
+    if (!n) { k.focus(); return; }
+    const have = [...box.querySelectorAll<HTMLElement>("[data-name]")].find((e) => e.dataset.name!.toLowerCase() === n.toLowerCase());
+    k.value = "";
+    (have?.querySelector("input") ?? line(n, "", "text", true)).focus();
+  };
+  $("#mdadd").onclick = add;
+  $<HTMLInputElement>("#mdk").onkeydown = (e) => { if (e.key === "Enter") add(); };
+}
 function workdayHtml() {
   const R = S.reminders;
   const opts = [10, 15, 20, 30, 45, 50, 60, 90, 120];
@@ -326,6 +392,10 @@ function workdayHtml() {
       <p class="muted">He holds up a sign 5 min and 1 min before each meeting, with a <b>Join</b> button for Teams, Zoom, Meet and Webex links. Declined, cancelled and "free" ones are skipped.</p>
     </section>
     <section class="card">
+      <h3>${icon("bookmark")} Your place</h3>
+      <div class="setting"><span class="grow">Hold my place when I'm pulled away${hint("After a call or a break: where you were, and a button back.", "He remembers the window you were working in and the few steps before it, and shows them when you're back from a call of 2 minutes or more, or a break of 10. Right-click → Hold my place leaves yourself a line first. It uses window titles only: no pictures, nothing you type. Chats, mail, private windows, remote desktops and the words you ignore in My day are left out. The steps are kept in memory; while you're away, the window's name and your line are saved on this PC so an update can't lose them.")}</span><label class="switch"><input type="checkbox" id="plc" ${S.place ? "checked" : ""}><i></i></label></div>
+    </section>
+    <section class="card">
       <h3>${icon("coffee")} Start-of-day brief</h3>
       <div class="setting"><span class="grow">Brief me when my day starts${hint("One bubble: meetings, free time, GitHub and unpushed work, weather.", "Early in each working day: the meetings ahead and how long you'll be in calls, your longest free stretch, GitHub things waiting for you, repos with unpushed work, and the weather. Right-click → Today's brief shows it any time.")}</span><label class="switch"><input type="checkbox" id="brf" ${S.brief ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">End it with a fun fact${hint("A new one each day, from Wikipedia.", "One of Wikipedia's \"Did you know\" facts, never the same one twice until you've seen them all. They come with the app, so nothing is fetched. Click it to read the article.")}</span><label class="switch"><input type="checkbox" id="brff" ${S.briefFact ? "checked" : ""}><i></i></label></div>
@@ -353,6 +423,7 @@ function bindWorkday() {
   $$("[data-on]").forEach((c) => ((c as HTMLInputElement).onchange = () => { R[c.dataset.on as keyof typeof R].on = (c as HTMLInputElement).checked; save(); }));
   $$("[data-test]").forEach((b) => (b.onclick = () => lab("__remind", b.dataset.test)));
   $<HTMLInputElement>("#brf").onchange = (e) => { S.brief = (e.target as HTMLInputElement).checked; save(); };
+  $<HTMLInputElement>("#plc").onchange = (e) => { S.place = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#brff").onchange = (e) => { S.briefFact = (e.target as HTMLInputElement).checked; save(); };
   $("#madd").onclick = () => {
     const t = $<HTMLInputElement>("#mt").value, n = $<HTMLInputElement>("#mn").value.trim() || "Meeting";
@@ -409,10 +480,10 @@ function bindCalendar() {
   emit("calendar-query");
   $<HTMLInputElement>("#cout").onchange = (e) => { C.outlook = (e.target as HTMLInputElement).checked; void save(); render(null); };
   $("#calhow").onclick = (e) => { e.preventDefault(); $("#chow").classList.toggle("hidden"); };
-  const add = async () => {
+    const add = async () => {
     const i = $<HTMLInputElement>("#curl"), v = i.value.trim();
     if (!v) { shake(i); return; }
-    if (!/^(https|webcal):\/\//i.test(v)) { shake(i); return toast("Paste the https:// or webcal:// link"); }
+    if (!/^(https|webcal):\/\//i.test(v)) { shake(i); i.dispatchEvent(new Event("blur")); return; }
     if (C.links.includes(v)) { shake(i); return toast("Already added"); }
     const btn = $<HTMLButtonElement>("#cadd");
     btn.disabled = true; btn.textContent = "Checking…";
@@ -428,6 +499,7 @@ function bindCalendar() {
   };
   $("#cadd").onclick = () => void add();
   $<HTMLInputElement>("#curl").onkeydown = (e) => { if (e.key === "Enter") void add(); };
+  bindPatient($<HTMLInputElement>("#curl"), (v) => !v.trim() || /^(https|webcal):\/\//i.test(v.trim()) ? null : "Paste the https:// or webcal:// link");
 }
 
 function nextHalfHour() {
@@ -440,52 +512,90 @@ function nextHalfHour() {
 
 const COLORS = ["#fff4a8", "#ffd6e0", "#cdeffd", "#d7f5d0", "#eadcff"];
 const COLOR_NAMES = ["Yellow", "Pink", "Blue", "Green", "Lilac"];
+// a half-typed note survives another tab, and closing the window
+const DRAFT = "deskbud.notedraft";
 async function notes() {
   let list = await loadNotes();
-  const draw = () => {
+  if (current !== "notes") return; // switched tabs while loading
+  let live = true;
+  cleanup.push(() => { live = false; });
+  let color = COLORS[0];
+  // one change at a time, each on the list as it is now: notes also come from your phone and from
+  // text dropped on him, and saving this window's copy would wipe those
+  let queue = Promise.resolve();
+  const change = (f: (now: Note[]) => Note[]) => (queue = queue.then(async () => { list = f(await loadNotes()); await saveNotes(list); }).catch(() => toast("Couldn't save the note")));
+  const draw = (focusBox = false) => {
     view.innerHTML = `
       <section class="card">
         <textarea id="nt" rows="3" placeholder="Jot something down… (Ctrl+Enter to save)"></textarea>
-        <div class="row gap"><div class="swatches">${COLORS.map((c, i) => `<button class="sw ${i === 0 ? "on" : ""}" data-c="${c}" style="background:${c}" aria-label="${COLOR_NAMES[i]} note" aria-pressed="${i === 0}" title="${COLOR_NAMES[i]}"></button>`).join("")}</div><span class="grow"></span><button class="btn primary" id="nadd">Add note</button></div>
+        <div class="row gap"><div class="swatches">${COLORS.map((c, i) => `<button class="sw ${c === color ? "on" : ""}" data-c="${c}" style="background:${c}" aria-label="${COLOR_NAMES[i]} note" aria-pressed="${c === color}" title="${COLOR_NAMES[i]}"></button>`).join("")}</div><span class="grow"></span><button class="btn primary" id="nadd">Add note</button></div>
       </section>
       <div class="notes">${list.length ? list.map((n) => `
         <article class="note" style="background:${n.color}" data-id="${n.id}">
-          <div contenteditable="true" spellcheck="false">${esc(n.text)}</div>
+          <div contenteditable="true" spellcheck="false" role="textbox" aria-multiline="true" aria-label="Note">${esc(n.text)}</div>
           <footer><small>${new Date(n.ts).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</small>
           <span class="grow"></span><button class="mini" data-show title="Buddy holds it up">${icon("hand")}</button><button class="mini" data-copy title="Copy">${copySwap()}</button><button class="mini" data-del title="Delete">${icon("x")}</button></footer>
         </article>`).join("") : `<p class="muted center">No notes yet.</p>`}</div>`;
-    let color = COLORS[0];
+    const box = $<HTMLTextAreaElement>("#nt");
+    box.value = localStorage.getItem(DRAFT) ?? "";
+    box.oninput = () => localStorage.setItem(DRAFT, box.value);
     $$(".sw").forEach((b) => (b.onclick = () => { $$(".sw").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }); color = b.dataset.c!; }));
     const add = async () => {
-      const box = $<HTMLTextAreaElement>("#nt");
       const t = box.value.trim();
       if (!t) { shake(box); return; }
-      list = [{ id: uid(), text: t, color, ts: Date.now() }, ...list];
-      await saveNotes(list); draw();
+      localStorage.removeItem(DRAFT); box.value = "";
+      await change((l) => [{ id: uid(), text: t, color, ts: Date.now() }, ...l]);
+      if (current === "notes") draw(true);
     };
     $("#nadd").onclick = add;
-    $<HTMLTextAreaElement>("#nt").onkeydown = (e) => { if (e.key === "Enter" && e.ctrlKey) add(); };
-    $<HTMLTextAreaElement>("#nt").focus();
+    bindScrollFade(view.querySelector(".notes"));
+    box.onkeydown = (e) => { if (e.key === "Enter" && e.ctrlKey) add(); };
+    if (focusBox) box.focus();
     $$(".note").forEach((card) => {
       const id = card.dataset.id!;
-      const n = list.find((x) => x.id === id) as Note;
       const body = card.querySelector("[contenteditable]") as HTMLElement;
-      body.onblur = async () => { n.text = body.innerText.trim(); await saveNotes(list); };
+      const text = () => body.innerText.trim();
+      let saved = text(), t = 0;
+      const keep = () => {
+        clearTimeout(t);
+        const now = text();
+        if (now === saved) return;
+        saved = now;
+        void change((l) => l.map((n) => (n.id === id ? { ...n, text: now } : n)));
+      };
+      // saved while you type too: Alt+F4 doesn't wait for the field to lose focus
+      body.oninput = () => { clearTimeout(t); t = window.setTimeout(keep, 500); };
+      body.onblur = keep;
       (card.querySelector("[data-del]") as HTMLElement).onclick = async () => {
+        clearTimeout(t);
         await collapseAway(card);
-        list = list.filter((x) => x.id !== id);
-        await saveNotes(list);
-        if (!list.length) draw();
+        let slot: UndoSlot<Note> | null = null;
+        await change((l) => {
+          const i = l.findIndex((x) => x.id === id);
+          if (i >= 0) slot = undoPush(l[i], i, Date.now());
+          return l.filter((x) => x.id !== id);
+        });
+        if (live && !list.length) draw();
+        if (!slot) return;
+        const gone: UndoSlot<Note> = slot;
+        // back into the notes as they are by then; another tab may be open, so only drawn on this one
+        showUndoToast(async () => {
+          await change((l) => (l.some((x) => x.id === id) ? l : undoRestore(l, gone)));
+          if (live) draw();
+        });
       };
-      (card.querySelector("[data-copy]") as HTMLElement).onclick = async () => {
-        await invoke("clip_set", { text: n.text });
-        flashCopied(card.querySelector("[data-copy]") as HTMLElement);
-        toast("Copied");
-      };
-      (card.querySelector("[data-show]") as HTMLElement).onclick = () => lab("holdNote", { text: n.text.slice(0, 120) });
+      const copyBtn = card.querySelector("[data-copy]") as HTMLElement;
+      copyBtn.onclick = () => copyText(text(), "Copied", copyBtn);
+      (card.querySelector("[data-show]") as HTMLElement).onclick = () => lab("holdNote", { text: text().slice(0, 120) });
     });
   };
-  draw();
+  listen<Note[]>("notes-changed", (e) => {
+    const same = JSON.stringify(e.payload) === JSON.stringify(list);
+    list = e.payload;
+    // not under your fingers: a note you're editing is drawn again when you're done
+    if (!same && current === "notes" && !document.activeElement?.closest(".note")) { const typing = document.activeElement?.id === "nt"; draw(typing); }
+  }).then((u) => cleanup.push(u));
+  draw(true);
 }
 
 // ------------------------------------------------------------------ Clipboard
@@ -500,7 +610,8 @@ async function clipboard() {
         ${pinned ? "" : `<button class="mini" data-del="${i}" title="Remove">${icon("x")}</button>`}
       </li>`;
   const draw = async () => {
-    const [items, pins] = await Promise.all([invoke<string[]>("clip_history"), invoke<string[]>("clip_pins")]);
+    const [items, pins] = await Promise.all([invoke<string[]>("clip_history").catch(() => [] as string[]), invoke<string[]>("clip_pins").catch(() => [] as string[])]);
+    if (current !== "clipboard") return; // switched tabs while loading
     const has = (t: string) => t.toLowerCase().includes(q.toLowerCase());
     const p = pins.filter(has), f = items.filter((t) => has(t) && !pins.includes(t));
     const all = [...p, ...f];
@@ -512,16 +623,19 @@ async function clipboard() {
       const t = all[+li.dataset.i!];
       const copyBtn = li.querySelector<HTMLElement>("[data-copy]");
       const copy = async () => {
-        await invoke("clip_set", { text: t });
-        if (copyBtn) flashCopied(copyBtn);
-        toast("Copied to clipboard");
+        await copyText(t, "Copied to clipboard", copyBtn);
       };
       li.onclick = async (e) => {
         const el = e.target as HTMLElement;
         if (el.closest("[data-del]")) {
+          const index = all.indexOf(t);
           await collapseAway(li);
           await invoke("clip_remove", { text: t });
           draw();
+          showUndoToast(async () => {
+            await invoke("clip_restore", { text: t, index: Math.max(0, index) });
+            draw();
+          });
           return;
         }
         if (el.closest("[data-pin]")) {
@@ -552,10 +666,118 @@ async function clipboard() {
   $<HTMLInputElement>("#cq").onkeydown = (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); $<HTMLElement>("#cl .clip")?.focus(); }
   };
-  bindHold($<HTMLButtonElement>("#cc"), () => { void invoke("clip_remove", { text: null }).then(() => draw()); }, "Hold to clear recent copies. Pinned clips stay.");
+  bindHold($<HTMLButtonElement>("#cc"), () => { void invoke("clip_remove", { text: null }).catch(() => {}).then(() => draw()); }, "Hold to clear recent copies. Pinned clips stay.");
   $<HTMLInputElement>("#cq").focus();
   listen("clipboard", () => draw()).then((u) => cleanup.push(u));
   draw();
+  cleanup.push(bindScrollFade($("#cl")));
+}
+
+// ------------------------------------------------------------------ Automations: "when X happens, do Y" (src-tauri/src/ai/auto.rs)
+
+interface AutoShown { id: number; on: boolean; said: string; when: string; doing: string; every: boolean; timed: boolean; next: number; runs: number; last: { at: number; ok: boolean; text: string } | null; note: string; kind: string }
+interface AutoCard { auto: { every: boolean }; show: AutoShown }
+
+const AUTO_ICON: Record<string, string> = {
+  time: "clock", call_start: "phone", call_end: "phone", meeting: "calendar", claude_done: "sparkles", claude_asks: "sparkles", ci_fail: "branch", review: "branch", focus_end: "headphones", screenshot: "camera", download: "download", file: "folder",
+  message: "chat", mail: "send", battery_low: "charging", battery_full: "charging", plugged: "plug", unplugged: "plug", headphones: "headphones", headphones_out: "headphones", screen_in: "monitor", screen_out: "monitor", usb: "plug", wifi: "globe", offline: "globe", online: "globe",
+  copy: "copy", phrase: "mic", screen: "eye", lock: "laptop", unlock: "laptop", startup: "laptop", app_open: "external", app_close: "x",
+};
+const AUTO_IDEAS = [
+  "When my call ends, unmute the sound", "Every weekday at 9, open Outlook and Teams", "When a PDF downloads, move it to Documents", "When I lock the PC, pause the music",
+  "When Claude finishes, tell me on my phone", "When the battery drops below 20%, dim the screen", "When the download finishes, shut down the PC", "When I copy a link, save it as a note",
+];
+
+async function automations() {
+  let cards: AutoCard[] = [], editing: AutoShown | null = null, turn = 0;
+  view.innerHTML = `
+    <section class="card au-new">
+      <h3><label for="aut">When something happens, I'll do the rest</label></h3>
+      <form class="row gap" id="auf"><input id="aut" class="grow" maxlength="400" autocomplete="off" spellcheck="true" placeholder="When my call ends, unmute the sound"><button class="btn primary" id="aug">Set it up</button></form>
+      <div id="aud" aria-live="polite"></div>
+    </section>
+    <ul class="list au-list" id="aul"></ul>
+    <section class="au-ideas"><p class="muted">Try one, or say it your own way</p><div class="chips">${AUTO_IDEAS.map((t) => `<button class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div></section>
+    <p class="muted">You can also say these to me, or send them from your phone. They run on this PC only, and I always ask before I send or delete anything.</p>`;
+  const box = $<HTMLInputElement>("#aut"), out = $("#aud"), go = $<HTMLButtonElement>("#aug");
+
+  const reset = () => { cards = []; editing = null; box.value = ""; out.innerHTML = ""; go.textContent = "Set it up"; };
+  const line = (a: AutoShown) => `<span class="au-ico">${icon(AUTO_ICON[a.kind] ?? "zap")}</span><span class="grow"><b>${esc(a.when)}</b><span class="au-do">${esc(a.doing)}</span></span>`;
+
+  const drawDraft = (say = "") => {
+    out.innerHTML = (say ? `<p class="au-say">${esc(say)}</p>` : "") + cards.map(({ auto, show: a }, i) => `
+      <div class="au-draft">${line(a)}
+        ${a.timed ? "" : `<div class="au-often" role="group" aria-label="How often"><button type="button" data-every="${i}:1" aria-pressed="${auto.every}">Every time</button><button type="button" data-every="${i}:0" aria-pressed="${!auto.every}">Just once</button></div>`}
+        ${a.note ? `<p class="muted">${esc(a.note)}</p>` : ""}
+      </div>`).join("")
+      + (cards.length ? `<div class="row gap au-btns"><button class="btn primary" id="auy">${editing ? "Save it" : "Turn it on"}</button><button class="btn" id="aun">Never mind</button></div>` : "");
+    $$("[data-every]").forEach((b) => (b.onclick = () => { const [i, e] = b.dataset.every!.split(":"); cards[+i].auto.every = e === "1"; drawDraft(say); }));
+    if (!cards.length) return;
+    $("#aun").onclick = () => { reset(); box.focus(); };
+    $("#auy").onclick = async () => {
+      try {
+        await invoke("auto_save", { autos: cards.map((c) => c.auto), replaces: editing?.id ?? null });
+        toast(editing ? "Saved" : cards.length > 1 ? "They're on" : "It's on");
+        reset();
+      } catch (e) { drawDraft(String(e)); }
+    };
+  };
+
+  $("#auf").onsubmit = async (e) => {
+    e.preventDefault();
+    const text = box.value.trim();
+    if (!text) { box.focus(); return; }
+    const my = ++turn;
+    go.disabled = true; cards = [];
+    // (his model may have to load for this one)
+    const slow = setTimeout(() => { if (my === turn) out.innerHTML = `<p class="au-say">Working out what you mean…</p>`; }, 250);
+    const r = await invoke<{ say?: string; cards?: AutoCard[] }>("auto_draft", { text }).catch(() => ({ say: "Something went wrong with that one. Try again?" } as { say?: string; cards?: AutoCard[] }));
+    clearTimeout(slow);
+    if (my !== turn || current !== "automations") return;
+    go.disabled = false;
+    cards = r.cards ?? [];
+    drawDraft(r.say);
+    if (cards.length) $("#auy").focus(); else box.focus();
+  };
+  box.oninput = () => { if (cards.length || out.innerHTML) { cards = []; out.innerHTML = ""; } };
+  const fill = (t: string) => { box.value = t; cards = []; out.innerHTML = ""; box.focus(); box.setSelectionRange(t.length, t.length); view.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); };
+  $$(".au-ideas .chip").forEach((c) => (c.onclick = () => { editing = null; go.textContent = "Set it up"; fill(c.dataset.t!); }));
+
+  const nextAt = (t: number) => {
+    const d = new Date(t * 1000), days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86_400_000);
+    return `${days === 0 ? "today" : days === 1 ? "tomorrow" : d.toLocaleDateString([], days < 7 ? { weekday: "long" } : { day: "numeric", month: "short" })} at ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  };
+  const how = (a: AutoShown) => [
+    a.timed ? "" : a.every ? "Every time" : "Just once",
+    a.on && a.timed && a.next ? `Next ${nextAt(a.next)}` : "",
+    a.last ? `<span class="${a.last.ok ? "" : "au-bad"}" title="${esc(a.last.text)}">${a.last.ok ? "Ran" : "Didn't work"} ${whenAgo(a.last.at * 1000)}${a.last.ok ? "" : `: ${esc(a.last.text)}`}</span>` : a.timed ? "" : "Hasn't run yet",
+  ].filter(Boolean).join(" · ");
+  const draw = async () => {
+    const r = await invoke<{ autos: AutoShown[]; edit: string }>("auto_list").catch(() => ({ autos: [] as AutoShown[], edit: "" }));
+    if (current !== "automations") return;
+    if (r.edit) fill(r.edit); // "Change it", on his bubble
+    $("#aul").innerHTML = r.autos.map((a) => `
+      <li class="${a.on ? "" : "off"}" data-id="${a.id}">${line(a)}
+        <label class="switch" title="${a.on ? "On" : "Off"}"><input type="checkbox" data-on ${a.on ? "checked" : ""} aria-label="${esc(`${a.when}: ${a.doing}`)}"><i></i></label>
+        <span class="au-foot"><small>${how(a)}</small><button class="mini" data-try title="Try it now">${icon("play")}</button><button class="mini" data-edit title="Change it">${icon("pencil")}</button><button class="mini" data-del title="Delete">${icon("trash")}</button></span>
+      </li>`).join("");
+    $$("#aul li").forEach((li) => {
+      const a = r.autos.find((x) => x.id === +li.dataset.id!)!;
+      const el = <T extends HTMLElement>(s: string) => li.querySelector(s) as T;
+      el<HTMLInputElement>("[data-on]").onchange = (e) => void invoke("auto_set", { id: a.id, on: (e.target as HTMLInputElement).checked });
+      el("[data-try]").onclick = () => invoke("auto_try", { id: a.id }).then(() => toast("Trying it…"), (e) => toast(String(e)));
+      el("[data-edit]").onclick = () => { fill(a.said); editing = a; go.textContent = "Update"; };
+      el("[data-del]").onclick = (e) => {
+        const b = e.currentTarget as HTMLElement;
+        if (!b.dataset.sure) { b.dataset.sure = "1"; b.classList.add("sure"); b.textContent = "Delete?"; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.classList.remove("sure"); b.innerHTML = icon("trash"); } }, 3000); return; }
+        void invoke("auto_delete", { id: a.id });
+        if (editing?.id === a.id) reset();
+      };
+    });
+  };
+  listen("auto:changed", () => draw()).then((u) => cleanup.push(u));
+  await draw();
+  box.focus();
 }
 
 // ------------------------------------------------------------------ Phone: text, links and files to your phone (Telegram)
@@ -806,7 +1028,7 @@ async function phone() {
       const it = list.find((x) => x.id === b.closest<HTMLElement>("li")!.dataset.id);
       if (!it) return;
       switch (b.dataset.act) {
-        case "copy": await invoke("clip_set", { text: it.text ?? "" }).catch(() => {}); flashCopied(b); toast("Copied"); break;
+        case "copy": await copyText(it.text ?? "", "Copied", b); break;
         case "open": {
           const ok = await invoke<boolean>("shell_open", { target: it.kind === "file" ? it.path : it.text?.trim() }).catch(() => false);
           if (!ok) toast(it.kind === "file" ? "Can't open it: was it moved or deleted?" : "Couldn't open that");
@@ -857,6 +1079,17 @@ function openTelegramSettings() { show("settings:phone"); }
 let dayIdx = 0; // 0 = most recent day
 let weekIdx = 0; // 0 = this week
 let dayMode: "day" | "week" = "day";
+const isPreview = () => location.pathname.includes("panel-preview") || !!(window as any).previewReady;
+/** The agent inbox and day card fill in on their own, so the rest of My day never waits for them, and
+ *  another day or tab closes the ones from before (even if they were still loading). */
+let closeDesk = () => {};
+function openDesk() {
+  let off = () => {}, gone = false;
+  closeDesk = () => { gone = true; off(); off = () => {}; };
+  cleanup.push(closeDesk);
+  void mountAgentDesk(view, { settings: S, save, toast, openDev: () => show("settings:dev"), preview: isPreview() })
+    .then((f) => { if (gone) f(); else off = f; }, console.error);
+}
 
 const modeSwitch = () => `
     <div class="day-mode"><div class="seg">
@@ -867,6 +1100,8 @@ function bindModeSwitch() {
 }
 
 async function day() {
+  // the tab you came from doesn't stay under "My day" while he writes the numbers out
+  if (!$(".day-nav, .day-mode, .empty-day")) view.innerHTML = "";
   // ask the buddy window to write out the latest numbers first (it owns the diary)
   await new Promise<void>((res) => {
     let done = false;
@@ -876,17 +1111,20 @@ async function day() {
   });
   const H = await loadHistory();
   if (current !== "day") return; // switched tabs while loading
+  closeDesk();
   const all = H.days;
   const days = Object.keys(all).sort().reverse();
   if (days.length && dayMode === "week") return week(H);
   const A = S.activity;
+  const desk = agentDeskHtml(S);
   if (!days.length) {
-    view.innerHTML = `
+    view.innerHTML = desk + `
       <section class="card empty-day">
         <h3>${icon("comic")} Your day, as a comic</h3>
         <p class="muted">${A.on ? "Nothing logged yet. Work for a bit and your buddy will start sketching. At the end of the day he draws it as a comic, and each morning he writes your standup notes." : "The activity diary is off, so there's nothing to draw yet."}</p>
       </section>` + privacyCard(A);
     bindPrivacy();
+    openDesk();
     return;
   }
   dayIdx = Math.min(dayIdx, days.length - 1);
@@ -895,7 +1133,7 @@ async function day() {
   const label = isToday ? "Today" : dayIdx === 0 || days[dayIdx - 1] === today() ? "Yesterday" : new Date(d.day + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
   const apps = appRows(d);
   const maxApp = Math.max(1, ...apps.map(([, s]) => s));
-  view.innerHTML = modeSwitch() + `
+  view.innerHTML = desk + modeSwitch() + `
     <div class="day-nav">
       <button class="mini" id="dprev" ${dayIdx >= days.length - 1 ? "disabled" : ""} title="Earlier">${icon("chevL")}</button>
       <b>${label}</b>
@@ -928,19 +1166,22 @@ async function day() {
 
   const svg = comicSvg(d, { name: S.userName, skin: S.skin, look: S.look, isToday, shift: { start: S.keep.startMin, end: S.keep.endMin } });
   $("#comic").innerHTML = svg;
+  openDesk();
   bindModeSwitch();
   $("#dprev").onclick = () => { dayIdx++; day(); };
   $("#dnext").onclick = () => { dayIdx--; day(); };
   $("#csave").onclick = async () => {
+    const btn = $<HTMLButtonElement>("#csave");
     try {
-      const bytes = await comicPng(svg);
-      const path = await invoke<string>("save_png", { name: `deskbud-${d.day}`, bytes: Array.from(bytes) });
-      toast("Saved to Pictures › Deskbud");
-      lastSaved = path;
+      await flashBtn(btn, async () => {
+        const bytes = await comicPng(svg);
+        const path = await invoke<string>("save_png", { name: `deskbud-${d.day}`, bytes: Array.from(bytes) });
+        lastSaved = path;
+      });
     } catch (e) { console.error(e); toast("Couldn't save the image"); }
   };
-  $("#copen").onclick = () => invoke("shell_open", { target: lastSaved ? lastSaved.replace(/[\\/][^\\/]+$/, "") : "shell:My Pictures" });
-  $("#scopy").onclick = () => invoke("clip_set", { text: $<HTMLTextAreaElement>("#sup").value }).then(() => { flashCopied($("#scopy")); toast("Copied — paste it in your standup"); });
+  $("#copen").onclick = () => invoke("shell_open", { target: lastSaved ? lastSaved.replace(/[\\/][^\\/]+$/, "") : "shell:My Pictures" }).catch(() => toast("Couldn't open the folder"));
+  $("#scopy").onclick = () => copyText($<HTMLTextAreaElement>("#sup").value, "Copied. Paste it in your standup", $("#scopy"));
   bindPrivacy(d.day);
 }
 let lastSaved = "";
@@ -1018,12 +1259,14 @@ function week(H: History) {
   }));
   if (detailed) {
     const ts = timesheet(mon, H.days);
-    $("#tcopy").onclick = () => invoke("clip_set", { text: timesheetMarkdown(ts) }).then(() => { flashCopied($("#tcopy")); toast("Copied. Paste it into Teams, Word or a ticket"); });
+    $("#tcopy").onclick = () => copyText(timesheetMarkdown(ts), "Copied. Paste it into Teams, Word or a ticket", $("#tcopy"));
     $("#tcsv").onclick = async () => {
+      const btn = $<HTMLButtonElement>("#tcsv");
       try {
-        const path = await invoke<string>("save_text", { name: `deskbud-timesheet-${mon}`, ext: "csv", text: timesheetCsv(ts) });
-        toast("Saved to Documents › Deskbud");
-        invoke("reveal_file", { path });
+        await flashBtn(btn, async () => {
+          const path = await invoke<string>("save_text", { name: `deskbud-timesheet-${mon}`, ext: "csv", text: timesheetCsv(ts) });
+          invoke("reveal_file", { path });
+        });
       } catch (e) { console.error(e); toast("Couldn't save the timesheet"); }
     };
   }
@@ -1143,16 +1386,39 @@ function fuzzy(q: string, s: string) {
   return i === q.length ? 1 : 0;
 }
 
-type LaunchRow = { name: string; target: string; i: number; kind: string; l?: Listener; id?: string };
+/** Every app on the Start menu (name, target), kept from last time so the first letters already find
+ *  them: asking Windows takes a second or two. */
+let apps: { name: string; target: string }[] = (() => { try { return JSON.parse(localStorage.getItem("deskbud.apps") ?? "[]"); } catch { return []; } })();
+/** How well an app's name fits: the start, the start of a word, its initials ("vsc"), or anywhere in it. */
+function appScore(q: string, name: string) {
+  q = q.toLowerCase(); const s = name.toLowerCase(), words = s.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (s === q) return 5;
+  if (s.startsWith(q)) return 4;
+  if (s.includes(" " + q)) return 3;
+  if (q.length > 1 && words.map((w) => w[0]).join("").startsWith(q)) return 2.5;
+  if (q.length > 1 && s.includes(q)) return 2;
+  return q.split(/\s+/).length > 1 && q.split(/\s+/).every((p) => words.some((w) => w.startsWith(p))) ? 1.5 : 0;
+}
+
+type LaunchRow = { name: string; target: string; i: number; kind: string; l?: Listener; open?: string; id?: string };
 
 function launcher() {
   let sel = 0;
   // programs on ports, for "3000" / "port 3000" / "ports"; armed = the Stop waiting for a second Enter
   let ports: Listener[] = [];
   let armed = "";
+  let answer = { q: "", text: "" }; // a sum typed here, worked out
+  let told = { on: false, open: "", loading: false }; // sentences are understood (Deskbud Mind); a question of his that's open
+  void invoke<[string, string][]>("installed_apps").then((l) => {
+    if (!l?.length) return;
+    apps = l.map(([name, target]) => ({ name, target }));
+    localStorage.setItem("deskbud.apps", JSON.stringify(apps));
+    if (current === "launcher") draw();
+  }).catch(() => {});
   const loadPorts = () => invoke<Listener[]>("ports_list").then((p) => { ports = p; draw(); }).catch(() => {});
   view.innerHTML = `
-    <input id="lq" class="search" placeholder="Type to launch an app, a Deskbud tool, a folder, URL, or a port like 3000…" autocomplete="off">
+    <h3 id="lask" hidden style="margin:0 0 10px"></h3>
+    <input id="lq" class="search" placeholder="Tell me what to do, or find an app, tool, folder or site" autocomplete="off">
     <ul class="list launch" id="ll"></ul>
     <section class="card">
       <h3>Pin something</h3>
@@ -1164,6 +1430,7 @@ function launcher() {
     const pins = S.launcher.map((it, i) => ({ ...it, i, score: Math.max(fuzzy(v, it.name), fuzzy(v, it.target) * 0.5) }))
       .filter((x) => x.score > 0).sort((a, b) => b.score - a.score);
     const extra: LaunchRow[] = [];
+    // he asked you something: what you type is the answer
     const pq = portQuery(v);
     if (pq) {
       const on = ports.filter((l) => l.port === pq);
@@ -1184,21 +1451,38 @@ function launcher() {
       return extra;
     }
     if (v) {
+      if (answer.q === v && answer.text) extra.push({ name: answer.text, target: "Enter copies the answer", i: -1, kind: "sum" });
+      const have = new Set(pins.map((p) => p.name.toLowerCase()));
+      const found = apps.map((a) => ({ ...a, score: appScore(v, a.name) })).filter((a) => a.score > 0 && !have.has(a.name.toLowerCase()))
+        .sort((a, b) => b.score - a.score || a.name.length - b.name.length).slice(0, 6);
+      for (const a of found) extra.push({ name: a.name, target: "App", i: -1, kind: "app", open: a.target });
       const looksPath = /^([a-z]:\\|\\\\|https?:\/\/|www\.|[a-z-]+:|.+\.(exe|lnk|bat|cmd|msc)$)/i.test(v);
       if (looksPath) extra.push({ name: `Open ${v}`, target: /^www\./i.test(v) ? `https://${v}` : v, i: -1, kind: "open" });
       extra.push({ name: `Search the web for “${v}”`, target: `https://www.bing.com/search?q=${encodeURIComponent(v)}`, i: -1, kind: "web" });
     }
-    const tools: LaunchRow[] = (v ? searchHelp(v) : []).slice(0, 8).map((h) => ({
-      name: h.title, target: withKeys(h.how), i: -1, kind: "tool", id: h.id,
-    }));
-    return [...tools, ...pins.map((p) => ({ ...p, kind: "pin" })), ...extra] as LaunchRow[];
+    // a sentence is for him; a word or two may be, once nothing by that name fits
+    const words = v.split(/\s+/).length;
+    const ask: LaunchRow[] = v && !/^([a-z]:\\|\\\\|https?:\/\/|www\.)/i.test(v) && (told.on || words >= 3)
+      ? [{ name: v, target: told.on ? (told.open ? "Enter to answer" : "Enter, and I'll do it") : "I can do this with Deskbud Mind: turn it on in Settings", i: -1, kind: told.on ? "ask" : "askoff" }] : [];
+    // a pin that only has the letters somewhere ("excel" in "Microsoft Teams: …") comes after an app that fits
+    const [good, loose] = [pins.filter((p) => !v || p.score >= 2), pins.filter((p) => v && p.score < 2)];
+    const row = (p: (typeof pins)[number]) => ({ ...p, kind: "pin" });
+    const of = (...k: string[]) => extra.filter((e) => k.includes(e.kind ?? ""));
+    const named = good.some((p) => p.name.toLowerCase() === v.toLowerCase());
+    // (his question first: "Gmail" is the answer to "Close which?", not an app to open)
+    const first = told.on && (!!told.open || words >= 3 && !named);
+    // his own tools: one called that comes with the apps, the rest after what he could do himself
+    const tools: LaunchRow[] = (v ? searchHelp(v) : []).slice(0, 8).map((h) => ({ name: h.title, target: withKeys(h.how), i: -1, kind: "tool", id: h.id }));
+    const called = (r: LaunchRow) => r.name.toLowerCase().includes(v.toLowerCase());
+    return [...(told.open ? [] : of("sum")), ...(first ? ask : []), ...good.map(row), ...of("app"), ...tools.filter(called), ...(first ? [] : ask), ...tools.filter((r) => !called(r)), ...loose.map(row), ...extra.filter((e) => e.kind !== "app" && e.kind !== "sum")] as LaunchRow[];
   };
   const draw = () => {
+    if (!q.isConnected) return;
     const r = results();
     sel = Math.min(sel, Math.max(0, r.length - 1));
     $("#ll").innerHTML = r.map((it, k) => `
       <li class="${k === sel ? "sel" : ""}" data-k="${k}" tabindex="-1">
-        <span class="ico">${icon(it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : it.kind === "tool" ? (HELP.find((h) => h.id === it.id)?.icon ?? "zap") : iconFor(it.target))}</span>
+        <span class="ico">${icon(it.kind === "ask" || it.kind === "askoff" ? "sparkles" : it.kind === "sum" ? "calculator" : it.kind === "app" ? "zap" : it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : it.kind === "tool" ? (HELP.find((h) => h.id === it.id)?.icon ?? "zap") : iconFor(it.target))}</span>
         <span class="grow"><b>${esc(it.name)}</b><small>${esc(it.target)}</small></span>
         ${it.kind === "pin" ? `<button class="mini" data-unpin="${it.i}" title="Unpin">${icon("x")}</button>` : `<kbd>${icon("enter")}</kbd>`}
       </li>`).join("") || `<li class="empty">Nothing pinned matches.</li>`;
@@ -1227,10 +1511,23 @@ function launcher() {
       await loadPorts();
       return;
     }
-    const ok = await invoke<boolean>("shell_open", { target: it.target });
+    if (it.kind === "askoff") { show("settings:ai"); return; }
+    if (it.kind === "ask") {
+      try { await invoke("typed_order", { text: it.name }); void win.close(); } catch (e) { toast(String(e)); }
+      return;
+    }
+    if (it.kind === "sum") { await copyText(it.name, "Answer copied"); return; }
+    const ok = await invoke<boolean>("shell_open", { target: it.open ?? it.target }).catch(() => false);
     if (ok) win.close(); else toast("Couldn't open that");
   };
-  q.oninput = () => { sel = 0; armed = ""; if (portQuery(q.value) || /^ports?$/i.test(q.value.trim())) void loadPorts(); draw(); };
+  q.oninput = () => { sel = 0; armed = ""; if (portQuery(q.value) || /^ports?$/i.test(q.value.trim())) void loadPorts(); draw();
+    const v = q.value.trim();
+    // its model takes a moment to load: it can while you finish the sentence
+    if (told.on && !told.loading && v.split(/\s+/).length >= 3) { told.loading = true; void invoke("typing_soon").catch(() => {}); }
+    // (a date or a phone number has dashes too, but no spaces around them)
+    if (/\d/.test(v) && !/^\+?\d+(-\d+){2,}$/.test(v) && /[-+*/×÷%^x]|\b(times|plus|minus|percent|divided|squared?|cubed?|root)\b/i.test(v))
+      void invoke<string | null>("work_out", { q: v }).then((t) => { if (q.value.trim() === v && t) { answer = { q: v, text: t }; sel = 0; draw(); } }).catch(() => {});
+  };
   q.onkeydown = (e) => {
     const n = results().length;
     if (e.key === "ArrowDown") { sel = (sel + 1) % Math.max(1, n); draw(); e.preventDefault(); }
@@ -1244,6 +1541,13 @@ function launcher() {
     save().then(() => { $<HTMLInputElement>("#pn").value = ""; $<HTMLInputElement>("#pt").value = ""; draw(); toast("Pinned"); });
   };
   draw();
+  void invoke<[boolean, string | null]>("typed_state").then((t) => {
+    if (!t || !q.isConnected) return;
+    told.on = t[0]; told.open = t[1] ?? "";
+    if (told.open) { const p = $("#lask"); p.hidden = false; p.textContent = told.open; q.placeholder = "Your answer"; }
+    draw();
+  }).catch(() => {});
+  cleanup.push(bindScrollFade($("#ll")));
   setTimeout(() => q.focus(), 30);
 }
 
@@ -1362,6 +1666,12 @@ async function settings() {
       ${row("Start with Windows", "", sw("as", auto))}
       ${row("Hide from screen sharing", hint("Calls, recordings and screenshots won't see him. You still will.", "Turn this off to record or screenshot him."), sw("hcap", S.hideFromCapture))}
       ${row("Hide during fullscreen & presentations", "", sw("hf", S.hideFullscreen))}
+    </section>
+    <section class="card" id="mydet">
+      <h3>${icon("user")} My details</h3>
+      <p class="muted">For filling in forms: select or drop a PDF form and say “fill this in”. He shows you every answer first. Kept encrypted on this PC. He only puts them in the copy he makes for you.</p>
+      <div id="mdl"></div>
+      <div class="row gap"><input id="mdk" placeholder="Something else, like Member number" aria-label="Name of a new detail" maxlength="60" style="flex:1"><button class="btn" id="mdadd">Add</button></div>
     </section>`)}
 
     ${group("buddy", `
@@ -1403,7 +1713,7 @@ async function settings() {
         <div class="look-colors" id="lk-colors">
           ${LOOK_COLORS.map((k) => {
             const pal = paletteWithLook(S.skin, S.look);
-            return `<label class="swatch"><input type="color" data-col="${k}" value="${pal[k]}" aria-label="${COLOR_LABELS[k]}"><span>${COLOR_LABELS[k]}</span></label>`;
+            return `<label class="swatch"><input type="color" data-col="${k}" value="${pal[k]}" aria-label="${COLOR_LABELS[k]}"><input type="text" class="hex-in" data-hex="${k}" value="${pal[k]}" spellcheck="false" aria-label="${COLOR_LABELS[k]} hex"><span>${COLOR_LABELS[k]}</span></label>`;
           }).join("")}
           <button type="button" class="btn" id="lk-reset">Reset</button>
           <button type="button" class="btn" id="lk-save">Save as skin</button>
@@ -1432,6 +1742,8 @@ async function settings() {
       ${row("Roam around & climb windows", "", sw("ro", S.roam))}
       ${row("Smooth movement", hint("Turn off if walking or climbing looks odd.", "He moves inside a see-through window that covers his screen, instead of the window moving with him."), sw("smv", S.smoothMove))}
       ${row("React to my desktop", hint("He grabs files you copy, catches downloads and screenshots, holds up a USB stick when you plug it in.", "Plus: sweeps up when you empty the Recycle Bin, warns when your drive is nearly full or the internet drops, and points out Caps Lock. Each comes with buttons: zip what you copied, eject the drive, open the download."), sw("desk", S.deskReact))}
+      ${row("Catch due dates", hint("A bill, contract or ticket lands in Downloads: he offers to remind you before its date.", "He reads new PDFs and Word files there, on this PC only. You can also select or drop one and ask “when is this due?”"), sw("due", S.dueDates))}
+      ${row("Keep my snips", hint("Your last 24 screenshots and pinned snips stay in Capture Studio, encrypted on this PC.", "Only the ones you take from his menu; Copy text keeps none. Off: they're deleted, the Screenshot button only takes the screenshot, and pictures you open in the studio are gone when you close it."), sw("ksn", S.keepSnips))}
       ${row("Stay on one screen", hint("With more than one monitor, he stays where you put him.", "No wandering over and no following you. Drag him to another screen and he stays there instead."), sw("one", S.oneScreen))}
       ${row("Daily life", hint("He gets bored, curious or tired, and does something about it.", "A coffee by the clock, a book in his favourite spot (where you pet him most), a wander, a visit to your window, a nap. Off: he just picks little things at random."), sw("life", S.life))}
       ${row("Dance to music", hint("Listens to this PC's sound output. Nothing is recorded or sent.", "The beat is analysed in memory only. Never during calls."), sw("dnc", S.dance))}
@@ -1598,8 +1910,12 @@ async function settings() {
   const body = $(".sbody");
   const open = (g: string) => {
     if (!SGROUPS.some((x) => x[0] === g)) g = "basics";
+    const next = SGROUPS.findIndex((x) => x[0] === g);
+    const dir = slideDir(lastSectionIdx, next);
+    lastSectionIdx = next;
     sectionNow = g;
     $$(".sgroup").forEach((el) => (el.hidden = el.dataset.g !== g));
+    slideView(body, dir);
     $$(".sj").forEach((b) => {
       const on = b.dataset.j === g;
       b.classList.toggle("on", on);
@@ -1685,6 +2001,8 @@ async function settings() {
   open(settingsAt || sectionNow);
   settingsAt = "";
   tabPill.place();
+  cleanup.push(bindScrollFade(body));
+  cleanup.push(bindScrollFade($(".sjump")));
 
   // ---- Basics
   const chk = (id: string, f: (v: boolean) => void) => ($<HTMLInputElement>(id).onchange = (e) => { f((e.target as HTMLInputElement).checked); save(); });
@@ -1692,10 +2010,11 @@ async function settings() {
   const list = (id: string, max: number, f: (v: string[]) => void, msg = "Saved") => ($<HTMLInputElement>(id).onchange = (e) => {
     f((e.target as HTMLInputElement).value.split(",").map((k) => k.trim()).filter(Boolean).slice(0, max)); save(); toast(msg);
   });
-  const mins = (v: string) => { const [h, m] = v.split(":").map(Number); return h * 60 + m; };
+  /** null when the box was cleared: the old time stays */
+  const mins = (v: string) => { const [h, m] = v.split(":").map(Number); return Number.isFinite(h * 60 + m) ? h * 60 + m : null; };
   $$(".segb[data-mode]").forEach((b) => (b.onclick = () => { S.mode = b.dataset.mode as Settings["mode"]; S.shhUntil = 0; $$(".segb[data-mode]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); }); save(); }));
-  $<HTMLInputElement>("#ks").onchange = (e) => { K.startMin = mins((e.target as HTMLInputElement).value); save(); };
-  $<HTMLInputElement>("#kn").onchange = (e) => { K.endMin = mins((e.target as HTMLInputElement).value); save(); };
+  $<HTMLInputElement>("#ks").onchange = (e) => { const v = mins((e.target as HTMLInputElement).value); if (v === null) return settings(); K.startMin = v; save(); };
+  $<HTMLInputElement>("#kn").onchange = (e) => { const v = mins((e.target as HTMLInputElement).value); if (v === null) return settings(); K.endMin = v; save(); };
   $<HTMLInputElement>("#as").onchange = async (e) => {
     const on = (e.target as HTMLInputElement).checked;
     try { on ? await autoOn() : await autoOff(); S.autostart = on; save(); toast(on ? "Starts with Windows" : "Won't start with Windows"); }
@@ -1704,11 +2023,14 @@ async function settings() {
   chk("#hcap", (v) => (S.hideFromCapture = v));
   chk("#hf", (v) => (S.hideFullscreen = v));
 
+  // ---- My details
+  void bindDetails();
+
   // ---- Buddy
   $<HTMLInputElement>("#un").onchange = (e) => { S.userName = (e.target as HTMLInputElement).value.trim().slice(0, 30); save(); toast("Nice to meet you!"); };
   $<HTMLInputElement>("#bd").onchange = (e) => { const v = (e.target as HTMLInputElement).value; S.birthday = v ? v.slice(5) : ""; save(); };
   const um = document.getElementById("unmute");
-  if (um) um.onclick = async () => { const m = await loadMemory(); m.muted = {}; m.dismissed = {}; await saveMemory(m); toast("All suggestions unmuted"); settings(); };
+  if (um) um.onclick = async () => { const m = await loadMemory(); m.muted = {}; m.dismissed = {}; await saveMemory(m); await emit("unmute-all"); /* he keeps his own copy */ toast("All suggestions unmuted"); settings(); };
   $$("#chars .look").forEach((b) => (b.onclick = () => {
     S.character = b.dataset.char || BUILTIN_CHARACTER;
     $$("#chars .look").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
@@ -1772,7 +2094,11 @@ async function settings() {
   $("#ch-open").onclick = () => invoke("characters_open_folder").catch(() => toast("Couldn't open the characters folder"));
   $("#ch-reload").onclick = () => void reloadChars("Characters reloaded");
   $("#ch-tmpl").onclick = async () => {
-    try { await invoke("characters_create_starter"); await reloadChars("Starter character added"); }
+    const btn = $<HTMLButtonElement>("#ch-tmpl");
+    try {
+      await flashBtn(btn, async () => { await invoke("characters_create_starter"); await refreshCustomCharacters(); await emit("characters-changed"); }, { busy: "Creating…", done: "✓ Saved" });
+      settings();
+    }
     catch { toast("Couldn't create the starter character"); }
   };
   const patchLook = (fn: (l: typeof S.look) => void) => { fn(S.look); S.look = normalizeLook(S.look); lookNow("skin"); save(); };
@@ -1784,20 +2110,42 @@ async function settings() {
     (inp as HTMLInputElement).oninput = () => {
       const k = (inp as HTMLInputElement).dataset.col as keyof typeof S.look.colors;
       S.look.colors[k] = (inp as HTMLInputElement).value;
+      const hex = view.querySelector<HTMLInputElement>(`input[data-hex="${k}"]`);
+      if (hex) hex.value = (inp as HTMLInputElement).value;
       lookNow();
     };
     (inp as HTMLInputElement).onchange = () => { S.look = normalizeLook(S.look); save(); };
   });
+  $$("#lk-colors input[data-hex]").forEach((inp) => {
+    const el = inp as HTMLInputElement;
+    const field = bindPatient(el, (v) => normalizeHex(v) ? null : "Use a hex colour like ff4500 or #FF4500");
+    const apply = () => {
+      const hex = normalizeHex(el.value);
+      if (!hex) { field.show(); shake(el); return; }
+      const k = el.dataset.hex as keyof typeof S.look.colors;
+      el.value = hex;
+      S.look.colors[k] = hex;
+      const pick = view.querySelector<HTMLInputElement>(`input[data-col="${k}"]`);
+      if (pick) pick.value = hex.length === 9 ? hex.slice(0, 7) : hex;
+      S.look = normalizeLook(S.look);
+      lookNow();
+      save();
+    };
+    el.onchange = apply;
+    el.onblur = apply;
+  });
   bindHold($<HTMLButtonElement>("#lk-reset"), () => { S.look = resetLookColors(S.look); lookNow("skin"); save(); settings(); }, "Hold to reset the custom colours.");
   $("#lk-save").onclick = async () => {
+    const btn = $<HTMLButtonElement>("#lk-save");
     const id = `look-${Date.now().toString(36)}`;
     try {
-      await invoke("skins_save_pack", { id, name: "My look", palette: lookAsSkin(id, "My look", S.skin, S.look).palette });
-      await refreshCustomSkins();
-      S.skin = id;
-      await save();
-      await emit("skins-changed");
-      toast("Saved as a skin");
+      await flashBtn(btn, async () => {
+        await invoke("skins_save_pack", { id, name: "My look", palette: lookAsSkin(id, "My look", S.skin, S.look).palette });
+        await refreshCustomSkins();
+        S.skin = id;
+        await save();
+        await emit("skins-changed");
+      });
       settings();
     } catch { toast("Couldn't save the skin"); }
   };
@@ -1812,7 +2160,11 @@ async function settings() {
   $("#sk-open").onclick = () => invoke("skins_open_folder").catch(() => toast("Couldn't open the skins folder"));
   $("#sk-reload").onclick = () => void reloadSkins("Skins reloaded");
   $("#sk-tmpl").onclick = async () => {
-    try { await invoke("skins_create_template"); await reloadSkins("Starter skin added"); }
+    const btn = $<HTMLButtonElement>("#sk-tmpl");
+    try {
+      await flashBtn(btn, async () => { await invoke("skins_create_template"); await refreshCustomSkins(); await emit("skins-changed"); }, { busy: "Creating…", done: "✓ Saved" });
+      settings();
+    }
     catch { toast("Couldn't create the starter skin"); }
   };
   sel("#acc", (v) => { S.accessory = v as Settings["accessory"]; lookNow("hat"); });
@@ -1823,6 +2175,8 @@ async function settings() {
   chk("#ro", (v) => (S.roam = v));
   chk("#one", (v) => (S.oneScreen = v));
   chk("#desk", (v) => (S.deskReact = v));
+  chk("#due", (v) => (S.dueDates = v));
+  chk("#ksn", (v) => (S.keepSnips = v));
   chk("#life", (v) => (S.life = v));
   chk("#dnc", (v) => (S.dance = v));
   chk("#sing", (v) => (S.singAlong = v));
@@ -1939,7 +2293,7 @@ async function settings() {
   chk("#lon", (v) => { S.looseEnds.on = v; reveal("lsubs", v); });
   list("#lfold", 20, (v) => (S.looseEnds.folders = v), "Folders saved");
   bindGitHub();
-  $$("[data-copy]").forEach((b) => (b.onclick = () => invoke("clip_set", { text: document.getElementById(b.dataset.copy!)!.textContent }).then(() => { flashCopied(b); toast("Copied"); })));
+  $$("[data-copy]").forEach((b) => (b.onclick = () => copyText(document.getElementById(b.dataset.copy!)!.textContent ?? "", "Copied", b)));
 
   // ---- App
   $<HTMLInputElement>("#aon").onchange = (e) => { S.activity.on = (e.target as HTMLInputElement).checked; save(); toast(S.activity.on ? "Diary on" : "Diary paused"); };
@@ -2244,7 +2598,7 @@ function bindTelegram() {
       <div class="tgqr">${qrSvg(c.url)}<small>Point your phone's camera here, open the link, then press Start in Telegram.</small></div>
       <div class="row gap"><button class="btn primary" id="tgopen">Open in Telegram</button><button class="btn" id="tgcancel">Cancel</button></div>`;
     $("#tgopen").onclick = () => void invoke("shell_open", { target: c.url });
-    $("#tgcopy").onclick = () => invoke("clip_set", { text: c.url }).then(() => { flashCopied($("#tgcopy")); toast("Copied"); });
+    $("#tgcopy").onclick = () => copyText(c.url, "Copied", $("#tgcopy"));
     $("#tgcancel").onclick = () => { void invoke("tg_cancel"); void render(); };
     invoke<string>("tg_link_wait")
       .then((bot) => { toast(`Linked to @${bot}`); void render(); })
@@ -2354,6 +2708,7 @@ function labTab() {
     ["Hobbies", [["read", "book", "Read"], ["juggle", "juggle", "Juggle"], ["music", "headphones", "Music"], ["doodle", "pencil", "Doodle"], ["yoyo", "yoyo", "Yo-yo"], ["coffee", "coffee", "Coffee"], ["magic", "wand", "Magic"], ["news", "news", "Newspaper"], ["__news", "news", "HN headlines"], ["holdPhone", "phone", "Phone", { text: "Scrolling…" }]]],
     ["Work", [["__nudge", "dot", "Keep-alive nudge"], ["focus", "laptop", "Focus"], ["breakTime", "leaf", "Break"], ["drink", "droplet", "Water"], ["eyeBreak", "glasses", "Eye break", { secs: 6 }], ["posture", "chair", "Posture"], ["holdSign", "sign", "Sign", { text: "Standup!" }], ["holdNote", "note", "Note", { text: "Buy milk" }]]],
     ["Crazy", [["rocket", "rocket", "Jetpack", { text: "Nailed it." }], ["headspin", "music", "Headspin", { text: "🕺" }], ["dvd", "monitor", "DVD bounce"], ["zoomies", "walk", "Zoomies"], ["ninja", "eyeOff", "Ninja"], ["fireworks", "sparkles", "Fireworks"], ["onFire", "zap", "On fire", { text: "You're on fire 🔥" }], ["yeet", "trash", "Yeet"]]],
+    ["Your place", [["yourPlace", "bookmark", "Your place"], ["holdPlace", "bookmark", "Hold it"]]],
     ["Desk", [["grab", "folder", "Grab a copy", { prop: "folder" }], ["catchDrop", "download", "Catch a download", { prop: "box" }], ["driveIn", "plug", "USB in"], ["driveOut", "plug", "USB out"], ["sweep", "trash", "Sweep the bin"], ["netDown", "plug", "Internet down"]]],
     ["System", [["sweaty", "thermo", "High CPU", { cpu: 93 }], ["heavyBox", "box", "High RAM", { mem: 94 }], ["lowBattery", "batteryLow", "Low battery", { pct: 12 }], ["charging", "charging", "Charging"], ["camera", "camera", "Camera"], ["catchPaper", "paper", "Clipboard", { text: "copied text" }], ["__weather", "cloud", "Weather"], ["weather", "rain", "Rain", { kind: "rain", text: "Rainy!" }], ["weather", "snow", "Snow", { kind: "snow", text: "Snow!" }], ["weather", "sun", "Sunny", { kind: "sun", text: "Sunny!" }]]],
   ];
@@ -2365,7 +2720,7 @@ function labTab() {
     const a = b.dataset.a!;
     let args = b.dataset.args ? JSON.parse(b.dataset.args) : undefined;
     if (a === "walk") {
-      const [x] = await invoke<[number, number]>("get_cursor");
+      const [x] = await invoke<[number, number]>("get_cursor").catch(() => [500, 500]);
       args = { x };
     }
     lab(a, args);

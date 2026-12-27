@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  CAPTURE_LIMIT, boxesForLine, clampBox, dragToNorm, findSecrets, inflateBox, layoutShot,
+  CAPTURE_LIMIT, boxesForLine, clampBox, coversForLine, dragToNorm, exportScale, findSecrets, findSecretsInLines, inflateBox, layoutShot,
   ringPush, ringRemove, sanitizeFileName, slugApp, smartName, unionBox,
 } from "../src/services/capture.ts";
 
@@ -68,6 +68,11 @@ test("secret detector: ordinary code is not treated as a secret", () => {
     "C:\\Users\\me\\Documents\\report.xlsx",
     "550e8400-e29b-41d4-a716-446655440000",
     "GET /api/v1/status 200",
+    "const tokenCount = await countTokens(text);",
+    "secret: null", "type Auth = { token: string }",
+    "commit 9fceb02d0ae598e95dc970b74767f19372d61af8",
+    "at 12:30:45 on 01-12-2026", "version 10.0.26300.1", "std::vector<int> v;", "Order 4111 1111 1111 1112",
+    "Total 1,234,567.89 for 2026", "Enter your password to continue",
   ];
   for (const s of quiet) assert.equal(findSecrets(s).length, 0, s);
 });
@@ -119,4 +124,40 @@ test("export layout: padding, frame and aspect ratios", () => {
   const none = layoutShot(640, 360, "none", "auto", false);
   assert.equal(none.canvasW, 640);
   assert.equal(none.imgX, 0);
+});
+
+test("secret detector: names with something before or after them, and the whole value", () => {
+  const gone = (line: string) => findSecrets(line).reduceRight((t, h) => t.slice(0, h.start) + "#".repeat(h.end - h.start) + t.slice(h.end), line);
+  for (const [line, secret] of [
+    ["DB_PASSWORD=hunter2hunter2", "hunter2hunter2"], ["OPENAI_API_KEY=abcdef1234567890", "abcdef1234567890"],
+    ["AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI K7MDENGbPxRfiCY", "wJalrXUtnFEMI K7MDENGbPxRfiCY"], ["GITHUB_TOKEN: 9f8e7d6c5b4a3928", "9f8e7d6c5b4a3928"],
+    ["client_secret = 8f3kd93kfk29dk", "8f3kd93kfk29dk"], ['"accessToken": "abc123def",', "abc123def"], ["Password: abc12", "abc12"], ["to anna@example. com", "anna@example. com"], ["AWS SECRET ACCESS KEY=wjalrxutnfemi", "wjalrxutnfemi"], ["CLIENT SECRET VALUE: qq81hh", "qq81hh"], ["auth = { user: 'x', password: 'hunter22' }", "hunter22"], ["secret: null, token: zz91kk20", "zz91kk20"], ["password: my dog Rex", "my dog Rex"],
+    ["password hunter2222", "hunter2222"], ["Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"], ["Passwort: geheim99", "geheim99"], ["Contraseña: gato123", "gato123"], ["パスワード：sakura88", "sakura88"],
+    ["4111 1111 1111 1111", "4111 1111 1111 1111"], ["+91 98765 43210", "98765 43210"], ["98765 43210", "98765 43210"], ["+44 20 7946 0958", "20 7946 0958"], ["020 7946 0958", "020 7946 0958"],
+    ["host 2001:db8::ff00:42:8329 up", "2001:db8::ff00:42:8329"], ["Zk3v9QpL7mXw2RtY8sBn4HcD6fGj1KaE", "Zk3v9QpL7mXw2RtY8sBn4HcD6fGj1KaE"],
+  ]) {
+    const left = gone(line);
+    assert.ok(!left.includes(secret) && !secret.split(" ").some((w) => w.length > 3 && left.includes(w)), `${line} → ${left}`);
+  }
+});
+
+test("a private key is covered from its first line to its last", () => {
+  const lines = ["$ cat id_rsa", "-----BEGIN RSA PRIVATE KEY-----", "MIIEpAIBAAKCAQEA7bq5t0x9mZ1", "kq83 hhdk/22ls+aa==", "-----END RSA PRIVATE KEY-----", "$ ls"];
+  assert.deepEqual(findSecretsInLines(lines).map((h) => h.length), [0, 1, 1, 1, 1, 0]);
+  // cut off halfway: the text after it is itself again
+  assert.deepEqual(findSecretsInLines([lines[1], lines[2], "Now you can sign in with it", "mail anna@example.com"]).map((h) => h.length), [1, 1, 0, 1]);
+});
+
+test("each box says what it covers, and a secret that can't be placed covers its line", () => {
+  const w = (text: string, x: number) => ({ text, x, y: 0.1, w: 0.1, h: 0.1 });
+  const line = "anna@example.com or 192.168.1.24";
+  assert.deepEqual(coversForLine(line, [w("anna@example.com", 0), w("or", 0.3), w("192.168.1.24", 0.6)]).map((c) => c.label), ["anna@example.com", "192.168.1.24"]);
+  const [all] = coversForLine("x", [w("a", 0), w("b", 0.5)], [{ kind: "key", text: "?", start: 90, end: 95 }]);
+  assert.ok(Math.abs(all.box.w - 0.6) < 1e-9);
+});
+
+test("exports are 2x, and still fit the clipboard for a huge screen", () => {
+  assert.equal(exportScale({ canvasW: 1000, canvasH: 700 }), 2);
+  const k = exportScale({ canvasW: 5288, canvasH: 1600 });
+  assert.ok(k < 2 && Math.round(5288 * k) <= 8192);
 });

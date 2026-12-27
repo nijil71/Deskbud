@@ -784,9 +784,9 @@ fn shot() -> Result<PathBuf, String> {
     Ok(p)
 }
 /// Puts the file in the box you're in, the way Ctrl+V does. Your own clipboard comes back.
-fn paste_file(p: &Path) -> Result<(), String> {
+fn paste_files(p: &[PathBuf]) -> Result<(), String> {
     let was = crate::win::clipboard_save();
-    if !crate::win::set_clipboard_files(&[p.to_path_buf()]) {
+    if !crate::win::set_clipboard_files(p) {
         return Err("The clipboard was busy: try again.".into());
     }
     pause(150);
@@ -796,6 +796,19 @@ fn paste_file(p: &Path) -> Result<(), String> {
         crate::win::clipboard_restore(&w);
     }
     if ok { Ok(()) } else { Err("It wouldn't take the file.".into()) }
+}
+/// The files to send: the ones you've selected, or the one you named.
+fn files_for(s: &Step, f: impl Fn(Vec<PathBuf>) -> Did + Send + Sync + 'static) -> Did {
+    let v = filejobs::picked(s);
+    if v.is_empty() { return file_for(s, move |p| f(vec![p])) }
+    if v.iter().any(|p| p.is_dir()) { return Did::Cant("A folder can't be sent as it is. Tell me to zip this, then send the zip.".into()) }
+    if v.len() > 20 { return Did::Cant(format!("You've selected {} files. That's a lot to send: zip them first.", v.len())) }
+    f(v)
+}
+/// "plan.pdf", "3 files (plan.pdf, a.png, b.png)"
+fn files_label(v: &[PathBuf]) -> String {
+    if let [p] = v { return file_label(p) }
+    format!("{} files ({}{})", v.len(), v.iter().take(3).map(|p| file_label(p)).collect::<Vec<_>>().join(", "), if v.len() > 3 { "…" } else { "" })
 }
 fn file_for(s: &Step, f: impl Fn(PathBuf) -> Did + Send + Sync + 'static) -> Did {
     if plain(s.slot("kind")).contains("screenshot") && s.slot("name").is_empty() && s.slot("when").is_empty() {
@@ -810,8 +823,61 @@ fn file_label(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
 }
 
+/// "Send me the invoice": to you, not to someone called Me.
+pub fn to_me(s: &Step) -> bool {
+    s.intent == "share" && ["me", "myself", "my phone", "phone", "the phone", "telegram", "my telegram", "me on telegram"].contains(&plain(s.slot("to")).as_str())
+}
+/// Your own files, to your phone: the chat you linked in Telegram, and nowhere else.
+/// `quiet`: you asked from there, so the file is the answer.
+pub fn send_me(s: &Step, quiet: bool) -> Did {
+    if crate::notify::linked_chat().is_none() {
+        return Did::Cant("Your phone isn't linked yet. Link Telegram in Settings, Phone, and I can send you files.".into());
+    }
+    let send = move |p: &Path| agent::send_to_you(p).map(|_| if quiet { String::new() } else { format!("Sent {} to your phone.", file_label(p)) });
+    let said = super::tasks::number(s.slot("n"));
+    // ("the photos from yesterday": all of them, ten at most)
+    let n = said.unwrap_or(if filejobs::plural(s) { 10 } else { 1 }).clamp(1, 10) as usize;
+    let here = filejobs::picked(s);
+    if here.len() < 2 && n == 1 {
+        return file_for(s, move |p| send(&p).map_or_else(Did::Cant, Did::Done));
+    }
+    if here.len() > 10 { return Did::Cant(format!("You've selected {} files, and I send ten at most. Zip them first.", here.len())) }
+    let here_n = !here.is_empty();
+    let v = if here_n { here } else { match filejobs::several(s, n) {
+        Ok(v) => v,
+        Err(e) => return Did::Cant(e),
+    } };
+    let more = !here_n && said.is_none() && filejobs::several(s, 11).is_ok_and(|v| v.len() > 10);
+    let mut bad = Vec::new();
+    for p in &v {
+        if let Err(e) = send(p) {
+            bad.push(e);
+        }
+    }
+    let sent = v.len() - bad.len();
+    if !bad.is_empty() {
+        return Did::Cant(format!("I sent {sent} of {}. {}", v.len(), bad.join(" ")));
+    }
+    Did::Done(if more { "Those are the 10 newest: there are more. Say which ones, and I'll send them.".into() } else if said.is_some() && v.len() < n { format!("That's all I found: {sent}.") } else if quiet { String::new() } else { format!("Sent {sent} files to your phone.") })
+}
+
+/// "Take a screenshot and send it to my phone", asked at the PC.
+pub fn screen_to_me(s: &Step) -> bool {
+    let t = format!(" {} ", plain(&s.said));
+    s.intent == "screenshot" && ([" send me ", " send it to me ", " send to me "].iter().any(|w| t.contains(w)) || [" to my phone ", " on my phone ", " to phone "].iter().any(|w| t.contains(w))) && crate::notify::linked_chat().is_some()
+}
+pub fn send_screen() -> Did {
+    match shot().and_then(|p| agent::send_to_you(&p)) {
+        Ok(()) => Did::Done("Sent a screenshot to your phone.".into()),
+        Err(e) => Did::Cant(e),
+    }
+}
+
 /// "Send the budget sheet to Anna on Teams."
 pub fn share(s: &Step) -> Did {
+    if to_me(s) {
+        return send_me(s, false);
+    }
     if s.slot("to").is_empty() {
         let s = s.clone();
         return fill("Who should it go to?".into(), move |a| share(&with(&s, "to", &a)));
@@ -821,14 +887,14 @@ pub fn share(s: &Step) -> Did {
     if mail {
         let addr = mail_of(s.slot("to")).unwrap_or_default();
         let who = named(s.slot("to"));
-        return file_for(s, move |p| {
-            let name = file_label(&p);
-            let h = match compose_mail(&addr, p.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().as_str(), "Here it is.", false) {
+        return files_for(s, move |v| {
+            let (name, p) = (files_label(&v), &v[0]);
+            let h = match compose_mail(&addr, p.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default().as_str(), if v.len() > 1 { "Here they are." } else { "Here it is." }, false) {
                 Ok(h) => h,
                 Err(e) => return Did::Cant(e),
             };
             ui::focus_main(h);
-            if let Err(e) = paste_file(&p) {
+            if let Err(e) = paste_files(&v) {
                 return Did::Cant(e);
             }
             if addr.is_empty() {
@@ -842,14 +908,14 @@ pub fn share(s: &Step) -> Did {
         Err(d) => return d,
     };
     let s2 = s.clone();
-    file_for(s, move |p| match open_chat(c, s2.slot("to")) {
+    files_for(s, move |v| match open_chat(c, s2.slot("to")) {
         Ok(Opened::Which(l)) => Did::Choose(format!("Which {}?", named(s2.slot("to"))), l.into_iter().take(5).map(|n| { let s = with(&s2, "to", &n); (n, Box::new(move || share(&s)) as Act) }).collect()),
         Ok(Opened::Chat(h, who, sure)) => {
             if !ui::focus_kind(h, false) && !ui::typing_spot() {
                 return Did::Cant(format!("The chat is open, but I can't find where to write in {}.", c.label));
             }
-            match paste_file(&p) {
-                Ok(()) => sure_then_send(h, file_label(&p), who, c.label.into(), sure, "enter"),
+            match paste_files(&v) {
+                Ok(()) => sure_then_send(h, files_label(&v), who, c.label.into(), sure, "enter"),
                 Err(e) => Did::Cant(e),
             }
         }
@@ -865,7 +931,7 @@ pub fn attach(s: &Step) -> Did {
     if !is_mail(&f) && chat_in(&f).is_none() && !f.browser() {
         return Did::Cant(format!("{} isn't a mail or chat app. Open the email first.", f.app));
     }
-    file_for(s, move |p| {
+    files_for(s, move |v| {
         if crate::win::foreground_hwnd() != f.hwnd {
             control::focus(f.hwnd);
             pause(400);
@@ -873,8 +939,8 @@ pub fn attach(s: &Step) -> Did {
         if !ui::typing_spot() && !ui::focus_kind(f.hwnd, false) {
             ui::focus_main(f.hwnd);
         }
-        match paste_file(&p) {
-            Ok(()) => Did::Done(format!("Attached {}.", file_label(&p))),
+        match paste_files(&v) {
+            Ok(()) => Did::Done(format!("Attached {}.", files_label(&v))),
             Err(e) => Did::Cant(e),
         }
     })
@@ -1075,6 +1141,7 @@ pub fn question(s: &Step) -> Option<String> {
         "email" => format!("Write an email{to}{t}?"),
         "reply" => format!("Reply{t}?"),
         "forward" => format!("Forward this{to}?"),
+        "share" if to_me(s) => format!("Send {} to your phone?", [s.slot("n"), s.slot("when"), s.slot("name"), s.slot("kind")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ")),
         "share" => format!("Send {}{to}{app}?", if s.slot("name").is_empty() { s.slot("kind") } else { s.slot("name") }),
         "attach" => format!("Attach {}?", if s.slot("name").is_empty() { s.slot("kind") } else { s.slot("name") }),
         "call" => format!("Call {}{app}?", named(s.slot("to"))),
@@ -1087,6 +1154,21 @@ pub fn question(s: &Step) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn me_is_you() {
+        let s = |to: &str, said: &str, intent: &str| Step { said: said.into(), intent: intent.into(), slots: vec![("name".into(), "invoice".into()), ("to".into(), to.into())], sure: 1.0 };
+        for to in ["me", "My phone", "myself", "my telegram"] {
+            assert!(to_me(&s(to, "", "share")), "{to}");
+        }
+        for to in ["", "Mehmet", "anna", "mum's phone"] {
+            assert!(!to_me(&s(to, "", "share")), "{to}");
+        }
+        assert!(!to_me(&s("me", "", "message")));
+        assert_eq!(question(&s("me", "", "share")).as_deref(), Some("Send invoice to your phone?"));
+        // (a screenshot for someone else never goes to your phone as if it were for you)
+        assert!(!screen_to_me(&s("", "take a screenshot and send it to anna", "screenshot")));
+    }
 
     #[test]
     fn a_line_break_never_sends_it() {
@@ -1165,6 +1247,27 @@ mod tests {
     fn in_a_meeting() {
         for (t, m) in [("join my next meeting", Meet::Join), ("leave this call", Meet::Leave), ("hang up", Meet::Leave), ("turn my camera off in this meeting", Meet::Camera), ("put my hand up", Meet::Hand), ("share my screen", Meet::Share), ("join the video call", Meet::Join), ("leave the video call", Meet::Leave), ("leave my camera on", Meet::Camera), ("turn my video off", Meet::Camera), ("get me into the meeting", Meet::Join), ("pick up the call", Meet::Join)] {
             assert_eq!(meeting_job(t), Some(m), "{t}");
+        }
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("enc", |t| { let _ = enc(t); }),
+            ("joined", |t| { let _ = joined(t); }),
+            ("address", |t| { let _ = address(t); }),
+            ("username", |t| { let _ = username(t); }),
+            ("sentence", |t| { let _ = sentence(t); }),
+            ("brief", |t| { let _ = brief(t); }),
+            ("who_in", |t| { let _ = who_in(t); }),
+            ("one_line", |t| { let _ = one_line(t); }),
+            ("pronoun", |t| { let _ = pronoun(t); }),
+            ("subject", |t| { let _ = subject(t); }),
+            ("meeting_job", |t| { let _ = meeting_job(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
         }
     }
 }

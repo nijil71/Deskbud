@@ -392,4 +392,16 @@ Pinned Pinned.App  1.0     2.0       winget\r\n";
         let _ = std::fs::remove_dir_all(&dir);
         assert!(seen.iter().any(|&p| p > 0 && p < 100), "never saw it part-way: {seen:?}");
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("parse", |t| { let _ = parse(t); }),
+            ("progress_of", |t| { let _ = progress_of(t, "x"); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

@@ -17,6 +17,9 @@ use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter};
 
 fn dir() -> PathBuf {
+    if cfg!(test) {
+        return std::env::temp_dir().join("deskbud-test-inbox"); // never the running buddy's
+    }
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join("com.deskbud.app")
 }
@@ -60,7 +63,8 @@ fn new_id() -> String {
 pub fn post(v: &Value) -> std::io::Result<()> {
     std::fs::create_dir_all(dir())?;
     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(inbox_file())?;
-    writeln!(f, "{v}")
+    // in one write: two questions at the same moment mustn't mix
+    f.write_all(format!("{v}\n").as_bytes())
 }
 
 /// Is the buddy running? (It touches `alive` every few seconds.)
@@ -88,14 +92,17 @@ pub fn wait_answer_or_phone(id: &str, timeout: Duration, phone: Duration) -> Opt
                 limit = phone;
                 continue;
             }
+            crate::agentdesk::mark_perm_closed(id);
             break None;
         }
         if let Ok(s) = std::fs::read_to_string(&path) {
             let _ = std::fs::remove_file(&path);
+            crate::agentdesk::mark_perm_closed(id);
             break Some(s.trim().to_string());
         }
         std::thread::sleep(Duration::from_millis(200));
         if start.elapsed().as_secs() % 10 == 0 && !buddy_running() {
+            crate::agentdesk::mark_perm_closed(id);
             break None; // he quit while we were waiting
         }
     };
@@ -113,7 +120,9 @@ pub fn answer(id: &str, value: &str) -> Result<(), String> {
     // written whole, then put in place: a waiting hook never reads half a reply
     let tmp = path.with_extension("part");
     std::fs::write(&tmp, value).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    crate::agentdesk::mark_perm_closed(id);
+    Ok(())
 }
 
 // ---------------------------------------------------------------- replying to Claude from your phone
@@ -317,6 +326,7 @@ pub fn worker(app: AppHandle) {
     std::thread::spawn(move || {
         let path = inbox_file();
         let _ = std::fs::create_dir_all(dir());
+        crate::agentdesk::sweep_closed();
         // stale answers from a previous run
         if let Ok(rd) = std::fs::read_dir(dir().join("answers")) {
             for e in rd.flatten() {
@@ -349,19 +359,22 @@ pub fn worker(app: AppHandle) {
             if f.seek(SeekFrom::Start(pos)).is_err() {
                 continue;
             }
-            let mut buf = String::new();
-            if f.take(len - pos).read_to_string(&mut buf).is_err() {
+            let mut raw = Vec::new();
+            if f.take(len - pos).read_to_end(&mut raw).is_err() {
                 continue;
             }
-            let done = buf.rfind('\n').map(|i| i + 1).unwrap_or(0);
+            // whole lines only: the last one can still be on its way, even mid-letter
+            raw.truncate(raw.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1));
+            let done = raw.len();
+            let buf = String::from_utf8_lossy(&raw);
             pos += done as u64;
-            for l in buf[..done].lines() {
+            for l in buf.lines() {
                 if let Ok(mut v) = serde_json::from_str::<Value>(l) {
                     // away: also to your phone (marks it `phone`, so the buddy holds it for you)
                     crate::notify::inbox_item(&mut v);
                     // a reply wait is for your phone only: nothing for his bubble
                     if v["kind"] != "reply" {
-                        let _ = app.emit_to("main", "inbox", v);
+                        let _ = app.emit("inbox", v);
                     }
                 }
             }
