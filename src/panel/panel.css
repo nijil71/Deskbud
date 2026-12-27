@@ -221,8 +221,6 @@ header button:focus-visible, a:focus-visible, [tabindex]:focus-visible, .look:fo
 .look-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 10px; }
 .look-colors .swatch { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: var(--fs-1); color: var(--muted); font-weight: 700; }
 .look-colors input[type="color"] { width: 28px; height: 28px; padding: 0; border: 1px solid var(--hair-2); border-radius: var(--mini-r); background: transparent; cursor: pointer; }
-.look-card { min-height: 420px; }
-.try-on { min-height: 420px; }
 
 /* lists */
 .list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -470,8 +468,9 @@ main.searching .sg-h { margin-top: 14px; font-size: var(--fs-3); color: var(--mu
 @media (prefers-color-scheme: dark) { .setting .hk-say.bad { color: #f2a33a; } }
 
 /* Appearance: he tries on what you pick. Half light, half dark behind him, so the outline's job shows */
-.look-card { display: grid; grid-template-columns: 184px minmax(0, 1fr); padding: 0; overflow: hidden; border-radius: var(--card-r); }
-.try-on { position: relative; min-height: 282px; overflow: hidden; background: linear-gradient(90deg, #dfe7f2 50%, #2b3042 50%); }
+.look-card { display: grid; grid-template-columns: 196px minmax(0, 1fr); align-items: start; padding: 0; border-radius: var(--card-r); }
+/* a set height, and he stays in view while the long list of choices scrolls */
+.try-on { position: sticky; top: 12px; height: 282px; margin: 12px 0 12px 12px; border-radius: var(--tile-r); overflow: hidden; background: linear-gradient(90deg, #dfe7f2 50%, #2b3042 50%); }
 .try-bar { position: absolute; inset: auto 0 0; height: 20px; background: linear-gradient(90deg, #f7f8fb 50%, #1b1e29 50%); }
 .try-on #stage { pointer-events: none; }
 .look-opts { padding: 12px 14px; min-width: 0; }
@@ -519,6 +518,7 @@ main.searching .sg-h { margin-top: 14px; font-size: var(--fs-3); color: var(--mu
 @media (max-width: 560px) {
   .look-card, .med { grid-template-columns: minmax(0, 1fr); }
   .med-see { position: static; width: 220px; margin-inline: auto; }
+  .try-on { position: relative; top: 0; margin: 12px 12px 0; }
 }
 
 .sbody .muted a, .sbody .setting small a { color: var(--ink); font-weight: 600; text-decoration-color: var(--hair-2); text-underline-offset: 2px; }
