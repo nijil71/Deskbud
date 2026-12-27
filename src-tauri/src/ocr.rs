@@ -48,7 +48,9 @@ fn load_scaled(path: &Path) -> windows::core::Result<(SoftwareBitmap, u32, u32)>
         ColorManagementMode::DoNotColorManage,
     )?
     .join()?;
-    Ok((bmp, bmp.PixelWidth()?, bmp.PixelHeight()?))
+    let pw = bmp.PixelWidth()?.max(0) as u32;
+    let ph = bmp.PixelHeight()?.max(0) as u32;
+    Ok((bmp, pw, ph))
 }
 
 pub fn ocr_file(path: &str) -> Result<String, String> {

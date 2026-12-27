@@ -64,7 +64,8 @@ pub fn source_app() -> String {
 }
 
 pub fn slug_app(raw: &str) -> String {
-    let last = raw.replace('\\', "/").split('/').filter(|s| !s.is_empty()).last().unwrap_or(raw).trim();
+    let norm = raw.replace('\\', "/");
+    let last = norm.split('/').filter(|s| !s.is_empty()).last().unwrap_or(raw).trim();
     let base = last.strip_suffix(".exe").or_else(|| last.strip_suffix(".EXE")).unwrap_or(last);
     let mut slug: String = base
         .chars()
@@ -128,7 +129,8 @@ pub fn ingest_png(bytes: &[u8], app: &str) -> Result<Meta, String> {
     let png = png.into_inner();
     let mut idx = load_index();
     let taken: Vec<String> = idx.items.iter().map(|m| m.name.clone()).collect();
-    let name = smart_name(if app.is_empty() { &source_app() } else { app }, &taken);
+    let fallback = source_app();
+    let name = smart_name(if app.is_empty() { &fallback } else { app }, &taken);
     let id = format!("c{}", now_ms());
     let path = dir().join(format!("{id}.png"));
     std::fs::write(&path, &png).map_err(|e| e.to_string())?;
