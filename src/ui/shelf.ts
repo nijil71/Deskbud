@@ -39,13 +39,31 @@ export function shelve(list: ShelfItem[], add: { path: string; dir: boolean }[],
   return [...fresh.map((a) => ({ ...a, at: now })), ...list.filter((it) => !keys.has(key(it.path)))].slice(0, MAX);
 }
 
-/** A used (dropped or dismissed) fresh file is remembered by path + time, so a newer file with the same name comes back. */
-export const usedKey = (r: { path: string; at: number }) => `${r.path.toLowerCase()}|${r.at}`;
+/** What was taken off the shelf (dropped, × or Clear), and when: lower-case path → ms. EVERYTHING = Clear. */
+export type Cleared = Record<string, number>;
+/** "*" can't be in a Windows path */
+const EVERYTHING = "*";
+/** a file can still be being written when you take it off, which moves its time on a little */
+const SETTLE_MS = 5_000;
+
+/** Note what was taken off. By path, not by what the last look at the folders found: something you held
+ *  (or your phone sent) is often the newest download, too, and would come straight back as one. */
+export function takeOff(cleared: Cleared, paths: string[], now: number, everything = false): Cleared {
+  // older notes don't matter: those files aren't fresh any more
+  const next: Cleared = Object.fromEntries(Object.entries(cleared).filter(([, at]) => now - at <= FRESH_MS + SETTLE_MS));
+  for (const p of paths) next[p.toLowerCase()] = now;
+  if (everything) next[EVERYTHING] = now;
+  return next;
+}
+
+/** Taken off already? A newer file with the same name counts as new. */
+const isOff = (r: Recent, cleared: Cleared) =>
+  r.at <= (cleared[r.path.toLowerCase()] ?? -Infinity) + SETTLE_MS || r.at <= (cleared[EVERYTHING] ?? -Infinity);
 
 /** Everything on the shelf: fresh screenshots / downloads first (newest first), then what you're holding. */
-export function entries(held: ShelfItem[], recent: Recent[], used: Set<string>, now: number): Entry[] {
+export function entries(held: ShelfItem[], recent: Recent[], cleared: Cleared, now: number): Entry[] {
   const fresh = recent
-    .filter((r) => now - r.at <= FRESH_MS && now - r.at > -60_000 && !used.has(usedKey(r)) && !held.some((h) => same(h.path, r.path)))
+    .filter((r) => now - r.at <= FRESH_MS && now - r.at > -60_000 && !isOff(r, cleared) && !held.some((h) => same(h.path, r.path)))
     .filter((r, i, all) => all.findIndex((o) => same(o.path, r.path)) === i) // a screenshot saved into Downloads counts once
     .sort((a, b) => b.at - a.at)
     .map((r): Entry => ({ path: r.path, dir: false, at: r.at, kind: r.kind }));
@@ -57,7 +75,7 @@ const ago = (ms: number) => { const m = Math.round(ms / 60_000); return m < 1 ? 
 export class Shelf {
   items: ShelfItem[] = [];
   private recent: Recent[] = [];
-  private used = new Set<string>();
+  private cleared: Cleared = {};
   onChange?: () => void;
   private b: Buddy;
   private ui: Overlay;
@@ -76,11 +94,12 @@ export class Shelf {
   }
 
   /** What's on the shelf right now. */
-  list(now = Date.now()) { return entries(this.items, this.recent, this.used, now); }
+  list(now = Date.now()) { return entries(this.items, this.recent, this.cleared, now); }
   get count() { return this.list().length; }
 
   async load() {
     this.items = ((await (await store()).get<ShelfItem[]>("shelf")) ?? []).filter((it) => it && typeof it.path === "string");
+    this.cleared = (await (await store()).get<Cleared>("shelfCleared")) ?? {};
     await this.prune();
     await this.refresh();
     setInterval(() => void this.refresh(), POLL_MS);
@@ -121,6 +140,7 @@ export class Shelf {
   private async save() {
     const s = await store();
     await s.set("shelf", this.items);
+    await s.set("shelfCleared", this.cleared);
     await s.save();
     this.render();
     this.onChange?.();
@@ -146,13 +166,12 @@ export class Shelf {
     this.ui.say(`${ic("box")} Holding ${n === 1 ? `<b>${esc(short(baseName(add[0].path), 30))}</b>` : `${n} things`} for you.<br><small>Drag the box at my feet onto any app when you need ${n === 1 ? "it" : "them"}.</small>`, { html: true, ms: 4500 });
   }
 
-  /** Dropped somewhere (or ×): held items leave the shelf, fresh ones are marked used. */
-  private async done(paths: string[]) {
-    for (const e of this.list()) if (e.kind !== "held" && paths.some((p) => same(p, e.path))) this.used.add(usedKey(e));
+  /** Dropped somewhere, × or Clear (`everything`): off the shelf, and not back as "just now". */
+  private async done(paths: string[], everything = false) {
+    this.cleared = takeOff(this.cleared, paths, Date.now(), everything);
     const gone = new Set(paths.map((p) => p.toLowerCase()));
-    const before = this.items.length;
     this.items = this.items.filter((it) => !gone.has(it.path.toLowerCase()));
-    if (this.items.length !== before) await this.save(); else { this.render(); this.onChange?.(); }
+    await this.save();
   }
 
   /** The shelf in his bubble: drag a row out to drop it somewhere, click to open, × to take it off. */
@@ -174,7 +193,7 @@ export class Shelf {
       html: true, ms: 0, key: "shelf", prio: PRIO.you, once: true, onShow: (el) => this.wireRows(el, list),
       buttons: [
         { label: "Done", primary: true, fn: () => {} },
-        { label: "Clear", fn: () => { void this.done(this.list().map((e) => e.path)).then(() => this.ui.say("Shelf cleared 🧹", { ms: 1800 })); } },
+        { label: "Clear", fn: () => { void this.done(this.list().map((e) => e.path), true).then(() => this.ui.say("Shelf cleared 🧹", { ms: 1800 })); } },
       ],
     });
   }

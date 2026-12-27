@@ -70,6 +70,15 @@ fn table(af: u16) -> Vec<u8> {
     vec![]
 }
 
+/// 127.x.x.x: only this PC gets there. (dwLocalAddr is in network order, so 127 is its first byte.)
+fn only_here(addr: u32) -> bool {
+    addr.to_ne_bytes()[0] == 127
+}
+/// ::1
+fn only_here6(addr: &[u8; 16]) -> bool {
+    *addr == std::net::Ipv6Addr::LOCALHOST.octets()
+}
+
 /// (port, pid, local only) for every listening socket, IPv4 and IPv6.
 fn sockets() -> Vec<(u16, u32, bool)> {
     let mut out = Vec::new();
@@ -91,15 +100,14 @@ fn sockets() -> Vec<(u16, u32, bool)> {
     read(&v4, std::mem::size_of::<MIB_TCPROW_OWNER_PID>(), &mut |p| {
         let r = unsafe { std::ptr::read_unaligned(p as *const MIB_TCPROW_OWNER_PID) };
         let port = u16::from_be((r.dwLocalPort & 0xFFFF) as u16);
-        // dwLocalAddr is in network order: 127.x.x.x has 127 in its first byte
-        let local = r.dwLocalAddr.to_ne_bytes()[0] == 127;
+        let local = only_here(r.dwLocalAddr);
         out.push((port, r.dwOwningPid, local));
     });
     let v6 = table(AF_INET6.0);
     read(&v6, std::mem::size_of::<MIB_TCP6ROW_OWNER_PID>(), &mut |p| {
         let r = unsafe { std::ptr::read_unaligned(p as *const MIB_TCP6ROW_OWNER_PID) };
         let port = u16::from_be((r.dwLocalPort & 0xFFFF) as u16);
-        let local = r.ucLocalAddr == std::net::Ipv6Addr::LOCALHOST.octets();
+        let local = only_here6(&r.ucLocalAddr);
         out.push((port, r.dwOwningPid, local));
     });
     out
@@ -320,11 +328,22 @@ mod tests {
         assert!(found.local, "bound to 127.0.0.1");
         assert!(!found.keep.is_empty(), "the buddy never stops itself");
         // IPv6 too
-        if let Ok(l6) = std::net::TcpListener::bind("[::]:0") {
+        if let Ok(l6) = std::net::TcpListener::bind("[::1]:0") {
             let p6 = l6.local_addr().unwrap().port();
-            let f = list().into_iter().find(|x| x.port == p6).expect("IPv6 port is listed");
-            assert!(!f.local, "bound to every address");
+            let f = list().into_iter().find(|x| x.port == p6 && x.pid == me).expect("IPv6 port is listed");
+            assert!(f.local, "bound to ::1");
         }
+    }
+
+    // Never listen on every address in a test: Windows Firewall asks about each new test program.
+    #[test]
+    fn knows_what_others_can_reach() {
+        use std::net::{Ipv4Addr, Ipv6Addr};
+        let v4 = |a: Ipv4Addr| only_here(u32::from_ne_bytes(a.octets()));
+        assert!(v4(Ipv4Addr::LOCALHOST) && v4(Ipv4Addr::new(127, 0, 1, 1)));
+        assert!(!v4(Ipv4Addr::UNSPECIFIED) && !v4(Ipv4Addr::new(192, 168, 1, 127)));
+        assert!(only_here6(&Ipv6Addr::LOCALHOST.octets()));
+        assert!(!only_here6(&Ipv6Addr::UNSPECIFIED.octets()) && !only_here6(&"fe80::1".parse::<Ipv6Addr>().unwrap().octets()));
     }
 
     #[test]
@@ -390,5 +409,20 @@ mod tests {
     #[ignore]
     fn print_this_pc() {
         for l in list() { println!("{:>5} {:>6} {:<24} {:<10} {:<10} local={} dev={} {}", l.port, l.pid, l.exe, l.label, l.project, l.local, l.dev, l.keep); }
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("args", |t| { let _ = args(t); }),
+            ("normalize", |t| { let _ = normalize(t); }),
+            ("base", |t| { let _ = base(t); }),
+            ("short_label", |t| { let _ = short_label(t); }),
+            ("project_of", |t| { let _ = project_of(t, t); let _ = is_dev(t, t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

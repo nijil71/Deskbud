@@ -78,7 +78,7 @@ fn keys(k: &str, say: &str) -> Did {
 // ------------------------------------------------------------------ read it to me
 
 /// Windows' own voice. "Stop" ends it.
-fn speak(text: &str) -> Did {
+pub(super) fn speak(text: &str) -> Did {
     use windows::Win32::Media::Speech::{ISpVoice, SpVoice, SPF_ASYNC, SPF_IS_NOT_XML, SPF_PURGEBEFORESPEAK};
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
     let w: Vec<u16> = text.encode_utf16().chain([0]).collect();
@@ -169,6 +169,21 @@ fn is_on(s: &Step) -> Did {
 }
 fn asks_off(p: &str) -> bool {
     has(p, &["off", "disabled", "turned off", "disconnected"])
+}
+/// "Is the calculator open?", "is Chrome running": known without a model.
+pub fn asked_open(o: &str) -> Option<String> {
+    let p = plain(o);
+    let w = p.strip_prefix("is ")?;
+    let w = [" still open", " already open", " open", " still running", " running", " open right now"].iter().find_map(|e| w.strip_suffix(e))?;
+    let w = ["the ", "a "].iter().find_map(|x| w.strip_prefix(x)).unwrap_or(w);
+    let w = w.strip_suffix(" app").unwrap_or(w);
+    if w.is_empty() || w.split(' ').count() > 3 || w.split(' ').any(|x| ["my", "this", "that", "it", "any", "anything", "something", "there", "still", "everything"].contains(&x)) {
+        return None;
+    }
+    match app_open(w) {
+        Some(a) => Some(format!("Yes, {a} is open.")),
+        None => super::agent::resolve_open(w).filter(|t| !t.1.starts_with("http")).map(|t| format!("No, {} isn't open.", t.0)),
+    }
 }
 fn app_open(w: &str) -> Option<String> {
     let w = w.trim_end_matches(" app").trim();
@@ -427,7 +442,15 @@ fn names_a_file(s: &Step) -> bool {
 /// "Print the invoice": that file. "Print this": what's in front.
 pub fn print(s: &Step) -> Did {
     let copies = tasks::number(s.slot("n")).unwrap_or(1).max(1);
-    if !names_a_file(s) {
+    let v = filejobs::picked(s);
+    if v.len() > 1 && copies == 1 {
+        if v.len() > 20 { return Did::Cant(format!("You've selected {} files, and I print 20 at most in one go.", v.len())) }
+        return yes_or_no(&format!("Print {} files ({}…)?", v.len(), v.iter().take(3).map(|p| file_label(p)).collect::<Vec<_>>().join(", ")), move || {
+            let ok = v.iter().filter(|p| { let ok = !called_off() && crate::win::shell_verb(&p.to_string_lossy(), "print"); pause(1500); ok }).count();
+            if ok == v.len() { Did::Done(format!("{ok} files are on their way to the printer.")) } else { Did::Cant(format!("{ok} of {} went to the printer.", v.len())) }
+        });
+    }
+    if v.is_empty() && !names_a_file(s) {
         return keys("ctrl+p", &match copies {
             1 => "Here's the print window.".to_string(),
             n => format!("Here's the print window. Put {n} in for the copies."),
@@ -663,12 +686,16 @@ fn translate(s: &Step) -> Did {
 // ------------------------------------------------------------------ sums
 
 /// A sum as people say it: "fifteen percent of eighty", "12 times 9", "the square root of 81".
+/// ("Fifty into fifty" is times: that's how much of the world says it. The answer shows it as ×.)
 pub fn sum(q: &str) -> Option<f64> {
-    let p = q.to_lowercase().replace('×', " times ").replace('÷', " divided by ").replace('%', " percent ").replace('+', " plus ").replace(" x ", " times ").replace('*', " times ").replace('/', " divided by ").replace('-', " - ").replace('–', " - ").replace(',', "");
+    let p = q.to_lowercase().replace('×', " times ").replace('÷', " divided by ").replace('%', " percent ").replace('+', " plus ").replace(" x ", " times ").replace('*', " times ").replace('/', " divided by ").replace('-', " - ").replace('–', " - ").replace(',', "").replace('^', " power ").replace('(', " ( ").replace(')', " ) ");
+    // "12x7", typed without spaces
+    let c: Vec<char> = p.chars().collect();
+    let p: String = c.iter().enumerate().map(|(i, &x)| if x == 'x' && i > 0 && c[i - 1].is_ascii_digit() && c.get(i + 1).is_some_and(char::is_ascii_digit) { " times ".into() } else { x.to_string() }).collect();
     let w: Vec<String> = p.split_whitespace().map(|w| w.trim_end_matches(['?', '.', '!'])).map(|w| if ["percentage", "percents"].contains(&w) { "percent" } else { w }.to_string()).filter(|w| !w.is_empty() && !["what", "what's", "is", "the", "a", "how", "much", "equals", "equal", "to", "and", "plus?", "calculate", "work", "out", "please", "are", "whats"].contains(&w.as_str())).collect();
     let w: Vec<&str> = w.iter().map(String::as_str).collect();
-    let (mut i, mut v) = (0, terms(&w, &mut 0)?);
-    let _ = terms(&w, &mut i)?;
+    let (mut i, mut v) = (0, terms(&w, &mut 0, 0)?);
+    let _ = terms(&w, &mut i, 0)?;
     if i < w.len() {
         return None;
     }
@@ -677,8 +704,11 @@ pub fn sum(q: &str) -> Option<f64> {
     }
     v.is_finite().then_some(v)
 }
-fn terms(w: &[&str], i: &mut usize) -> Option<f64> {
-    let mut v = product(w, i)?;
+/// Brackets in brackets, or "minus minus…": nobody asks for more, and without an end a long paste
+/// would run him out of stack.
+const DEEPEST: usize = 60;
+fn terms(w: &[&str], i: &mut usize, deep: usize) -> Option<f64> {
+    let mut v = product(w, i, deep)?;
     while *i < w.len() {
         let neg = match w[*i] {
             "plus" | "add" => false,
@@ -690,37 +720,40 @@ fn terms(w: &[&str], i: &mut usize) -> Option<f64> {
             *i += 1;
         }
         let at = *i;
-        let b = product(w, i)?;
+        let b = product(w, i, deep)?;
         // "80 minus 15 percent": of the 80
         let b = if w.get(*i - 1).is_some_and(|x| *x == "percent" || *x == "percents") && *i > at { v * b } else { b };
         v += if neg { -b } else { b };
     }
     Some(v)
 }
-fn product(w: &[&str], i: &mut usize) -> Option<f64> {
-    let mut v = one(w, i)?;
+fn product(w: &[&str], i: &mut usize, deep: usize) -> Option<f64> {
+    let mut v = one(w, i, deep)?;
     while *i < w.len() {
         match w[*i] {
-            "times" | "multiplied" | "of" => {
+            "times" | "multiplied" | "of" | "into" => {
                 *i += 1;
-                if w.get(*i) == Some(&"by") {
+                if matches!(w.get(*i), Some(&"by" | &"with")) {
                     *i += 1;
                 }
-                v *= one(w, i)?;
+                v *= one(w, i, deep)?;
             }
             "divided" | "over" | "by" => {
                 *i += 1;
                 if w.get(*i) == Some(&"by") {
                     *i += 1;
                 }
-                v /= one(w, i)?;
+                v /= one(w, i, deep)?;
             }
             _ => break,
         }
     }
     Some(v)
 }
-fn one(w: &[&str], i: &mut usize) -> Option<f64> {
+fn one(w: &[&str], i: &mut usize, deep: usize) -> Option<f64> {
+    if deep > DEEPEST {
+        return None;
+    }
     match *w.get(*i)? {
         "half" => {
             *i += 1;
@@ -736,22 +769,32 @@ fn one(w: &[&str], i: &mut usize) -> Option<f64> {
         }
         "double" | "twice" => {
             *i += 1;
-            return Some(2.0 * one(w, i)?);
+            return Some(2.0 * one(w, i, deep + 1)?);
         }
         "square" if w.get(*i + 1) == Some(&"root") => {
             *i += 2;
             if w.get(*i) == Some(&"of") {
                 *i += 1;
             }
-            return Some(one(w, i)?.sqrt());
+            return Some(one(w, i, deep + 1)?.sqrt());
         }
         "minus" | "-" => {
             *i += 1;
-            return Some(-one(w, i)?);
+            return Some(-one(w, i, deep + 1)?);
         }
         _ => {}
     }
-    let mut v = figure(w, i)?;
+    let mut v = if w[*i] == "(" {
+        *i += 1;
+        let v = terms(w, i, deep + 1)?;
+        if w.get(*i) != Some(&")") {
+            return None;
+        }
+        *i += 1;
+        v
+    } else {
+        figure(w, i)?
+    };
     loop {
         match w.get(*i) {
             Some(&"squared") => v *= v,
@@ -775,8 +818,13 @@ fn figure(w: &[&str], i: &mut usize) -> Option<f64> {
     const ONES: &[&str] = &["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
     const TENS: &[&str] = &["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
     let (mut all, mut part, mut any) = (0.0, 0.0, false);
+    let mut digits = false; // "50 60" is two numbers, not 110
     while let Some(x) = w.get(*i) {
         if let Ok(n) = x.parse::<f64>() {
+            if digits {
+                return None;
+            }
+            digits = true;
             part += n;
         } else if let Some(n) = ONES.iter().position(|o| o == x) {
             part += n as f64;
@@ -804,13 +852,36 @@ fn figure(w: &[&str], i: &mut usize) -> Option<f64> {
     }
     any.then_some(all + part)
 }
+fn n(v: f64) -> String {
+    // four decimals, more for something tiny (1 / 30000 isn't 0)
+    let places = if v != 0.0 && v.abs() < 0.01 { (3.0 - v.abs().log10().floor()).min(15.0) as usize } else { 4 };
+    let t = format!("{v:.places$}");
+    t.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+/// Just the number, for the Launcher.
+pub fn number(q: &str) -> Option<String> {
+    sum(q).map(n)
+}
+fn worked_out(q: &str) -> Option<String> {
+    let v = sum(q)?;
+    if let Some((a, b)) = q.to_lowercase().split_once(" into ").and_then(|(a, b)| Some((sum(a)?, sum(b)?))) {
+        return Some(format!("{} × {} is {}.", n(a), n(b), n(v)));
+    }
+    Some(format!("That's {}.", n(v)))
+}
+/// "What's 50 times 50": asked in so many words, so no model has to read it first.
+pub fn asked_sum(o: &str) -> Option<String> {
+    let l = o.trim().to_lowercase().replace('’', "'");
+    let q = ["what is ", "what's ", "whats ", "how much is ", "calculate ", "work out "].iter().find_map(|s| l.strip_prefix(s))?;
+    // ("what is one of two" isn't one, and neither is "what's 50")
+    let ops = ["times", "multiplied", "into", "x", "plus", "minus", "divided", "percent", "percentage", "squared", "cubed", "power", "root", "half", "quarter", "double", "twice"];
+    let is = q.contains(['+', '*', '×', '÷', '/', '%', '-']) || q.split(|c: char| !c.is_alphanumeric()).any(|w| ops.contains(&w));
+    if is { worked_out(q) } else { None }
+}
 fn calc(s: &Step) -> Did {
     let q = if s.slot("q").is_empty() { &s.said } else { s.slot("q") };
-    match sum(q) {
-        Some(v) => {
-            let t = format!("{:.4}", v);
-            Did::Done(format!("That's {}.", t.trim_end_matches('0').trim_end_matches('.')))
-        }
+    match worked_out(q) {
+        Some(t) => Did::Done(t),
         // money, miles, a word problem: the web works those out
         None => Did::Say(format!("search google for {q}")),
     }
@@ -826,13 +897,13 @@ pub struct Moment {
     /// none: all day
     pub at: Option<(u32, u32)>,
 }
-fn day_number(y: i64, m: i64, d: i64) -> i64 {
+pub(super) fn day_number(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let (era, doy) = (y.div_euclid(400), (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1);
     let yoe = y - era * 400;
     era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
 }
-fn date_of(n: i64) -> (i64, i64, i64) {
+pub(super) fn date_of(n: i64) -> (i64, i64, i64) {
     let z = n + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -932,7 +1003,7 @@ fn moment(when: &str, now: (i64, i64, i64, i64)) -> Option<Moment> {
             at = Some((h, m));
         }
     }
-    let at = at.map(|(h, m)| (if h >= 12 || am { h } else if pm || h < 7 { h + 12 } else { h }, m));
+    let at = at.map(|(h, m)| (if am && h == 12 { 0 } else if h >= 12 || am { h } else if pm || h < 7 { h + 12 } else { h }, m));
     let day = day.or(at.map(|_| today))?;
     let (y, m, d) = date_of(day);
     Some(Moment { y, m, d, at })
@@ -1048,11 +1119,30 @@ mod tests {
         for (q, v) in [
             ("fifteen percent of eighty", 12.0), ("fifteen percentage of eighty", 12.0), ("12 times 9", 108.0), ("a hundred divided by four", 25.0), ("the square root of 81", 9.0), ("20 plus 5 minus 3", 22.0), ("half of ninety", 45.0), ("two hundred and fifty three point five plus one", 254.5), ("what's 7 x 8?", 56.0),
             ("three thousand two hundred minus 200", 3000.0), ("80 minus 15 percent", 68.0), ("twelve squared", 144.0), ("2 plus 3 times 4", 14.0), ("1,200 / 12", 100.0), ("twice thirty five", 70.0), ("2 to the power of 10", 1024.0),
+            ("What is fifty into fifty", 2500.0), ("50 * 50", 2500.0), ("6 multiplied with 7", 42.0), ("(3+4)*2", 14.0), ("12x7", 84.0), ("2^10", 1024.0), ("2 * (3 + (4 - 1))", 12.0),
         ] {
             assert!(sum(q).is_some_and(|x| (x - v).abs() < 1e-6), "{q}: {:?}", sum(q));
         }
-        for q in ["five dollars in euros", "how many days until christmas", "five plus", "my age", "12 miles in km", "one divided by zero"] {
+        for q in ["five dollars in euros", "how many days until christmas", "five plus", "my age", "12 miles in km", "one divided by zero", "50 60", "(3+4", "3+4)", "()"] {
             assert_eq!(sum(q), None, "{q}");
+        }
+    }
+
+    #[test]
+    fn a_sum_only_goes_so_deep() {
+        assert_eq!(sum(&format!("{}2{}", "(".repeat(20), ")".repeat(20))), Some(2.0));
+        assert_eq!(sum(&["1"; 2000].join("+")), Some(2000.0)); // long is fine
+        for t in ["(", "- ", "double ", "square root of ", "-("] {
+            assert_eq!(sum(&format!("{}2", t.repeat(100_000))), None, "{t}");
+        }
+    }
+    #[test]
+    fn sums_asked() {
+        for (q, a) in [("What is fifty into fifty?", "50 × 50 is 2500."), ("what is 50 * 50", "That's 2500."), ("What's fifteen percent of eighty", "That's 12."), ("how much is 7 x 8?", "That's 56."), ("calculate 10 / 4", "That's 2.5.")] {
+            assert_eq!(asked_sum(q).as_deref(), Some(a), "{q}");
+        }
+        for q in ["what is one of two", "what's 50", "what is the capital of France", "how many times does five go into a hundred", "what's 12 miles in km", "fifty times fifty", "what is one divided by zero", "what is covid-19"] {
+            assert_eq!(asked_sum(q), None, "{q}");
         }
     }
 
@@ -1065,6 +1155,8 @@ mod tests {
             ("on tuesday at three", (2026, 12, 22, Some((15, 0)))),
             ("tomorrow", (2026, 12, 18, None)),
             ("tomorrow at nine thirty", (2026, 12, 18, Some((9, 30)))),
+            ("friday at 12 am", (2026, 12, 18, Some((0, 0)))),
+            ("friday at 12 30 pm", (2026, 12, 18, Some((12, 30)))),
             ("friday at half past two", (2026, 12, 18, Some((14, 30)))),
             ("the fifth of march", (2027, 3, 5, None)),
             ("march 5 at 10 am", (2027, 3, 5, Some((10, 0)))),
@@ -1092,5 +1184,26 @@ mod tests {
         assert_eq!(tab_names("[1] Chrome: “Pasta recipe - Food” (showing)\n[2] Edge: “Flights”"), [(1, "Pasta recipe - Food".to_string()), (2, "Flights".into())]);
         let w = |t: &str| t.split(' ').map(String::from).collect::<Vec<_>>();
         assert!(score("Pasta recipe - Food", &w("recipe")) == 1 && score("Best recipes ever", &w("recipe")) == 1 && score("Flights to Rome", &w("recipe")) == 0);
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("enc", |t| { let _ = enc(t); }),
+            ("cap", |t| { let _ = cap(t); }),
+            ("asks_off", |t| { let _ = asks_off(t); }),
+            ("asked_open", |t| { let _ = asked_open(t); }),
+            ("winget_rows", |t| { let _ = winget_rows(t); }),
+            ("tab_names", |t| { let _ = tab_names(t); }),
+            ("sum", |t| { let _ = sum(t); }),
+            ("number", |t| { let _ = number(t); }),
+            ("worked_out", |t| { let _ = worked_out(t); }),
+            ("asked_sum", |t| { let _ = asked_sum(t); }),
+            ("moment", |t| { let _ = moment(t, (2026, 12, 31, 4)); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

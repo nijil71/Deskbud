@@ -20,22 +20,22 @@
     {
       "id": "mind",
       "title": "Deskbud Mind",
-      "source": "Deskbud Mind r9, Q4_K_M (our own, trained from Qwen3.5 2B)",
+      "source": "Deskbud Mind r10, Q4_K_M (our own, trained from Qwen3.5 2B)",
       "license": "Apache-2.0",
       "files": [
         {
-          "url": "https://huggingface.co/nmnijilkhan/deskbud-mind/resolve/622803856d9ac5896016810df51ba81a7842999d/deskbud-mind-r9-Q4_K_M.gguf",
-          "mirror": "https://github.com/nijil71/Deskbud/releases/download/mind-r9/deskbud-mind-r9-Q4_K_M.gguf",
-          "sha256": "0970715c5949cd6f1ebbdcf079ff41f83ec68e9fe1515b8711de64ed8dc6ef6d",
+          "url": "https://huggingface.co/nmnijilkhan/deskbud-mind/resolve/d04cddf28908f6ae805978fd7f49edc8244a1006/deskbud-mind-r10-Q4_K_M.gguf",
+          "mirror": "https://github.com/nijil71/Deskbud/releases/download/mind-r10/deskbud-mind-r10-Q4_K_M.gguf",
+          "sha256": "a0a33efc131f9b88fa727318f4fc6f7d8f93653800410e5b5468f8dc8c6bd69e",
           "size": 1285207680,
-          "save": "llm/mind/deskbud-mind-r9.gguf"
+          "save": "llm/mind/deskbud-mind-r10.gguf"
         },
         {
-          "url": "https://huggingface.co/nmnijilkhan/deskbud-mind/resolve/622803856d9ac5896016810df51ba81a7842999d/deskbud-mind-r9.json",
-          "mirror": "https://github.com/nijil71/Deskbud/releases/download/mind-r9/deskbud-mind-r9.json",
-          "sha256": "f143d971707d4c9fd1dca721b2ef21da2b2736070e0cb7b25e9d957dbab1075c",
-          "size": 49,
-          "save": "llm/mind/deskbud-mind-r9.json"
+          "url": "https://huggingface.co/nmnijilkhan/deskbud-mind/resolve/d04cddf28908f6ae805978fd7f49edc8244a1006/deskbud-mind-r10.json",
+          "mirror": "https://github.com/nijil71/Deskbud/releases/download/mind-r10/deskbud-mind-r10.json",
+          "sha256": "2cba0e895480f7b41fee85b0e829ed3590848186efe3b2886f0d7844d440b714",
+          "size": 75,
+          "save": "llm/mind/deskbud-mind-r10.json"
         }
       ]
     },

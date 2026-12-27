@@ -463,7 +463,7 @@ fn look_at(f: &Found) -> Result<Entry, Skip> {
 
 /// The first text of a document: PDF page 1 (read by Windows, scans too), Office files' own
 /// text, plain text files as they are.
-fn doc_text(p: &Path) -> String {
+pub(super) fn doc_text(p: &Path) -> String {
     let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
     match ext.as_str() {
         "pdf" => {
@@ -875,5 +875,19 @@ mod tests {
         }
         vision().lock().unwrap().take();
         embed().lock().unwrap().take();
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("secret_name", |t| { let _ = secret_name(t); }),
+            ("redact", |t| { let _ = redact(t); }),
+            ("words", |t| { let _ = words(t); }),
+            ("clip", |t| { let _ = clip(t, 7); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

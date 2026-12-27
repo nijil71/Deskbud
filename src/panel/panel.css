@@ -85,6 +85,8 @@ input, select, textarea {
 input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
 textarea { width: 100%; resize: vertical; margin-bottom: 8px; }
 input[type="number"] { width: 64px; }
+/* lengths you can also type as "1h 30m": text boxes, but no wider */
+#fw, #fs, #fl { width: 72px; }
 input[type="range"] { accent-color: var(--ink); width: 140px; }
 kbd { font: inherit; font-size: var(--fs-1); border: 1.5px solid var(--muted); border-bottom-width: 3px; border-radius: 5px; padding: 0 4px; color: var(--muted); }
 
@@ -119,6 +121,7 @@ header button:focus-visible, a:focus-visible, [tabindex]:focus-visible, .look:fo
 .chip {
   font: inherit; font-weight: 700; font-size: var(--fs-3); padding: 6px 11px; border-radius: 999px; cursor: pointer;
   border: 1px solid var(--hair-2); background: var(--card); color: var(--ink); transition: transform var(--press) var(--ease-out), background .15s var(--ease-out);
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .chip:hover { background: var(--soft); }
 @media (hover: hover) and (pointer: fine) { .chip:hover { transform: translateY(-1px); } }
@@ -230,8 +233,6 @@ header button:focus-visible, a:focus-visible, [tabindex]:focus-visible, .look:fo
 .look-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 10px; }
 .look-colors .swatch { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: var(--fs-1); color: var(--muted); font-weight: 700; }
 .look-colors input[type="color"] { width: 28px; height: 28px; padding: 0; border: 1px solid var(--hair-2); border-radius: var(--mini-r); background: transparent; cursor: pointer; }
-.look-card { min-height: 420px; }
-.try-on { min-height: 420px; }
 
 /* lists */
 .list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -267,6 +268,7 @@ header button:focus-visible, a:focus-visible, [tabindex]:focus-visible, .look:fo
   /* whole lines only: a pixel cap cut the last line in half */
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
 .search { width: 100%; font-size: var(--fs-4); padding: 10px 12px; margin-top: 6px; }
+.launch .grow b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .launch .ico { font-size: var(--fs-5); width: 24px; text-align: center; }
 
 /* notes */
@@ -501,8 +503,9 @@ main.searching .sg-h { margin-top: 14px; font-size: var(--fs-3); color: var(--mu
 @media (prefers-color-scheme: dark) { .setting .hk-say.bad { color: #f2a33a; } }
 
 /* Appearance: he tries on what you pick. Half light, half dark behind him, so the outline's job shows */
-.look-card { display: grid; grid-template-columns: 184px minmax(0, 1fr); padding: 0; overflow: hidden; border-radius: var(--card-r); }
-.try-on { position: relative; min-height: 282px; overflow: hidden; background: linear-gradient(90deg, #dfe7f2 50%, #2b3042 50%); }
+.look-card { display: grid; grid-template-columns: 196px minmax(0, 1fr); align-items: start; padding: 0; border-radius: var(--card-r); }
+/* a set height, and he stays in view while the long list of choices scrolls */
+.try-on { position: sticky; top: 12px; height: 282px; margin: 12px 0 12px 12px; border-radius: var(--tile-r); overflow: hidden; background: linear-gradient(90deg, #dfe7f2 50%, #2b3042 50%); }
 .try-bar { position: absolute; inset: auto 0 0; height: 20px; background: linear-gradient(90deg, #f7f8fb 50%, #1b1e29 50%); }
 .try-on #stage { pointer-events: none; }
 .look-opts { padding: 12px 14px; min-width: 0; }
@@ -550,6 +553,7 @@ main.searching .sg-h { margin-top: 14px; font-size: var(--fs-3); color: var(--mu
 @media (max-width: 560px) {
   .look-card, .med { grid-template-columns: minmax(0, 1fr); }
   .med-see { position: static; width: 220px; margin-inline: auto; }
+  .try-on { position: relative; top: 0; margin: 12px 12px 0; }
 }
 
 .sbody .muted a, .sbody .setting small a { color: var(--ink); font-weight: 600; text-decoration-color: var(--hair-2); text-underline-offset: 2px; }
@@ -565,7 +569,7 @@ main.searching .when-on.off { display: block; }
 .subs > input.full { margin-bottom: 6px; }
 
 /* a hint's "More" */
-.more-b { font: inherit; font-size: inherit; font-weight: 600; color: var(--ink); background: none; border: 0; padding: 0; margin-left: 2px; cursor: pointer; text-decoration: underline; text-decoration-color: var(--hair-2); text-underline-offset: 2px; }
+.more-b { font: inherit; font-size: inherit; font-weight: 600; color: var(--ink); background: none; border: 0; padding: 5px 2px; margin: -5px 0 -5px 2px; cursor: pointer; text-decoration: underline; text-decoration-color: var(--hair-2); text-underline-offset: 2px; }
 .more-b:hover { text-decoration-color: currentColor; }
 .more-b:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
 .more-t .cmd { display: flex; }
@@ -630,6 +634,31 @@ main.searching .when-on.off { display: block; }
 .ph-hero { display: inline-flex; padding: 12px; border-radius: 50%; background: var(--soft); margin-bottom: 8px; }
 .ph-hero .i { width: 28px; height: 28px; }
 .ph-empty h3 { justify-content: center; text-align: center; }
+
+/* automations: what happens on one line, what he does about it under it */
+.au-new h3 label { font: inherit; }
+.au-say { margin: 10px 0 0; line-height: 1.45; }
+.au-draft { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--hair); }
+.au-draft .muted { flex-basis: 100%; margin: 0 0 0 38px; }
+.au-ico { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: var(--soft); }
+.au-ico .i { width: 16px; height: 16px; }
+.au-do { display: block; margin-top: 2px; line-height: 1.4; }
+.au-do::first-letter { text-transform: uppercase; }
+.au-often { display: inline-flex; flex: none; padding: 2px; border-radius: 9px; background: var(--soft); }
+.au-often button { font: inherit; font-size: var(--fs-2); font-weight: 600; border: 0; border-radius: 7px; padding: 4px 9px; background: transparent; color: var(--muted); cursor: pointer; transition: background .15s, color .15s; }
+.au-often button[aria-pressed="true"] { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.au-often button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.au-btns { margin-top: 12px; }
+.au-list li { flex-wrap: wrap; align-items: flex-start; padding: 11px 12px 7px; border: 1px solid var(--hair); }
+.au-list li.off .au-ico, .au-list li.off .grow { opacity: .5; }
+.au-foot { flex-basis: 100%; display: flex; align-items: center; gap: 2px; padding-left: 38px; }
+.list .au-foot small { flex: 1; min-width: 0; margin-right: 6px; white-space: normal; overflow-wrap: anywhere; }
+.au-foot .mini .i { width: 15px; height: 15px; }
+.au-foot .mini.sure { color: var(--red-ink); font-weight: 700; font-size: var(--fs-2); }
+.au-bad { color: var(--red-ink); }
+.au-ideas { margin-top: 18px; text-align: center; }
+.au-ideas .muted { margin: 0 0 8px; }
+.au-ideas .chip { font-weight: 500; font-size: var(--fs-2); }
 
 /* ---- micro-interactions ---- */
 .tab-pill, .sj-pill {

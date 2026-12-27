@@ -13,6 +13,7 @@ use super::engine;
 use super::orders::Step;
 use serde_json::json;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -31,7 +32,8 @@ pub fn on() -> bool {
     !dir().join("off").exists() && file().is_some()
 }
 /// What the model was trained to read and do beyond the seven lines, from `<model>.json` next to it:
-/// {"screens": true, "saved": true, "write": true}. A model without the file gets only the seven.
+/// {"screens": true, "saved": true, "write": true}; "tools": it uses plugged-in tools, file jobs and
+/// spreadsheets in one line (`use`, `make`, `table`). A model without the file gets only the seven.
 pub fn can(what: &str) -> bool {
     let Some(f) = file() else { return false };
     std::fs::read_to_string(f.with_extension("json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).is_some_and(|v| v[what] == true)
@@ -159,7 +161,8 @@ pub fn is_up() -> bool {
 
 fn up() -> bool {
     let mut s = SERVER.lock().unwrap();
-    if s.is_some() && engine::healthy(PORT) {
+    // (a test uses the app's, when that's running: two don't fit beside a day's work)
+    if (s.is_some() || cfg!(test)) && engine::healthy(PORT) {
         return true;
     }
     let Some(m) = file() else { return false };
@@ -231,7 +234,7 @@ fn browser(w: &AppWin) -> bool {
     ["chrome", "msedge", "brave", "firefox", "opera", "vivaldi", "arc"].contains(&w.exe.to_lowercase().trim_end_matches(".exe"))
 }
 /// A title as short as the ones it learned from: "(3) Inbox - Gmail - Google Chrome" → "Inbox - Gmail".
-fn short(t: &str) -> String {
+pub fn short(t: &str) -> String {
     let mut t = t.replace('\u{200b}', "");
     if t.starts_with('(') {
         if let Some(i) = t.find(") ").filter(|&i| t[1..i].chars().all(|c| c.is_ascii_digit())) {
@@ -242,6 +245,10 @@ fn short(t: &str) -> String {
         if let Some(x) = t.strip_suffix(s) {
             t = x.to_string();
         }
+    }
+    // (Edge puts "Memory usage - 85 MB" after a tab's name)
+    if let Some(i) = t.find(" - Memory usage") {
+        t.truncate(i);
     }
     if let Some(i) = t.find(" and ").filter(|&i| t[i..].contains(" more page")) {
         t.truncate(i);
@@ -266,13 +273,52 @@ pub fn look_ahead(after: Duration) {
     if !on() {
         return;
     }
+    let n = AHEAD_OF.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         std::thread::sleep(after);
         let fg = crate::win::foreground_hwnd();
         if let Some(s) = screen_lines() {
-            *AHEAD.lock().unwrap() = Some((Instant::now(), fg, s));
+            *AHEAD.lock().unwrap() = Some((Instant::now(), fg, s.clone()));
+            if super::voice::listening() {
+                read_ahead(&s, n);
+            }
         }
     });
+}
+
+/// The start of what it's told, the same whatever you say: the screen and what came before.
+fn start(screen: &str) -> String {
+    let before = BEFORE.lock().unwrap().join("; ");
+    format!("{screen}\nbefore: {}\nlearned: -", if before.trim().is_empty() { "-" } else { &before })
+}
+fn prompt(s: &str) -> String {
+    format!("<|im_start|>system\n{ASK}<|im_end|>\n<|im_start|>user\n{s}")
+}
+/// Goes up when something's asked, or the screen is read again: what was being read ahead is dropped.
+static AHEAD_OF: AtomicU64 = AtomicU64::new(0);
+/// The model reads that start while you're still talking, and keeps it: then only your words are left
+/// to read. (Reading was most of the 5 s an order took, 2026-12-23.) A piece at a time, since the model
+/// finishes what it's given: an order never waits on more than half a second of an old screen.
+fn read_ahead(screen: &str, n: u64) {
+    if !up() {
+        return;
+    }
+    let t = Instant::now();
+    let text = json!({ "content": prompt(&start(screen)), "add_special": true, "parse_special": true }).to_string();
+    let Ok(v) = engine::post_json(PORT, "/tokenize", &text, Duration::from_secs(5)) else { return };
+    let Some(toks) = v["tokens"].as_array() else { return };
+    // the last ones could join up with what comes after them, and it keeps only an exact start
+    let all = toks.len().saturating_sub(2);
+    let (mut at, mut read) = (0, 0);
+    while at < all && AHEAD_OF.load(Ordering::SeqCst) == n {
+        at = (at + 48).min(all);
+        let body = json!({ "prompt": toks[..at], "n_predict": 0, "temperature": 0, "cache_prompt": true }).to_string();
+        match engine::post_json(PORT, "/completion", &body, Duration::from_secs(20)) {
+            Ok(v) => read += v["timings"]["prompt_n"].as_u64().unwrap_or(0),
+            Err(e) => return super::agent::log(&format!("mind: reading ahead: {e}")),
+        }
+    }
+    super::agent::log(&format!("mind: read the screen ahead, {at} of {all} tokens ({read} new) in {} ms", t.elapsed().as_millis()));
 }
 
 /// The seven lines it reads (ml/mind/SPEC.md). None when the window in front is a remote desktop.
@@ -284,12 +330,14 @@ fn situation(heard: &str, done: &str) -> Option<String> {
         None => screen_lines()?,
     };
     let dash = |s: String| if s.trim().is_empty() { "-".to_string() } else { s };
-    let before = BEFORE.lock().unwrap().join("; ");
     let asked = ASKED.lock().unwrap().take().unwrap_or_default();
     let saved = if can("saved") { nearest(heard).iter().map(|(n, t)| format!("{n} = {t}")).collect::<Vec<_>>().join("; ") } else { String::new() };
     let saved = if saved.is_empty() { String::new() } else { format!("\nsaved: {saved}") };
     let done = if done.is_empty() { String::new() } else { format!("\ndone: {done}") };
-    Some(format!("{screen}\nbefore: {}\nlearned: -{saved}{done}\nasked: {}\nheard: {}", dash(before), dash(asked), heard.to_lowercase().trim()))
+    // the plugged-in tools whose words you said (plugs.rs), for a model that learned to use them
+    let tools = if can("tools") { super::plugs::shown(heard) } else { String::new() };
+    let tools = if tools.is_empty() { String::new() } else { format!("\ntools: {tools}") };
+    Some(format!("{}{saved}{done}{tools}\nasked: {}\nheard: {}", start(&screen), dash(asked), heard.to_lowercase().trim()))
 }
 
 /// front, open and view.
@@ -299,7 +347,7 @@ fn screen_lines() -> Option<String> {
     if control::app_windows().iter().any(|w| w.hwnd == fg && w.remote) {
         return None;
     }
-    let front = ws.iter().find(|w| w.hwnd == fg).or_else(|| ws.iter().find(|w| !w.minimized));
+    let front = ws.iter().find(|w| w.hwnd == fg && !w.minimized).or_else(|| ws.iter().find(|w| !w.minimized));
     let dash = |s: String| if s.trim().is_empty() { "-".to_string() } else { s };
     let front_line = front.map(|f| format!("{} | {}", name(f), short(&f.title))).unwrap_or_default();
     let view = front.map(|f| ui::view(f.hwnd, browser(f), 25).join(" | ")).unwrap_or_default();
@@ -343,23 +391,132 @@ pub struct Read {
     pub sure: f32,
     pub took: Duration,
 }
+/// Under this nothing it says is done, or asked about (voice.rs, long.rs, answer_to).
+pub const LEAST: f32 = 0.6;
 pub fn read(heard: &str) -> Option<Read> {
-    ask(|| situation(heard, ""))
+    read_from(heard, LEAST)
+}
+/// …also what it's less sure of, where a guess is asked about and never just done.
+pub fn read_from(heard: &str, least: f32) -> Option<Read> {
+    let r = ask(least, || situation(heard, "")).or_else(|| plainly(heard).or_else(|| to_phone(polite(&super::callname::plain(heard)))).or_else(|| wont(heard)).map(|_| Read { lines: Vec::new(), sure: 0.0, took: Duration::ZERO }))?;
+    as_said(heard, r)
+}
+/// "Close all windows but keep Notepad open", "minimize everything except the browser".
+fn all_but(heard: &str) -> Option<String> {
+    let p = super::callname::plain(heard);
+    let w: Vec<&str> = p.split(' ').collect();
+    let act = w.iter().take(6).find_map(|x| match *x { "close" | "quit" | "shut" | "exit" => Some("win_close"), "minimize" | "minimise" | "hide" => Some("win_min"), _ => None })?;
+    if !w.iter().any(|x| ["all", "every", "everything", "other", "others"].contains(x)) || w.iter().any(|x| ["tab", "tabs", "file", "files"].contains(x)) {
+        return None;
+    }
+    let t = format!(" {p} ");
+    let keep = [" except for ", " except ", " apart from ", " other than ", " besides ", " but not ", " but keep ", " and keep ", " but leave ", " and leave ", " but "].iter().find_map(|k| t.split_once(k)).map(|x| x.1)?;
+    if [" then ", " and open", " and play", " and send"].iter().any(|k| format!(" {keep}").contains(k)) {
+        return None; // more to do than that: not this one's
+    }
+    let small = ["the", "my", "a", "open", "window", "windows", "app", "apps", "one", "running", "on", "up", "please", "as", "it", "is", "keep", "leave", "and", "where", "alone", "for", "me"];
+    let names: Vec<&str> = keep.split(' ').filter(|x| !x.is_empty() && !small.contains(x)).collect();
+    (1..=4).contains(&names.len()).then(|| format!("{act} | but={}", names.join(" ")))
+}
+/// "Convert 50 dollars to rupees", "how much is 5 miles in km": today's rate is on the web, and so is the rest.
+/// "Read me the unread emails", "who sent me the last email": his inbox, in front of you.
+fn looked_up(heard: &str) -> Option<String> {
+    let p = heard.trim().trim_end_matches(['.', '?', '!']).to_lowercase();
+    let w: Vec<&str> = p.split_whitespace().collect();
+    let has = |l: &[&str]| w.iter().any(|x| l.contains(x));
+    let number = |x: &&str| super::tasks::number(x).is_some();
+    let from = w.iter().position(|x| *x == "convert").or_else(|| (p.starts_with("how much is ") || p.starts_with("how many ")).then_some(0));
+    if let Some(i) = from.filter(|i| *i <= 3) {
+        let to = w.iter().rposition(|x| ["to", "in", "into"].contains(x)).filter(|t| t + 1 < w.len() && w.len() - t <= 4)?;
+        // (an amount and what it's in, straight after: not "how many files are in two folders")
+        let amount = w[i..to].iter().position(number).map(|k| i + k)?;
+        let unit = to - amount;
+        return ((2..=4).contains(&unit) && !has(&["pdf", "file", "files", "video", "photo", "image", "picture", "this", "folder"]) && !number(&w[to + 1])).then(|| format!("web | q={}", w[i..].join(" ")));
+    }
+    let mail = has(&["email", "emails", "mail", "mails"]);
+    let news = has(&["unread", "new", "last", "latest", "newest"]);
+    let asks = w.first().is_some_and(|f| ["read", "show", "check", "who", "whos", "who's", "any", "do", "have", "did", "are"].contains(f));
+    let does = has(&["write", "send", "reply", "forward", "delete", "draft", "to", "from", "this", "when", "if", "and", "then"]);
+    (mail && news && asks && !does && w.len() <= 9).then(|| "mail".into())
+}
+fn plainly(heard: &str) -> Option<String> {
+    all_but(heard).or_else(|| looked_up(heard))
+}
+/// "How do I take a screenshot": to be told, before anything is done.
+pub(super) fn how_to(heard: &str) -> bool {
+    let p = super::callname::plain(heard);
+    ["how do i ", "how do you ", "how can i ", "how to ", "how would i "].iter().any(|n| polite(&p).starts_with(n))
+}
+/// …without the words before it that say nothing.
+fn polite(t: &str) -> &str {
+    ["please ", "no ", "ok ", "okay ", "wait ", "oh ", "hey ", "buddy ", "and ", "but "].iter().fold(t, |t, l| t.strip_prefix(l).unwrap_or(t))
+}
+/// "Don't close the notes": what comes after it is something he'd do, so the answer is that he won't.
+fn wont(heard: &str) -> Option<String> {
+    let p = super::callname::plain(heard);
+    let rest = ["dont ", "don't ", "do not ", "never "].iter().find_map(|n| polite(&p).strip_prefix(n))?;
+    (super::control::claims(rest) || super::voicecmd::parse(rest, &super::voicecmd::ctx(None)).is_some()).then(|| "say | text=OK, I won't.".into())
+}
+/// "Send me the zebra parade plan on my phone": the file it names. Only your own linked chat gets it.
+fn to_phone(t: &str) -> Option<String> {
+    let t = ["can you ", "could you ", "please "].iter().fold(t, |t, l| t.strip_prefix(l).unwrap_or(t));
+    let rest = ["send me ", "send ", "share "].iter().find_map(|v| t.strip_prefix(v))?;
+    let what = [" to my phone", " on my phone", " to my telegram", " on my telegram", " to me on telegram", " on telegram"].iter().find_map(|e| rest.strip_suffix(e))?;
+    let w: Vec<&str> = what.split(' ').skip_while(|x| ["the", "my", "that", "a"].contains(x)).filter(|x| !["file", "document"].contains(x)).collect();
+    let other = ["this", "it", "them", "me", "to", "and", "then", "when", "if", "in", "at", "saying", "that", "message", "text", "reminder", "notification", "screenshot", "screen", "link", "clipboard", "weather", "email", "from", "last", "latest", "newest", "photos", "pictures", "files"];
+    ((1..=6).contains(&w.len()) && !w.iter().any(|x| other.contains(x))).then(|| format!("share | name={} | to=me", w.join(" ")))
+}
+/// What code knows better than the model: "don't close Teams" never closes Teams, and "how do I…" is a
+/// question first.
+fn as_said(heard: &str, r: Read) -> Option<Read> {
+    if let Some(l) = plainly(heard) {
+        return Some(Read { lines: vec![l], sure: 0.95, ..r });
+    }
+    let p = super::callname::plain(heard);
+    let t = polite(&p);
+    let not = ["dont ", "don't ", "do not ", "never "].iter().any(|n| t.starts_with(n));
+    const COSTS: &[&str] = &["win_close", "tab_close", "tabs_others", "file_trash", "file_move", "file_rename", "empty_bin", "kill", "send", "share", "message", "email", "reply", "forward", "call", "shutdown", "restart", "signout", "sleep", "lock", "clear_text", "delete_text", "mail_trash"];
+    if not && r.lines.iter().any(|l| COSTS.contains(&parse(l).0.as_str())) {
+        return Some(Read { lines: vec!["say | text=OK, I won't.".into()], sure: 0.95, ..r });
+    }
+    if r.sure < 0.8 {
+        if let Some(l) = wont(heard) {
+            return Some(Read { lines: vec![l], sure: 0.95, ..r });
+        }
+        if let Some(l) = to_phone(t) {
+            return Some(Read { lines: vec![l], sure: 0.7, ..r }); // (asked first)
+        }
+    }
+    // "do I have any PDFs from last week" is a question, not "open one"
+    if ["do i have any ", "do i have a ", "do we have any ", "are there any ", "is there a ", "is there any "].iter().any(|n| t.starts_with(n)) && r.lines.len() == 1 {
+        if let Some(rest) = r.lines[0].strip_prefix("find").filter(|x| x.is_empty() || x.starts_with(' ')) {
+            return Some(Read { lines: vec![format!("file_ask | ask=how many{rest}")], sure: r.sure.max(0.8), ..r });
+        }
+    }
+    if how_to(heard) && !r.lines.iter().any(|l| talk(&parse(l).0) || ["where", "web", "look", "file_ask", "calc", "table", "use"].contains(&parse(l).0.as_str())) {
+        // (typed: "Take a screenshot?")
+        return Some(Read { sure: r.sure.min(0.55), ..r });
+    }
+    Some(r)
 }
 /// In the middle of a long task (long.rs): the screen as it is now, and what was done so far.
 pub fn read_on(heard: &str, done: &str) -> Option<Read> {
     *AHEAD.lock().unwrap() = None;
-    ask(|| situation(heard, done))
+    ask(LEAST, || situation(heard, done))
 }
 /// Which lines of a page answer a question (ml/mind/PAGES.md), from 1. None of them: empty.
 pub fn which_lines(page: &str, lines: &[String], q: &str) -> Option<Vec<usize>> {
+    which_lines_sure(page, lines, q).map(|x| x.0)
+}
+/// …and how sure it is of them.
+pub fn which_lines_sure(page: &str, lines: &[String], q: &str) -> Option<(Vec<usize>, f32)> {
     let l = lines.iter().enumerate().map(|(i, l)| format!("{} {l}", i + 1)).collect::<Vec<_>>().join("\n");
-    let r = ask(|| Some(format!("page: {page}\n{l}\nquestion: {}", q.to_lowercase())))?;
+    let r = ask(0.0, || Some(format!("page: {page}\n{l}\nquestion: {}", q.to_lowercase())))?;
     super::agent::log(&format!("mind: read a page of {} lines in {} ms, {:.0}% sure", lines.len(), r.took.as_millis(), r.sure * 100.0));
     if r.lines[0] == "all" {
-        return Some((1..=lines.len().min(6)).collect());
+        return Some(((1..=lines.len().min(6)).collect(), r.sure));
     }
-    Some(runs(&r.lines[0]).into_iter().filter(|n| (1..=lines.len()).contains(n)).take(20).collect())
+    Some((runs(&r.lines[0]).into_iter().filter(|n| (1..=lines.len()).contains(n)).take(20).collect(), r.sure))
 }
 /// "4, 7-9" → 4 7 8 9
 fn runs(t: &str) -> Vec<usize> {
@@ -370,37 +527,84 @@ fn runs(t: &str) -> Vec<usize> {
         Some(a..=b.min(a + 40))
     }).flatten().collect()
 }
-fn ask(s: impl FnOnce() -> Option<String>) -> Option<Read> {
+/// Something done with a text (textfx.rs's layout, which it learned), told as it's written: `on` gets
+/// each piece, false is enough.
+pub fn tell(text: &str, task: &str, most: u32, on: &mut dyn FnMut(&str) -> bool) -> Result<(), String> {
+    AHEAD_OF.fetch_add(1, Ordering::SeqCst);
+    if !up() {
+        return Err("Deskbud Mind isn't running".into());
+    }
+    let body = json!({ "messages": [{ "role": "system", "content": super::textfx::SYSTEM }, { "role": "user", "content": super::textfx::user_turn(text, task) }], "temperature": 0, "max_tokens": most, "stream": true, "chat_template_kwargs": { "enable_thinking": false } }).to_string();
+    engine::stream(PORT, "/v1/chat/completions", &body, Duration::from_secs(40), &mut |v| v["choices"][0]["delta"]["content"].as_str().is_none_or(&mut *on))
+}
+/// How files dropped on him should end up, in words the rules (filedo.rs) don't know. He asks before he
+/// does it: it leaves details out at times.
+pub fn file_want(text: &str, files: &str) -> Option<serde_json::Value> {
+    let (yes, words, n) = (json!({ "type": "boolean", "enum": [true] }), json!({ "type": "string", "maxLength": 30 }), json!({ "type": "integer" }));
+    let schema = json!({ "type": "object", "additionalProperties": false, "properties": {
+        "no": yes, "one": yes, "pages": words, "without": yes, "split": yes, "turn": { "enum": [90, 180, 270] },
+        "to": { "enum": ["pdf", "jpg", "png", "webp", "gif", "mp4", "mp3", "wav", "docx"] },
+        "w": n, "h": n, "percent": n, "most": words, "least": words, "smaller": yes, "from": n, "until": n, "mute": yes } });
+    form(include_str!("file_want.txt").trim(), &format!("{files}: {}", text.chars().take(300).collect::<String>()), schema, 90)
+}
+/// It fills in a form: the answer has the shape of `schema`. What's in it still has to be checked.
+pub fn form(system: &str, user: &str, schema: serde_json::Value, most: u32) -> Option<serde_json::Value> {
+    if !on() {
+        return None;
+    }
+    AHEAD_OF.fetch_add(1, Ordering::SeqCst);
+    if !up() {
+        return None;
+    }
+    let body = json!({ "messages": [{ "role": "system", "content": system }, { "role": "user", "content": user }], "temperature": 0, "max_tokens": most, "chat_template_kwargs": { "enable_thinking": false },
+        "response_format": { "type": "json_schema", "json_schema": { "name": "out", "schema": schema } } }).to_string();
+    let v = engine::post_json(PORT, "/v1/chat/completions", &body, Duration::from_secs(45)).ok()?;
+    serde_json::from_str(v["choices"][0]["message"]["content"].as_str()?).ok()
+}
+/// `least`: less sure than this, its answer isn't used. It only gets less sure as it writes, so then it
+/// stops there (one went on for 5 s to come out 10% sure, 2026-12-23).
+fn ask(least: f32, s: impl FnOnce() -> Option<String>) -> Option<Read> {
     if !on() {
         return None;
     }
     let t0 = Instant::now();
+    AHEAD_OF.fetch_add(1, Ordering::SeqCst);
     if !up() {
         return None;
     }
     let s = s()?;
-    let prompt = format!("<|im_start|>system\n{ASK}<|im_end|>\n<|im_start|>user\n{s}<|im_end|>\n<|im_start|>assistant\n");
-    let body = json!({ "prompt": prompt, "n_predict": if can("long") { 240 } else { 120 }, "temperature": 0, "stop": ["<|im_end|>"], "n_probs": 1, "cache_prompt": true }).to_string();
-    let v = match engine::post_json(PORT, "/completion", &body, Duration::from_secs(20)) {
-        Ok(v) => v,
-        Err(e) => {
-            super::agent::log(&format!("mind: {e}"));
-            return None;
+    let prompt = format!("{}<|im_end|>\n<|im_start|>assistant\n", prompt(&s));
+    let body = json!({ "prompt": prompt, "n_predict": if can("long") { 240 } else { 120 }, "temperature": 0, "stop": ["<|im_end|>"], "n_probs": 1, "cache_prompt": true, "stream": true }).to_string();
+    let (mut lp, mut text, mut n, mut end) = (0.0f64, String::new(), 0, json!({}));
+    let (mut first, mut cut) = (None, false);
+    let got = engine::stream(PORT, "/completion", &body, Duration::from_secs(20), &mut |v| {
+        first.get_or_insert_with(|| t0.elapsed());
+        text += v["content"].as_str().unwrap_or_default();
+        for c in v["completion_probabilities"].as_array().into_iter().flatten() {
+            lp += chance(c);
+            n += 1;
         }
-    };
-    let mut lp = 0.0f64;
-    for c in v["completion_probabilities"].as_array().into_iter().flatten() {
-        if let Some(l) = c["logprob"].as_f64() {
-            lp += l;
-        } else if let Some(p) = c["probs"][0]["prob"].as_f64() {
-            lp += p.max(1e-9).ln();
+        if v["stop"] == true {
+            end = v["timings"].clone();
+            return false;
         }
+        cut = (lp.exp() as f32) < least;
+        !cut
+    });
+    if let Err(e) = got {
+        super::agent::log(&format!("mind: {e}"));
+        return None;
     }
-    let lines: Vec<String> = v["content"].as_str()?.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).take(12).collect();
+    let took = t0.elapsed();
+    super::agent::log(&format!(
+        "mind: {} tokens left to read, first word after {} ms; wrote {n} in {} ms{}",
+        end["prompt_n"].as_u64().map_or("?".into(), |n| n.to_string()), first.unwrap_or(took).as_millis(), (took - first.unwrap_or(took)).as_millis(), if cut { ", too unsure to go on" } else { "" }
+    ));
+    let lines: Vec<String> = text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).take(12).collect();
     if lines.is_empty() {
         return None;
     }
-    Some(Read { lines, sure: lp.exp() as f32, took: t0.elapsed() })
+    Some(Read { lines, sure: lp.exp() as f32, took })
 }
 
 /// What a line asks for: ("win_close", [("app", "Chrome")]). A correction ("fix | …") is the order it corrects to.
@@ -410,6 +614,11 @@ pub fn parse(line: &str) -> (String, Vec<(String, String)>) {
     let act = parts.next().unwrap_or("").trim().to_string();
     (act, parts.filter_map(|p| p.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect())
 }
+/// What one token of its answer had for a chance.
+fn chance(c: &serde_json::Value) -> f64 {
+    c["logprob"].as_f64().or_else(|| c["probs"][0]["prob"].as_f64().map(|p| p.max(1e-9).ln())).unwrap_or(0.0)
+}
+
 /// Its lines as steps for tasks.rs.
 pub fn steps(r: &Read, heard: &str) -> Vec<Step> {
     r.lines.iter().map(|l| parse(l)).map(|(intent, slots)| Step { said: heard.to_string(), intent, slots, sure: r.sure }).collect()
@@ -419,9 +628,54 @@ pub fn talk(act: &str) -> bool {
     ["none", "think", "look", "ask", "yes", "no", "pick", "answer", "say", "remember", "recall", "forget"].contains(&act)
 }
 
+/// A guess worth asking about. "Click Archive?" or "Clear the text?" for "sort it out" isn't: what you
+/// meant is the better question.
+pub fn worth_asking(r: &Read) -> bool {
+    r.sure >= 0.6 || !r.lines.iter().any(|l| ["click", "clear_text", "send", "fix_text", "fill", "type", "look", "shutdown", "restart", "signout", "empty_bin", "file_trash", "none"].contains(&parse(l).0.as_str()))
+}
+
+/// He had no idea what you meant, and asks.
+pub const MORE: &str = "What would you like me to do?";
+/// What you added to a sentence he couldn't place: on its own when that's an order, else the two
+/// together ("the thing from yesterday" + "send it to my phone").
+fn clarified(heard: &str, more: &str) -> super::tasks::Did {
+    use super::tasks::{self, Did};
+    let both = format!("{}, {more}", heard.trim_end_matches(['.', '?', '!']));
+    let mut best: Option<(Read, &str)> = None;
+    for t in [both.as_str(), more] {
+        // (lower than for a first try: under 0.8 he asks before he does it anyway)
+        let Some(r) = read_from(t, 0.2) else { continue };
+        let real = r.lines.iter().all(|l| !talk(&parse(l).0) && !["next", "end"].contains(&parse(l).0.as_str()));
+        if real && best.as_ref().is_none_or(|b| r.sure > b.0.sure) {
+            best = Some((r, t));
+        }
+    }
+    let Some((r, t)) = best else { return Did::Model };
+    let (sure, steps) = (r.sure, steps(&r, t));
+    let q: Option<Vec<String>> = steps.iter().map(|s| tasks::question(s).map(|q| q.trim_end_matches('?').to_string())).collect();
+    let go = move || {
+        let mut last = Did::Model;
+        for s in &steps {
+            last = tasks::run(s);
+            if !matches!(last, Did::Done(_) | Did::Opened(_)) {
+                break;
+            }
+        }
+        last
+    };
+    match q {
+        _ if sure >= 0.8 => go(),
+        Some(q) => tasks::yes_or_no(&format!("{}?", q.join(", then ")), go),
+        None => Did::Model,
+    }
+}
+
 /// You answered his question ("Close which? 1. Gmail, 2. Outlook"): what that comes to.
 pub fn answer_to(heard: &str, reply: &str, q: &str) -> super::tasks::Did {
     use super::tasks::Did;
+    if q == MORE {
+        return clarified(heard, reply);
+    }
     asked(q);
     let Some(r) = read(reply) else { return Did::Model };
     if r.sure < 0.6 {
@@ -467,6 +721,149 @@ fn choices(q: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// Stopping once it's too unsure changes nothing that's done. Only reads: nothing is done.
+    /// Needs a Mind: cargo test ... stops_early -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn stops_early() {
+        let all = std::fs::read_to_string("../ml/mind/r10_test.txt").unwrap().replace("\r\n", "\n");
+        let cases: Vec<String> = all.split("\n\n").filter_map(|b| Some(b.split_once("\n=> ")?.0.lines().filter(|l| !l.starts_with('#')).collect::<Vec<_>>().join("\n"))).collect();
+        let (mut full, mut cut, mut stopped, mut wrong) = (0, 0, 0, 0);
+        for c in cases.iter().step_by((cases.len() / 40).max(1)) {
+            ask(0.0, || Some(c.clone())); // (read already, so only the writing is compared)
+            let a = ask(0.0, || Some(c.clone())).unwrap();
+            let b = ask(LEAST, || Some(c.clone()));
+            let same = if a.sure >= LEAST { b.as_ref().is_some_and(|b| b.lines == a.lines && (b.sure - a.sure).abs() < 0.02) } else { b.as_ref().is_none_or(|b| b.sure < LEAST) };
+            wrong += usize::from(!same);
+            if a.sure < LEAST {
+                stopped += 1;
+                full += a.took.as_millis();
+                cut += b.as_ref().map_or(0, |b| b.took.as_millis());
+                println!("EARLY {:.0}% {} ms → {} ms {:?}", a.sure * 100.0, a.took.as_millis(), b.map_or(0, |b| b.took.as_millis()), a.lines);
+            } else if !same {
+                println!("EARLY DIFFERENT {:?} {:?}", a.lines, b.map(|b| b.lines));
+            }
+        }
+        println!("EARLY {stopped} unsure: {full} → {cut} ms in all; {wrong} came out different");
+        assert_eq!(wrong, 0);
+    }
+
+    /// How long it takes to understand what's said, without and with the screen read ahead. Only reads:
+    /// nothing is done. Needs a Mind: cargo test ... ahead_or_not -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn ahead_or_not() {
+        let said = ["which apps do i have open", "get me the calculator", "close the browser", "make it a bit louder", "what tabs have i got open", "open my downloads folder"];
+        let screen = |i: usize| format!("front: Brave | Inbox - Gmail {i}\nopen: Brave (YouTube {i}, Docs, Calendar), Teams (General), Notepad, File Explorer (Downloads)\nview: button Compose | link Inbox | link Starred | link Sent | link Drafts | edit Search mail | button Settings | button Reply {i} | button Forward | link Invoice 2041 is overdue | link Lunch on Thursday | link Build failed on main | link Your boarding pass | button Archive | button Delete | tab Primary | tab Promotions | tab Social | link More | button Refresh page | check Select all | button Older | button Newer");
+        let mut same = 0;
+        for (i, t) in said.iter().enumerate() {
+            let full = |s: &str| format!("{}\nasked: -\nheard: {t}", start(s));
+            // (the first lines too, or the second go would find them read)
+            let other = ask(0.0, || Some(full(&format!("front: Notepad | {i}\nopen: -\nview: -")))).unwrap();
+            drop(other);
+            let cold = ask(0.0, || Some(full(&screen(i)))).unwrap();
+            ask(0.0, || Some(full(&format!("front: Word | {i}\nopen: -\nview: -")))).unwrap();
+            let n = AHEAD_OF.fetch_add(1, Ordering::SeqCst) + 1;
+            let a = Instant::now();
+            read_ahead(&screen(i), n);
+            let a = a.elapsed();
+            let warm = ask(0.0, || Some(full(&screen(i)))).unwrap();
+            same += usize::from(cold.lines == warm.lines);
+            println!("AHEAD {t}: {} ms → {} ms ({} ms ahead); {:?} {:.0}% / {:?} {:.0}%", cold.took.as_millis(), warm.took.as_millis(), a.as_millis(), cold.lines, cold.sure * 100.0, warm.lines, warm.sure * 100.0);
+        }
+        println!("AHEAD the same answer {same} of {}", said.len());
+        // the screen changes while it's being read: the order doesn't wait for the old one
+        let n = AHEAD_OF.fetch_add(1, Ordering::SeqCst) + 1;
+        let h = std::thread::spawn(move || read_ahead(&screen(77), n));
+        std::thread::sleep(Duration::from_millis(400));
+        let r = ask(0.0, || Some("front: Notepad | notes\nopen: -\nview: button File\nbefore: -\nlearned: -\nasked: -\nheard: close it".into())).unwrap();
+        println!("AHEAD changed screen: {} ms {:?}", r.took.as_millis(), r.lines);
+        h.join().unwrap();
+    }
+
+    /// What he makes of many orders on a made-up screen. Only reads: nothing is done. MIND_ORDERS: a file
+    /// of `what's said <TAB> regex-free start of the first line, or several with "/"`.
+    /// Needs a Mind: cargo test ... reads_orders -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn reads_orders() {
+        let screen = "front: Brave | Inbox - Gmail\nopen: Brave (YouTube, Docs, Calendar), Teams (General), Notepad (notes.txt), File Explorer (Downloads)\nview: button Compose | link Inbox | link Sent | link Drafts | edit Search mail | button Settings | button Reply | button Forward | button Archive | button Delete | tab Primary | tab Promotions | button Refresh page";
+        let other = std::env::var("MIND_SCREEN").map(|s| s.replace(" / ", "\n")).ok(); // ("front: File Explorer | Taxes / open: - / view: -")
+        let screen = other.as_deref().unwrap_or(screen);
+        let (mut right, mut all, mut unsure) = (0, 0, 0);
+        for l in std::fs::read_to_string(std::env::var("MIND_ORDERS").unwrap()).unwrap().lines() {
+            let Some((t, want)) = l.split_once('\t') else { continue };
+            let Some(r) = ask(0.0, || Some(format!("{}\nasked: -\nheard: {t}", start(screen)))) else { println!("ORDER none\t{t}"); continue };
+            let got = r.lines.join(" // ");
+            let ok = want.split('/').any(|w| w.split('+').all(|p| got.contains(p.trim())));
+            all += 1;
+            right += usize::from(ok);
+            unsure += usize::from(r.sure < LEAST);
+            println!("ORDER {}\t{:.0}%\t{} ms\t{t}\t{got}\t{}", if ok { "ok" } else if r.sure < LEAST { "unsure" } else { "WRONG" }, r.sure * 100.0, r.took.as_millis(), if ok { "" } else { want });
+        }
+        println!("ORDER {right} of {all} right, {unsure} unsure");
+        stop();
+    }
+
+    #[test]
+    fn never_the_opposite() {
+        let r = |l: &str, sure: f32| Read { lines: vec![l.into()], sure, took: Duration::ZERO };
+        let said = |t: &str, l: &str| as_said(t, r(l, 0.9)).unwrap().lines[0].clone();
+        for (t, l, w) in [
+            ("don't close teams", "win_close | app=Teams", "say | text=OK, I won't."),
+            ("No, do not send it yet.", "send", "say | text=OK, I won't."),
+            ("Close all windows but keep Notepad open", "win_close | app=notepad", "win_close | but=notepad"),
+            ("minimize everything except the browser please", "show_desktop", "win_min | but=browser"),
+            ("close every window except word and excel", "win_close", "win_close | but=word excel"),
+            // these stay
+            ("close teams", "win_close | app=Teams", "win_close | app=Teams"),
+            ("don't disturb me", "switch_on | what=do not disturb", "switch_on | what=do not disturb"),
+            ("close all tabs except this one", "tabs_others", "tabs_others"),
+            ("close all chrome windows", "win_close | app=chrome", "win_close | app=chrome"),
+        ] {
+            assert_eq!(said(t, l), w, "{t}");
+        }
+        for (t, w) in [
+            ("convert 50 dollars to rupees", Some("web | q=convert 50 dollars to rupees")), ("Can you convert 12 miles into km?", Some("web | q=convert 12 miles into km")), ("how much is 200 euros in dollars", Some("web | q=how much is 200 euros in dollars")),
+            ("read me the unread emails", Some("mail")), ("who sent me the last email", Some("mail")), ("any new mail?", Some("mail")),
+            ("convert this pdf to word", None), ("convert 3 files to pdf", None), ("how much is left on my disk", None), ("how many files are in downloads", None), ("send the last email to anna", None), ("write a new email", None), ("read the last email from sam", None), ("show me the new photos", None),
+        ] {
+            assert_eq!(looked_up(t).as_deref(), w, "{t}");
+        }
+        crate::odd::each("looked_up", &|t: &str| { let _ = looked_up(t); let _ = looked_up(&format!("convert 5 {t} to")); });
+        assert!(as_said("how do i take a screenshot", r("screenshot", 0.95)).unwrap().sure < LEAST);
+        assert!(as_said("how do i turn it up", r("where | q=volume", 0.95)).unwrap().sure > LEAST);
+        crate::odd::each("all_but", &|t: &str| { let _ = all_but(&format!("close all but {t}")); });
+    }
+    /// What the live test of 2026-12-24 got wrong.
+    #[test]
+    fn a_dont_he_isnt_sure_of() {
+        for (t, w) in [("don't close the scratch test box", true), ("Please do not mute it", true), ("never lock the pc", true), ("don't know what to do", false), ("do not disturb", false), ("close teams", false)] {
+            assert_eq!(wont(t).is_some(), w, "{t}");
+        }
+        crate::odd::each("wont", &|t: &str| { let _ = wont(&format!("don't {t}")); });
+    }
+    #[test]
+    fn to_your_phone_and_do_i_have() {
+        let weak = |l: &str| Read { lines: vec![l.into()], sure: 0.36, took: Duration::ZERO };
+        for (t, w) in [("send me the zebra parade plan on my phone", Some("share | name=zebra parade plan | to=me")), ("Can you send my invoice file to my phone?", Some("share | name=invoice | to=me")), ("send this to my phone", None), ("send the last screenshot to my phone", None), ("send me a reminder on my phone", None), ("send the plan to anna", None)] {
+            let r = as_said(t, weak("find | name=x")).unwrap();
+            assert_eq!(r.lines[0].strip_prefix("find").is_none().then_some(r.lines[0].as_str()), w, "{t}");
+            assert!(r.sure < 0.8, "{t}");
+        }
+        assert_eq!(as_said("send me the plan on my phone", Read { sure: 0.9, ..weak("share | name=plan | to=me | kind=pdf") }).unwrap().lines[0], "share | name=plan | to=me | kind=pdf");
+        assert_eq!(as_said("do i have any pdfs from last week", weak("find | kind=pdf | when=last week")).unwrap().lines[0], "file_ask | ask=how many | kind=pdf | when=last week");
+        assert_eq!(as_said("open the pdf from last week", weak("find | kind=pdf")).unwrap().lines[0], "find | kind=pdf");
+        assert!(how_to("How do I take a screenshot?") && how_to("ok how do i mute") && !how_to("show me how to vote pdf in my folder"));
+        crate::odd::each("to_phone", &|t: &str| { let _ = to_phone(&format!("send {t} to my phone")); let _ = how_to(t); });
+    }
+
+    #[test]
+    fn a_weak_guess_isnt_asked_about() {
+        let r = |sure: f32, l: &[&str]| Read { lines: l.iter().map(|x| x.to_string()).collect(), sure, took: Duration::ZERO };
+        assert!(worth_asking(&r(0.4, &["play | q=jazz"])) && worth_asking(&r(0.7, &["click | q=Archive"])));
+        assert!(!worth_asking(&r(0.45, &["click | q=Archive"])) && !worth_asking(&r(0.5, &["open | app=Word", "clear_text"])));
+    }
     #[test]
     fn titles_are_short() {
         assert_eq!(short("(3) Inbox - Gmail - Google Chrome"), "Inbox - Gmail");
@@ -480,6 +877,21 @@ mod tests {
         assert_eq!(parse("mute").0, "mute");
         assert_eq!((runs("4, 7-9"), runs("none"), runs("6")), (vec![4, 7, 8, 9], vec![], vec![6]));
         assert_eq!(choices("Close which? 1. Gmail, 2. Outlook"), vec!["Gmail", "Outlook"]);
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("short", |t| { let _ = short(t); }),
+            ("runs", |t| { let _ = runs(t); }),
+            ("parse", |t| { let _ = parse(t); }),
+            ("talk", |t| { let _ = talk(t); }),
+            ("choices", |t| { let _ = choices(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }
 

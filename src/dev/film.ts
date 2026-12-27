@@ -65,7 +65,7 @@ for (const entry of list) {
   const live = document.getElementById("live")!;
   live.innerHTML = "";
   const b = new Buddy(live);
-  registerCore(b); registerLife(b); registerWork(b); registerPlay(b); registerClaude(b); registerCrazy(b); (await import("../buddy/anims/desk")).registerDesk(b); registerVoice(b); (await import("../buddy/anims/point")).registerPoint(b);
+  registerCore(b); registerLife(b); registerWork(b); registerPlay(b); registerClaude(b); registerCrazy(b); (await import("../buddy/anims/desk")).registerDesk(b); (await import("../buddy/anims/place")).registerPlace(b); registerVoice(b); (await import("../buddy/anims/point")).registerPoint(b);
   b.say = () => {};
   await b.world.init();
   const dt = 1 / fps;

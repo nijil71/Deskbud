@@ -117,6 +117,9 @@ pub fn is_yours(yours: &str, its: &str, keep: &HashSet<String>, check: impl Fn(&
     if flat(&y) == flat(&i) {
         return false; // dont → don't
     }
+    if y.ends_with("nt") && i.ends_with("n't") {
+        return false; // she dont → she doesn't
+    }
     // a one-for-one pair that isn't a near-miss is the model rewording, not a fix of this word
     // (an expansion counts as a near-miss: repro → reproduce, infra → infrastructure)
     let n = y.chars().count();
@@ -170,9 +173,115 @@ pub fn keep_yours(original: &str, out: &str) -> (String, Vec<(String, String)>) 
     .unwrap_or_else(|_| (out.to_string(), Vec::new()))
 }
 
+/// The small words grammar is made of. Another one here, or one less, isn't another meaning. (English;
+/// in other languages a fix may only change a word's form, or it's done the careful way.)
+const SMALL: &[&str] = &[
+    "a", "an", "the", "to", "too", "two", "of", "off", "for", "since", "from", "at", "on", "in", "by", "with", "about", "is", "are", "was", "were", "be", "been", "being", "am", "has", "have", "had", "do", "does", "did", "will", "would", "that", "which", "who", "whose", "who's", "whom", "it", "it's", "its",
+    "there", "there's", "their", "they're", "theirs", "your", "you're", "yours", "than", "then", "i", "i'm", "i've", "me", "as", "so", "and", "go", "goes", "going", "gone", "went", "much", "many", "this", "these", "those",
+];
+fn plain_words(s: &str) -> Vec<String> {
+    tokens(s).into_iter().map(|(a, b)| { let t = &s[a..b]; let (x, y) = core(t); key(&t[x..y]) }).filter(|w| !w.is_empty()).collect()
+}
+/// Did a fix of this sentence only mend it? Not when it says it in other words ("nothing was missing"
+/// → "everything was in order"), or changes a number or a "not".
+pub fn only_mended(yours: &str, its: &str) -> bool {
+    let (a, b) = (plain_words(yours), plain_words(its));
+    let numbers = |v: &[String]| { let mut n: Vec<String> = v.iter().filter(|w| w.chars().any(|c| c.is_ascii_digit())).cloned().collect(); n.sort(); n };
+    let nots = |v: &[String]| v.iter().filter(|w| ["not", "no", "never", "none", "nothing", "nobody", "neither", "nor", "cannot", "without"].contains(&w.as_str()) || w.ends_with("n't") || ["dont", "cant", "wont", "didnt", "doesnt", "isnt", "arent", "wasnt", "werent", "havent", "hasnt", "hadnt", "wouldnt", "couldnt", "shouldnt"].contains(&w.as_str())).count();
+    if numbers(&a) != numbers(&b) || nots(&a) != nots(&b) {
+        return false;
+    }
+    // (a word moved is still there)
+    let left = |v: &[String], other: &[String]| {
+        let mut o = other.to_vec();
+        v.iter().filter(|w| o.iter().position(|x| x == *w).map(|i| o.swap_remove(i)).is_none()).cloned().collect::<Vec<_>>()
+    };
+    let (gone, new) = (left(&a, &b), left(&b, &a));
+    let near = |w: &String, in_: &[String]| in_.iter().any(|x| dist(w, x) <= (w.chars().count().max(x.chars().count()) / 2).clamp(1, 3) && w.chars().next() == x.chars().next());
+    // ("buyed" → "bought", "teached" → "taught")
+    let verb = |y: &str, i: &str| y.ends_with("ed") && !i.ends_with("ed") && y.chars().next() == i.chars().next();
+    let near_new = |w: &String| near(w, &new) || new.iter().any(|i| verb(w, i));
+    let near_gone = |w: &String| near(w, &gone) || gone.iter().any(|y| verb(y, w));
+    gone.iter().all(|w| SMALL.contains(&w.as_str()) || near_new(w)) && new.iter().all(|w| SMALL.contains(&w.as_str()) || near_gone(w))
+}
+/// Its sentences, each with the space after it.
+fn sentences(t: &str) -> Vec<&str> {
+    let (mut v, mut from, mut ended) = (Vec::new(), 0, false);
+    for (i, c) in t.char_indices() {
+        if c.is_whitespace() {
+            ended |= c == '\n' || t[..i].ends_with(['.', '!', '?']);
+        } else if ended {
+            v.push(&t[from..i]);
+            (from, ended) = (i, false);
+        }
+    }
+    if from < t.len() {
+        v.push(&t[from..]);
+    }
+    v
+}
+/// A bold fix where it only mended, and the careful one (asked for only when it's needed) for the
+/// sentences the bold one put in other words.
+pub fn bold_or_careful(yours: &str, bold: &str, careful: impl FnOnce() -> Option<String>) -> Option<String> {
+    let bold = bold.lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
+    let (y, b) = (sentences(yours), sentences(&bold));
+    if y.len() != b.len() {
+        return if only_mended(yours, &bold) { Some(bold) } else { careful() };
+    }
+    let good: Vec<bool> = y.iter().zip(&b).map(|(y, b)| only_mended(y, b)).collect();
+    if good.iter().all(|g| *g) {
+        return Some(bold);
+    }
+    let careful = careful()?;
+    let c = sentences(&careful);
+    if c.len() != b.len() {
+        return Some(careful);
+    }
+    Some(good.iter().enumerate().map(|(i, g)| if *g { b[i] } else { c[i] }).collect::<String>().trim_end().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What Deskbud Mind really wrote when it was asked boldly (Dec 24 2026).
+    #[test]
+    fn mended_or_in_other_words() {
+        for (y, i) in [
+            ("She have two childs and they goes to the same school", "She has two children and they go to the same school."),
+            ("i has went to the shop yesterday", "I went to the shop yesterday."),
+            ("He explained me the problem", "He explained the problem to me."),
+            ("the match were cancelled", "The match was cancelled."),
+            ("He dont likes coffee", "He doesn't like coffee."),
+            ("If I would have knew", "If I had known"),
+            ("he buyed some milk", "He bought some milk."),
+            ("lol see you there", "lol, see you there"),
+            ("The API docs is outdated.", "The API docs are outdated."),
+        ] {
+            assert!(only_mended(y, i), "{y} → {i}");
+        }
+        for (y, i) in [
+            ("nothing was missing.", "everything was in order."),
+            ("I'd rather we didn't discuss it now.", "I'd prefer we don't discuss it now."),
+            ("Gonna grab lunch, want anything?", "I'll grab lunch, want anything?"),
+            ("i can come at 5", "I can't come at 5."),
+            ("i can come at 5", "I can come at 6."),
+            ("he will call", "She will call."),
+            ("Yesterday I have seen a movie", "Yesterday, I watched a movie"),
+        ] {
+            assert!(!only_mended(y, i), "{y} → {i}");
+        }
+    }
+
+    #[test]
+    fn each_sentence_the_better_way() {
+        let y = "The docs is old. Gonna grab lunch, want anything?";
+        assert_eq!(bold_or_careful(y, "The docs are old. I'll grab lunch, want anything?", || Some("The docs is old. Gonna grab lunch, want anything?".into())).as_deref(), Some("The docs are old. Gonna grab lunch, want anything?"));
+        // nothing reworded: the careful one isn't asked for
+        assert_eq!(bold_or_careful("it work\n\nBest,\nAnna", "It works\n\nBest,  \nAnna", || panic!("asked")).as_deref(), Some("It works\n\nBest,\nAnna"));
+        assert_eq!(sentences("One. Two!\nthree 1.5 four"), vec!["One. ", "Two!\n", "three 1.5 four"]);
+        crate::odd::each("bold_or_careful", &|t: &str| { let _ = bold_or_careful(t, "a. b", || Some(t.into())); let _ = bold_or_careful("a. b", t, || None); });
+    }
 
     fn fake(w: &str) -> Verdict {
         match w {
@@ -202,6 +311,7 @@ mod tests {
         assert_eq!(fix("will check tomorow", "will check tomorrow.", &[]), "will check tomorrow.");
         assert_eq!(fix("before teh meeting", "before the meeting", &[]), "before the meeting");
         assert_eq!(fix("i dont think so", "I don't think so", &[]), "I don't think so");
+        assert_eq!(fix("she dont know", "She doesn't know", &[]), "She doesn't know");
         assert_eq!(fix("their going home", "They're going home", &[]), "They're going home");
         assert_eq!(fix("ravi and priya has it", "Ravi and Priya have it", &[]), "Ravi and Priya have it");
         // a fix Windows also suggests stays, unless it's one of your words
@@ -275,6 +385,20 @@ mod tests {
             }
             println!("{f}: {} answers, words kept {kb}/{kn} → {ka}/{kn}, fixes {fb}/{fnn} → {fa}/{fnn}", outs.len());
         }
+        }
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("core", |t| { let _ = core(t); }),
+            ("tokens", |t| { let _ = tokens(t); }),
+            ("key", |t| { let _ = key(t); }),
+            ("restore", |t| { let t: String = t.chars().take(2500).collect(); let k = HashSet::new(); let _ = restore(&t, &t.chars().rev().collect::<String>(), |y, i| is_yours(y, i, &k, fake)); let _ = restore("Hello wörld 👋 machane", &t, |y, i| is_yours(y, i, &k, fake)); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
         }
     }
 }

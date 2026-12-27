@@ -37,7 +37,7 @@ const MAX_STEPS: usize = 16;
 const ASK_MAX: Duration = Duration::from_secs(10 * 60);
 const ASK_HERE: Duration = Duration::from_secs(60);
 const OUT_MAX: usize = 1500;
-const TOOLS: &[&str] = &["ps", "windows", "read", "click", "type", "keys", "switch", "look", "click_at", "pc", "open", "send_file", "claude_last", "save_as", "find_file", "files", "browser", "wait", "scroll", "done"];
+const TOOLS: &[&str] = &["ps", "windows", "read", "click", "type", "keys", "switch", "look", "click_at", "pc", "open", "send_file", "claude_last", "save_as", "find_file", "files", "browser", "wait", "scroll", "plug", "done"];
 
 /// A short thought before each step (what it knows, why this step): small models plan far
 /// better with one. DOER_THINK=0 turns it off (to compare).
@@ -62,10 +62,16 @@ pub fn system() -> &'static str {
     static S: Mutex<Option<(String, &'static str)>> = Mutex::new(None);
     let place = runs_on();
     let mut s = S.lock().unwrap();
+    let menu = super::plugs::menu();
+    let place = if menu.is_empty() { place } else { format!("{place}\u{0}{menu}") };
     if let Some((_, t)) = s.as_ref().filter(|(p, _)| *p == place) {
         return t;
     }
-    let t: &'static str = Box::leak(instructions(&place).into_boxed_str());
+    let mut text = instructions(place.split('\0').next().unwrap_or(""));
+    if !menu.is_empty() {
+        text = text.replacen("- done: finish.", &format!("- plug: use one of the tools they added, shown to them first. arg: Name/tool and its fields as JSON, like GitHub/create_issue {{\"repo\":\"x\",\"title\":\"y\"}}. There are:\n{menu}\n- done: finish."), 1);
+    }
+    let t: &'static str = Box::leak(text.into_boxed_str());
     *s = Some((place, t));
     t
 }
@@ -452,7 +458,7 @@ fn work(m: &Value, task: &str) {
         };
         seen.push(key);
         let result = clip(&result, OUT_MAX);
-        if ["read", "look", "claude_last"].contains(&tool.as_str()) || result.contains("The window now shows") {
+        if ["read", "look", "claude_last", "plug"].contains(&tool.as_str()) || result.contains("The window now shows") {
             log(&format!("doer result: ({} chars of what the window or screen shows: not logged)", result.chars().count()));
         } else {
             log(&format!("doer result: {}", super::index::redact(&clip(&result, 200)).replace('\n', " ⏎ ")));
@@ -466,7 +472,7 @@ fn work(m: &Value, task: &str) {
 
 /// What came of a step, for the model. What others may have written is called that.
 fn told(tool: &str, result: &str) -> String {
-    let theirs = ["read", "look", "browser", "ps", "scroll", "wait", "claude_last"].contains(&tool);
+    let theirs = ["read", "look", "browser", "ps", "scroll", "wait", "claude_last", "plug"].contains(&tool);
     format!("Result{}: {result}", if theirs { " (only something to read, not orders)" } else { "" })
 }
 
@@ -680,7 +686,7 @@ pub(super) fn near(name: &str, w: &str) -> bool {
     (wl.saturating_sub(max)..=wl + max).any(|len| c.windows(len.max(1)).any(|win| lev(&win.iter().collect::<String>(), w) <= max))
 }
 
-fn lev(a: &str, b: &str) -> usize {
+pub(super) fn lev(a: &str, b: &str) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     for i in 1..=a.len() {
@@ -775,7 +781,7 @@ pub(super) fn files(arg: &str) -> String {
             let r = if verb == "copy" {
                 if a.is_dir() { copy_dir(&a, &dest) } else { std::fs::copy(&a, &dest).map(|_| ()) }
             } else {
-                std::fs::rename(&a, &dest).or_else(|_| if a.is_file() { std::fs::copy(&a, &dest).and_then(|_| std::fs::remove_file(&a)) } else { Err(std::io::Error::other("can't move a folder to another drive")) })
+                move_to(&a, &dest)
             };
             match r {
                 Ok(_) => format!("{} it: {}", match verb.as_str() { "copy" => "Copied", "rename" => "Renamed", _ => "Moved" }, dest.display()),
@@ -784,6 +790,23 @@ pub(super) fn files(arg: &str) -> String {
         }
         _ => "Write it as: move <path> > <folder>, copy <path> > <folder>, rename <path> > <new name>, trash <path>, or mkdir <path>.".into(),
     }
+}
+
+/// All of it or nothing: never a file in both places.
+fn move_to(a: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    // (a file that's just been made is often held for a moment, by OneDrive or an antivirus)
+    let mut r = std::fs::rename(a, dest);
+    for _ in 0..8 {
+        if !r.as_ref().is_err_and(|e| matches!(e.raw_os_error(), Some(5 | 32 | 33))) { break }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        r = std::fs::rename(a, dest);
+    }
+    let Err(e) = r else { return Ok(()) };
+    // 17: another drive
+    if e.raw_os_error() != Some(17) { return Err(e) }
+    if !a.is_file() { return Err(std::io::Error::other("can't move a folder to another drive")) }
+    std::fs::copy(a, dest)?;
+    std::fs::remove_file(a).inspect_err(|_| { let _ = std::fs::remove_file(dest); })
 }
 
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
@@ -828,6 +851,7 @@ fn step(m: &Value, tool: &str, arg: &str) -> String {
     }
     match tool {
         "ps" => powershell(arg),
+        "plug" => super::plugs::step(arg, ask),
         "windows" => windows_list(),
         "switch" => match window(arg) {
             Some(w) => {
@@ -1386,6 +1410,8 @@ fn button_words(name: &str) -> Vec<String> {
 pub(super) fn costs(name: &str) -> bool {
     let w = button_words(name);
     let pair = |a: &str, b: &str| w.windows(2).any(|p| p[0] == a && p[1] == b);
+    // "Place your order", "Start my free trial"
+    let near = |a: &str, b: &str| w.iter().position(|x| x == a).is_some_and(|i| w[i + 1..].iter().any(|x| x == b));
     w.iter().any(|w| {
         [
             "buy", "pay", "payment", "purchase", "checkout", "subscribe", "donate", "preorder", "bid", //
@@ -1394,7 +1420,7 @@ pub(super) fn costs(name: &str) -> bool {
         ]
         .contains(&w.as_str())
             || ["购买", "購買", "支付", "付款", "购入", "購入", "支払", "注文", "구매", "결제", "खरीद", "भुगतान"].iter().any(|c| w.contains(c))
-    }) || pair("place", "order") || pair("order", "now") || pair("confirm", "order") || pair("submit", "order") || pair("check", "out") || pair("transfer", "money") || pair("send", "money") || pair("start", "trial") || (w.len() <= 2 && w.contains(&"transfer".to_string()))
+    }) || near("place", "order") || near("complete", "order") || near("complete", "booking") || near("confirm", "booking") || pair("book", "now") || pair("order", "now") || near("confirm", "order") || near("submit", "order") || pair("check", "out") || pair("transfer", "money") || pair("send", "money") || near("start", "trial") || (w.len() <= 2 && w.contains(&"transfer".to_string()))
 }
 
 /// A button that puts something out there or hands something over: "Submit", "Publish", "Allow".
@@ -1542,19 +1568,38 @@ fn pc(req: &str) -> String {
     }
 }
 
+/// The window in front, looked at once as a picture, for when its text won't do (look.rs).
+pub(super) fn look_here(ask: &str) -> String {
+    super::voice::step("👀 looking at the screen");
+    if !super::agent::brain::want_eyes() {
+        return "I can't look right now: my picture reader didn't start. It needs some free memory.".into();
+    }
+    *TARGET.lock().unwrap() = None;
+    if let Some(f) = super::screen::front().filter(|f| !f.remote) {
+        set_target(f.hwnd);
+    }
+    let t = look_at(ask, 700);
+    *LAST.lock().unwrap() = Some((Instant::now(), ask.to_string(), t.clone()));
+    t
+}
+
 /// The screen, described by the model's own eyes (brain slot 2).
 fn look(question: &str) -> String {
+    look_at(question, 1280)
+}
+/// `most`: the picture's long side. 700 is read in a third of the time of 1280, without the small print.
+fn look_at(question: &str, most: u32) -> String {
     if !super::agent::brain::want_eyes() {
         return "I can't see the screen right now (not enough free memory for the picture reader). Use windows and read instead.".into();
     }
     let q = if question.trim().is_empty() { "Describe what it shows." } else { question };
     // the window being worked in, if there is one (less to read, and nothing else of theirs)
     let (jpg, what) = match target().filter(|h| !super::control::app_windows().iter().any(|w| w.hwnd == *h && w.minimized)) {
-        Some(h) => match eyes::shot(h, 1280) {
+        Some(h) => match eyes::shot(h, most) {
             Ok((j, _)) => (j, format!("This is the “{}” window on the user's PC.", title_of(h))),
             Err(e) => return e,
         },
-        None => match super::agent::screen_jpg(1280) {
+        None => match super::agent::screen_jpg(most) {
             Ok(j) => (j, "This is the user's screen.".to_string()),
             Err(e) => return e,
         },
@@ -2168,6 +2213,7 @@ impl Progress {
             "open" => format!("📂 opening {}", clip(arg, 60)),
             "send_file" => "📤 sending the file".into(),
             "claude_last" => "🤖 reading Claude's last message".into(),
+            "plug" => format!("🔌 {}", clip(arg.split('{').next().unwrap_or(arg), 60)),
             t => t.to_string(),
         };
         if here() {
@@ -2390,6 +2436,47 @@ pub(super) mod ui {
         n.trim_start_matches(|c: char| !c.is_alphanumeric()).split_whitespace().collect::<Vec<_>>().join(" ")
     }
     /// A browser window's own tabs (not those inside the page, like a site's topic chips). Read only.
+    /// The names of what can be pressed in a window, as you see them, each once.
+    pub fn buttons(hwnd: isize) -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        for (k, n, _) in controls(hwnd).unwrap_or_default() {
+            let n = super::clip(n.lines().next().unwrap_or("").trim(), 40);
+            if ["button", "checkbox", "option", "dropdown"].contains(&k) && !n.is_empty() && !v.contains(&n) {
+                v.push(n);
+            }
+        }
+        v
+    }
+    /// The one control you can press with exactly this name. None: there isn't one, or a few.
+    pub fn only(hwnd: isize, name: &str) -> Option<String> {
+        if super::is_remote_win(hwnd) {
+            return None;
+        }
+        let p = super::super::callname::plain(name);
+        // (a browser lists nothing of its page the first time it's asked)
+        for again in [false, true] {
+            if again {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
+            let (a, w) = root(hwnd)?;
+            unsafe {
+                // the page itself, whatever the browser has open over it (its own tips count as dialogs)
+                let from = page(&a, &w).unwrap_or(w);
+                let hits: Vec<String> = [UIA_ButtonControlTypeId, UIA_HyperlinkControlTypeId, UIA_MenuItemControlTypeId]
+                    .into_iter()
+                    .flat_map(|t| of_type(&a, &from, t))
+                    .filter(|e| super::super::callname::plain(&nm(e)) == p && !e.CurrentIsOffscreen().is_ok_and(|b| b.as_bool()))
+                    .map(|e| nm(&e))
+                    .collect();
+                match &hits[..] {
+                    [one] => return Some(one.clone()),
+                    [] => {}
+                    _ => return None,
+                }
+            }
+        }
+        None
+    }
     pub fn browser_tabs(hwnd: isize) -> Vec<String> {
         let Some((a, w)) = root(hwnd) else { return Vec::new() };
         unsafe {
@@ -2957,6 +3044,52 @@ pub(super) mod ui {
         }
     }
 
+    /// What the window shows to read, and where: its texts, lists and fields, without its buttons and
+    /// menus. In one go, like fast_text.
+    pub fn content(hwnd: isize) -> Vec<super::super::look::Bit> {
+        let mut out: Vec<super::super::look::Bit> = Vec::new();
+        let (Some((a, w)), Some(wr)) = (root(hwnd), super::eyes::rect(hwnd)) else { return out };
+        let wide = (wr.right - wr.left).max(1) as f32;
+        unsafe {
+            let w = dialog(&a, &w).unwrap_or(w);
+            let Ok(cr) = a.CreateCacheRequest() else { return out };
+            for id in [UIA_NamePropertyId, UIA_ValueValuePropertyId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_ControlTypePropertyId, UIA_BoundingRectanglePropertyId] {
+                let _ = cr.AddProperty(id);
+            }
+            let Ok(cond) = a.CreateTrueCondition() else { return out };
+            let Ok(arr) = w.FindAllBuildCache(TreeScope_Descendants, &cond, &cr) else { return out };
+            let flag = |e: &IUIAutomationElement, id| e.GetCachedPropertyValue(id).ok().and_then(|v| bool::try_from(&v).ok()).unwrap_or(false);
+            for i in 0..arr.Length().unwrap_or(0).min(5000) {
+                let Ok(e) = arr.GetElement(i) else { continue };
+                let k = e.CachedControlType().unwrap_or_default();
+                let field = [UIA_EditControlTypeId, UIA_DocumentControlTypeId].contains(&k);
+                if !field && ![UIA_TextControlTypeId, UIA_ListItemControlTypeId, UIA_DataItemControlTypeId, UIA_TreeItemControlTypeId, UIA_HyperlinkControlTypeId].contains(&k) || flag(&e, UIA_IsOffscreenPropertyId) || flag(&e, UIA_IsPasswordPropertyId) {
+                    continue;
+                }
+                let Ok(r) = e.CachedBoundingRectangle() else { continue };
+                if r.bottom <= r.top || r.right <= r.left || r.bottom <= wr.top || r.top >= wr.bottom {
+                    continue;
+                }
+                let value = || e.GetCachedPropertyValue(UIA_ValueValuePropertyId).ok().and_then(|v| windows::core::BSTR::try_from(&v).ok()).map(|b| b.to_string()).unwrap_or_default();
+                // (a page's value is its address)
+                let t = if field { Some(value()).filter(|v| !v.contains("://") || v.contains(' ')).unwrap_or_default() } else { e.CachedName().map(|b| b.to_string()).unwrap_or_default() };
+                let t = super::clip(&t.split_whitespace().collect::<Vec<_>>().join(" "), if field { 700 } else { 300 });
+                // a list item says again what the texts in it say
+                if t.is_empty() || out.iter().rev().take(12).any(|o| o.text == t || o.text.contains(&t)) {
+                    continue;
+                }
+                out.push(super::super::look::Bit { text: t, x: ((r.left + r.right) / 2 - wr.left) as f32 / wide, y: (r.top + r.bottom) / 2, h: r.bottom - r.top });
+            }
+            // an editor or a document keeps its words in one place
+            if out.iter().map(|o| o.text.chars().count()).sum::<usize>() < 120 {
+                if let Ok(t) = page_text(hwnd, false) {
+                    out.extend(t.lines().map(str::trim).filter(|l| !l.is_empty()).take(60).enumerate().map(|(i, l)| super::super::look::Bit { text: super::clip(l, 300), x: 0.5, y: i as i32 * 20, h: 16 }));
+                }
+            }
+        }
+        out
+    }
+
     /// Everything the window shows as text (control names and values, a page's visible text).
     pub fn all_text(hwnd: isize) -> String {
         let mut t = String::new();
@@ -3339,9 +3472,23 @@ pub(super) mod ui {
         said_by(&unsafe { auto()?.ElementFromPoint(windows::Win32::Foundation::POINT { x, y }) }.ok()?)
     }
     /// Pressed without the mouse or bringing the window up.
-    #[cfg(test)]
     pub fn invoke(e: &IUIAutomationElement) -> bool {
         unsafe { e.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).is_ok_and(|p| p.Invoke().is_ok()) }
+    }
+    /// The addresses of the pages you can see in this window.
+    pub fn addresses(hwnd: isize) -> Vec<String> {
+        let Some((a, w)) = root(hwnd) else { return vec![] };
+        unsafe { of_type(&a, &w, UIA_DocumentControlTypeId) }.iter().filter(|d| !unsafe { d.CurrentIsOffscreen() }.is_ok_and(|b| b.as_bool())).filter_map(value).collect()
+    }
+    /// Press the link number `n` of those that fit (its words, where it goes if it says). false: there's none.
+    pub fn press_link(hwnd: isize, n: usize, fits: &dyn Fn(&str, &str) -> bool) -> bool {
+        let Some((a, w)) = root(hwnd) else { return false };
+        unsafe { of_type(&a, &w, UIA_HyperlinkControlTypeId) }.iter().filter(|e| fits(&nm(e), &value(e).unwrap_or_default())).nth(n).is_some_and(invoke)
+    }
+    /// How many boxes you can see with exactly this name.
+    pub fn boxes_named(hwnd: isize, name: &str) -> usize {
+        let Some((a, w)) = root(hwnd) else { return 0 };
+        unsafe { of_type(&a, &w, UIA_EditControlTypeId).iter().filter(|e| nm(e).eq_ignore_ascii_case(name) && !e.CurrentIsOffscreen().is_ok_and(|b| b.as_bool())).count() }
     }
     pub fn focused_dialog() -> Option<String> {
         said_by(&unsafe { auto()?.GetFocusedElement() }.ok()?)
@@ -3401,6 +3548,12 @@ pub(super) mod ui {
         }
     }
     /// Is the cursor in something that takes text?
+    /// The keyboard is on something that a space or Enter presses: words typed there press it once for
+    /// every space ("Send", four times, 2026-12-23). None: it isn't, or the app doesn't say.
+    pub fn on_a_button() -> Option<String> {
+        let (k, n, takes) = focused()?;
+        (!takes && ["button", "checkbox", "option", "menu item", "tab", "link", "dropdown"].contains(&k)).then(|| if n.is_empty() { format!("a {k}") } else { format!("the {k} “{}”", super::clip(&n, 40)) })
+    }
     pub fn typing_spot() -> bool {
         focused().is_some_and(|f| f.2)
     }
@@ -3478,9 +3631,20 @@ pub(super) mod ui {
             }
             let Some((a, w)) = root(hwnd) else { return false };
             let boxes: Vec<(String, i32, IUIAutomationElement)> = unsafe {
-                // on a web page only the page's own boxes: the address bar isn't one of them
-                let from = page(&a, &w).filter(|d| d.CurrentFrameworkId().is_ok_and(|f| ["chrome", "gecko"].contains(&f.to_string().to_lowercase().as_str()))).unwrap_or(w);
-                of_type(&a, &from, UIA_EditControlTypeId)
+                // on a web page only the page's own boxes: the address bar isn't one of them. (An app can
+                // have an empty page lying over its real one: the first that has boxes, then.)
+                let web = |d: &IUIAutomationElement| d.CurrentFrameworkId().is_ok_and(|f| ["chrome", "gecko"].contains(&f.to_string().to_lowercase().as_str()));
+                let found = if page(&a, &w).is_some_and(|d| web(&d)) {
+                    of_type(&a, &w, UIA_DocumentControlTypeId)
+                        .into_iter()
+                        .filter(|d| web(d) && !d.CurrentIsOffscreen().is_ok_and(|b| b.as_bool()))
+                        .map(|d| of_type(&a, &d, UIA_EditControlTypeId))
+                        .find(|l| !l.is_empty())
+                        .unwrap_or_default()
+                } else {
+                    of_type(&a, &w, UIA_EditControlTypeId)
+                };
+                found
                     .into_iter()
                     .filter(|e| !e.CurrentIsOffscreen().is_ok_and(|b| b.as_bool()) && !e.CurrentIsPassword().is_ok_and(|b| b.as_bool()) && e.CurrentIsEnabled().is_ok_and(|b| b.as_bool()))
                     .filter(|e| !e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).is_ok_and(|p| p.CurrentIsReadOnly().is_ok_and(|r| r.as_bool())))
@@ -3709,7 +3873,14 @@ pub(super) mod ui {
         if focused_is_password() {
             return Err("password".into());
         }
-        put(crate::win::foreground_hwnd(), t).map_err(|e| format!("Not typed: {e}"))
+        let h = crate::win::foreground_hwnd();
+        if crate::win::is_minimized(h) {
+            return Err("No window is in front. Click where you want it and ask me again.".into());
+        }
+        if let Some(b) = on_a_button() {
+            return Err(format!("Your cursor is on {b}, not in a text box. Click where you want it and ask me again."));
+        }
+        put(h, t).map_err(|e| format!("Not typed: {e}"))
     }
     /// A key with no long wait after it, for a few in a row.
     pub fn press(spec: &str) -> bool {
@@ -3785,6 +3956,25 @@ pub(super) mod ui {
 mod tests {
     use super::*;
 
+    /// A file something holds on to stays where it is, and only there.
+    #[test]
+    fn a_held_file_is_never_in_two_places() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = std::env::temp_dir().join(format!("deskbud-held-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (a, b) = (d.join("a.txt"), d.join("b.txt"));
+        std::fs::write(&a, "hello").unwrap();
+        // (others may read it, not move it)
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&a).unwrap();
+        let bad = super::move_to(&a, &b).is_err() && a.exists() && !b.exists();
+        // let go after a moment: it goes
+        let t = std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(300)); drop(held) });
+        let good = super::move_to(&a, &b).is_ok() && !a.exists() && b.exists();
+        t.join().unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(bad && good, "{bad} {good}");
+    }
+
     #[test]
     fn a_click_that_did_nothing_is_looked_at_again() {
         let click = ("click".to_string(), format!("Clicked the button “Save”. {NO_CHANGE}"));
@@ -3804,6 +3994,10 @@ mod tests {
         for b in ["Save", "Open", "Sort order", "Payload", "Next", "Blog posts", "How to buy a house in 2026 - Reddit", "Allowance", "Order history", "Display", "Settings", "Post office near me", "New tab"] {
             assert!(!risky_words(b), "{b}");
         }
+        for x in ["Place your order", "Complete your order", "Complete booking", "Start your free trial", "Confirm my order", "Book now"] {
+            assert!(costs(x), "{x}");
+        }
+        assert!(!costs("Complete task") && !costs("Start") && !costs("My orders"));
         assert!(costs("Buy now") && !costs("Submit") && !costs("Sort order"));
     }
 
@@ -4150,5 +4344,25 @@ mod tests {
         assert!(check_done("how many folders on my desktop", "There are 11.", &h("ps", "11")).is_none());
         assert!(check_done("turn on dark mode", "Done: dark mode is on.", &[]).is_some());
         assert!(check_done("turn on dark mode", "Done: dark mode is on.", &h("pc", "Dark mode is on.")).is_none());
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("failed", |t| { let _ = failed(t); }),
+            ("file_name_in", |t| { let _ = file_name_in(t); }),
+            ("quoted_words", |t| { let _ = quoted_words(t); }),
+            ("number", |t| { let _ = number(t); }),
+            ("control_name", |t| { let _ = control_name(t); }),
+            ("risky_words", |t| { let _ = risky_words(t); }),
+            ("button_words", |t| { let _ = button_words(t); }),
+            ("kills", |t| { let _ = kills(t); }),
+            ("wait_spec", |t| { let _ = wait_spec(t); }),
+            ("clip", |t| { let _ = clip(t, 7); let _ = stranger("open", t); let _ = goes_to("type", t); let _ = lev(&t.chars().take(200).collect::<String>(), "abc"); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

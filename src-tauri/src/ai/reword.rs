@@ -354,4 +354,15 @@ mod tests {
             assert_eq!(parse(t), None, "{t}");
         }
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("parse", |t| { let _ = parse(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

@@ -42,12 +42,10 @@ export class Tips {
     const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     if (!tipAllowed(id, this.mem.m.done, this.mem.m.daysTogether, today)) return;
     if (this.voice.mode === "quiet" || this.voice.muted("tips")) return;
-    this.mem.once(`tip:${id}`, "ever");
-    this.mem.once("tip-day");
     this.voice.auto("tips", `💡 ${text}`, {
       html: true, ms: button ? 0 : 9000, prio: PRIO.low, once: true,
       buttons: button ? [{ label: button.label, primary: true, fn: button.fn }, { label: "Got it", fn: () => {} }] : undefined,
-    });
+    }, () => { this.mem.once(`tip:${id}`, "ever"); this.mem.once("tip-day"); }); // only once you've really seen it
   }
 
   /** you copied something */

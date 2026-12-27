@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { distraction, Guard, GUARD_DEFAULTS } from "../src/services/guard.ts";
-import { shelve, baseName, entries, usedKey, FRESH_MS, type Recent } from "../src/ui/shelf.ts";
+import { shelve, baseName, entries, takeOff, FRESH_MS, type Recent } from "../src/ui/shelf.ts";
 
 const L = [...GUARD_DEFAULTS, "discord.exe", "X"];
 
@@ -69,17 +69,35 @@ test("shelf: fresh screenshot / download show up for 15 minutes, newest first, t
   const shot: Recent = { path: "C:\\Pics\\Screenshots\\Screenshot 1.png", at: now - 2 * 60_000, kind: "screenshot" };
   const dl: Recent = { path: "C:\\Downloads\\invoice.pdf", at: now - 60_000, kind: "download" };
   const held = shelve([], [{ path: "C:\\Docs\\plan.docx", dir: false }], now - 3600_000);
-  const e = entries(held, [shot, dl], new Set(), now);
+  const e = entries(held, [shot, dl], {}, now);
   assert.deepEqual(e.map((x) => x.kind), ["download", "screenshot", "held"]);
   // older than 15 minutes: gone (held items stay as long as you like)
-  assert.deepEqual(entries(held, [{ ...shot, at: now - FRESH_MS - 1 }], new Set(), now).map((x) => x.kind), ["held"]);
+  assert.deepEqual(entries(held, [{ ...shot, at: now - FRESH_MS - 1 }], {}, now).map((x) => x.kind), ["held"]);
   // dropped somewhere: marked used, doesn't come back...
-  assert.deepEqual(entries([], [shot, dl], new Set([usedKey(dl)]), now).map((x) => x.kind), ["screenshot"]);
+  assert.deepEqual(entries([], [shot, dl], takeOff({}, [dl.path], now - 30_000), now).map((x) => x.kind), ["screenshot"]);
   // ...until a newer file arrives, even with the same name
-  assert.equal(entries([], [{ ...dl, at: now }], new Set([usedKey(dl)]), now).length, 1);
+  assert.equal(entries([], [{ ...dl, at: now }], takeOff({}, [dl.path], now - 30_000), now).length, 1);
   // already held, or the same file found as both screenshot and download: listed once
-  assert.equal(entries(shelve([], [{ path: dl.path.toUpperCase(), dir: false }], now), [dl], new Set(), now).length, 1);
-  assert.equal(entries([], [shot, { ...shot, kind: "download" }], new Set(), now).length, 1);
+  assert.equal(entries(shelve([], [{ path: dl.path.toUpperCase(), dir: false }], now), [dl], {}, now).length, 1);
+  assert.equal(entries([], [shot, { ...shot, kind: "download" }], {}, now).length, 1);
   // a clock far in the future (bad file time) isn't "fresh" forever
-  assert.equal(entries([], [{ ...dl, at: now + 3600_000 }], new Set(), now).length, 0);
+  assert.equal(entries([], [{ ...dl, at: now + 3600_000 }], {}, now).length, 0);
+});
+
+test("shelf: cleared once is gone", () => {
+  const now = 10 * 60 * 60_000;
+  const pic: Recent = { path: "C:\\Downloads\\Photo.jpg", at: now - 5000, kind: "download" };
+  // held (or sent from the phone) and the newest download too: it doesn't come back as the download
+  assert.deepEqual(entries([], [pic], takeOff({}, [pic.path.toUpperCase()], now), now + 1000), []);
+  // cleared while it was still being written: its time moves on a little
+  assert.deepEqual(entries([], [{ ...pic, at: now + 800 }], takeOff({}, [pic.path], now), now + 6000), []);
+  // Clear covers older ones that only show once the newest is deleted, but not a new one right after
+  const all = takeOff({}, [pic.path], now, true);
+  const other = { ...pic, path: "C:\\Downloads\\Other.jpg" };
+  assert.deepEqual(entries([], [other], all, now + 1000), []);
+  assert.equal(entries([], [{ ...other, at: now + 500 }], all, now + 1000).length, 1);
+  // × on one leaves the others
+  assert.equal(entries([], [other], takeOff({}, [pic.path], now), now).length, 1);
+  // old notes are dropped, recent ones kept
+  assert.deepEqual(takeOff({ old: now - 3600_000, "c:\\a": now - 1000 }, [], now), { "c:\\a": now - 1000 });
 });

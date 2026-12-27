@@ -229,7 +229,7 @@ pub fn url_decode(t: &str) -> Option<String> {
     let mut i = 0;
     while i < b.len() {
         match b[i] {
-            b'%' if i + 2 < b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit() => {
+            b'%' if i + 3 <= b.len() && b[i + 1].is_ascii_hexdigit() && b[i + 2].is_ascii_hexdigit() => {
                 out.push(u8::from_str_radix(&t[i + 1..i + 3], 16).ok()?);
                 i += 3;
             }
@@ -394,5 +394,25 @@ mod tests {
         assert_eq!(escapes, 6);
         assert_eq!(analyze("100% sure, 50% maybe", false), None);
         assert_eq!(transform("a%20b%20c%20d", "decode").unwrap(), "a b c d");
+        assert_eq!(url_decode("a%20b%3D").as_deref(), Some("a b="));
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("jwt", |t| { let _ = jwt(t); }),
+            ("b64", |t| { let _ = b64(t); }),
+            ("time", |t| { let _ = time(t); }),
+            ("iso", |t| { let _ = iso(t); }),
+            ("color", |t| { let _ = color(t); }),
+            ("json", |t| { let _ = json(t); }),
+            ("url_encoded", |t| { let _ = url_encoded(t); }),
+            ("url_decode", |t| { let _ = url_decode(t); }),
+            ("analyze", |t| { let _ = analyze(t, false); for op in ["pretty", "minify", "decode"] { let _ = transform(t, op); } let _ = reformat(t, true); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

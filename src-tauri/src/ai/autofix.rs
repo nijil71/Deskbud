@@ -166,6 +166,10 @@ fn last_word(buf: &[char]) -> Option<(String, bool)> {
     }
     let before: String = buf[..start].iter().collect();
     let t = before.trim_end();
+    // "for i in", "int i =": code, in a plain box
+    if w == ['i'] && ["for", "int", "let", "var", "const", "while"].contains(&t.rsplit(|c: char| !c.is_alphanumeric()).next().unwrap_or("")) {
+        return None;
+    }
     let sentence_start = t.ends_with(['.', '?', '!']) && start > 0;
     Some((w.iter().collect(), sentence_start))
 }
@@ -383,16 +387,32 @@ fn allowed_here(fg: isize, cache: &mut (isize, bool)) -> bool {
         let exe = crate::win::foreground().map(|w| crate::win::process_name(w.pid)).unwrap_or_default();
         *cache = (fg, APPS.contains(&exe.as_str()));
     }
-    cache.1 && !password_box()
+    // (a tab can turn into a remote desktop in the same window: looked at each time)
+    cache.1 && !crate::win::remote_window(fg) && types_english(fg) && !hands_off_box()
 }
 
-fn password_box() -> bool {
+/// The keyboard is set to English there: a German or French word isn't a typo.
+fn types_english(fg: isize) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let lang = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(windows::Win32::Foundation::HWND(fg as *mut _), None)) }.0 as usize & 0x3FF;
+    lang == 0x09
+}
+
+/// The code boxes of the web's editors (Monaco, CodeMirror, Ace), by the class of the box.
+fn code_box(class: &str) -> bool {
+    let c = class.to_lowercase();
+    ["monaco", "inputarea", "native-edit-context", "cm-content", "codemirror", "ace_text-input"].iter().any(|k| c.contains(k))
+}
+
+/// A password, or code: not a place to fix words.
+fn hands_off_box() -> bool {
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
     unsafe {
         let Ok(auto) = CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) else { return false };
         let Ok(el) = auto.GetFocusedElement() else { return false };
-        el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true)
+        el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true) || el.CurrentClassName().is_ok_and(|c| code_box(&c.to_string()))
     }
 }
 
@@ -505,6 +525,10 @@ mod tests {
         assert_eq!(last_word(&b("see a/teh")), None);
         assert_eq!(last_word(&b("v2teh")), None);
         assert_eq!(last_word(&b("hi ")), None);
+        assert_eq!(last_word(&b("so i")), Some(("i".into(), false)));
+        assert_eq!(last_word(&b("for i")), None);
+        assert_eq!(last_word(&b("for (let i")), None);
+        assert!(code_box("inputarea monaco-mouse-cursor-text") && code_box("cm-content") && !code_box("editable") && !code_box(""));
     }
 
     #[test]

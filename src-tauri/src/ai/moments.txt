@@ -1,0 +1,266 @@
+# The moments an automation can wait for, as people say them (when.rs reads this).
+# <group>: any of its ways. a/b_c: "a" or "b c". word?: or not. {of} {app} {folder}: your own words.
+# {n}: a number up to 100. {span}: a length of time. The longest match wins, then the first one here.
+
+= the /the/my/a/an/any/this/that/your/our/some/new/a_new/the_new/my_new/another/the_next/all_my/all_the/one_of_my
+= done finishes/finished/is_finished/is_done/done/completes/completed/is_complete/is_completed/has_finished/has_completed/has_ended/ends/ended/is_over/is_through/are_done/are_finished/are_over/is_up/finish/end/complete/is_all_done
+= pc pc/computer/laptop/machine/screen/windows/system/workstation/desktop/notebook
+= comes lands/land/appears/arrives/shows_up/comes_in/comes/is_added/is_saved/is_put/gets_added/gets_saved/turns_up/pops_up/gets_put/is_dropped/goes/drops
+= in in/into/on/onto/to/inside
+= who i/we/someone/somebody/anyone/anybody/he/she
+= anyone someone/somebody/anyone/anybody
+= shot screenshot/screen_shot/snip/screen_grab/screengrab/capture/screen_capture
+= call call/meeting/video_call/zoom_call/teams_call/zoom/zoom_meeting/teams_meeting/google_meet/video_meeting/phone_call/huddle/standup/stand_up
+= msg message/messages/text/dm/ping/texts/chat_message/reply
+= mail email/mail/emails/e_mail
+= power charger/laptop/pc/computer/power/power_cable/cable/plug/power_cord/charging_cable/it/adapter/mains
+= usb usb/usb_stick/usb_drive/usb_key/flash_drive/pen_drive/pendrive/memory_stick/thumb_drive/external_drive/hard_drive/external_hard_drive/sd_card/memory_card/drive/stick/card/disk/external_disk
+= phones headphones/head_phones/headphone/headset/earbuds/earphones/airpods/ear_buds/buds/earpods
+= monitor monitor/second_monitor/external_monitor/second_screen/external_screen/other_screen/other_monitor/big_screen/display/external_display/projector/hdmi/hdmi_cable/tv/dock/docking_station/2nd_screen/2nd_monitor
+= net internet/wifi/wi_fi/connection/network/internet_connection/web
+= wlan wifi/network/wi_fi/hotspot
+= seen says/say/shows/show/displays/reads/is_showing/is_saying
+= page it/this_page/the_page/the_screen/the_window/my_screen/this_window/this/the_site/the_website
+= job render/rendering/export/exporting/compile/compiling/encoding/encode/conversion/backup/back_up/install/installation/installer/update/training/scan/job/script/processing/simulation/copying/build
+= bat battery/battery_level/laptop_battery/laptop/charge/pc/battery_percentage
+= cc claude/claude_code/cloud_code
+= writes messages/texts/pings/dms/writes/replies/answers/writes_to/writes_back/replies_to/texts_back/pings_back/messaged/texted/replied
+= falls drops/falls/goes/gets/is/dips/runs/sinks/dropped
+= gone away/idle/gone/afk/not_here/away_from_my_desk/away_from_the_desk/away_from_my_pc/away_from_the_pc/away_from_the_computer/away_from_my_computer/gone_from_my_desk/not_at_my_desk/not_at_my_computer/not_at_the_pc/not_at_my_pc/not_at_the_computer
+= leaves walk_away/step_away/go_away/get_up/walk_off/step_out/walks_away/steps_away/go_afk/step_off
+= returns get_back/come_back/return/comes_back/gets_back/returns/am_back/go_back
+
+# calls
+call_start: <the> <call> starts/begins/started
+call_start: <who> join/joins/start/starts/answer/take/accept/enter <the> <call>
+call_start: <who> get/go/hop/jump on/into/in/onto <the> <call>
+call_start: <who> pick/pick_up <the> <call> up?
+call_start: im/were/i_am/we_are on/in/into <the> <call>
+call_start: <who> pick up
+call_end: <the> <call> <done>
+call_end: <who> hang/hangs up
+call_end: <who> leave/leaves/finish/end/ends/quit/exit <the> <call>
+call_end: <who> get/come/hop off/out_of <the> <call>
+call_end: im/were/i_am/ive done/finished/through with? <the> <call>
+call_end: im/were/i_am off <the> <call>
+meeting: <the> <call> is about to start/begin
+meeting: <the> <call> is starting soon
+meeting: <who> have <the> <call> in {span}
+meeting: <the> <call> is/starts in {span}
+# Claude, GitHub, focus
+claude_done: <cc> <done>
+claude_done: <cc> <done> working/coding/running
+claude_done: <cc> finishes/completes/is_done_with/has_finished/finished/is_finished_with <the> task/job/session/work/coding
+claude_done: <cc> stops
+claude_asks: <cc> needs/wants me/permission/input/my_input/an_answer/something/approval/my_answer/my_permission
+claude_asks: <cc> asks/ask me? something/a_question/anything/for_permission/for_something
+claude_asks: <cc> asks me?
+claude_asks: <cc> has a_question/something_to_ask for? me?
+claude_asks: <cc> is waiting for? me?
+ci_fail: <the> build/checks/check/ci/pipeline/github_action/github_actions/actions/workflow/tests/pull_request/pr fails/fail/failed/breaks/break/is_broken/is_red/goes_red on/in? github?
+ci_fail: <the> build/pull_request/pr fails its/the? checks/tests?
+ci_fail: <the> checks/tests/check fails/fail/failed on <the> pull_request/pr/github
+review: <who> asks/requests/wants/needs/ask me/for/for_a/for_my/my/a/me_for_a/me_for review on? github?
+review: <who> asks/wants/needs me/me_to review something/it/their_code/a_pull_request? on? github?
+review: <who> get/receive <the> review request on? github?
+review: <the> pull_request/pr needs my review
+review: im asked/requested to/as review/a_reviewer something? on? github?
+focus_end: <the> focus/pomodoro/focus_round/focus_session/focus_timer/focus_time/focus_block/pomodoro_timer/pomodoro_session <done>
+focus_end: <who> finish/end <the> focus/pomodoro/focus_round/focus_session/focus_time
+# files
+screenshot: <who> take/grab/make/capture/takes <the> <shot>
+screenshot: <who> snip/screenshot something?
+screenshot: <the> <shot> is/gets taken/saved/made
+download: <the> download/downloads/downloading/file <done> downloading?
+download: it/that/this/its/something/anything/everything <done> downloading
+download: something/anything/a_file/a_new_file downloads/downloaded/is_downloaded/gets_downloaded/has_downloaded
+download: <who> download something/anything/a_file/files
+download: <who> download <the> {of}
+download: <the> {of} <done> downloading
+download: <the> {of} download <done>
+download: <the> {of} downloads/downloaded/is_downloaded/gets_downloaded/has_downloaded
+download: <the> {of} <comes> <in> <the> downloads/download folder?
+download: theres/there_is <the> {of} <in> <the> downloads folder?
+download: <who> get <the> {of} <in> <the> downloads folder?
+file: <the> {of} <comes> <in> <the> {folder} folder?
+file: theres/there_is <the> {of} <in> <the> {folder} folder
+file: theres/there_is <the> {of} on/in <the> desktop/documents/pictures
+file: <who> save/saves/put/puts/drop/drops/add/adds/copy/copies/move/moves <the> {of} <in> <the> {folder} folder?
+# messages
+message: <who> get/receive/got <the> <msg> from {of} on/in/over {app}
+message: <who> get/receive/got <the> <msg> from {of}
+message: <who> get/receive/got <the> <msg> on/in {app}
+message: <who> get/receive/got <the> {app} <msg> from {of}
+message: <who> get/receive/got <the> {app} <msg>
+message: <who> get/receive/got <the> <msg>
+message: <anyone> <writes> me/back? on/in/over {app}
+message: <anyone> <writes> me/back?
+message: {of} <writes> me/back/me_back/us? on/in/over {app}
+message: {of} <writes> me/back/me_back/us?
+message: {of} sends/sent me? <the> <msg> on/in/over {app}
+message: {of} sends/sent me? <the> <msg>
+message: <the> <msg> from {of} <comes> on/in {app}
+message: <the> <msg> from {of} <comes>
+message: <the> <msg> <comes> on/in/from {app}
+message: <the> <msg> <comes>
+message: <the> <msg> <comes> from {of}
+message: theres/there_is <the> <msg> from {of}
+message: <the> {app} <msg> <comes>
+mail: <who> get/receive/got <the> <mail> from/about {of}
+mail: <who> get/receive/got <the> <mail>
+mail: <anyone> emails/mails me?
+mail: {of} emails/mails me/us?
+mail: {of} replies/answers to? my email/mail
+mail: {of} sends/writes/sent me? <the> <mail>
+mail: <the> <mail> from/about {of} <comes>
+mail: <the> <mail> <comes> from/about {of}
+mail: <the> <mail> <comes>
+mail: theres/there_is <the> <mail> from/about {of}
+mail: theres/there_is <the> <mail> with {of} in the subject
+mail: theres/there_is <the> <mail>
+# power
+battery_low: <the> <bat> <falls> below/under/down_to/less_than/to/beneath {n}
+battery_low: <the> <bat> has less_than/under {n} left?
+battery_low: theres/there_is less_than/only/under {n} battery/charge? left?
+battery_low: <the> <bat> is/gets/runs/goes/is_running/is_getting low/nearly_empty/almost_empty/almost_dead/nearly_dead/about_to_die/dying/weak/nearly_out/empty
+battery_low: im/were running/almost/nearly/running_low out/low? of/on battery/power
+battery_low: im/i_am below/under/down_to {n} battery?
+battery_at: <the> <bat> hits/reaches/gets_to/is_at/gets_up_to/charges_to/is_charged_to/goes_to/goes_above/goes_over/is_above/is_over/climbs_to/reached/gets_above/charges_up_to {n} and_charging?
+battery_at: im/its/i_am at/on {n} battery/charge?
+battery_full: it/its charges/charged/charged_up/charges_up/gets_to/reaches/hits/charging to? {n}
+battery_full: <the> <bat> is/gets charged to/up_to {n}
+battery_full: charging hits/reaches/gets_to {n}
+battery_full: <the> <bat> is/gets fully? charged/full/topped_up
+battery_full: its/it_is fully? charged/full/done_charging/finished_charging
+battery_full: charging/the_charging <done>
+plugged: <who> plug/plugs/put <the> <power> in
+plugged: <who> plug/plugs in <the> <power>
+plugged: <who> plug/plugs in
+plugged: <who> connect <the> <power>
+plugged: <the> <power> is/gets plugged_in/connected
+plugged: <the> <power> goes/comes in
+plugged: it/the_laptop/my_laptop starts charging
+plugged: its/im plugged in
+plugged: power/the_power comes_back/is_back/returns
+plugged: <who> put it/the_laptop/my_laptop/the_pc on charge/the_charger
+plugged: <who> start charging
+unplugged: <who> unplug/unplugs/disconnect/remove <the> <power>
+unplugged: <who> pull/take <the> <power> out
+unplugged: <who> pull/take out <the> <power>
+unplugged: <the> <power> is/gets/comes unplugged/disconnected/removed/out/taken_out/pulled_out
+unplugged: it/the_laptop/my_laptop stops charging
+unplugged: <the> laptop/pc/computer is/goes/runs/running/switches/is_running on/to battery power?
+unplugged: im/its/i_am running? on battery power?
+unplugged: <who> pull <the> plug
+unplugged: <who> take it/the_laptop/my_laptop off charge/the_charger
+unplugged: <the> power goes_out/cuts_out/fails
+unplugged: <who> unplug
+# being there
+lock: <who> lock/locks <the> <pc> up?
+lock: <the> <pc> locks/is_locked/gets_locked
+lock: <who> lock/lock_up/press_windows_l/press_win_l
+unlock: <who> unlock/unlocks <the> <pc>
+unlock: <the> <pc> unlocks/is_unlocked/gets_unlocked
+unlock: <who> unlock/log_back_in/sign_back_in/log_back_on/enter_my_pin/log_in/sign_in/log_on
+away: im/ive_been/i_am/i_have_been <gone> for {span}
+away: <the> <pc> is/sits/has_been idle/unused/untouched/left_alone for {span}
+away: nobody/noone/no_one touches/uses/is_using/is_at/has_touched/touched <the> <pc> for {span}
+away: <who> dont/havent/havent_been/do_not/have_not/didnt use/touch/used/touched/using <the> <pc> for {span}
+away: theres/there_is no activity/movement/input for {span}
+away: <who> leave/leaves/step_away_from/walk_away_from/go_away_from/get_up_from/am_away_from <the> desk/pc/computer/laptop
+away: <who> leave/leaves/step_away_from/walk_away_from/go_away_from/get_up_from/am_away_from <the> desk/pc/computer/laptop for {span}
+away: <who> <leaves> for {span}
+away: <who> <leaves>
+away: im/i_am <gone>
+away: <who> go/leave for/to/on <the> lunch/break/walk/coffee
+away: <the> <pc> is/goes idle
+back: im/i_am back
+back: im/i_am back at/to/on <the> desk/pc/computer/laptop
+back: im/i_am back from/after <the> lunch/break/meeting/walk/coffee
+back: <who> <returns>
+back: <who> <returns> to/at <the> desk/pc/computer/laptop/keyboard
+back: <who> <returns> from/after <the> lunch/break/walk/meeting/coffee
+back: <who> sit/sits/sit_back down again?
+back: <who> sit/sits/sit_back down at/on? <the> desk/pc/computer/laptop
+back: <who> touch/move the mouse again?
+startup: <who> turn/switch/power <the> <pc> on
+startup: <who> turn/switch/power on <the> <pc>
+startup: <who> start/boot <the> pc/computer/laptop/machine/windows up?
+startup: <who> boot/start up <the> pc/computer/laptop/machine
+startup: <who> boot up
+startup: <the> <pc> starts/boots/turns_on/boots_up/starts_up/comes_on/switches_on/is_turned_on
+startup: <who> first log/sign in/on
+# things plugged in
+headphones: <who> plug/put/connect/pop/plugs <the> <phones> in/on?
+headphones: <who> plug_in/put_on/wear <the> <phones>
+headphones: <the> <phones> is/are/get/gets/go/goes connected/plugged_in/in/on
+headphones: <the> <phones> connect/connects
+headphones_out: <who> unplug/disconnect/remove <the> <phones>
+headphones_out: <who> take/pull <the> <phones> off/out
+headphones_out: <who> take/pull off/out <the> <phones>
+headphones_out: <the> <phones> is/are/get/gets/come/comes disconnected/unplugged/out/off
+headphones_out: <the> <phones> disconnect/disconnects
+screen_in: <who> plug/hook/connect <the> <monitor> in/up?
+screen_in: <who> plug_in/hook_up/connect_to <the> <monitor>
+screen_in: <the> <monitor> is/gets connected/plugged_in
+screen_in: <the> <monitor> connects
+screen_in: <who> dock/docks
+screen_in: <who> dock/docks <the> laptop/pc
+screen_out: <who> unplug/disconnect <the> <monitor>
+screen_out: <who> pull/take <the> <monitor> out
+screen_out: <who> pull/take out <the> <monitor>
+screen_out: <the> <monitor> is/gets/goes/comes disconnected/unplugged/away/off/out
+screen_out: <the> <monitor> disconnects
+screen_out: <who> undock/undocks
+screen_out: <who> undock/undocks <the> laptop/pc
+screen_out: <who> take <the> laptop/pc off the dock
+usb: <who> plug/put/stick/insert/connect/plugs/pop <the> <usb> in?
+usb: <who> plug/put/stick in <the> <usb>
+usb: <the> <usb> is/gets plugged_in/connected/inserted/put_in
+usb: <the> <usb> goes_in/connects
+# the network
+wifi: <who> connect/connects to <the> {of} <wlan>
+wifi: <who> join/joins/get_on <the> {of} <wlan>
+wifi: im/i_am on/connected_to <the> {of} <wlan>
+wifi: <the> <wlan> is {of}
+wifi: <the> <pc> connects/connects_to <the> {of} <wlan>
+wifi: <who> get/arrive to/at/into/in <the> {place}
+wifi: <who> get/arrive/come/reach {home}
+wifi: im/i_am at/in <the> {place}
+offline: <the> <net> drops/goes_down/goes_out/is_gone/goes_away/stops_working/dies/cuts_out/is_down/disconnects/drops_out/goes_off/goes/fails/stops
+offline: <who> lose/loses <the> <net>
+offline: im/were/i_go/we_go/i_am offline
+offline: theres/there_is no <net>
+online: <the> <net> is_back/comes_back/returns/gets_back/is_back_up/comes_back_up/comes_back_on/is_up/works/is_working/reconnects again/on/up?
+online: im/were/i_get/i_am/im_back/i_come_back online again?
+online: <who> have <the> <net> again/back
+# the rest
+copy: <who> copy/copied/copies something/anything
+copy: <who> copy/copied/copies <the> {of}
+copy: theres/there_is <the> {of} on/in <the> clipboard
+quiet: <the> <job> <done>
+quiet: <the> <pc> is/goes/gets quiet/done/finished
+quiet: <the> <pc> finishes/finished/is_done/is_done_with what/whatever its/it_is/its_been doing/running
+quiet: everything is done/finished running?
+quiet: <the> update is installed
+phrase: <who> say/says/type/tell_you/shout/yell {said}
+phrase: you hear {said}
+phrase: you hear me say {said}
+screen: <the> {app} <seen> {of}
+screen: <page> <seen> {of} in/on {app}
+screen: <page> <seen> {of}
+screen: you/i see {of} in/on {app}
+screen: you/i see {of}
+screen: the word/words/text {of} appears/appear/shows_up/show_up/comes_up/pops_up in/on {app}
+screen: the word/words/text {of} appears/appear/shows_up/show_up/comes_up/pops_up
+screen: {of} appears/shows_up/comes_up/pops_up in/on {app}
+app_open: <who> open/start/launch/run/opens/starts/launches/fire_up/bring_up/boot_up/go_into/switch_to/open_up <the> {app} app?
+app_open: im/i_am in {app}
+app_open: <the> {app} app/window? opens/starts/launches/is_opened/is_open/is_running/is_started/comes_up/is_launched/starts_up/opens_up
+app_close: <who> close/quit/exit/leave/closes/quits/kill/close_down/shut_down/shut <the> {app} app?
+app_close: im/i_am done/finished with {app}
+app_close: <the> {app} app/window? closes/quits/exits/crashes/shuts_down/shuts/is_closed/stops_running/stops/is_shut/dies
+message: <who> get/receive/got a/another/any {chat}
+message: <who> get/receive/got a/another/any {chat} from {of}
+away: {span} away/idle/of_nothing/of_no_activity/of_doing_nothing/of_being_away/without_me
+claude_done: claude/claude_code finishes/is_done_with/completes the/my/this/that {of}
