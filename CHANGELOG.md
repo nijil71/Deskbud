@@ -48,6 +48,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Claude usage no longer says "all of it left" when the figures are old: he says he doesn't know, and what it was.
 - Phone assistant: a question he had to ask while working on the PC now comes to your phone instead of the PC's screen, and answering one that leads to another no longer freezes it.
 - Phone assistant: screenshots work however you word them, "click allow" clicks it, and "close that tab" never closes the whole browser.
+- Phone assistant: "type yes and enter" and "type run the tests in claude" are typed on the PC as you wrote them, instead of being answered like chat. He finds the message box in the Claude app too, not only in VS Code, and makes sure a window really came to the front before he types.
 - Built-in characters have rounded sloping shoulders, short necks under raised collars, Kaito's curved fringe, and Sora's clean hoodie hem with collar headphones. The Character picker shows those live-rig drawings, labels Character and Skin, and centers imported pack thumbnails.
 
 ### Changed

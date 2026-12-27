@@ -1255,14 +1255,35 @@ pub(super) fn focus(h: isize) -> bool {
         if IsIconic(hwnd(h)).as_bool() {
             let _ = ShowWindow(hwnd(h), SW_RESTORE);
         }
-        if SetForegroundWindow(hwnd(h)).as_bool() {
+        // (Windows can say yes and leave it behind: only what's really in front counts)
+        if SetForegroundWindow(hwnd(h)).as_bool() && came_up(h) {
             return true;
         }
     }
-    if remote_in_front() {
-        return false;
+    for _ in 0..2 {
+        if remote_in_front() {
+            return false;
+        }
+        win::push_to_front(h);
+        if came_up(h) {
+            return true;
+        }
     }
-    win::bring_to_front(h)
+    false
+}
+/// It's in front, or a dialog of its own is, within a moment.
+fn came_up(h: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOTOWNER};
+    for i in 0..8 {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        let f = win::foreground_hwnd();
+        if f == h || f != 0 && unsafe { GetAncestor(hwnd(f), GA_ROOTOWNER) } == hwnd(h) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The window's visible frame vs its rect (Windows 10/11 windows have invisible resize borders).

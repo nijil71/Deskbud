@@ -2187,7 +2187,7 @@ fn on_screen(a: &screen::Act, f: &screen::Front, sure: bool) -> End {
     match screen::run(a, f, sure) {
         screen::Did::Done(t) => {
             // once in a conversation: "type" isn't needed again
-            let more = matches!(a, screen::Act::Write { send: false, .. }) && screen::dictating() && !KEPT.swap(true, Ordering::SeqCst);
+            let more = matches!(a, screen::Act::Write { send: false, .. }) && !for_phone() && screen::dictating() && !KEPT.swap(true, Ordering::SeqCst);
             End::Done(if more { format!("{t} Keep talking and I'll keep typing.") } else { t })
         }
         screen::Did::Cant(t) => End::Huh(t),

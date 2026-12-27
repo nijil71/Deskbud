@@ -472,7 +472,7 @@ fn handle(m: &Value, gen: u64) {
         }
     }
     // files by name, a spreadsheet question, a plugged-in tool (toolbox.rs)
-    if !text.starts_with('/') && !super::claude::conversing() {
+    if !text.starts_with('/') && !super::claude::conversing() && to_type(&text).is_none() {
         if let Some(t) = super::toolbox::hear(&text, true).and_then(|d| phone_did(m, d)) {
             remember(true, &text);
             if !t.is_empty() {
@@ -1116,7 +1116,7 @@ fn opens(text: &str) -> Option<(Opens, usize)> {
     let (t, screen) = on_which_screen(&super::voice::bare(text));
     // "type reddit.com on brave": its address bar is where that goes
     let t = match t.split_once(' ') {
-        Some((v, r)) if v.eq_ignore_ascii_case("type") && r.split(' ').next().is_some_and(|a| a.len() > 4 && a.contains('.') && !a.contains('@') && !a.ends_with('.')) && r.split(' ').count() <= 4 && r.contains(' ') => format!("open {r}"),
+        Some((_, r)) if types_address(&t) => format!("open {r}"),
         _ => t,
     };
     let p = super::callname::plain(&t);
@@ -1162,6 +1162,24 @@ fn window_called(name: &str) -> Option<super::control::AppWin> {
     super::control::called(name).into_iter().find(|w| !w.remote)
 }
 
+/// "type reddit.com on brave": its address bar is where that goes.
+fn types_address(t: &str) -> bool {
+    t.split_once(' ').is_some_and(|(v, r)| v.eq_ignore_ascii_case("type") && r.split(' ').next().is_some_and(|a| a.len() > 4 && a.contains('.') && !a.contains('@') && !a.ends_with('.')) && r.split(' ').count() <= 4 && r.contains(' '))
+}
+/// An order to type on the PC. Not the task you were asked for, nor "type errors in foo.rs" in a talk
+/// with Claude.
+fn to_type(text: &str) -> Option<super::screen::Act> {
+    if types_address(&super::voice::bare(text)) || super::claude::awaiting().is_some() {
+        return None;
+    }
+    let second = super::callname::plain(text).split(' ').nth(1).unwrap_or_default().to_string();
+    if ["error", "errors", "check", "checks", "checking", "safety", "hints", "annotations", "system"].contains(&second.as_str()) && super::claude::conversing() {
+        return None;
+    }
+    let open: Vec<String> = super::screen::front().map(|f| f.open).unwrap_or_default();
+    super::screen::typing_order(text, &open)
+}
+
 fn rules(text: &str, has_list: bool) -> Option<Plan> {
     let text = &text.replace(['’', '‘'], "'");
     let t: String = text.to_lowercase().chars().map(|c| if c.is_alphanumeric() || c.is_whitespace() || c == '/' { c } else { ' ' }).collect();
@@ -1186,6 +1204,11 @@ fn rules(text: &str, has_list: bool) -> Option<Plan> {
     // "don't close brave": nothing to do, and never the thing itself. (In a talk with Claude it's for it.)
     if super::orders::only_forbids(raw) && !super::claude::conversing() {
         return Some(Plan { say: "OK, I'll leave it as it is.".into(), ..Plan::new("reply") });
+    }
+    // "type yes and enter", "type run the tests in claude": those words, typed on the PC. (Before Claude's
+    // own rule: "run" in what you're typing isn't an order to start it.)
+    if to_type(raw).is_some() {
+        return Some(Plan::with_text("type", raw));
     }
     // Claude Code: "ask claude to fix the build", "stop claude", or the task it asked for (claude.rs)
     if super::claude::claims(raw) && !(has_list && ordinal(text).is_some()) {
@@ -2139,6 +2162,16 @@ fn run(m: &Value, p: &Plan) {
                 reply_done(m, &t);
             }
         }
+        "type" => {
+            if win::is_locked() {
+                return reply_to(m, "The PC is locked, so I can't type anything until you unlock it.");
+            }
+            let Some(act) = to_type(&p.text) else { return operate(m, p) };
+            if let Some(t) = phone_did(m, super::tasks::Did::Screen(act)) {
+                super::screen::dictated(); // (what's said at the PC next isn't more of it)
+                reply_done(m, &t);
+            }
+        }
         "status" => reply_to(m, &status(&p.ask)),
         "clipboard_get" => match win::clipboard_text() {
             Some((_, f)) if f.private() => reply_to(m, "What's copied is marked private (a password manager, say), so I won't send it."),
@@ -2418,6 +2451,7 @@ const HELP: &str = "Ask me in your own words, by text or voice note. For example
 • how many apps are open?\n\
 • screenshot, screenshot of screen 2, screenshot of chrome\n\
 • click save, press escape, close the gmail tab\n\
+• type yes and enter, type run the tests in claude and send it\n\
 • how much claude usage is left? (or /usage)\n\
 • battery\n\
 • what did I copy?\n\
@@ -4709,6 +4743,15 @@ mod tests {
         assert_eq!(rules("last thing Rahul sent", false), None);
         assert_eq!(rules("open chrome", false), None);
         assert_eq!(rules("last one", false), None);
+    }
+
+    #[test]
+    fn rules_typing_is_typed() {
+        for t in ["Type yes", "In the text box type yes and enter", "type run the tests in claude", "type stop claude and enter"] {
+            assert_eq!(rules(t, false).map(|p| p.tool).as_deref(), Some("type"), "{t}");
+        }
+        assert_eq!(rules("ask claude to type the names", false).map(|p| p.tool).as_deref(), Some("claude"));
+        assert!(rules("type reddit.com on brave", false).is_none());
     }
 
     #[test]

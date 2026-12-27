@@ -1167,13 +1167,16 @@ pub fn send_ctrl_v() {
 /// Call it before set_focus: once we're in front, set_focus skips its own trick.
 pub fn bring_to_front(hwnd: isize) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
+    let h = HWND(hwnd as *mut c_void);
+    unsafe { GetForegroundWindow() == h || SetForegroundWindow(h).as_bool() || push_to_front(hwnd) }
+}
+/// The keystroke half of bring_to_front, for when asking nicely did nothing.
+pub fn push_to_front(hwnd: isize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
     const VK_MENU: u16 = 0x12;
     const VK_NOTHING: u16 = 0xE8;
     let h = HWND(hwnd as *mut c_void);
     unsafe {
-        if GetForegroundWindow() == h || SetForegroundWindow(h).as_bool() {
-            return true;
-        }
         let seq = [vk_input(VK_MENU, false), vk_input(VK_NOTHING, false), vk_input(VK_NOTHING, true), vk_input(VK_MENU, true)];
         SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
         SetForegroundWindow(h).as_bool()

@@ -106,7 +106,7 @@ fn place<'a>(t: &'a str, open: &[String]) -> (&'a str, Option<String>) {
     let low = t.to_lowercase();
     const FIXED: &[(&str, &str)] = &[
         ("chat box", CHAT), ("chat", CHAT), ("message box", CHAT), ("prompt box", CHAT), ("prompt", CHAT), ("input box", CHAT), ("chat window", CHAT), ("copilot chat", CHAT), ("copilot", CHAT), ("search box", SEARCH), ("search bar", SEARCH), ("search field", SEARCH),
-        ("claude code session", "claude"), ("claude code chat", "claude"), ("claude code", "claude"), ("claude session", "claude"), ("claude chat", "claude"), ("claude", "claude"), ("cloud code", "claude"), ("cloud code session", "claude"),
+        ("claude code session", "claude"), ("claude code chat", "claude"), ("claude code", "claude"), ("claude session", "claude"), ("claude chat", "claude"), ("claude", "claude"), ("claude code text box", "claude"), ("claude text box", "claude"), ("claude's text box", "claude"), ("claude code's text box", "claude"), ("claude code box", "claude"), ("claude's box", "claude"), ("claude box", "claude"), ("claude app", "claude"), ("claude window", "claude"), ("cloud code", "claude"), ("cloud code session", "claude"),
         ("notepad", "notepad"), ("vs code", "vs code"), ("visual studio code", "vs code"), ("the terminal", "terminal"), ("word", "word"), ("excel", "excel"), ("outlook", "outlook"), ("teams", "teams"), ("slack", "slack"),
         ("whatsapp", "whatsapp"), ("chrome", "chrome"), ("brave", "brave"), ("edge", "edge"), ("notion", "notion"), ("discord", "discord"), ("telegram", "telegram"),
     ];
@@ -131,6 +131,78 @@ fn place<'a>(t: &'a str, open: &[String]) -> (&'a str, Option<String>) {
 /// Not an app but a box in the window in front.
 const CHAT: &str = "the chat box";
 const SEARCH: &str = "the search box";
+
+/// The box you'd mean by "the text box", from your phone: you can't see where the cursor is.
+const BOX: &str = "the text box";
+/// In the window in front, not an app to bring up.
+fn a_box(n: &str) -> bool {
+    [CHAT, SEARCH, BOX].contains(&n)
+}
+
+/// How you say it should go off, too.
+const SENDS: &[&str] = &["and send it", "and send", "and press enter", "and hit enter", "then press enter", "then hit enter", "then send it", "and enter", "and submit it", "and submit", "and send this", "and send the message"];
+
+/// "Type yes and enter", "in the text box type yes", "type run the tests in Claude": a message from your
+/// phone that is an order to type, whatever the words themselves say. None: something else, or typing
+/// and then another job, which takes a plan.
+pub fn typing_order(said: &str, open: &[String]) -> Option<Act> {
+    let mut t = said.trim();
+    while let Some(r) = cut(t, &["please", "can you", "could you", "ok", "okay", "hey", "buddy", "now", "just", "and", "then"]) {
+        t = r;
+    }
+    const BOXES: &[&str] = &["text box", "textbox", "text field", "box", "input"];
+    let named = |w: &str| -> Option<String> {
+        let w = cut(w, &["the", "my", "this", "that"]).unwrap_or(w).trim_matches([',', ':', ' ']);
+        if BOXES.iter().any(|b| w.eq_ignore_ascii_case(b)) {
+            return Some(BOX.into());
+        }
+        let probe = format!("x in {w}");
+        let (x, into) = place(&probe, open);
+        into.filter(|_| x == "x")
+    };
+    // "in the text box type yes": where comes first
+    let mut into = None;
+    if let Some(r) = cut(t, &["in", "into", "on", "inside"]) {
+        let at = r.to_ascii_lowercase().find(" type ").filter(|i| r[..*i].split_whitespace().count() <= 6)?;
+        into = Some(named(&r[..at])?);
+        t = &r[at + 1..];
+    }
+    let p = plain(t);
+    if cut(t, &["type"]).is_none() && p != "type" || p.starts_with("type of ") || p.starts_with("type a blood") {
+        return None;
+    }
+    // "type yes in the text box and enter", "type yes and enter in the text box"
+    let (mut body, mut go) = (t.to_string(), false);
+    for _ in 0..2 {
+        if let Some(x) = cut_end(&body, SENDS).filter(|x| x.contains(' ')) {
+            (body, go) = (x.to_string(), true);
+        }
+        let end = BOXES.iter().flat_map(|b| ["in the ", "in this ", "in ", "into the "].map(|p| format!("{p}{b}"))).find_map(|e| cut_end(&body, &[&e]).filter(|x| x.contains(' ')).map(str::to_string));
+        if let Some(x) = end.filter(|_| into.is_none()) {
+            (body, into) = (x, Some(BOX.into()));
+        }
+    }
+    match writing(&body, open)? {
+        Act::Write { mut text, into: own, mut send, lead } => {
+            if let Some(x) = cut_end(&text, SENDS).map(str::to_string) {
+                (text, send) = (x, true);
+            }
+            let into = own.or(into);
+            // "type hello in Notepad and save it": two jobs (to Claude or a chat, it's all your words)
+            let chat = into.as_deref().is_some_and(|n| n == "claude" || n == CHAT);
+            let then = |t: &str| [" and ", " then "].iter().filter_map(|j| t.rfind(j).map(|i| i + j.len())).max().is_some_and(|i| {
+                let w = plain(&t[i..]);
+                w.split(' ').count() <= 5 && ["save", "close", "click", "press", "open", "minimize", "copy", "select", "delete"].contains(&w.split(' ').next().unwrap_or_default())
+            });
+            if !chat && then(&text) {
+                return None;
+            }
+            Some(Act::Write { text, into, send: send || go, lead })
+        }
+        a @ Act::WriteWhat(_) => Some(a),
+        _ => None,
+    }
+}
 
 const WRITES: &[&str] = &["type in", "type out", "type down", "type", "write down", "write", "enter the text", "dictate", "put in"];
 
@@ -163,7 +235,7 @@ fn writing(t: &str, open: &[String]) -> Option<Act> {
         }
     }
     let mut send = false;
-    if let Some(x) = cut_end(r, &["and send it", "and send", "and press enter", "and hit enter", "then press enter", "then hit enter", "then send it", "and enter", "and submit it", "and submit", "and send this", "and send the message"]) {
+    if let Some(x) = cut_end(r, SENDS) {
         (r, send) = (x, true);
     }
     if into.is_none() {
@@ -496,6 +568,8 @@ enum Spot {
     Claude,
     Chat,
     Search,
+    /// the message box beside your code, else where the cursor is
+    Box,
 }
 
 /// Put words where the cursor is. `claude`: in Claude Code's own box, wherever the cursor was.
@@ -784,10 +858,11 @@ fn enter(h: isize, spot: Spot) -> Result<(), String> {
         Spot::Claude => claude_box(h),
         Spot::Chat => ui::focus_kind(h, false),
         Spot::Search => ui::focus_kind(h, true),
+        Spot::Box => code_editor(h) && ui::focus_kind(h, false) || ready_to_type(h),
         Spot::Cursor => true,
     };
     if !there {
-        return Err(format!("I can't find {}. Click in it once and ask me again.", match spot { Spot::Claude => "Claude's message box", Spot::Search => "a search box here", _ => "a message box here" }));
+        return Err(format!("I can't find {}. Click in it once and ask me again.", match spot { Spot::Claude => "Claude's message box", Spot::Search => "a search box here", Spot::Box => "a text box here", _ => "a message box here" }));
     }
     if spot == Spot::Cursor && !ready_to_type(h) {
         return Err("Your cursor isn't in a text box. Click where you want it and ask me again.".into());
@@ -844,6 +919,10 @@ pub fn type_here(h: Option<isize>, words: &str) -> String {
 /// The cursor in Claude's message box: it has a name of its own, and in VS Code a command puts the
 /// cursor there (its shortcut takes it out again when it's there already, the command doesn't).
 fn claude_box(h: isize) -> bool {
+    // the Claude app calls it "Prompt", and has no other box to mistake for it
+    if exe_of(h) == "claude" {
+        return ui::focus_kind(h, false);
+    }
     if ui::focus_box(h, "Message input") {
         return true;
     }
@@ -914,19 +993,20 @@ pub fn run(a: &Act, f: &Front, sure: bool) -> Did {
         Act::Where => "where",
         Act::CloseTab => "close tab",
     }));
-    if f.remote && !(matches!(a, Act::Where | Act::WriteWhat(_)) || matches!(a, Act::Write { into: Some(n), .. } | Act::Compose { into: Some(n), .. } | Act::Edit { into: Some(n), .. } | Act::Reword { into: Some(n), .. } if n != CHAT && n != SEARCH)) {
+    if f.remote && !(matches!(a, Act::Where | Act::WriteWhat(_)) || matches!(a, Act::Write { into: Some(n), .. } | Act::Compose { into: Some(n), .. } | Act::Edit { into: Some(n), .. } | Act::Reword { into: Some(n), .. } if !a_box(n))) {
         return Did::Cant("That's a remote desktop, and I never touch those.".into());
     }
     let at = |into: &Option<String>| match into {
         Some(n) if n == CHAT => Ok((f.hwnd, Spot::Chat)),
         Some(n) if n == SEARCH => Ok((f.hwnd, Spot::Search)),
+        Some(n) if n == BOX => Ok((f.hwnd, Spot::Box)),
         Some(n) => bring(n).map(|h| (h, if n == "claude" { Spot::Claude } else { Spot::Cursor })),
         None => Ok((f.hwnd, Spot::Cursor)),
     };
     match a {
         Act::WriteWhat(l) => Did::What(*l),
         // a message to whatever chat happens to be open there: you get to see which one first
-        Act::Write { into: Some(n), send: true, text, .. } if !sure && n != "claude" && n != CHAT && n != SEARCH && !f.exe.contains(n.as_str()) && !f.app.to_lowercase().contains(n.as_str()) => {
+        Act::Write { into: Some(n), send: true, text, .. } if !sure && n != "claude" && !a_box(n) && !f.exe.contains(n.as_str()) && !f.app.to_lowercase().contains(n.as_str()) => {
             Did::Sure(format!("Type “{}” in {n} and send it?", text.chars().take(80).collect::<String>()), a.clone())
         }
         Act::Write { text, into, send, lead } => match at(into) {
@@ -1270,6 +1350,38 @@ mod tests {
             ("write a poem about rain in Notepad", Some(Act::Compose { ask: "a poem about rain".into(), into: Some("notepad".into()) })),
         ] {
             assert_eq!(parse(t, &code), want, "{t}");
+        }
+    }
+
+    #[test]
+    fn typing_from_the_phone() {
+        let o = |t: &str| typing_order(t, &["figma".into()]);
+        for (t, want) in [
+            ("Type yes", w("yes", None, false)),
+            ("type yes and enter", w("yes", None, true)),
+            ("In the text box type yes and enter", w("yes", Some(BOX), true)),
+            ("in the text box, type yes", w("yes", Some(BOX), false)),
+            ("type yes in the text box and enter", w("yes", Some(BOX), true)),
+            ("type yes and enter in the text box", w("yes", Some(BOX), true)),
+            ("please type run the tests in claude", w("run the tests", Some("claude"), false)),
+            ("In the Claude Code text box type fix it and open a PR and send it", w("fix it and open a PR", Some("claude"), true)),
+            ("type make it blue in claude and press enter", w("make it blue", Some("claude"), true)),
+            ("in figma type hello", w("hello", Some("figma"), false)),
+            ("type see you now", w("see you now", None, false)),
+            ("type is it done?", w("is it done?", None, false)),
+            ("type", Some(Act::WriteWhat(Lead::On))),
+            // another job after it, a place he doesn't know, or no order to type
+            ("type hello in notepad and save it", None),
+            ("type hello and open chrome", None),
+            ("in the morning type hello", None),
+            ("in downloads find the invoice", None),
+            ("type of file I sent", None),
+            ("what did you type", None),
+            ("write a test for the login", None),
+            ("ask claude to type the names", None),
+            ("in größe type 5", None),
+        ] {
+            assert_eq!(o(t), want, "{t}");
         }
     }
 

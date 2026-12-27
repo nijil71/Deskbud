@@ -64,6 +64,7 @@ API keys are never stored in Deskbud's settings. Each is encrypted with Windows 
 - **See the screen.** `screenshot`, “screenshot of screen 2” or “screenshot of chrome”, however you type it. Under the picture: **Again**, one button per screen, and, when a question is up on the PC, its own buttons (**Save**, **Don't save**…) to answer it from your phone. After it opens, clicks or closes something, **📸 See it** shows you how that looks.
 - **Do one thing, then show me.** “Open gmail on brave and send me a screenshot”, “open vs code on screen 2”.
 - **Click by name.** “click allow”, “press escape”, “close the gmail tab”, in the window in front.
+- **Type.** “type yes and enter”, “in the text box type yes”, “type run the tests in claude and send it”. The words go in as you wrote them, on the PC's screen, so it has to be unlocked. “In claude” is the chat that's open in the Claude app or VS Code; `claude: …` starts a run of its own instead.
 - **Ask what's open.** “What tabs are open in chrome?”, “how much claude usage is left?” (or `/usage`).
 
 ## Safety rules for the phone assistant
