@@ -15,6 +15,7 @@ import { registerDesk } from "./buddy/anims/desk";
 import { registerPlace } from "./buddy/anims/place";
 import { wireDesk } from "./ui/deskwatch";
 import { Helpers } from "./ui/helpers";
+import { AttentionHud } from "./ui/attention";
 import { rhythm } from "./services/rhythm";
 import { offerDownload, setupDrop } from "./ui/drop";
 import { Shelf } from "./ui/shelf";
@@ -70,6 +71,7 @@ registerPlace(buddy);
 const ui = new Overlay(stage, buddy);
 /** a little helper beside him for each Claude Code session he isn't acting out himself */
 const helpers = new Helpers(stage, ui);
+const attention = new AttentionHud(stage, ui, buddy, { openDay: () => openPanel("day") });
 // actions speak through here: reactions may be silenced, and carry their suggestion key
 buddy.say = (text, opts = {}) => {
   if (buddy.silent) return;
@@ -1031,6 +1033,7 @@ buddy.onFrame = (dt) => {
   const stunt = STUNT_NAMES.has(buddy.actionName);
   if (stunt !== document.body.classList.contains("stunt")) document.body.classList.toggle("stunt", stunt);
   ui.place();
+  attention.place();
   hitAcc += dt;
   if (hitAcc > 0.1) { hitAcc = 0; buddy.syncHitbox(ui.interactiveRect(), buddy.dragging || !!down || ui.menuOpen); }
 };
@@ -1237,6 +1240,7 @@ async function boot() {
   // he acts out the session he follows; helpers hide while he's carried or flying
   brain.claudeNow = () => claude?.lead() ?? null;
   helpers.visible = () => settings.claudeShow && !buddy.dragging && buddy.world.surface.kind !== "air" && !buddy.hidden;
+  await attention.start().catch((e) => console.warn("attention inbox:", e));
   invoke("set_typing", { on: settings.play.typing }).catch(() => {});
   let wasInCall = false;
   await listen<Presence>("presence", (e) => {

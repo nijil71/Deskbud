@@ -28,6 +28,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Say no to Claude from your phone and tell it what to do instead: reply to its permission request.
 - Screenshots on your phone come with buttons: a new one, each screen, and the buttons of a question that's open on the PC.
 - Phone assistant: "open gmail on brave and send me a screenshot", "open vs code on screen 2", "what tabs are open in chrome", "how much claude usage is left".
+- My day: a cross-agent attention inbox for Claude Code, Codex and Cursor. Waiting, stuck and finished sessions share one local queue, with Go to it, Allow / Deny when a permission is pending, and Dismiss.
+- The taskbar buddy shows a live attention pill whenever that inbox has something waiting, stuck or finished. Click it for a compact quick-inbox above him, with the same actions, without opening the panel.
+- My day: a shareable agent day card (tasks finished, approvals, longest run, agent mix) with your current character, Dark / Paper themes, Copy image and Save PNG. Built only from hook logs on this PC.
 - Menus, buttons and lists feel quieter: soft layered shadows, grouped right-click actions, a press scale, inline Save / Saved on the button, Undo after deleting a note or clip, scroll-edge fades, and magnetic snap when you drag him or a pinned snip near an edge.
 - Focus tab: four circular timer faces (dotted radial, sweeping arc, liquid wave, breathing rings) and a Dark / Paper dial. Deskbud remembers the face and surface you pick.
 - Small panel motions: a sliding tab pill, copy icons that blur into a check, rows that collapse when deleted, hold-to-clear on destructive buttons, a shake on rejected input, and quicker tooltips once you've seen one. His right-click More list can open beside the menu, and a safe-triangle keeps it open while you move toward it.
@@ -54,6 +57,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone assistant: `/sessions` shows your running Claude sessions as buttons. Tap one, write your message, and he sends it in that session in the Claude app. Only replies to that message go there, he checks it's the right session before he sends, and a draft in the box is left alone.
 - Phone assistant: screenshots work however you word them, "click allow" clicks it, and "close that tab" never closes the whole browser.
 - Phone assistant: "type yes and enter" and "type run the tests in claude" are typed on the PC as you wrote them, instead of being answered like chat. He finds the message box in the Claude app too, not only in VS Code, and makes sure a window really came to the front before he types.
+- Answered or timed-out agent permissions no longer come back as Waiting, cancelling Save PNG no longer writes a file, and the day log no longer keeps permission command details.
 - Built-in characters have rounded sloping shoulders, short necks under raised collars, Kaito's curved fringe, and Sora's clean hoodie hem with collar headphones. The Character picker shows those live-rig drawings, labels Character and Skin, and centers imported pack thumbnails.
 
 ### Changed

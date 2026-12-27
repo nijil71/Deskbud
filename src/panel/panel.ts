@@ -42,6 +42,7 @@ import { bindPatient, bindScrollFade, flashBtn, showUndoToast, slideView } from 
 import { durationInRange, normalizeHex, parseDuration, slideDir, undoPush, undoRestore, type UndoSlot } from "../shared/polish";
 import { mountFocusDial } from "./focusdial";
 import { FOCUS_FACES, FOCUS_FACE_LABEL, normalizeFocusDialTheme, normalizeFocusFace } from "../shared/focusdial";
+import { agentDeskHtml, mountAgentDesk } from "./agentdesk";
 
 /** " This week: 23% of the safe amount." (what the buddy has counted, same storage as his window) */
 function hearWeek(): string {
@@ -1078,6 +1079,17 @@ function openTelegramSettings() { show("settings:phone"); }
 let dayIdx = 0; // 0 = most recent day
 let weekIdx = 0; // 0 = this week
 let dayMode: "day" | "week" = "day";
+const isPreview = () => location.pathname.includes("panel-preview") || !!(window as any).previewReady;
+/** The agent inbox and day card fill in on their own, so the rest of My day never waits for them, and
+ *  another day or tab closes the ones from before (even if they were still loading). */
+let closeDesk = () => {};
+function openDesk() {
+  let off = () => {}, gone = false;
+  closeDesk = () => { gone = true; off(); off = () => {}; };
+  cleanup.push(closeDesk);
+  void mountAgentDesk(view, { settings: S, save, toast, openDev: () => show("settings:dev"), preview: isPreview() })
+    .then((f) => { if (gone) f(); else off = f; }, console.error);
+}
 
 const modeSwitch = () => `
     <div class="day-mode"><div class="seg">
@@ -1099,17 +1111,20 @@ async function day() {
   });
   const H = await loadHistory();
   if (current !== "day") return; // switched tabs while loading
+  closeDesk();
   const all = H.days;
   const days = Object.keys(all).sort().reverse();
   if (days.length && dayMode === "week") return week(H);
   const A = S.activity;
+  const desk = agentDeskHtml(S);
   if (!days.length) {
-    view.innerHTML = `
+    view.innerHTML = desk + `
       <section class="card empty-day">
         <h3>${icon("comic")} Your day, as a comic</h3>
         <p class="muted">${A.on ? "Nothing logged yet. Work for a bit and your buddy will start sketching. At the end of the day he draws it as a comic, and each morning he writes your standup notes." : "The activity diary is off, so there's nothing to draw yet."}</p>
       </section>` + privacyCard(A);
     bindPrivacy();
+    openDesk();
     return;
   }
   dayIdx = Math.min(dayIdx, days.length - 1);
@@ -1118,7 +1133,7 @@ async function day() {
   const label = isToday ? "Today" : dayIdx === 0 || days[dayIdx - 1] === today() ? "Yesterday" : new Date(d.day + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
   const apps = appRows(d);
   const maxApp = Math.max(1, ...apps.map(([, s]) => s));
-  view.innerHTML = modeSwitch() + `
+  view.innerHTML = desk + modeSwitch() + `
     <div class="day-nav">
       <button class="mini" id="dprev" ${dayIdx >= days.length - 1 ? "disabled" : ""} title="Earlier">${icon("chevL")}</button>
       <b>${label}</b>
@@ -1151,6 +1166,7 @@ async function day() {
 
   const svg = comicSvg(d, { name: S.userName, skin: S.skin, look: S.look, isToday, shift: { start: S.keep.startMin, end: S.keep.endMin } });
   $("#comic").innerHTML = svg;
+  openDesk();
   bindModeSwitch();
   $("#dprev").onclick = () => { dayIdx++; day(); };
   $("#dnext").onclick = () => { dayIdx--; day(); };

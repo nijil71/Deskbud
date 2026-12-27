@@ -140,6 +140,9 @@ fn event_line(agent: &str, event: &str, input: &str, ts: u64) -> Value {
         let input = if ti.is_null() { json!({ "command": v["command"].as_str().unwrap_or("") }) } else { ti.clone() };
         line["act"] = json!(crate::cc::activity(mapped, &input));
     }
+    if matches!(short, "prompt" | "stop") {
+        line["win"] = json!(crate::cc::host_window(&project, short == "prompt"));
+    }
     if short == "stop" {
         if let Some(st) = v["status"].as_str() {
             line["message"] = json!(st);

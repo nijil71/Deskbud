@@ -52,6 +52,10 @@ const heard: [string, number][] = [];
     if (cmd === "paths_exist") return (args?.paths ?? []).map(() => true);
     if (cmd === "get_foreground") return null;
     if (cmd.startsWith("get_")) return [];
+    if (cmd === "agent_events" || cmd === "agent_day_events" || cmd === "inbox_pending") return [];
+    if (cmd === "agent_focus" || cmd === "clip_set_png") return true;
+    if (cmd === "save_day_png") return "";
+    if (cmd === "inbox_answer") return null;
     return null;
   },
 };

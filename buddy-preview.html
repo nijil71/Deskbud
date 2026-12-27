@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Deskbud buddy preview</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #d7cfc3; }
+      #scene { position: relative; width: 920px; height: 720px; margin: 0 auto; overflow: hidden; background: #cfd6c8; }
+      #taskbar {
+        position: absolute; left: 0; right: 0; bottom: 0; height: 44px; background: #efe8dc;
+        border-top: 1px solid #d3c8b8;
+      }
+      #stage { position: absolute; width: 280px; height: 400px; overflow: visible; }
+    </style>
+  </head>
+  <body>
+    <!-- Dev-only: the taskbar buddy with the attention pill / quick inbox, for screenshots. -->
+    <div id="scene">
+      <div id="stage"><div id="flash"></div></div>
+      <div id="taskbar"></div>
+    </div>
+    <script type="module" src="/src/dev/buddy-preview.ts"></script>
+  </body>
+</html>
