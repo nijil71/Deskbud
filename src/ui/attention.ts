@@ -124,7 +124,7 @@ export class AttentionHud {
     const bx = CX + p.x;
 
     // pill: right of the hair, clear of the face and of the left-side chips
-    const pw = this.pill.offsetWidth || 78, ph = this.pill.offsetHeight || 22;
+    const pw = this.pill.offsetWidth || 96, ph = this.pill.offsetHeight || 24;
     let pillLeft = bx + 92 + 8;
     let pillTop = headY - 78;
     if (this.ui.bubbleVisible) pillTop = Math.min(pillTop, headY - 108);
