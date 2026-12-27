@@ -42,7 +42,12 @@ img.addEventListener("dblclick", close);
 document.addEventListener("contextmenu", (e) => e.preventDefault());
 
 type Monitor = { bounds: SnapRect; work: SnapRect };
+/** Offset from the cursor to the window origin, both in physical pixels. */
 let drag: { dx: number; dy: number } | null = null;
+let dragGen = 0;
+let held = false;
+let moving = false;
+let queued = false;
 
 async function snapPlace(x: number, y: number) {
   const size = await win.innerSize();
@@ -58,17 +63,40 @@ async function snapPlace(x: number, y: number) {
 img.addEventListener("pointerdown", async (e) => {
   if (e.button !== 0 || e.detail !== 1) return;
   img.setPointerCapture(e.pointerId);
-  const pos = await win.outerPosition();
-  drag = { dx: e.screenX - pos.x, dy: e.screenY - pos.y };
+  held = true;
+  const gen = ++dragGen;
+  // Win32 cursor + outerPosition are physical pixels, so mixed-DPI screens stay 1:1 with the mouse
+  const [pos, cursor] = await Promise.all([win.outerPosition(), invoke<[number, number]>("get_cursor")]);
+  // a quick click can release before this returns: don't start a drag with no button held
+  if (gen !== dragGen || !held) return;
+  drag = { dx: cursor[0] - pos.x, dy: cursor[1] - pos.y };
 });
-img.addEventListener("pointermove", async (e) => {
+const follow = async () => {
+  if (!drag || !held) return;
+  if (moving) { queued = true; return; }
+  moving = true;
+  const gen = dragGen;
+  try {
+    const cursor = await invoke<[number, number]>("get_cursor");
+    if (!drag || !held || gen !== dragGen) return;
+    const next = await snapPlace(cursor[0] - drag.dx, cursor[1] - drag.dy);
+    if (!drag || !held || gen !== dragGen) return;
+    await win.setPosition(new PhysicalPosition(Math.round(next.x), Math.round(next.y)));
+  } finally {
+    moving = false;
+    if (queued && drag && held) { queued = false; void follow(); }
+    else queued = false;
+  }
+};
+img.addEventListener("pointermove", (e) => {
   if (!drag) return;
-  const next = await snapPlace(e.screenX - drag.dx, e.screenY - drag.dy);
-  await win.setPosition(new PhysicalPosition(Math.round(next.x), Math.round(next.y)));
+  if (e.buttons === 0) { held = false; drag = null; return; }
+  void follow();
 });
-const endDrag = () => { drag = null; };
+const endDrag = () => { held = false; dragGen++; drag = null; queued = false; };
 img.addEventListener("pointerup", endDrag);
 img.addEventListener("pointercancel", endDrag);
+img.addEventListener("lostpointercapture", endDrag);
 
 // scroll: resize around the image's shape · Ctrl+scroll: see-through
 let opacity = 1;
