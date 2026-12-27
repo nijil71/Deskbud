@@ -2,8 +2,9 @@
 // Drag to move · scroll to resize · Ctrl+scroll for see-through · double-click or Esc to close.
 import "./pin.css";
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow, PhysicalSize } from "@tauri-apps/api/window";
+import { getCurrentWindow, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
 import { icon } from "../shared/icons";
+import { magneticSnapRect, type SnapRect } from "../shared/polish";
 
 const win = getCurrentWindow();
 const img = document.getElementById("img") as HTMLImageElement;
@@ -21,12 +22,98 @@ function flash(text: string) {
 
 const close = () => win.close();
 document.getElementById("close")!.onclick = close;
-document.getElementById("save")!.onclick = () =>
-  invoke<string>("pin_save").then(() => flash("Saved to Pictures › Deskbud"), () => flash("Couldn't save it"));
+document.getElementById("save")!.onclick = () => {
+  const btn = document.getElementById("save") as HTMLButtonElement;
+  const prev = btn.innerHTML;
+  const w = Math.ceil(btn.getBoundingClientRect().width);
+  btn.style.minWidth = `${w}px`;
+  btn.disabled = true;
+  invoke<string>("pin_save").then(() => {
+    btn.textContent = "✓ Saved";
+    flash("Saved to Pictures › Deskbud");
+    window.setTimeout(() => { btn.innerHTML = prev; btn.disabled = false; btn.style.minWidth = ""; }, 900);
+  }, () => {
+    btn.innerHTML = prev; btn.disabled = false; btn.style.minWidth = "";
+    flash("Couldn't save it");
+  });
+};
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
 img.addEventListener("dblclick", close);
-img.addEventListener("mousedown", (e) => { if (e.button === 0 && e.detail === 1) win.startDragging(); });
 document.addEventListener("contextmenu", (e) => e.preventDefault());
+
+type Monitor = { bounds: SnapRect; work: SnapRect };
+/** Offset from the cursor to the window origin, both in physical pixels. */
+let drag: { dx: number; dy: number } | null = null;
+let dragGen = 0;
+let held = false;
+let moving = false;
+let queued = false;
+/** this press moved it: a plain click must not snap it anywhere */
+let moved = false;
+
+async function snapPlace(x: number, y: number) {
+  const size = await win.innerSize();
+  const mons = await invoke<Monitor[]>("get_monitors").catch(() => [] as Monitor[]);
+  const bars = await invoke<SnapRect[]>("get_taskbars").catch(() => [] as SnapRect[]);
+  const cx = x + size.width / 2, cy = y + size.height / 2;
+  const mon = mons.find((m) => cx >= m.bounds.x && cx < m.bounds.x + m.bounds.w && cy >= m.bounds.y && cy < m.bounds.y + m.bounds.h)
+    ?? mons[0]
+    ?? { bounds: { x: 0, y: 0, w: 1920, h: 1080 }, work: { x: 0, y: 0, w: 1920, h: 1040 } };
+  return magneticSnapRect({ x, y, w: size.width, h: size.height }, mon.work, bars);
+}
+
+img.addEventListener("pointerdown", async (e) => {
+  if (e.button !== 0) return; // (a pointerdown has no click count: its detail is always 0)
+  img.setPointerCapture(e.pointerId);
+  held = true;
+  moved = false;
+  const gen = ++dragGen;
+  // Win32 cursor + outerPosition are physical pixels, so mixed-DPI screens stay 1:1 with the mouse
+  const [pos, cursor] = await Promise.all([win.outerPosition(), invoke<[number, number]>("get_cursor")]);
+  // a quick click can release before this returns: don't start a drag with no button held
+  if (gen !== dragGen || !held) return;
+  drag = { dx: cursor[0] - pos.x, dy: cursor[1] - pos.y };
+});
+const follow = async () => {
+  if (!drag || !held) return;
+  if (moving) { queued = true; return; }
+  moving = true;
+  const gen = dragGen;
+  try {
+    const cursor = await invoke<[number, number]>("get_cursor");
+    if (!drag || !held || gen !== dragGen) return;
+    const next = await snapPlace(cursor[0] - drag.dx, cursor[1] - drag.dy);
+    if (!drag || !held || gen !== dragGen) return;
+    await win.setPosition(new PhysicalPosition(Math.round(next.x), Math.round(next.y)));
+  } finally {
+    moving = false;
+    if (queued && drag && held) { queued = false; void follow(); }
+    else queued = false;
+  }
+};
+img.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  if (e.buttons === 0) { held = false; drag = null; return; }
+  moved = true;
+  void follow();
+});
+const endDrag = () => {
+  if (!held && !drag) return; // lostpointercapture follows every pointerup
+  held = false; dragGen++; drag = null; queued = false;
+};
+/** Letting go: a last move, so a fast drag ends where the mouse did and not a step behind. */
+const drop = async () => {
+  const d = moved ? drag : null;
+  endDrag();
+  if (!d) return;
+  const gen = dragGen;
+  const cursor = await invoke<[number, number]>("get_cursor");
+  const next = await snapPlace(cursor[0] - d.dx, cursor[1] - d.dy);
+  if (gen === dragGen) await win.setPosition(new PhysicalPosition(Math.round(next.x), Math.round(next.y)));
+};
+img.addEventListener("pointerup", () => void drop());
+img.addEventListener("pointercancel", endDrag);
+img.addEventListener("lostpointercapture", endDrag);
 
 // scroll: resize around the image's shape · Ctrl+scroll: see-through
 let opacity = 1;
