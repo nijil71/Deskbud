@@ -83,12 +83,14 @@ async function loadHooks(): Promise<boolean> {
 
 async function loadEvents(preview?: boolean): Promise<AgentEvent[]> {
   if (preview) return previewAgentSeed().events;
-  return invoke<AgentEvent[]>("agent_events").catch(() => [] as AgentEvent[]);
+  const rows = await invoke<AgentEvent[]>("agent_events").catch(() => [] as AgentEvent[]);
+  return Array.isArray(rows) ? rows : [];
 }
 
 async function loadPerms(preview?: boolean): Promise<PermHint[]> {
   if (preview) return previewAgentSeed().perms;
-  const items = await invoke<InboxItem[]>("inbox_pending").catch(() => [] as InboxItem[]);
+  const raw = await invoke<InboxItem[]>("inbox_pending").catch(() => [] as InboxItem[]);
+  const items = Array.isArray(raw) ? raw : [];
   return items.filter((x) => x.kind === "perm").map((x) => ({
     id: x.id, agent: x.agent, session: x.session, project: x.project,
     tool: x.tool, detail: x.detail, preview: x.preview, cut: x.cut, ts: x.ts,

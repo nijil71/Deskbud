@@ -1211,7 +1211,7 @@ async function boot() {
   // he acts out the session he follows; helpers hide while he's carried or flying
   brain.claudeNow = () => claude?.lead() ?? null;
   helpers.visible = () => settings.claudeShow && !buddy.dragging && buddy.world.surface.kind !== "air" && !buddy.hidden;
-  await attention.start();
+  await attention.start().catch((e) => console.warn("attention inbox:", e));
   invoke("set_typing", { on: settings.play.typing }).catch(() => {});
   let wasInCall = false;
   await listen<Presence>("presence", (e) => {

@@ -54,6 +54,31 @@ test("stuck detection waits for the threshold and resets on progress", () => {
   assert.equal(box.rows(t0 + 30_000 + STUCK_MS + 6_000).length, 0, "a tool call is progress");
 });
 
+test("an answered request does not reopen as waiting after allow and stop", () => {
+  const rows = inboxFrom(
+    [
+      ev({ event: "prompt", ts: t0 }),
+      ev({ event: "perm", id: "p1", ts: t0 + 1000, detail: "cargo test" }),
+      ev({ event: "allow", id: "p1", ts: t0 + 2000 }),
+      ev({ event: "stop", ts: t0 + 40_000 }),
+    ],
+    [{ id: "p1", agent: "claude", session: "s1", project: "Deskbud", tool: "Bash", detail: "cargo test", ts: t0 + 1000 }],
+  ).rows(t0 + 41_000);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].state, "finished");
+  assert.equal(rows[0].permId, undefined);
+});
+
+test("a timed-out permission leaves the waiting queue", () => {
+  const box = inboxFrom(
+    [ev({ event: "prompt", ts: t0 })],
+    [{ id: "p-timeout", agent: "claude", session: "s1", project: "Deskbud", tool: "Bash", detail: "cargo test", ts: t0 + 1000 }],
+  );
+  assert.equal(box.rows(t0 + 2000)[0].state, "waiting");
+  box.dropPerm("p-timeout");
+  assert.equal(box.rows(t0 + 3000).length, 0, "no longer waiting once the request is gone");
+});
+
 test("permission handles stay on waiting rows until allow or deny", () => {
   const box = inboxFrom(
     [ev({ event: "prompt", ts: t0 })],

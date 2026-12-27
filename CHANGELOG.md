@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Built-in characters. Settings → Buddy can switch Default Deskbud for Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Those six are drawn on the live rig, with their own hair, clothes, neck, sleeves and shoes.
 
 ### Fixed
+- Answered or timed-out agent permissions no longer come back as Waiting, cancelling Save PNG no longer writes a file, and the day log no longer keeps permission command details.
 - Built-in characters have rounded sloping shoulders, short necks under raised collars, Kaito's curved fringe, and Sora's clean hoodie hem with collar headphones. The Character picker shows those live-rig drawings, labels Character and Skin, and centers imported pack thumbnails.
 
 ### Changed

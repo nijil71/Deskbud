@@ -88,14 +88,17 @@ pub fn wait_answer_or_phone(id: &str, timeout: Duration, phone: Duration) -> Opt
                 limit = phone;
                 continue;
             }
+            crate::agentdesk::mark_perm_closed(id);
             break None;
         }
         if let Ok(s) = std::fs::read_to_string(&path) {
             let _ = std::fs::remove_file(&path);
+            crate::agentdesk::mark_perm_closed(id);
             break Some(s.trim().to_string());
         }
         std::thread::sleep(Duration::from_millis(200));
         if start.elapsed().as_secs() % 10 == 0 && !buddy_running() {
+            crate::agentdesk::mark_perm_closed(id);
             break None; // he quit while we were waiting
         }
     };
@@ -113,7 +116,9 @@ pub fn answer(id: &str, value: &str) -> Result<(), String> {
     // written whole, then put in place: a waiting hook never reads half a reply
     let tmp = path.with_extension("part");
     std::fs::write(&tmp, value).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    crate::agentdesk::mark_perm_closed(id);
+    Ok(())
 }
 
 // ---------------------------------------------------------------- replying to Claude from your phone

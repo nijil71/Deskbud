@@ -909,11 +909,13 @@ async fn save_day_png(app: AppHandle, name: String, bytes: Vec<u8>) -> Result<St
     std::thread::spawn(move || {
         let _ = tx.send(win::save_png_dialog(owner, &file2));
     });
-    let picked = tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or_default()).await.unwrap_or_default();
-    let path = if picked.is_empty() {
-        win::downloads_dir().join(&file)
-    } else {
-        std::path::PathBuf::from(picked)
+    let picked = tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(Err("dialog closed".into())))
+        .await
+        .unwrap_or(Err("dialog closed".into()));
+    let path = match picked {
+        Ok(Some(p)) => std::path::PathBuf::from(p),
+        Ok(None) => return Ok(String::new()), // cancelled: save nothing
+        Err(_) => win::downloads_dir().join(&file), // dialog couldn't open
     };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;

@@ -71,12 +71,22 @@ export class AttentionHud {
   }
 
   async start() {
+    try {
+      await this.load();
+    } catch (e) {
+      console.warn("attention inbox:", e);
+    }
+  }
+
+  private async load() {
     if (this.opts.preview && this.opts.seed) {
       this.events = [...this.opts.seed.events];
       this.perms = [...this.opts.seed.perms];
     } else {
-      this.events = await invoke<AgentEvent[]>("agent_events").catch(() => [] as AgentEvent[]);
-      const items = await invoke<InboxItem[]>("inbox_pending").catch(() => [] as InboxItem[]);
+      const ev = await invoke<AgentEvent[]>("agent_events").catch(() => [] as AgentEvent[]);
+      this.events = Array.isArray(ev) ? ev : [];
+      const raw = await invoke<InboxItem[]>("inbox_pending").catch(() => [] as InboxItem[]);
+      const items = Array.isArray(raw) ? raw : [];
       this.perms = items.filter((x) => x.kind === "perm").map((x) => ({
         id: x.id, agent: x.agent, session: x.session, project: x.project,
         tool: x.tool, detail: x.detail, preview: x.preview, cut: x.cut, ts: x.ts,

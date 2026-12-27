@@ -54,6 +54,16 @@ fn day_worthy(event: &str) -> bool {
     matches!(event, "prompt" | "stop" | "notify" | "end" | "perm" | "allow" | "deny")
 }
 
+/// Day-card fields only. Permission `detail` can hold a command with secrets, so it stays out.
+pub fn day_line(line: &Value) -> Value {
+    let mut v = line.clone();
+    if let Some(obj) = v.as_object_mut() {
+        obj.remove("detail");
+        obj.remove("preview");
+    }
+    v
+}
+
 /// Keep two local days of compact events so the day card survives events-file truncation.
 pub fn remember_day(line: &Value) {
     let event = line["event"].as_str().unwrap_or("");
@@ -64,25 +74,40 @@ pub fn remember_day(line: &Value) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    let stored = day_line(line);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         use std::io::Write;
-        let _ = f.write_all(format!("{line}\n").as_bytes());
+        let _ = f.write_all(format!("{stored}\n").as_bytes());
     }
     prune_day_log(&path);
 }
 
 fn prune_day_log(path: &std::path::Path) {
-    let Ok(meta) = std::fs::metadata(path) else { return };
-    if meta.len() < 256 * 1024 {
-        return;
-    }
     let cutoff = crate::cc::now_ms().saturating_sub(2 * 24 * 3600_000);
     let kept: Vec<String> = parse_lines(&std::fs::read_to_string(path).unwrap_or_default())
         .into_iter()
         .filter(|v| v["ts"].as_u64().unwrap_or(0) >= cutoff)
-        .map(|v| v.to_string())
+        .map(|v| day_line(&v).to_string())
         .collect();
     let _ = std::fs::write(path, kept.join("\n") + if kept.is_empty() { "" } else { "\n" });
+}
+
+fn closed_dir() -> PathBuf {
+    data_dir().join("perm-closed")
+}
+
+/// Remember that a permission request was answered, dismissed, or timed out.
+pub fn mark_perm_closed(id: &str) {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return;
+    }
+    let dir = closed_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join(id), "");
+}
+
+fn perm_closed(id: &str) -> bool {
+    closed_dir().join(id).is_file()
 }
 
 fn exe_score(exe: &str, agent: &str) -> i32 {
@@ -147,14 +172,27 @@ pub fn focus_agent(recorded: isize, project: &str, agent: &str) -> bool {
 pub fn pending_perms() -> Vec<Value> {
     let dir = data_dir();
     let text = std::fs::read_to_string(dir.join("inbox.jsonl")).unwrap_or_default();
+    let answered: std::collections::HashSet<String> = read_events()
+        .into_iter()
+        .chain(parse_lines(&std::fs::read_to_string(day_log_path()).unwrap_or_default()))
+        .filter(|e| matches!(e["event"].as_str(), Some("allow" | "deny")))
+        .filter_map(|e| e["id"].as_str().map(str::to_string))
+        .collect();
+    open_perms(&parse_lines(&text), |id| {
+        perm_closed(id) || answered.contains(id) || dir.join("answers").join(format!("{id}.txt")).is_file()
+    })
+}
+
+/// Open permission requests from inbox lines. `closed` is true once that id was answered or cancelled.
+pub fn open_perms(lines: &[Value], closed: impl Fn(&str) -> bool) -> Vec<Value> {
     let mut open: Vec<Value> = Vec::new();
-    for v in parse_lines(&text) {
+    for v in lines {
         match v["kind"].as_str() {
             Some("perm") => {
                 if let Some(id) = v["id"].as_str() {
                     open.retain(|x| x["id"] != v["id"]);
-                    if !dir.join("answers").join(format!("{id}.txt")).is_file() {
-                        open.push(v);
+                    if !closed(id) {
+                        open.push(v.clone());
                     }
                 }
             }
@@ -195,5 +233,22 @@ mod tests {
         assert!(day_worthy("allow"));
         assert!(!day_worthy("pre"));
         assert!(!day_worthy("tool"));
+        let line = day_line(&serde_json::json!({
+            "event": "perm", "id": "p1", "detail": "curl -H 'Authorization: Bearer SECRET'", "preview": "SECRET"
+        }));
+        assert!(line.get("detail").is_none());
+        assert!(line.get("preview").is_none());
+        assert_eq!(line["id"], "p1");
+    }
+
+    #[test]
+    fn answered_permission_is_not_pending_after_the_answer_file_is_gone() {
+        let lines = vec![
+            serde_json::json!({ "kind": "perm", "id": "p1", "session": "s1" }),
+            serde_json::json!({ "kind": "perm", "id": "p2", "session": "s2" }),
+        ];
+        let open = open_perms(&lines, |id| id == "p1");
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0]["id"], "p2");
     }
 }

@@ -254,6 +254,12 @@ export class AttentionInbox {
         s.permId = undefined;
         s.permCut = undefined;
         s.permDetail = undefined;
+        // timed out or taken back: the terminal asks, so this is no longer waiting on the inbox
+        if (s.phase === "waiting") {
+          s.phase = "working";
+          s.since = s.seen;
+          s.progressAt = s.seen;
+        }
       }
     }
   }
@@ -334,6 +340,9 @@ export function inboxFrom(events: AgentEvent[], perms: PermHint[] = [], stuckMs 
     seen.add(id);
     box.handle(e);
   }
-  for (const p of perms) box.applyPerm(p);
+  const closed = new Set(
+    events.filter((e) => (e.event === "allow" || e.event === "deny" || e.event === "cancel") && e.id).map((e) => e.id!),
+  );
+  for (const p of perms) if (!closed.has(p.id)) box.applyPerm(p);
   return box;
 }

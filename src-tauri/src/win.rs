@@ -1602,8 +1602,8 @@ pub fn set_clipboard_png(png: &[u8]) -> bool {
     }
 }
 
-/// Native Save dialog for a PNG. Empty when cancelled.
-pub fn save_png_dialog(owner: isize, default_name: &str) -> String {
+/// Native Save dialog for a PNG. `Ok(None)` when the user cancelled; `Err` if the dialog couldn't open.
+pub fn save_png_dialog(owner: isize, default_name: &str) -> Result<Option<String>, String> {
     use windows::core::HSTRING;
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
@@ -1626,7 +1626,12 @@ pub fn save_png_dialog(owner: isize, default_name: &str) -> String {
             CoTaskMemFree(Some(p.0 as *const c_void));
             Ok(s)
         };
-        let out = run().unwrap_or_default();
+        let out = match run() {
+            Ok(s) if !s.is_empty() => Ok(Some(s)),
+            Ok(_) => Ok(None),
+            Err(e) if e.code().0 as u32 == 0x8007_04C7 => Ok(None), // ERROR_CANCELLED
+            Err(e) => Err(e.to_string()),
+        };
         if init.is_ok() {
             CoUninitialize();
         }
