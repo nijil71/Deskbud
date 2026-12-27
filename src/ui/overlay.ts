@@ -6,6 +6,7 @@ import { icon, iconize } from "../shared/icons";
 import { CX, HIP_Y, NECK, FACE, W, H } from "../buddy/rig";
 import { HAND_PROPS } from "../buddy/props";
 import { inSafeTriangle, pointInBox, type Box, type Pt, type SubSide } from "../shared/micro";
+import { durationInRange, parseDuration, scrollFade } from "../shared/polish";
 
 const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -521,6 +522,8 @@ export class Overlay {
     this.subActs = acts;
     this.subFor = from;
     this.sub.innerHTML = "";
+    const body = document.createElement("div");
+    body.className = "menu-sub-body fade-scroll";
     acts.forEach((it, k) => {
       const b = document.createElement("button");
       b.type = "button";
@@ -530,11 +533,21 @@ export class Overlay {
       b.dataset.key = `sub${k}`;
       b.innerHTML = `${icon(it.icon)}<span>${esc(it.label)}</span>`;
       b.onclick = (ev) => { ev.stopPropagation(); this.closeMenu(); it.fn(); };
-      this.sub.appendChild(b);
+      body.appendChild(b);
     });
+    this.sub.appendChild(body);
     this.sub.classList.add("show");
     from.setAttribute("aria-expanded", "true");
     this.placeSub();
+    this.paintFade(body);
+    body.onscroll = () => this.paintFade(body);
+  }
+
+  private paintFade(el: HTMLElement) {
+    const fade = scrollFade(el.scrollTop, el.clientHeight, el.scrollHeight);
+    el.classList.add("fade-scroll");
+    el.style.setProperty("--fade-t", `${fade.top}px`);
+    el.style.setProperty("--fade-b", `${fade.bottom}px`);
   }
 
   private placeSub() {
@@ -652,10 +665,18 @@ export class Overlay {
       });
     }
 
-    // everything else, compact
+    // everything else, compact, with a little air between related groups
     const list = group("ml", "More");
+    let band = "";
+    let cell: HTMLElement | null = null;
     M.items.forEach((it, k) => {
-      const e = item(`ml-b${it.expands ? " ml-more" : ""}`, list, `${icon(it.icon)}<span>${it.label}</span>`, it.label, `item${k}`);
+      const next = it.band ?? "";
+      if (!cell || next !== band) {
+        band = next;
+        cell = div("ml-g", list);
+        if (next) cell.setAttribute("aria-label", next);
+      }
+      const e = item(`ml-b${it.expands ? " ml-more" : ""}`, cell, `${icon(it.icon)}<span>${it.label}</span>`, it.label, `item${k}`);
       if (it.tip) { e.dataset.tip = it.tip; e.setAttribute("aria-description", it.tip); }
       if (it.expands) { e.setAttribute("aria-expanded", "false"); e.setAttribute("aria-haspopup", "menu"); e.onclick = (ev) => { ev.stopPropagation(); it.fn(); }; this.hookMore(e, it); }
       else e.onclick = act(it);
@@ -715,7 +736,7 @@ export class Overlay {
       this.hideTip();
       const f = document.createElement("form");
       f.className = "mc-f";
-      f.innerHTML = `<input type="number" inputmode="numeric" min="1" max="240" step="1" required aria-label="Focus length in minutes" value="${c.value}"><span aria-hidden="true">min</span><button type="submit" aria-label="Start focus">${icon("play")}</button>`;
+      f.innerHTML = `<input type="text" inputmode="text" required aria-label="Focus length" value="${c.value}" placeholder="25 or 25m"><span aria-hidden="true">min</span><button type="submit" aria-label="Start focus">${icon("play")}</button>`;
       g.classList.add("typing");
       e.replaceWith(f);
       const inp = f.querySelector("input")!;
@@ -729,10 +750,10 @@ export class Overlay {
       f.onclick = (k) => k.stopPropagation();
       f.onsubmit = (s) => {
         s.preventDefault();
-        const n = Math.round(Number(inp.value));
-        if (!(n >= 1 && n <= 240)) { inp.setCustomValidity("1 to 240 minutes"); inp.reportValidity(); f.classList.remove("shake"); void f.offsetWidth; f.classList.add("shake"); return; }
+        const mins = parseDuration(inp.value);
+        if (!durationInRange(mins, 1, 240)) { inp.setCustomValidity("1 to 240 minutes, like 25, 25m or 1h 30m"); inp.reportValidity(); f.classList.remove("shake"); void f.offsetWidth; f.classList.add("shake"); return; }
         this.closeMenu();
-        c.fn(n);
+        c.fn(Math.round(mins));
       };
       inp.oninput = () => inp.setCustomValidity("");
     };
@@ -892,7 +913,9 @@ export interface MenuAct { label: string; icon: string; fn: () => void; hint?: s
   /** opens more of the menu in place ("More…"): the menu stays open */
   expands?: boolean;
   /** hover flyout for a More trigger: the items that wait behind it */
-  more?: MenuAct[]; }
+  more?: MenuAct[];
+  /** related actions share a band, with a little air between bands */
+  band?: string; }
 export interface MenuModel {
   title: string;
   status: string;

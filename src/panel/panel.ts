@@ -38,6 +38,8 @@ import { devServers, portName, portQuery, type Listener } from "../services/port
 import { weekKey } from "../services/hearing";
 import { addPhoneLog, loadPhoneLog, removePhoneLog, clearPhoneLog, PHONE_LOG_EVENT } from "../shared/phonelog";
 import { bindHold, collapseAway, copySwap, flashCopied, mountPill, mountTips, shake, type PillHandle } from "./micro-ui";
+import { bindPatient, bindScrollFade, flashBtn, showUndoToast, slideView } from "./polish-ui";
+import { durationInRange, normalizeHex, parseDuration, slideDir, undoPush, undoRestore } from "../shared/polish";
 import { mountFocusDial } from "./focusdial";
 import { FOCUS_FACES, FOCUS_FACE_LABEL, normalizeFocusDialTheme, normalizeFocusFace } from "../shared/focusdial";
 
@@ -98,6 +100,9 @@ type Tab = (typeof TABS)[number][0];
 let S: Settings;
 let current: Tab = "focus";
 let cleanup: (() => void)[] = [];
+let lastTabIdx = -1;
+let lastSectionIdx = -1;
+const tabIndex = (id: string) => TABS.findIndex((t) => t[0] === id);
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 /** Give SVG thumbs an intrinsic size and viewBox so object-fit can center imported packs. */
@@ -171,10 +176,14 @@ function show(route: string) {
   cleanup.forEach((f) => f()); cleanup = [];
   if (current !== "settings") view.classList.remove("two");
   renderTabs();
-  // a quick rise when you switch tabs; none for the launcher, which you open with a hotkey to type into
-  view.classList.remove("enter");
-  if (current !== "launcher") { void view.offsetWidth; view.classList.add("enter"); }
+  const nextIdx = tabIndex(current);
+  const dir = slideDir(lastTabIdx, nextIdx);
+  lastTabIdx = nextIdx;
+  // incoming content slides from the direction of travel; the launcher stays still so you can type
+  view.classList.remove("enter", "slide-fwd", "slide-back");
+  if (current !== "launcher" && dir !== "none") slideView(view, dir);
   ({ focus, notes, news, day, clipboard, phone, launcher, settings, help, lab: labTab } as Record<Tab, () => void>)[current]();
+  cleanup.push(bindScrollFade(view));
 }
 
 // ------------------------------------------------------------------ Focus
@@ -214,9 +223,9 @@ async function focus() {
     <section class="card">
       <h3>Timer lengths</h3>
       <div class="grid2">
-        <label>Focus <span><input type="number" id="fw" min="5" max="180" value="${S.focus.work}"> min</span></label>
-        <label>Short break <span><input type="number" id="fs" min="1" max="30" value="${S.focus.short}"> min</span></label>
-        <label>Long break <span><input type="number" id="fl" min="5" max="60" value="${S.focus.long}"> min</span></label>
+        <label>Focus <span><input type="text" id="fw" inputmode="text" value="${S.focus.work}" aria-label="Focus length"> min</span></label>
+        <label>Short break <span><input type="text" id="fs" inputmode="text" value="${S.focus.short}" aria-label="Short break length"> min</span></label>
+        <label>Long break <span><input type="text" id="fl" inputmode="text" value="${S.focus.long}" aria-label="Long break length"> min</span></label>
         <label>Rounds before long <span><input type="number" id="fr" min="2" max="8" value="${S.focus.rounds}"></span></label>
       </div>
     </section>
@@ -274,11 +283,25 @@ async function focus() {
   $$("#presets .chip").forEach((b) => (b.onclick = () => emit("focus-cmd", { action: "start", minutes: +b.dataset.m!, task: $<HTMLInputElement>("#ftask").value })));
   $$("#frecent .chip").forEach((b) => (b.onclick = () => { $<HTMLInputElement>("#ftask").value = b.dataset.t!; }));
   $<HTMLInputElement>("#ftask").onkeydown = (e) => { if (e.key === "Enter") emit("focus-cmd", { action: "start", task: (e.target as HTMLInputElement).value }); };
-  const bind = (id: string, key: keyof Settings["focus"]) => {
+  const bindDur = (id: string, key: "work" | "short" | "long", min: number, max: number) => {
     const i = $<HTMLInputElement>(id);
-    i.onchange = () => { S.focus[key] = Math.max(+i.min, Math.min(+i.max, +i.value || S.focus[key])); i.value = String(S.focus[key]); save(); };
+    const field = bindPatient(i, (v) => durationInRange(parseDuration(v), min, max) ? null : `${min} to ${max} minutes, like 25, 25m or 1h 30m`);
+    const commit = () => {
+      const mins = parseDuration(i.value);
+      if (!durationInRange(mins, min, max)) { field.show(); shake(i); return; }
+      S.focus[key] = Math.round(mins);
+      i.value = String(S.focus[key]);
+      save();
+    };
+    i.onchange = commit;
+    i.onblur = commit;
   };
-  bind("#fw", "work"); bind("#fs", "short"); bind("#fl", "long"); bind("#fr", "rounds");
+  bindDur("#fw", "work", 5, 180); bindDur("#fs", "short", 1, 30); bindDur("#fl", "long", 5, 60);
+  $<HTMLInputElement>("#fr").onchange = () => {
+    const i = $<HTMLInputElement>("#fr");
+    S.focus.rounds = Math.max(+i.min, Math.min(+i.max, +i.value || S.focus.rounds));
+    i.value = String(S.focus.rounds); save();
+  };
   $("#fset").onclick = (e) => { e.preventDefault(); show("settings:focus"); };
 }
 
@@ -409,10 +432,10 @@ function bindCalendar() {
   emit("calendar-query");
   $<HTMLInputElement>("#cout").onchange = (e) => { C.outlook = (e.target as HTMLInputElement).checked; void save(); render(null); };
   $("#calhow").onclick = (e) => { e.preventDefault(); $("#chow").classList.toggle("hidden"); };
-  const add = async () => {
+    const add = async () => {
     const i = $<HTMLInputElement>("#curl"), v = i.value.trim();
     if (!v) { shake(i); return; }
-    if (!/^(https|webcal):\/\//i.test(v)) { shake(i); return toast("Paste the https:// or webcal:// link"); }
+    if (!/^(https|webcal):\/\//i.test(v)) { shake(i); i.dispatchEvent(new Event("blur")); return; }
     if (C.links.includes(v)) { shake(i); return toast("Already added"); }
     const btn = $<HTMLButtonElement>("#cadd");
     btn.disabled = true; btn.textContent = "Checking…";
@@ -428,6 +451,7 @@ function bindCalendar() {
   };
   $("#cadd").onclick = () => void add();
   $<HTMLInputElement>("#curl").onkeydown = (e) => { if (e.key === "Enter") void add(); };
+  bindPatient($<HTMLInputElement>("#curl"), (v) => !v.trim() || /^(https|webcal):\/\//i.test(v.trim()) ? null : "Paste the https:// or webcal:// link");
 }
 
 function nextHalfHour() {
@@ -464,6 +488,7 @@ async function notes() {
       await saveNotes(list); draw();
     };
     $("#nadd").onclick = add;
+    bindScrollFade(view.querySelector(".notes"));
     $<HTMLTextAreaElement>("#nt").onkeydown = (e) => { if (e.key === "Enter" && e.ctrlKey) add(); };
     $<HTMLTextAreaElement>("#nt").focus();
     $$(".note").forEach((card) => {
@@ -472,10 +497,17 @@ async function notes() {
       const body = card.querySelector("[contenteditable]") as HTMLElement;
       body.onblur = async () => { n.text = body.innerText.trim(); await saveNotes(list); };
       (card.querySelector("[data-del]") as HTMLElement).onclick = async () => {
+        const index = list.findIndex((x) => x.id === id);
+        const slot = undoPush(n, index < 0 ? list.length : index, Date.now());
         await collapseAway(card);
         list = list.filter((x) => x.id !== id);
         await saveNotes(list);
         if (!list.length) draw();
+        showUndoToast(async () => {
+          list = undoRestore(list, slot);
+          await saveNotes(list);
+          draw();
+        });
       };
       (card.querySelector("[data-copy]") as HTMLElement).onclick = async () => {
         await invoke("clip_set", { text: n.text });
@@ -519,9 +551,14 @@ async function clipboard() {
       li.onclick = async (e) => {
         const el = e.target as HTMLElement;
         if (el.closest("[data-del]")) {
+          const index = all.indexOf(t);
           await collapseAway(li);
           await invoke("clip_remove", { text: t });
           draw();
+          showUndoToast(async () => {
+            await invoke("clip_restore", { text: t, index: Math.max(0, index) });
+            draw();
+          });
           return;
         }
         if (el.closest("[data-pin]")) {
@@ -556,6 +593,7 @@ async function clipboard() {
   $<HTMLInputElement>("#cq").focus();
   listen("clipboard", () => draw()).then((u) => cleanup.push(u));
   draw();
+  cleanup.push(bindScrollFade($("#cl")));
 }
 
 // ------------------------------------------------------------------ Phone: text, links and files to your phone (Telegram)
@@ -932,11 +970,13 @@ async function day() {
   $("#dprev").onclick = () => { dayIdx++; day(); };
   $("#dnext").onclick = () => { dayIdx--; day(); };
   $("#csave").onclick = async () => {
+    const btn = $<HTMLButtonElement>("#csave");
     try {
-      const bytes = await comicPng(svg);
-      const path = await invoke<string>("save_png", { name: `deskbud-${d.day}`, bytes: Array.from(bytes) });
-      toast("Saved to Pictures › Deskbud");
-      lastSaved = path;
+      await flashBtn(btn, async () => {
+        const bytes = await comicPng(svg);
+        const path = await invoke<string>("save_png", { name: `deskbud-${d.day}`, bytes: Array.from(bytes) });
+        lastSaved = path;
+      });
     } catch (e) { console.error(e); toast("Couldn't save the image"); }
   };
   $("#copen").onclick = () => invoke("shell_open", { target: lastSaved ? lastSaved.replace(/[\\/][^\\/]+$/, "") : "shell:My Pictures" });
@@ -1020,10 +1060,12 @@ function week(H: History) {
     const ts = timesheet(mon, H.days);
     $("#tcopy").onclick = () => invoke("clip_set", { text: timesheetMarkdown(ts) }).then(() => { flashCopied($("#tcopy")); toast("Copied. Paste it into Teams, Word or a ticket"); });
     $("#tcsv").onclick = async () => {
+      const btn = $<HTMLButtonElement>("#tcsv");
       try {
-        const path = await invoke<string>("save_text", { name: `deskbud-timesheet-${mon}`, ext: "csv", text: timesheetCsv(ts) });
-        toast("Saved to Documents › Deskbud");
-        invoke("reveal_file", { path });
+        await flashBtn(btn, async () => {
+          const path = await invoke<string>("save_text", { name: `deskbud-timesheet-${mon}`, ext: "csv", text: timesheetCsv(ts) });
+          invoke("reveal_file", { path });
+        });
       } catch (e) { console.error(e); toast("Couldn't save the timesheet"); }
     };
   }
@@ -1244,6 +1286,7 @@ function launcher() {
     save().then(() => { $<HTMLInputElement>("#pn").value = ""; $<HTMLInputElement>("#pt").value = ""; draw(); toast("Pinned"); });
   };
   draw();
+  cleanup.push(bindScrollFade($("#ll")));
   setTimeout(() => q.focus(), 30);
 }
 
@@ -1403,7 +1446,7 @@ async function settings() {
         <div class="look-colors" id="lk-colors">
           ${LOOK_COLORS.map((k) => {
             const pal = paletteWithLook(S.skin, S.look);
-            return `<label class="swatch"><input type="color" data-col="${k}" value="${pal[k]}" aria-label="${COLOR_LABELS[k]}"><span>${COLOR_LABELS[k]}</span></label>`;
+            return `<label class="swatch"><input type="color" data-col="${k}" value="${pal[k]}" aria-label="${COLOR_LABELS[k]}"><input type="text" class="hex-in" data-hex="${k}" value="${pal[k]}" spellcheck="false" aria-label="${COLOR_LABELS[k]} hex"><span>${COLOR_LABELS[k]}</span></label>`;
           }).join("")}
           <button type="button" class="btn" id="lk-reset">Reset</button>
           <button type="button" class="btn" id="lk-save">Save as skin</button>
@@ -1598,8 +1641,12 @@ async function settings() {
   const body = $(".sbody");
   const open = (g: string) => {
     if (!SGROUPS.some((x) => x[0] === g)) g = "basics";
+    const next = SGROUPS.findIndex((x) => x[0] === g);
+    const dir = slideDir(lastSectionIdx, next);
+    lastSectionIdx = next;
     sectionNow = g;
     $$(".sgroup").forEach((el) => (el.hidden = el.dataset.g !== g));
+    slideView(body, dir);
     $$(".sj").forEach((b) => {
       const on = b.dataset.j === g;
       b.classList.toggle("on", on);
@@ -1685,6 +1732,8 @@ async function settings() {
   open(settingsAt || sectionNow);
   settingsAt = "";
   tabPill.place();
+  cleanup.push(bindScrollFade(body));
+  cleanup.push(bindScrollFade($(".sjump")));
 
   // ---- Basics
   const chk = (id: string, f: (v: boolean) => void) => ($<HTMLInputElement>(id).onchange = (e) => { f((e.target as HTMLInputElement).checked); save(); });
@@ -1772,7 +1821,11 @@ async function settings() {
   $("#ch-open").onclick = () => invoke("characters_open_folder").catch(() => toast("Couldn't open the characters folder"));
   $("#ch-reload").onclick = () => void reloadChars("Characters reloaded");
   $("#ch-tmpl").onclick = async () => {
-    try { await invoke("characters_create_starter"); await reloadChars("Starter character added"); }
+    const btn = $<HTMLButtonElement>("#ch-tmpl");
+    try {
+      await flashBtn(btn, async () => { await invoke("characters_create_starter"); await refreshCustomCharacters(); await emit("characters-changed"); }, { busy: "Creating…", done: "✓ Saved" });
+      settings();
+    }
     catch { toast("Couldn't create the starter character"); }
   };
   const patchLook = (fn: (l: typeof S.look) => void) => { fn(S.look); S.look = normalizeLook(S.look); lookNow("skin"); save(); };
@@ -1784,20 +1837,42 @@ async function settings() {
     (inp as HTMLInputElement).oninput = () => {
       const k = (inp as HTMLInputElement).dataset.col as keyof typeof S.look.colors;
       S.look.colors[k] = (inp as HTMLInputElement).value;
+      const hex = view.querySelector<HTMLInputElement>(`input[data-hex="${k}"]`);
+      if (hex) hex.value = (inp as HTMLInputElement).value;
       lookNow();
     };
     (inp as HTMLInputElement).onchange = () => { S.look = normalizeLook(S.look); save(); };
   });
+  $$("#lk-colors input[data-hex]").forEach((inp) => {
+    const el = inp as HTMLInputElement;
+    const field = bindPatient(el, (v) => normalizeHex(v) ? null : "Use a hex colour like ff4500 or #FF4500");
+    const apply = () => {
+      const hex = normalizeHex(el.value);
+      if (!hex) { field.show(); shake(el); return; }
+      const k = el.dataset.hex as keyof typeof S.look.colors;
+      el.value = hex;
+      S.look.colors[k] = hex;
+      const pick = view.querySelector<HTMLInputElement>(`input[data-col="${k}"]`);
+      if (pick) pick.value = hex.length === 9 ? hex.slice(0, 7) : hex;
+      S.look = normalizeLook(S.look);
+      lookNow();
+      save();
+    };
+    el.onchange = apply;
+    el.onblur = apply;
+  });
   bindHold($<HTMLButtonElement>("#lk-reset"), () => { S.look = resetLookColors(S.look); lookNow("skin"); save(); settings(); }, "Hold to reset the custom colours.");
   $("#lk-save").onclick = async () => {
+    const btn = $<HTMLButtonElement>("#lk-save");
     const id = `look-${Date.now().toString(36)}`;
     try {
-      await invoke("skins_save_pack", { id, name: "My look", palette: lookAsSkin(id, "My look", S.skin, S.look).palette });
-      await refreshCustomSkins();
-      S.skin = id;
-      await save();
-      await emit("skins-changed");
-      toast("Saved as a skin");
+      await flashBtn(btn, async () => {
+        await invoke("skins_save_pack", { id, name: "My look", palette: lookAsSkin(id, "My look", S.skin, S.look).palette });
+        await refreshCustomSkins();
+        S.skin = id;
+        await save();
+        await emit("skins-changed");
+      });
       settings();
     } catch { toast("Couldn't save the skin"); }
   };
@@ -1812,7 +1887,11 @@ async function settings() {
   $("#sk-open").onclick = () => invoke("skins_open_folder").catch(() => toast("Couldn't open the skins folder"));
   $("#sk-reload").onclick = () => void reloadSkins("Skins reloaded");
   $("#sk-tmpl").onclick = async () => {
-    try { await invoke("skins_create_template"); await reloadSkins("Starter skin added"); }
+    const btn = $<HTMLButtonElement>("#sk-tmpl");
+    try {
+      await flashBtn(btn, async () => { await invoke("skins_create_template"); await refreshCustomSkins(); await emit("skins-changed"); }, { busy: "Creating…", done: "✓ Saved" });
+      settings();
+    }
     catch { toast("Couldn't create the starter skin"); }
   };
   sel("#acc", (v) => { S.accessory = v as Settings["accessory"]; lookNow("hat"); });

@@ -2,8 +2,9 @@
 // Drag to move · scroll to resize · Ctrl+scroll for see-through · double-click or Esc to close.
 import "./pin.css";
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow, PhysicalSize } from "@tauri-apps/api/window";
+import { getCurrentWindow, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
 import { icon } from "../shared/icons";
+import { magneticSnapRect, type SnapRect } from "../shared/polish";
 
 const win = getCurrentWindow();
 const img = document.getElementById("img") as HTMLImageElement;
@@ -21,12 +22,53 @@ function flash(text: string) {
 
 const close = () => win.close();
 document.getElementById("close")!.onclick = close;
-document.getElementById("save")!.onclick = () =>
-  invoke<string>("pin_save").then(() => flash("Saved to Pictures › Deskbud"), () => flash("Couldn't save it"));
+document.getElementById("save")!.onclick = () => {
+  const btn = document.getElementById("save") as HTMLButtonElement;
+  const prev = btn.innerHTML;
+  const w = Math.ceil(btn.getBoundingClientRect().width);
+  btn.style.minWidth = `${w}px`;
+  btn.disabled = true;
+  invoke<string>("pin_save").then(() => {
+    btn.textContent = "✓ Saved";
+    flash("Saved to Pictures › Deskbud");
+    window.setTimeout(() => { btn.innerHTML = prev; btn.disabled = false; btn.style.minWidth = ""; }, 900);
+  }, () => {
+    btn.innerHTML = prev; btn.disabled = false; btn.style.minWidth = "";
+    flash("Couldn't save it");
+  });
+};
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
 img.addEventListener("dblclick", close);
-img.addEventListener("mousedown", (e) => { if (e.button === 0 && e.detail === 1) win.startDragging(); });
 document.addEventListener("contextmenu", (e) => e.preventDefault());
+
+type Monitor = { bounds: SnapRect; work: SnapRect };
+let drag: { dx: number; dy: number } | null = null;
+
+async function snapPlace(x: number, y: number) {
+  const size = await win.innerSize();
+  const mons = await invoke<Monitor[]>("get_monitors").catch(() => [] as Monitor[]);
+  const bars = await invoke<SnapRect[]>("get_taskbars").catch(() => [] as SnapRect[]);
+  const cx = x + size.width / 2, cy = y + size.height / 2;
+  const mon = mons.find((m) => cx >= m.bounds.x && cx < m.bounds.x + m.bounds.w && cy >= m.bounds.y && cy < m.bounds.y + m.bounds.h)
+    ?? mons[0]
+    ?? { bounds: { x: 0, y: 0, w: 1920, h: 1080 }, work: { x: 0, y: 0, w: 1920, h: 1040 } };
+  return magneticSnapRect({ x, y, w: size.width, h: size.height }, mon.work, bars);
+}
+
+img.addEventListener("pointerdown", async (e) => {
+  if (e.button !== 0 || e.detail !== 1) return;
+  img.setPointerCapture(e.pointerId);
+  const pos = await win.outerPosition();
+  drag = { dx: e.screenX - pos.x, dy: e.screenY - pos.y };
+});
+img.addEventListener("pointermove", async (e) => {
+  if (!drag) return;
+  const next = await snapPlace(e.screenX - drag.dx, e.screenY - drag.dy);
+  await win.setPosition(new PhysicalPosition(Math.round(next.x), Math.round(next.y)));
+});
+const endDrag = () => { drag = null; };
+img.addEventListener("pointerup", endDrag);
+img.addEventListener("pointercancel", endDrag);
 
 // scroll: resize around the image's shape · Ctrl+scroll: see-through
 let opacity = 1;

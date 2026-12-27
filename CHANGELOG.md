@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Menus, buttons and lists feel quieter: soft layered shadows, grouped right-click actions, a press scale, inline Save / Saved on the button, Undo after deleting a note or clip, scroll-edge fades, and magnetic snap when you drag him or a pinned snip near an edge.
 - Focus tab: four circular timer faces (dotted radial, sweeping arc, liquid wave, breathing rings) and a Dark / Paper dial. Deskbud remembers the face and surface you pick.
 - Small panel motions: a sliding tab pill, copy icons that blur into a check, rows that collapse when deleted, hold-to-clear on destructive buttons, a shake on rejected input, and quicker tooltips once you've seen one. His right-click More list can open beside the menu, and a safe-triangle keeps it open while you move toward it.
 - Richer Allow / Deny previews: file edits show a short old → new snippet, and shell commands still show in full with scrolling.
