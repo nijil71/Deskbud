@@ -24,6 +24,12 @@ static LAST: Mutex<Option<(Instant, PathBuf)>> = Mutex::new(None);
 pub fn note(p: &Path) {
     *LAST.lock().unwrap() = Some((Instant::now(), p.to_path_buf()));
 }
+/// Tests that do real jobs take turns: LAST is one for all of them, so "move it" would take another's file.
+#[cfg(test)]
+pub fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: Mutex<()> = Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
 pub fn last() -> Option<PathBuf> {
     LAST.lock().unwrap().clone().filter(|l| l.0.elapsed() < Duration::from_secs(180) && l.1.exists()).map(|l| l.1)
 }
@@ -829,6 +835,7 @@ mod tests {
     /// In a folder of its own on the desktop, gone again after: real moves, names and undo.
     #[test]
     fn jobs_for_real() {
+        let _turn = one_at_a_time();
         let Some(desk) = folder("desktop") else { return };
         let name = format!("deskbudtest{}", std::process::id());
         let d = desk.join(&name);

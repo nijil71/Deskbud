@@ -424,6 +424,7 @@ mod tests {
     }
     #[test]
     fn a_form_to_its_end() {
+        let _turn = filejobs::one_at_a_time();
         let dir = std::env::temp_dir().join(format!("deskbud-forms-{}", std::process::id()));
         let _gone = Gone(dir.clone());
         std::fs::create_dir_all(&dir).unwrap();

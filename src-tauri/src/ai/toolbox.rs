@@ -777,6 +777,7 @@ mod tests {
     /// For real, in a folder of its own: a job, a new name, a move, and the original goes only after a yes.
     #[test]
     fn a_chain_to_its_end() {
+        let _turn = filejobs::one_at_a_time();
         let d = PathBuf::from(super::super::doer::user_folder("Desktop")).join(format!("deskbud-chain-{}", std::process::id()));
         struct Gone(PathBuf);
         impl Drop for Gone { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
@@ -908,6 +909,7 @@ mod tests {
     }
     #[test]
     fn a_job_with_nobody_there() {
+        let _turn = filejobs::one_at_a_time();
         let d = std::env::temp_dir().join(format!("deskbud-later-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let p = d.join("shot.png");
