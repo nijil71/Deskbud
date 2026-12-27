@@ -678,6 +678,10 @@ main.searching .when-on.off { display: block; }
   border-radius: calc(18px + 10px); overflow: hidden; border: 1px solid var(--hair);
   background: #101010; box-shadow: var(--lift);
 }
+.adc-frame[data-theme="paper"] {
+  background: #fffdf8;
+  border-color: rgba(28, 25, 23, 0.14);
+}
 .adc-frame svg { display: block; width: 100%; height: auto; }
 .adc-msg { margin: 8px 0 0; }
 @media (max-width: 560px) {

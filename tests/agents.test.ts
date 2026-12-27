@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  AttentionInbox, STUCK_MS, agentLabel, fmtWait, inboxFrom, sessionKey, type AgentEvent,
+  AttentionInbox, STUCK_MS, agentLabel, clampBox, fmtWait, inboxFrom, pillSummary, sessionKey, type AgentEvent,
 } from "../src/services/agents.ts";
 
 const t0 = Date.parse("2026-12-26T10:00:00");
@@ -91,6 +91,28 @@ test("the same session is one row across duplicate events", () => {
   const rows = inboxFrom(events).rows(t0 + 2000);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].key, "claude:s1");
+});
+
+test("the attention pill names the highest-priority state and its count", () => {
+  assert.equal(pillSummary([]), null);
+  const mixed = inboxFrom([
+    ev({ event: "prompt", session: "fin", ts: t0 }),
+    ev({ event: "stop", session: "fin", ts: t0 + 40_000 }),
+    ev({ event: "prompt", session: "stuck", agent: "codex", ts: t0 }),
+    ev({ event: "notify", session: "w1", ts: t0 + 1000, message: "Need you" }),
+    ev({ event: "notify", session: "w2", agent: "cursor", ts: t0 + 2000, message: "Need you" }),
+  ]).rows(t0 + STUCK_MS + 1000);
+  assert.deepEqual(pillSummary(mixed), { state: "waiting", count: 2, label: "2 waiting" });
+  const stuckOnly = mixed.filter((r) => r.state !== "waiting");
+  assert.equal(pillSummary(stuckOnly)?.label, "1 stuck");
+  assert.equal(pillSummary(stuckOnly.filter((r) => r.state === "finished"))?.label, "1 finished");
+});
+
+test("clampBox keeps a popover inside the visible area", () => {
+  const area = { x0: 4, y0: 4, x1: 400, y1: 300 };
+  assert.deepEqual(clampBox(180, -40, 220, 160, area), { left: 180, top: 4 });
+  assert.deepEqual(clampBox(300, 200, 220, 160, area), { left: 180, top: 140 });
+  assert.deepEqual(clampBox(20, 20, 80, 40, area), { left: 20, top: 20 });
 });
 
 test("working sessions that are still moving stay out of the inbox", () => {

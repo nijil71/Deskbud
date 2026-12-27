@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - My day: a cross-agent attention inbox for Claude Code, Codex and Cursor. Waiting, stuck and finished sessions share one local queue, with Go to it, Allow / Deny when a permission is pending, and Dismiss.
+- The taskbar buddy shows a live attention pill whenever that inbox has something waiting, stuck or finished. Click it for a compact quick-inbox above him, with the same actions, without opening the panel.
 - My day: a shareable agent day card (tasks finished, approvals, longest run, agent mix) with your current character, Dark / Paper themes, Copy image and Save PNG. Built only from hook logs on this PC.
 - Focus tab: four circular timer faces (dotted radial, sweeping arc, liquid wave, breathing rings) and a Dark / Paper dial. Deskbud remembers the face and surface you pick.
 - Small panel motions: a sliding tab pill, copy icons that blur into a check, rows that collapse when deleted, hold-to-clear on destructive buttons, a shake on rejected input, and quicker tooltips once you've seen one. His right-click More list can open beside the menu, and a safe-triangle keeps it open while you move toward it.

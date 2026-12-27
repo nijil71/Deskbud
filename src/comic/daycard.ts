@@ -28,7 +28,7 @@ const W = 640, H = 720;
 
 const THEME = {
   dark: { bg: "#101010", ink: "#f7f4ee", mute: "#8a847c", tile: "#1a1918", line: "#2c2a28", accent: "#ff4500", chip: "#221c18" },
-  paper: { bg: "#fffdf8", ink: "#1d1a1a", mute: "#6b6560", tile: "#f4efe6", line: "#e4dcd0", accent: "#ff4500", chip: "#fff4ea" },
+  paper: { bg: "#fffdf8", ink: "#1d1a1a", mute: "#6b6560", tile: "#f4efe6", line: "rgba(28,25,23,0.14)", accent: "#ff4500", chip: "#fff4ea" },
 } as const;
 
 export function normalizeDayCardTheme(v: unknown): DayCardTheme {

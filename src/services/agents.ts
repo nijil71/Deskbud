@@ -88,6 +88,28 @@ export function sessionKey(e: { agent?: string; session?: string; project?: stri
   return `${agent}:${id || "session"}`;
 }
 
+/** Highest-priority inbox state and how many rows share it. Null when nothing needs you. */
+export function pillSummary(rows: AttentionRow[]): { state: Attention; count: number; label: string } | null {
+  if (!rows.length) return null;
+  const state = rows[0].state;
+  const count = rows.filter((r) => r.state === state).length;
+  const word = state === "waiting" ? "waiting" : state === "stuck" ? "stuck" : "finished";
+  return { state, count, label: `${count} ${word}` };
+}
+
+/** Keep a floating box inside an area (rig px). */
+export function clampBox(
+  left: number, top: number, w: number, h: number,
+  area: { x0: number; y0: number; x1: number; y1: number },
+): { left: number; top: number } {
+  const maxL = Math.max(area.x0, area.x1 - w);
+  const maxT = Math.max(area.y0, area.y1 - h);
+  return {
+    left: Math.min(maxL, Math.max(area.x0, left)),
+    top: Math.min(maxT, Math.max(area.y0, top)),
+  };
+}
+
 /** Live wait clock: `2m 14s`, `9s`, `1h 04m`. */
 export function fmtWait(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));

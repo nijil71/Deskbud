@@ -174,6 +174,7 @@ async function paintCard(host: HTMLElement, S: Settings, preview?: boolean) {
   });
   host.innerHTML = svg;
   host.dataset.svg = svg;
+  host.dataset.theme = normalizeDayCardTheme(S.agentCardTheme);
 }
 
 function tickWaits(root: ParentNode) {

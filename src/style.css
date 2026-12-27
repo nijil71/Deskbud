@@ -426,3 +426,60 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
   .helper, .helper.show, .shelf-tag, .shelf-tag.show, .shelf-tag.show:hover { transform: none; transition: opacity .15s; }
   .chip-tip { transition: opacity .12s; transform: translate(0, -50%); }
 }
+
+/* ---- attention pill + quick inbox on the taskbar buddy ---- */
+.attn-pill {
+  position: absolute; left: 0; top: 0; z-index: 6;
+  display: none; align-items: center; gap: 6px;
+  height: 22px; padding: 0 8px 0 7px; border-radius: 999px;
+  border: 1.5px solid var(--ui-line); background: var(--ui-bg); color: var(--ui-ink);
+  font: 700 11px/1 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  box-shadow: 1px 2px 0 rgba(0,0,0,.14); cursor: pointer; pointer-events: auto;
+  font-variant-numeric: tabular-nums;
+}
+.attn-pill.show { display: inline-flex; }
+.attn-pill .attn-dot { width: 7px; height: 7px; border-radius: 50%; background: #ff4500; flex: none; }
+.attn-pill[data-state="stuck"] .attn-dot { background: #d97706; }
+.attn-pill[data-state="finished"] .attn-dot { background: var(--t-green); }
+.attn-pill:hover { transform: translateY(-1px); }
+.attn-pill:focus-visible { outline: 2px solid var(--t-accent); outline-offset: 2px; }
+
+.attn-pop {
+  position: absolute; left: 0; top: 0; z-index: 7;
+  display: none; width: 268px; max-height: 440px; overflow: auto;
+  padding: 8px; border-radius: 16px;
+  border: 2px solid var(--ui-line); background: var(--ui-bg); color: var(--ui-ink);
+  box-shadow: 2px 3px 0 rgba(0,0,0,.16); pointer-events: auto;
+}
+.attn-pop.show { display: block; }
+.attn-list { display: grid; gap: 6px; }
+.attn-row {
+  padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--ui-ink) 14%, transparent);
+  border-radius: 12px; background: color-mix(in srgb, var(--ui-bg) 88%, var(--t-soft));
+}
+.attn-top { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; }
+.attn-tag { font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px; background: var(--t-soft); }
+.attn-top b { font-size: 12px; font-weight: 800; max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attn-st { font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--ui-ink) 18%, transparent); }
+.attn-st.waiting { color: #9a3412; background: color-mix(in srgb, #ff4500 14%, var(--ui-bg)); }
+.attn-st.stuck { color: #854d0e; background: color-mix(in srgb, #eab308 16%, var(--ui-bg)); }
+.attn-st.finished { color: var(--t-green); background: color-mix(in srgb, var(--t-green) 14%, var(--ui-bg)); }
+.attn-wait { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 800; font-size: 11px; color: var(--ui-muted); }
+.attn-row p { margin: 3px 0 0; font-size: 11px; font-weight: 600; color: var(--ui-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attn-acts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.attn-acts button {
+  font: inherit; font-size: 11px; font-weight: 700; cursor: pointer;
+  border: 1.5px solid var(--ui-line); background: var(--ui-bg); color: var(--ui-ink);
+  border-radius: 8px; padding: 2px 7px;
+}
+.attn-allow { background: var(--ui-ink) !important; color: var(--ui-bg) !important; }
+.attn-x { width: 22px; padding: 0 !important; }
+.attn-more {
+  display: block; width: 100%; margin-top: 8px; padding: 4px 0 0;
+  border: 0; background: transparent; color: var(--ui-muted);
+  font: 700 11px/1.3 inherit; cursor: pointer; text-align: left;
+}
+.attn-more:hover { color: var(--ui-ink); }
+@media (prefers-reduced-motion: reduce) {
+  .attn-pill, .attn-pill:hover { transform: none; }
+}
