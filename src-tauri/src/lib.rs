@@ -11,6 +11,8 @@ mod convert;
 mod dl;
 mod estimate;
 mod expand;
+mod filedo;
+mod form;
 mod gh;
 mod hush;
 mod inbox;
@@ -18,16 +20,23 @@ mod insight;
 mod input;
 mod locks;
 mod loose;
+mod mcp;
 mod media;
 mod net;
 mod notify;
 mod ocr;
+#[cfg(test)]
+mod odd;
+mod office;
+mod picked;
+mod pdf;
 mod pin;
 mod ports;
 mod apps;
 mod bright;
 mod hearing;
 mod hotkeys;
+mod sheet;
 mod shelf;
 mod trash;
 mod update;
@@ -309,16 +318,48 @@ fn clip_history(st: St) -> Vec<String> {
 }
 
 #[tauri::command]
-fn clip_set(st: St, text: String) -> bool {
-    let ok = win::set_clipboard_text(&text);
+fn clip_set(st: St, text: String) -> Result<bool, String> {
+    if !win::set_clipboard_text(&text) {
+        return Err("Another app is using the clipboard".into());
+    }
     // Don't re-record our own write as a new copy.
     st.clip_skip_seq.store(win::clipboard_seq(), Ordering::Relaxed);
-    if ok {
-        let mut c = st.clip.lock().unwrap();
-        c.retain(|s| s != &text);
-        c.push_front(text);
+    let mut c = st.clip.lock().unwrap();
+    c.retain(|s| s != &text);
+    c.push_front(text);
+    c.truncate(30);
+    Ok(true)
+}
+
+/// The Launcher's list: every app on the Start menu as (name, what opens it).
+#[tauri::command]
+async fn installed_apps() -> Vec<(String, String)> {
+    tauri::async_runtime::spawn_blocking(ai::launcher_apps).await.unwrap_or_default()
+}
+
+/// A sum typed in the Launcher ("12*7", "15% of 80"), worked out; none when it isn't one.
+#[tauri::command]
+fn work_out(q: String) -> Option<String> {
+    ai::work_out(&q)
+}
+
+/// A whole sentence typed in the Launcher, for Deskbud Mind: understood and done like a spoken one.
+#[tauri::command]
+fn typed_order(app: AppHandle, st: St, text: String) -> Result<(), String> {
+    // (he answers, and may ask something: that needs him there)
+    if !st.visible.load(Ordering::Relaxed) {
+        apply_visibility(&app, &st, true);
     }
-    ok
+    ai::voice::typed(&text)
+}
+/// Whether sentences are understood here, and the question of his that's still open.
+#[tauri::command]
+fn typed_state() -> (bool, Option<String>) {
+    (ai::voice::takes_typing(), ai::voice::open_question())
+}
+#[tauri::command]
+fn typing_soon() {
+    ai::voice::typing_soon();
 }
 
 /// Smart clipboard's buttons: prettify / minify JSON, decode URL-encoded text, right on the clipboard.
@@ -358,8 +399,12 @@ fn clip_pin(st: St, text: String, on: bool) -> Result<Vec<String>, String> {
 
 /// The plain-paste hotkey: put the clipboard's text back without its formatting, then paste it.
 fn paste_plain(st: &Shared) {
-    let Some((text, _)) = win::clipboard_text() else { return };
-    if !win::set_clipboard_text(&text) {
+    if win::remote_window(win::foreground_hwnd()) {
+        return;
+    }
+    let Some((text, flags)) = win::clipboard_text_whole() else { return };
+    // a password manager's copy stays out of Win+V and the cloud, as it asked
+    if !(if flags.private() { win::set_clipboard_passing(&text) } else { win::set_clipboard_text(&text) }) {
         return;
     }
     st.clip_skip_seq.store(win::clipboard_seq(), Ordering::Relaxed);
@@ -402,9 +447,124 @@ async fn convert_targets(path: String) -> convert::Targets {
 /// Convert a file; the copy is written next to the original. Returns the new file's path.
 #[tauri::command]
 async fn convert_file(path: String, to: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || { let _awake = win::KeepAwake::new(); convert::convert(&path, &to) }).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || { let _awake = win::KeepAwake::new(); filedo::afresh(); convert::convert(&path, &to) }).await.map_err(|e| e.to_string())?
 }
 
+/// "Drop it, say it" (filedo.rs): one-click results for dropped files, which he now holds.
+#[tauri::command]
+fn file_ideas(paths: Vec<String>) -> Option<filedo::Ideas> {
+    let i = filedo::ideas(&paths);
+    filedo::hold(if i.is_some() { paths } else { vec![] });
+    i
+}
+/// "Fill it in" on a dropped form (ai/forms.rs). False: the line is about something else.
+#[tauri::command]
+async fn form_say(paths: Vec<String>, text: String) -> bool {
+    ai::due::dropped(&paths, &text) || ai::forms::dropped(paths, &text)
+}
+/// The date that matters in a new download (ai/due.rs), with when to remind you of it.
+#[tauri::command]
+async fn due_find(path: String) -> Option<ai::due::Offer> {
+    ai::due::fresh(&path)
+}
+#[tauri::command]
+fn due_remind(what: String, at: u64) {
+    ai::due::remind(&what, at);
+}
+/// My details, for filling in forms: kept encrypted, on this PC.
+#[tauri::command]
+fn my_details() -> Vec<(String, String)> {
+    ai::forms::details()
+}
+#[tauri::command]
+fn my_details_keep(list: Vec<(String, String)>) -> Result<(), String> {
+    ai::forms::keep(list)
+}
+#[tauri::command]
+fn file_let_go() {
+    filedo::hold(vec![]);
+}
+/// What a line about those files asks for: (the result, whether he's sure, in words). None: not understood.
+#[tauri::command]
+async fn file_say(paths: Vec<String>, text: String, exact: Option<bool>) -> Option<(filedo::Want, bool, String)> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let kinds = filedo::kinds(&paths);
+        if let Some(w) = filedo::understand(&text, &kinds) {
+            let t = filedo::tell(&w, paths.len());
+            return Some((w, true, t));
+        }
+        if exact == Some(true) {
+            return None;
+        }
+        let what = match kinds.first()? { k if !kinds.iter().all(|x| x == k) => "file", filedo::Kind::Pdf => "PDF", filedo::Kind::Picture => "picture", filedo::Kind::Video => "video", filedo::Kind::Sound => "sound recording", _ => "document" };
+        let files = format!("{} {what}{}", kinds.len(), if kinds.len() == 1 { "" } else { "s" });
+        let w = filedo::from_model(&ai::mind::file_want(&text, &files)?, &text, &kinds)?;
+        let t = filedo::tell(&w, paths.len());
+        Some((w, false, t))
+    }).await.ok()?
+}
+#[tauri::command]
+async fn file_do(paths: Vec<String>, want: filedo::Want) -> Result<filedo::Out, String> {
+    filedo::hold(vec![]);
+    tauri::async_runtime::spawn_blocking(move || { let _awake = win::KeepAwake::new(); filedo::run(&paths, &want) }).await.map_err(|_| "Something in that file tripped me up".to_string())?
+}
+#[tauri::command]
+fn file_stop() {
+    filedo::stop();
+}
+
+/// A question about a dropped spreadsheet (sheet.rs), answered with the sums done in code.
+#[tauri::command]
+async fn table_ask(path: String, question: String, model: bool) -> Result<sheet::Answer, String> {
+    tauri::async_runtime::spawn_blocking(move || ai::toolbox::ask_table(std::path::Path::new(&path), &question, model)).await.map_err(|_| "Something in that file tripped me up".to_string())?
+}
+/// Questions for this file as buttons (short, the line). None: not a spreadsheet he can read.
+#[tauri::command]
+async fn table_ideas(path: String) -> Option<Vec<(String, String)>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = std::path::Path::new(&path);
+        if !p.extension().is_some_and(|e| sheet::KINDS.contains(&e.to_string_lossy().to_lowercase().as_str())) || p.metadata().ok()?.len() > 60 << 20 {
+            return None;
+        }
+        let t = sheet::load(p).ok()?;
+        ai::toolbox::holds(p);
+        Some(sheet::ideas(t.first()?))
+    }).await.ok()?
+}
+/// The rows of an answer as a CSV next to the file. Its path.
+#[tauri::command]
+fn table_save(path: String, answer: sheet::Answer) -> Result<String, String> {
+    let p = std::path::Path::new(&path);
+    let dst = filedo::free(p.with_file_name(format!("{} answer.csv", p.file_stem().unwrap_or_default().to_string_lossy())));
+    std::fs::write(&dst, sheet::to_csv(&answer)).map_err(|e| format!("Couldn't save it: {e}"))?;
+    Ok(dst.to_string_lossy().to_string())
+}
+
+/// Tools of other makers (ai/plugs.rs): the list, what you pasted, add, remove, on or off.
+#[tauri::command]
+fn plugs_list() -> Vec<ai::plugs::Plug> {
+    ai::plugs::all()
+}
+#[tauri::command]
+fn plugs_found() -> Vec<mcp::Server> {
+    ai::plugs::found()
+}
+#[tauri::command]
+fn plugs_read(text: String) -> Result<Vec<mcp::Server>, String> {
+    mcp::read(&text)
+}
+#[tauri::command]
+async fn plugs_add(server: mcp::Server) -> Result<ai::plugs::Plug, String> {
+    tauri::async_runtime::spawn_blocking(move || ai::plugs::add(server)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn plugs_remove(id: u64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || ai::plugs::remove(id)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn plugs_switch(id: u64, on: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || ai::plugs::switch(id, on)).await.map_err(|e| e.to_string())?
+}
 /// Install an optional helper tool (FFmpeg, yt-dlp, pandoc, LibreOffice) with winget.
 #[tauri::command]
 async fn install_tool(tool: String) -> Result<(), String> {
@@ -547,10 +707,11 @@ pub fn inbox_cli(args: &[String]) -> i32 {
     inbox::cli_main(args)
 }
 
-/// The buddy answered a question from his inbox ("yes", "no" or "dismiss").
+/// The buddy answered a question from his inbox ("yes", "no", "dismiss", or "answers:{…}" to Claude's
+/// own questions).
 #[tauri::command]
 fn inbox_answer(id: String, answer: String) -> Result<(), String> {
-    if !matches!(answer.as_str(), "yes" | "no" | "dismiss") {
+    if !matches!(answer.as_str(), "yes" | "no" | "dismiss") && !answer.starts_with("answers:{") {
         return Err("bad answer".into());
     }
     inbox::answer(&id, &answer)?;
@@ -922,6 +1083,12 @@ async fn save_day_png(app: AppHandle, name: String, bytes: Vec<u8>) -> Result<St
     }
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// Is the window you were in before a call or a break still open? ("He holds your place", src/buddy/place.ts)
+#[tauri::command]
+fn window_there(id: isize, exe: String) -> bool {
+    win::window_there(id, &exe)
 }
 
 /// Drag files off the shelf into another app. Resolves when you let go: true if they were dropped
@@ -1486,6 +1653,7 @@ fn clipboard_worker(app: AppHandle, st: Arc<Shared>) {
             }
             let preview: String = text.chars().take(80).collect();
             let _ = app.emit("clipboard", preview);
+            ai::auto::copied(&text);
             // A single copied link (full, untruncated): the UI may offer to download it.
             let t = text.trim();
             if (t.starts_with("https://") || t.starts_with("http://")) && t.len() < 2048 && !t.contains(char::is_whitespace) {
@@ -1604,6 +1772,11 @@ pub fn run() {
         .manage(pin::Pins::default())
         .invoke_handler(tauri::generate_handler![
             focus_me,
+            installed_apps,
+            work_out,
+            typed_order,
+            typed_state,
+            typing_soon,
             tg_status,
             tg_connect,
             tg_link_wait,
@@ -1635,6 +1808,7 @@ pub fn run() {
             file_lockers,
             app_focus,
             window_focus,
+            window_there,
             agent_events,
             agent_day_events,
             inbox_pending,
@@ -1670,6 +1844,12 @@ pub fn run() {
             hotkeys::hotkeys_status,
             hotkeys::hotkeys_pause,
             hotkeys::hotkey_check,
+            ai::auto::auto_list,
+            ai::auto::auto_draft,
+            ai::auto::auto_save,
+            ai::auto::auto_set,
+            ai::auto::auto_delete,
+            ai::auto::auto_try,
             set_hitbox,
             set_keepalive,
             get_keepalive,
@@ -1695,6 +1875,25 @@ pub fn run() {
             shell_open,
             convert_targets,
             convert_file,
+            file_ideas,
+            file_let_go,
+            form_say,
+            due_find,
+            due_remind,
+            my_details,
+            my_details_keep,
+            file_say,
+            file_do,
+            file_stop,
+            table_ask,
+            table_ideas,
+            table_save,
+            plugs_list,
+            plugs_found,
+            plugs_read,
+            plugs_add,
+            plugs_remove,
+            plugs_switch,
             install_tool,
             reveal_file,
             ocr_file,

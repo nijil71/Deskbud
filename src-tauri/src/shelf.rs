@@ -35,7 +35,7 @@ pub fn newest_in(dir: &Path) -> Option<(String, u64)> {
         if !md.is_file() || md.len() == 0 {
             continue;
         }
-        let at = md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let at = md.modified().ok().max(md.created().ok()).and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
         if best.as_ref().is_none_or(|b| at > b.1) {
             best = Some((e.path().to_string_lossy().to_string(), at));
         }

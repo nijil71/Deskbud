@@ -62,6 +62,25 @@ pub fn ocr_file(path: &str) -> Result<String, String> {
     Ok(lines.join("\n"))
 }
 
+/// Every word on a picture and where it is: left, top, right, bottom, in the picture's own pixels.
+pub fn words(p: &Path) -> Result<Vec<(String, [f32; 4])>, String> {
+    com();
+    let go = || -> windows::core::Result<Vec<(String, [f32; 4])>> {
+        let bmp = load(p)?;
+        // (it may have been read larger or smaller than it is)
+        let k = image::image_dimensions(p).map_or(1.0, |d| d.0 as f32 / bmp.PixelWidth().unwrap_or(1).max(1) as f32);
+        let mut out = Vec::new();
+        for l in OcrEngine::TryCreateFromUserProfileLanguages()?.RecognizeAsync(&bmp)?.join()?.Lines()? {
+            for w in l.Words()? {
+                let r = w.BoundingRect()?;
+                out.push((w.Text()?.to_string(), [r.X * k, r.Y * k, (r.X + r.Width) * k, (r.Y + r.Height) * k]));
+            }
+        }
+        Ok(out)
+    };
+    go().map_err(|e| e.message().to_string())
+}
+
 /// What the buddy read: `kind` is "qr" when it decoded a QR code, "text" for OCR.
 #[derive(serde::Serialize)]
 pub struct Reading {
@@ -123,7 +142,8 @@ pub fn wait_for_snip() -> Result<(), String> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(90) {
         std::thread::sleep(Duration::from_millis(250));
-        if crate::win::clipboard_seq() != seq {
+        // (text you copy meanwhile isn't the snip, and mustn't cost you a screenshot)
+        if crate::win::clipboard_seq() != seq && crate::win::clipboard_has_image() {
             std::thread::spawn(move || remove_saved_snip(&crate::win::screenshots_dir(), began, Duration::from_secs(6)));
             std::thread::sleep(Duration::from_millis(200)); // let the snipping tool finish writing
             return Ok(());

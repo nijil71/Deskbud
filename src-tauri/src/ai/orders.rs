@@ -214,6 +214,16 @@ fn question(w: &[String]) -> bool {
     let does = w.windows(2).any(|p| ["turn", "unmute", "mute", "put", "bring", "switch", "skip", "play", "undo", "change", "make", "lower", "close"].contains(&p[0]) && ["it", "that", "me", "the", "my", "this", "up", "down"].contains(&p[1]));
     !order && !does
 }
+/// "Don't close the window", "never open that": all of it is something not to do. (Not "don't close it,
+/// minimize it", "don't forget to call mum", or "don't restart", which stops a restart on its way.)
+pub fn only_forbids(text: &str) -> bool {
+    let w: Vec<String> = words(text).into_iter().map(|w| if w == "dont" { "don't".into() } else { w }).collect();
+    let at = w.iter().position(|x| ["don't", "never", "not"].contains(&x.as_str())).unwrap_or(0);
+    let rest: Vec<&str> = w[(at + 1).min(w.len())..].iter().map(String::as_str).collect();
+    const NOT_ORDERS: &[&str] = &["let", "forget", "worry", "know", "care", "see", "think", "understand", "remember", "mind", "believe", "get", "feel", "tell", "restart", "reboot", "shutdown", "shut"];
+    const GOES_ON: &[&str] = &["just", "only", "instead", "but", "and", "then", "close", "open", "minimize", "mute", "move", "put", "play", "pause", "save", "keep", "turn", "make", "type", "send", "delete", "until", "unless", "if"];
+    w.len() <= 8 && forbids(&w) && rest.first().is_some_and(|v| !NOT_ORDERS.contains(v)) && !rest[1..].iter().any(|x| GOES_ON.contains(x))
+}
 /// "Don't close it" isn't "close it".
 fn forbids(w: &[String]) -> bool {
     let w: Vec<&str> = w.iter().map(String::as_str).skip_while(|w| ["please", "hey", "no", "wait", "buddy", "and", "then", "but", "also", "so"].contains(w)).collect();
@@ -531,6 +541,12 @@ mod tests {
             assert!(!question(&w(t)), "{t}");
         }
         assert!(forbids(&w("no don't close it")) && forbids(&w("Please do not restart")));
+        for t in ["don't close the window", "Do not close Chrome.", "never close this", "don't mute", "dont mute", "please don't turn off bluetooth", "no don't close it", "don't set a timer", "don't send it"] {
+            assert!(only_forbids(t), "{t}");
+        }
+        for t in ["don't close it minimize it", "don't forget to call mum", "don't let me forget the oven", "don't restart", "don't disturb me", "don't want that", "I don't know", "why don't you mute it", "close the window", "don't mute it just turn it down", "not", "don't", ""] {
+            assert!(!only_forbids(t), "{t}");
+        }
         assert!(!forbids(&w("don't want them to hear this mute my mic")) && !forbids(&w("don't")) && !forbids(&w("close it")));
         assert_eq!(w("It’s 50% – OK?"), ["it's", "50", "%", "ok"]);
         let t = "Type Dear Anna, é ok";
@@ -581,5 +597,17 @@ mod tests {
         let got = m.plan(&long).unwrap();
         assert!(got.len() == 1 && got[0].sure == 0.0 && got[0].said == long);
         assert_eq!(m.plan(&"supercalifragilistic ".repeat(40)).unwrap()[0].sure, 0.0);
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("words_at", |t| { let _ = words_at(t); }),
+            ("words", |t| { let _ = words(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

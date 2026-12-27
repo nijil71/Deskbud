@@ -155,3 +155,12 @@ test("working sessions that are still moving stay out of the inbox", () => {
   ]);
   assert.equal(box.rows(t0 + 6_000).length, 0);
 });
+
+test("a question from Claude waits in the inbox without Allow or Deny", () => {
+  const box = new AttentionInbox();
+  box.applyPerm({ id: "q1", session: "s", project: "Deskbud", tool: "AskUserQuestion", detail: "", ts: 1000 });
+  const [r] = box.rows(2000);
+  assert.equal(r.state, "waiting");
+  assert.equal(r.permCut, true, "so no Allow button");
+  assert.match(r.context, /question/);
+});

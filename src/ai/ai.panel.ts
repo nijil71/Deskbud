@@ -5,6 +5,7 @@
 //  • the downloads: progress, Cancel, Retry, Remove
 // The settings live in ai.json (aicfg.rs); downloads in models.rs.
 import { withKeys } from "../shared/hotkeys";
+import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { onAiCfg, setAi, type AiCfg, type Choice, type Role } from "./aicfg";
 import { FEATURES, costLine, downloadFor, size, type DlState, type FeatureId } from "./aiplan";
@@ -50,13 +51,21 @@ const CSS = `
 .ai-f label { display: grid; gap: 2px; font-size: var(--fs-2); color: var(--muted); }
 .ai-f input[type=text], .ai-f input[type=password], .ai-f input:not([type]), .ai-f select { width: 100%; box-sizing: border-box; }
 .ai-f .ck { display: flex; gap: 6px; align-items: center; color: inherit; }
+.ai-f .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-f, .ai-f .row { min-width: 0; max-width: 100%; }
 .ai-f .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .ai-out { font-size: var(--fs-2); color: var(--muted); }
 .ai-out.ok { color: var(--green, #2da44e); } .ai-out.bad { color: #b45309; }
-.ai-dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--hair); }
+.ai-dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; overflow-wrap: anywhere; gap: 2px 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--hair); }
 .ai-dl:first-child { border-top: 0; }
 .ai-dl small { grid-column: 1; color: var(--muted); font-size: var(--fs-1); }
 .ai-dl .act { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 6px; align-items: center; }
+.ai-t { padding: 8px 0; border-top: 1px solid var(--hair); }
+.ai-t summary { cursor: pointer; color: var(--muted); font-size: var(--fs-1); }
+.ai-t ul { margin: 6px 0 0; padding-left: 18px; font-size: var(--fs-2); color: var(--muted); }
+.ai-t .setting { border-top: 0; padding: 0 0 2px; }
+.ai-new { padding: 10px; margin: 8px 0; border: 1px solid var(--hair); border-radius: 10px; }
+.ai-new code { display: block; margin: 6px 0; font-size: var(--fs-1); overflow-wrap: anywhere; user-select: text; }
 .ai-bar { grid-column: 1; height: 6px; border-radius: 4px; background: var(--soft); overflow: hidden; }
 .ai-bar i { display: block; height: 100%; width: 0; background: var(--ink); transition: width .4s; }
 `;
@@ -80,6 +89,15 @@ export const group = {
       <h3>${H.icon("wand")} Models</h3>
       <p class="muted">Deskbud's own models run on this PC. You can use your own instead: a .gguf file, a model server such as Ollama or LM Studio, or a cloud API with your key.</p>
       <div id="aiRoles"></div>
+    </section>
+    <section class="card when-on off" id="aiToolCard">
+      <h3>${H.icon("plug")} Tools</h3>
+      <p class="muted">Give him tools for other apps: GitHub, Notion, a calendar, a database. Anything with an MCP server works. Then ask in your own words, by typing, by voice or from your phone. He shows you what he's about to send before a tool changes anything.</p>
+      <div id="aiTools"></div>
+      <div id="aiFound"></div>
+      <div class="ai-f"><label>Add a tool<textarea id="aiPaste" rows="2" spellcheck="false" placeholder="npx -y some-mcp-server, a web address, or the JSON from its page"></textarea></label>
+        <div class="row"><button class="btn" id="aiRead">Add…</button><span class="ai-out" id="aiToolOut"></span></div></div>
+      <div id="aiNew"></div>
     </section>
     <section class="card when-on off" id="aiDownloads">
       <h3>${H.icon("download")} Downloads</h3>
@@ -118,6 +136,7 @@ export const group = {
     /** models and downloads only matter once the helpers are on (or while something's still on the disk to remove) */
     const drawCards = () => {
       document.getElementById("aiModels")?.classList.toggle("off", !cfg?.on);
+      document.getElementById("aiToolCard")?.classList.toggle("off", !cfg?.on);
       document.getElementById("aiDownloads")?.classList.toggle("off", !cfg?.on && !dl?.packs.some((p) => p.done > 0 || p.state === "ready"));
     };
 
@@ -299,6 +318,56 @@ export const group = {
         if (bar) bar.style.width = `${pct}%`;
       }
     };
+
+    // ---- tools of other makers (src-tauri/src/ai/plugs.rs)
+    type Server = { name: string; command: string; args: string[]; env: Record<string, string> };
+    type Plug = { id: number; name: string; command: string; args: string[]; on: boolean; tools: { name: string; about: string; looks: boolean }[] };
+    const tOut = (t: string, cls: "" | "ok" | "bad" = "") => { const o = q("#aiToolOut")!; o.textContent = t; o.className = `ai-out ${cls}`; };
+    const line = (s: { command: string; args: string[] }) => [s.command, ...s.args].map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ");
+    const drawTools = async () => {
+      const [list, found] = await Promise.all([invoke<Plug[]>("plugs_list").catch(() => [] as Plug[]), invoke<Server[]>("plugs_found").catch(() => [] as Server[])]);
+      const el = q("#aiTools");
+      if (!el) return;
+      el.innerHTML = list.map((p) => `<div class="ai-t" data-id="${p.id}">
+        ${H.row(`<b>${H.esc(p.name)}</b>`, "", `<button class="btn danger" data-rm>${H.icon("trash")} Remove</button>${H.sw(`plug-${p.id}`, p.on)}`)}
+        <details><summary>${p.tools.length} tool${p.tools.length === 1 ? "" : "s"}</summary><ul>${p.tools.map((t) => `<li>${H.esc(t.name.replace(/[_-]/g, " "))}${t.looks ? "" : " · asks first"}</li>`).join("")}</ul></details></div>`).join("");
+      el.querySelectorAll<HTMLElement>("[data-id]").forEach((r) => {
+        const id = Number(r.dataset.id);
+        r.querySelector<HTMLInputElement>("input")!.onchange = (e) => void invoke("plugs_switch", { id, on: (e.target as HTMLInputElement).checked }).catch((x) => { H.toast(String(x)); void drawTools(); });
+        r.querySelector<HTMLButtonElement>("[data-rm]")!.onclick = () => void invoke("plugs_remove", { id }).then(() => H.toast("Removed"), (x) => H.toast(String(x))).then(drawTools);
+      });
+      const f = q("#aiFound")!;
+      f.innerHTML = found.length ? `<p class="muted">Already in your other AI apps:</p><div class="row ai-f"><div class="row">${found.map((s, i) => `<button class="chip" data-f="${i}">+ ${H.esc(s.name)}</button>`).join("")}</div></div>` : "";
+      f.querySelectorAll<HTMLButtonElement>("[data-f]").forEach((x) => (x.onclick = () => offer([found[Number(x.dataset.f)]])));
+    };
+    /** Exactly what will run, before it runs: a tool server is a program on your PC. */
+    const offer = (l: Server[]) => {
+      const n = q("#aiNew")!;
+      tOut("");
+      n.innerHTML = l.map((s, i) => `<div class="ai-new" data-n="${i}"><b>${H.esc(s.name)}</b><code>${H.esc(line(s))}</code>
+        <p class="muted">This runs a program on your PC, with your rights. Add it only if you trust who made it.${Object.keys(s.env).length ? ` Its keys (${H.esc(Object.keys(s.env).join(", "))}) are kept encrypted on this PC.` : ""}</p>
+        <div class="ai-f"><div class="row"><button class="btn primary" data-yes>Add it</button><button class="btn" data-no>Cancel</button><span class="ai-out" data-o></span></div></div></div>`).join("");
+      n.querySelectorAll<HTMLElement>("[data-n]").forEach((d) => {
+        const s = l[Number(d.dataset.n)], yes = d.querySelector<HTMLButtonElement>("[data-yes]")!, o = d.querySelector<HTMLElement>("[data-o]")!;
+        d.querySelector<HTMLButtonElement>("[data-no]")!.onclick = () => d.remove();
+        yes.onclick = async () => {
+          yes.disabled = true;
+          o.className = "ai-out"; o.textContent = "Starting it… the first time can take a minute";
+          try {
+            const p = await invoke<Plug>("plugs_add", { server: s });
+            d.remove();
+            q<HTMLTextAreaElement>("#aiPaste")!.value = "";
+            H.toast(`${p.name} added: ${p.tools.length} tool${p.tools.length === 1 ? "" : "s"}`);
+            void drawTools();
+          } catch (e) { o.className = "ai-out bad"; o.textContent = String(e); yes.disabled = false; yes.textContent = "Try again"; }
+        };
+      });
+    };
+    q("#aiRead")!.onclick = async () => {
+      try { offer(await invoke<Server[]>("plugs_read", { text: q<HTMLTextAreaElement>("#aiPaste")!.value })); }
+      catch (e) { q("#aiNew")!.innerHTML = ""; tOut(String(e), "bad"); }
+    };
+    void drawTools();
 
     // ---- what comes back
     let first = true;

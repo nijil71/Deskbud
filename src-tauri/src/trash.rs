@@ -18,12 +18,15 @@ fn refused(p: &Path) -> bool {
         .iter()
         .filter_map(|k| std::env::var(k).ok())
         .map(|v| v.to_lowercase());
-    s == win || s.starts_with(&format!("{win}\\")) || pf.into_iter().any(|d| s == d)
+    // your own folder, or anything it's in ("C:\Users")
+    let home = std::env::var("USERPROFILE").unwrap_or_default().to_lowercase();
+    let holds_home = !home.is_empty() && (home == s || home.starts_with(&format!("{s}\\")));
+    holds_home || s == win || s.starts_with(&format!("{win}\\")) || pf.into_iter().any(|d| s == d)
 }
 
 /// Recycle these files/folders. Ok(n) = how many went; Err if Windows refused or you cancelled.
 pub fn recycle(paths: &[String]) -> Result<usize, String> {
-    let list: Vec<&String> = paths.iter().filter(|p| Path::new(p).is_absolute() && Path::new(p).exists()).take(100).collect();
+    let list: Vec<&String> = paths.iter().filter(|p| Path::new(p).is_absolute() && Path::new(p).exists()).collect();
     if list.is_empty() {
         return Err("Those files are already gone".into());
     }
@@ -51,4 +54,21 @@ pub fn recycle(paths: &[String]) -> Result<usize, String> {
         return Err("Cancelled".into());
     }
     Ok(list.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn never_windows_or_your_whole_folder() {
+        let home = std::env::var("USERPROFILE").unwrap();
+        for p in ["C:\\", "C:\\Windows", "c:/windows/system32", "C:\\Users", "C:\\Program Files", &home] {
+            assert!(refused(Path::new(p)), "{p}");
+        }
+        for p in [format!("{home}\\Downloads\\a.txt"), "D:\\stuff".into(), "C:\\Windowsill\\a".into()] {
+            assert!(!refused(Path::new(&p)), "{p}");
+        }
+        assert!(recycle(&["relative.txt".into()]).is_err());
+    }
 }

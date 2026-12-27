@@ -1155,7 +1155,7 @@ fn title_of(h: isize) -> String {
 }
 
 /// Where a running program's exe is.
-fn exe_path(pid: u32) -> Option<String> {
+pub(super) fn exe_path(pid: u32) -> Option<String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
     unsafe {

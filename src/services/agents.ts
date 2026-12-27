@@ -180,8 +180,10 @@ export class AttentionInbox {
       s.phase = "waiting";
       s.since = e.ts;
       s.permId = e.id;
-      s.permCut = !!e.cut;
-      s.permDetail = e.detail || e.tool || "Permission request";
+      // one of Claude's own questions needs one of its answers, not Allow: his bubble has those
+      const asks = e.tool === "AskUserQuestion";
+      s.permCut = !!e.cut || asks;
+      s.permDetail = asks ? "Has a question for you" : e.detail || e.tool || "Permission request";
       this.undismiss(key, e.ts);
       return;
     }

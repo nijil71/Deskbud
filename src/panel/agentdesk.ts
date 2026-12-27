@@ -163,7 +163,8 @@ async function currentStats(preview?: boolean): Promise<AgentDayStats> {
     const u = await invoke<{ cost_usd?: number } | null>("claude_usage").catch(() => null);
     if (u && typeof u.cost_usd === "number") cost = u.cost_usd;
   }
-  const log = preview ? previewAgentSeed().events : await invoke<AgentEvent[]>("agent_day_events").catch(() => events);
+  const raw = preview ? previewAgentSeed().events : await invoke<AgentEvent[]>("agent_day_events").catch(() => events);
+  const log = Array.isArray(raw) ? raw : [];
   return statsForDay(log.length ? log : events, day, cost);
 }
 

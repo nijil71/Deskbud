@@ -113,7 +113,7 @@ fn clip(s: &str, n: usize) -> String {
 fn rel_path(p: &str, cwd: &str) -> String {
     let norm = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_string();
     let (p, c) = (norm(p), norm(cwd));
-    if !c.is_empty() && p.len() > c.len() && p[..c.len()].eq_ignore_ascii_case(&c) && p.as_bytes()[c.len()] == b'/' {
+    if !c.is_empty() && p.len() > c.len() && p.get(..c.len()).is_some_and(|s| s.eq_ignore_ascii_case(&c)) && p.as_bytes()[c.len()] == b'/' {
         return p[c.len() + 1..].to_string();
     }
     // elsewhere: its last two parts are enough to recognise it
@@ -803,6 +803,8 @@ mod tests {
 
     #[test]
     fn steps_read_like_a_sentence() {
+        // a letter of two bytes just where the project folder's name would end
+        assert!(rel_path("C:\\x\\Desé\\a.rs", "C:\\x\\Desk").ends_with("a.rs"));
         let cwd = "C:\\x\\Deskbud";
         assert_eq!(step_text("Read", &json!({"file_path":"C:\\x\\Deskbud\\src\\main.ts"}), cwd).0, "Reading src/main.ts");
         assert_eq!(step_text("Edit", &json!({"file_path":"c:/x/deskbud/src/panel/panel.ts"}), cwd).0, "Editing src/panel/panel.ts");
@@ -957,5 +959,23 @@ mod tests {
         assert!(r.chars().count() < 4096, "{}", r.chars().count());
         assert!(r.contains("…and "), "says some were left out");
         assert!(r.contains("P #s00"), "same project told apart");
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("one_line", |t| { let _ = one_line(t); }),
+            ("secret_name", |t| { let _ = secret_name(t); }),
+            ("secret_value", |t| { let _ = secret_value(t); }),
+            ("redact", |t| { let _ = redact(t); }),
+            ("h", |t| { let _ = h(t); }),
+            ("md_line", |t| { let _ = md_line(t); }),
+            ("short_cmd", |t| { let _ = short_cmd(t); }),
+            ("rel_path", |t| { let _ = rel_path(t, "C:\\Usé"); let _ = rel_path("C:\\Usér\\ß", t); let _ = clip(t, 7); let _ = step_text("Bash", &json!({ "command": t, "file_path": t }), t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

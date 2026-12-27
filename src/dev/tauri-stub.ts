@@ -7,14 +7,19 @@ let monitors: any[] = [{ bounds: { x: 0, y: 0, w: 1920, h: 1080 }, work: { x: 0,
 export const setMonitors = (m: any[]) => { monitors = m; };
 let cb = 0;
 const store = new Map<string, unknown>();
+// event listeners, so a check can send one as the Rust side would: window.__emit("claude-event", {…})
+const fns = new Map<number, (e: any) => void>();
+const heard: [string, number][] = [];
+(window as any).__emit = (event: string, payload: unknown) => { for (const [n, id] of heard) if (n === event) fns.get(id)?.({ event, id, payload }); };
 
 (window as any).__TAURI_INTERNALS__ = {
   metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
-  transformCallback: () => ++cb,
+  transformCallback: (fn: (e: any) => void) => { fns.set(++cb, fn); return cb; },
   unregisterCallback: () => {},
   convertFileSrc: (p: string) => p,
   invoke: async (cmd: string, args: any) => {
     calls.push({ cmd, args, t: performance.now() });
+    if (cmd === "plugin:event|listen") { heard.push([args.event, args.handler]); return args.handler; }
     // tauri-plugin-store, in memory (settings, memory, notes): enough to boot the real app
     if (cmd.startsWith("plugin:store|")) {
       const op = cmd.slice(13);

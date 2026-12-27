@@ -218,4 +218,16 @@ mod tests {
         println!("{:?}", local_repos(&home, &[]));
         println!("{:?}", snapshot(&home, &[]).map(|v| v.to_string()));
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("friendly", |t| { let _ = friendly(t); }),
+            ("parse_remote", |t| { let _ = parse_remote(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

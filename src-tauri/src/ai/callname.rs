@@ -17,7 +17,7 @@ const ODD_HEY: &[&str] = &["fee", "free", "p", "pee", "k", "kay", "tay", "hea", 
 /// How the speech models write "buddy".
 const BUDDY: &[&str] = &["buddy", "buddie", "buddi", "budy", "budd", "bud", "buddys", "buddies"];
 /// …and what they make of it less often: only before an order or silence.
-const NEARLY: &[&str] = &["body", "birdie", "bodie", "bodhi", "badi", "bade", "party", "putty", "birdy", "betty", "buddha", "muddy", "bunny", "paddy", "bottie", "but", "button", "badit", "biddy"];
+const NEARLY: &[&str] = &["body", "birdie", "bodie", "bodhi", "badi", "bade", "party", "putty", "birdy", "buddha", "muddy", "bunny", "bottie", "but", "button", "badit", "biddy"];
 /// What an order or a question to him starts with.
 const ORDER: &[&str] = &[
     "open", "turn", "mute", "unmute", "close", "start", "launch", "set", "show", "play", "pause", "resume", "minimize", "maximize", "minimise", "maximise", "lock", "stop", "cancel", "undo", "find", "search",
@@ -76,11 +76,21 @@ pub fn asks(text: &str) -> bool {
     w.next().is_some_and(|x| (ORDER.contains(&x) || ["read", "send", "submit", "new", "full", "enter", "create", "move", "delete", "rename", "check", "watch", "explain", "summarize", "translate", "save", "download", "why", "which"].contains(&x) || REWORD.contains(&x)) && !["i", "is", "do", "never", "thank", "thanks"].contains(&x))
 }
 
+const LIKE: &[&str] = &["bud", "bod", "bun", "bad", "bid", "bed", "bird", "bur", "but", "bot", "bit", "bat", "bar", "bha", "bony", "bonnie", "boun", "party", "pard", "perd", "pad", "pod", "ped", "par", "mud", "pead", "bet"];
+/// A short word that starts like his name ("birthday" and "nobody" don't).
+fn like(w: &str) -> bool {
+    w.len() <= 7 && LIKE.iter().any(|l| w.starts_with(l))
+}
 /// Might that have been his name? Then it's worth asking the better, slower recogniser.
 pub fn nearly(text: &str) -> bool {
-    const LIKE: &[&str] = &["bud", "bod", "bun", "bad", "bid", "bed", "bird", "bur", "but", "bot", "bit", "bat", "bar", "bha", "bony", "bonnie", "boun", "party", "pard", "perd", "pad", "pod", "ped", "par", "mud", "pead"];
     let t = plain(text);
-    t.is_empty() || !text.is_ascii() || t.split(' ').any(|w| LIKE.iter().any(|l| w.contains(l)))
+    t.is_empty() || !text.is_ascii() || t.split(' ').any(|w| like(w) || w.contains("bud"))
+}
+/// The same in the middle of other talk, where it takes a "hey" too.
+pub fn nearly_hey(text: &str) -> bool {
+    let t = plain(text);
+    let w: Vec<&str> = t.split(' ').collect();
+    t.is_empty() || w.iter().any(|x| x.contains("heyb")) || w.windows(2).any(|p| (HEY.contains(&p[0]) || MAYBE_HEY.contains(&p[0]) || ODD_HEY.contains(&p[0])) && like(p[1]))
 }
 
 /// "Buddy, open Chrome" and "But he opened Chrome" are the same sounds, and the models prefer the
@@ -88,7 +98,7 @@ pub fn nearly(text: &str) -> bool {
 /// the door" isn't.
 pub fn misheard(text: &str) -> Option<String> {
     let t = plain(text);
-    let rest = ["but he ", "but hey ", "let he ", "letty ", "but it ", "but the ", "but i ", "body ", "bloody ", "buddy ", "birdie ", "betty ", "party "].iter().find_map(|p| t.strip_prefix(p))?;
+    let rest = ["but he ", "but hey ", "let he ", "letty ", "but it ", "but the ", "but i ", "body ", "bloody ", "buddy ", "birdie ", "party "].iter().find_map(|p| t.strip_prefix(p))?;
     let (verb, what) = rest.split_once(' ').unwrap_or((rest, ""));
     let verb = ORDER.iter().find(|o| !LOOSE.contains(o) && (verb == **o || verb.strip_prefix(**o).is_some_and(|e| ["ed", "d", "s"].contains(&e)) || (**o == "play" && verb == "played")))?;
     Some(format!("{verb} {what}").trim().to_string())
@@ -178,6 +188,22 @@ mod tests {
     }
 
     #[test]
+    fn worth_a_second_look() {
+        for t in ["a body", "", "Hey bunny open", "hey betty", "Bad."] {
+            assert!(nearly(t), "{t}");
+        }
+        assert!(!nearly("nobody told everybody about the birthday"));
+        for t in ["and then she left hey body open", "okay hay bonnie", ""] {
+            assert!(nearly_hey(t), "{t}");
+        }
+        for t in ["but he paid for it", "the party is on friday"] {
+            assert!(!nearly_hey(t), "{t}");
+        }
+        // people have these names
+        assert_eq!(name("Hey Betty, close the door please", true), None);
+    }
+
+    #[test]
     fn but_he_opened() {
         assert_eq!(misheard("But he opened Chrome.").as_deref(), Some("open chrome"));
         assert_eq!(misheard("but he turned the volume down").as_deref(), Some("turn the volume down"));
@@ -197,5 +223,23 @@ mod tests {
         assert_eq!(request("my buddy is here", false), "my buddy is here");
         assert_eq!(request("but he opened chrome", false), "but he opened chrome");
         assert_eq!(request("hey buddy mute", false), "mute");
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("plain", |t| { let _ = plain(t); }),
+            ("asks", |t| { let _ = asks(t); }),
+            ("like", |t| { let _ = like(t); }),
+            ("nearly", |t| { let _ = nearly(t); }),
+            ("nearly_hey", |t| { let _ = nearly_hey(t); }),
+            ("misheard", |t| { let _ = misheard(t); }),
+            ("present", |t| { let _ = present(t); }),
+            ("find", |t| { let _ = find(t, true, true); let _ = find(&format!("{t} hey buddy {t}"), false, false); let _ = request(&format!("hey buddy {t}"), true); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
     }
 }

@@ -2,6 +2,7 @@
 // acted out, each with the one or two things you'd want next.
 //   • Copy or cut files in Explorer → he snatches them out of the air. Hold them / Zip them.
 //   • A download or screenshot lands → it drops into his arms. Open / Show in folder.
+//   • A bill, contract or ticket among them → he offers a reminder for its date (ai/due.rs).
 //   • A USB stick goes in → he holds it up. Open / Eject (and he waves it off when it's pulled).
 //   • The Recycle Bin is emptied → he sweeps up, and says how much came back.
 //   • Your system drive runs low → he strains under a box. Empty the bin / Storage settings.
@@ -36,6 +37,8 @@ interface Ctx {
   buddy: Buddy; ui: Overlay; voice: Voice; shelf: Shelf;
   /** the user's "desk reactions" switch */
   on: () => boolean;
+  /** the "due dates" switch */
+  dates: () => boolean;
 }
 
 export async function wireDesk(c: Ctx) {
@@ -64,7 +67,7 @@ export async function wireDesk(c: Ctx) {
       { label: "Hold it", fn: () => void shelf.add(f.paths.map((p, i) => ({ path: p, dir: i < f.dirs }))) },
       ...(f.count > 1 || f.dirs ? [{ label: "Zip it", fn: () => void zip(f.paths) }] : []),
       ...fileActs.map((a) => a(f.paths)).filter((a): a is { label: string; fn: () => void } => !!a),
-    ].slice(0, 3);
+    ].slice(0, 4);
     setTimeout(() => ui.say(`${f.cut ? "✂️ Cut" : "📋 Got"} ${what}${f.cut ? ". Paste it where it goes" : ""}`, { html: true, ms: 7000, key: "desk-copy", prio: PRIO.normal, buttons: acts }), 700);
   });
 
@@ -83,7 +86,27 @@ export async function wireDesk(c: Ctx) {
   }
 
   // ---------------------------------------------------------------- downloads and screenshots land
+  interface Due { line: string; what: string; times: [string, number][] }
+  async function dates(path: string) {
+    if (!c.dates()) return;
+    const [d] = await Promise.all([invoke<Due | null>("due_find", { path }).catch(() => null), new Promise((r) => setTimeout(r, 5000))]);
+    if (!d) return;
+    // on a call, or hidden: it can wait, for a few hours
+    for (let i = 0; voice.inCall || voice.mode === "quiet" || b.hidden; i++) {
+      if (i > 360) return;
+      await new Promise((r) => setTimeout(r, 30_000));
+    }
+    if (!c.dates()) return;
+    if (b.priority < 2 && !b.dragging) play("holdUp", { prop: "paper", dur: 3 });
+    ui.say(`${esc(d.line)} Shall I remind you?`, {
+      html: true, ms: 45_000, key: `due ${path}`, prio: PRIO.normal,
+      buttons: [...d.times.map(([label, at], i) => ({ label, primary: i === 0, fn: () => {
+        invoke("due_remind", { what: d.what, at }).then(() => ui.say(`OK, I'll remind you at 9: ${label.toLowerCase()}.`, { ms: 4000, key: "due-ok", prio: PRIO.you }), (e) => ui.say(esc(String(e)), { ms: 5000, key: "due-ok" }));
+      } })), { label: "No thanks", fn: () => {} }],
+    });
+  }
   shelf.onFresh = (r: Recent) => {
+    if (r.kind === "download" && /\.(pdf|docx)$/i.test(r.path)) void dates(r.path);
     if (!free() || !cool("fresh", 8000) || voice.muted("desk-fresh")) return;
     const name = base(r.path), pic = r.kind === "screenshot" || PIC.test(name);
     void b.play("catchDrop", { prop: pic ? "pic" : DOC.test(name) ? "paper" : "box" }, { force: b.priority < 2 });
@@ -91,7 +114,7 @@ export async function wireDesk(c: Ctx) {
       { label: "Open", fn: () => open(r.path) },
       { label: "Show in folder", fn: () => reveal(r.path) },
       ...fileActs.map((a) => a([r.path])).filter((a): a is { label: string; fn: () => void } => !!a),
-    ].slice(0, 3);
+    ].slice(0, 4);
     const msg = r.kind === "screenshot" ? "📸 Screenshot saved" : INSTALLER.test(name) ? `📦 <b>${esc(short(name))}</b> downloaded. Only run it if you trust where it came from` : `⬇️ <b>${esc(short(name))}</b> downloaded`;
     setTimeout(() => ui.say(msg, { html: true, ms: 8000, key: "desk-fresh", prio: PRIO.normal, buttons: acts }), 600);
   };
