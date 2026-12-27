@@ -2327,7 +2327,7 @@ function help() {
       const t = HELP.find((h) => h.id === id)?.try;
       if (!t) return;
       if ("tab" in t) show(t.tab);
-      else { void emit("help-try", t.act); if (t.act === "copytext" || t.act === "pinsnip") void win.minimize(); }
+      else { void emit("help-try", t.act); if (t.act === "copytext" || t.act === "pinsnip" || t.act === "studio") void win.minimize(); }
     };
     $$("[data-try]").forEach((el) => {
       const go = () => runTry(el.dataset.try!);

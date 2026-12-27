@@ -802,6 +802,28 @@ pub fn set_clipboard_text(text: &str) -> bool {
     }
 }
 
+/// A PNG on the clipboard as a DIB, so Paint, Word and chats can paste it.
+pub fn set_clipboard_png(png: &[u8]) -> bool {
+    let Ok(img) = image::load_from_memory(png) else { return false };
+    let mut bmp = std::io::Cursor::new(Vec::new());
+    if img.write_to(&mut bmp, image::ImageFormat::Bmp).is_err() {
+        return false;
+    }
+    let bytes = bmp.into_inner();
+    if bytes.len() < 14 {
+        return false;
+    }
+    let dib = &bytes[14..];
+    unsafe {
+        if !(0..6).any(|_| OpenClipboard(None).is_ok() || { std::thread::sleep(std::time::Duration::from_millis(30)); false }) {
+            return false;
+        }
+        let ok = EmptyClipboard().is_ok() && clipboard_put(CF_DIB, dib);
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
 /// These files on the clipboard, as if copied in Explorer: Ctrl+V puts them in a mail or a chat.
 pub fn set_clipboard_files(paths: &[std::path::PathBuf]) -> bool {
     use std::os::windows::ffi::OsStrExt;

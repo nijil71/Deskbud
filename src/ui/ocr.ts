@@ -45,5 +45,7 @@ export const ocrSnip = (b: Buddy, ui: Overlay) =>
   run(b, ui, () => invoke<Reading>("ocr_snip"), "Snip the text or QR code ✂️", 6000); // Esc in the overlay just times out quietly
 
 /** A dropped image file. */
-export const ocrFile = (b: Buddy, ui: Overlay, path: string) =>
-  run(b, ui, () => invoke<Reading>("ocr_file", { path }), "Reading it… 🔍", 0);
+export const ocrFile = (b: Buddy, ui: Overlay, path: string) => {
+  void invoke("capture_add_path", { path }).catch(() => {});
+  return run(b, ui, () => invoke<Reading>("ocr_file", { path }), "Reading it… 🔍", 0);
+};

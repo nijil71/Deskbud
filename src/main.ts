@@ -285,9 +285,9 @@ function menuModel(): MenuModel {
   const shushed = voice.shushed;
   const asleep = buddy.actionName === "sleep";
   const snip = () => buddy.play("camera", {
-    then: () => invoke<boolean>("shell_open", { target: "ms-screenclip:" })
-      .then((ok) => { if (!ok) oops("open the snipping tool")(null); })
-      .catch(oops("open the snipping tool")),
+    then: () => invoke<{ id: string }>("capture_snip")
+      .then((c) => invoke("open_studio", { id: c.id }))
+      .catch((e) => { if (!/No snip taken/.test(String(e))) oops("open the snipping tool")(e); }),
   }, { force: true });
   const until = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
@@ -454,6 +454,7 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ...(brain.multiScreen ? [["bright", { label: "Brightness…", icon: "sun", fn: () => void showBrightness(), tip: "Every screen's brightness, external monitors too" }]] as [MenuItemId, MenuAct][] : []),
     ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
     ["pinsnip", { label: "Pin a snip…", icon: "monitor", fn: pinSnip, tip: `Snip an area and keep it floating on top.${settings.pinHotkey ? ` ${keysOf("pin")} keeps any window on top` : ""}` }],
+    ["studio", { label: "Capture Studio…", icon: "camera", fn: () => invoke("open_studio", { id: null }).catch(oops("open Capture Studio")), tip: "Recent snips, backdrops, and local OCR redaction" }],
     ...(phoneLinked() ? [["phone", { label: "Phone…", icon: "phone", fn: panel("phone"), tip: "Send text, links and files to your phone, and see what came from it" }]] as [MenuItemId, MenuAct][] : []),
     ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: `Your last 30 copies.${settings.plainPaste ? ` ${keysOf("paste")} pastes as plain text` : ""}` }],
     ["launcher", { label: "Launcher…", icon: "rocket", fn: panel("launcher"), tip: `Open apps, folders and sites.${settings.launcherHotkey ? ` ${keysOf("launcher")} from anywhere` : ""}` }],
@@ -1042,6 +1043,7 @@ function helpTry(act: string) {
   if (act === "tour") return void tour();
   if (act === "copytext") return void ocrSnip(buddy, ui);
   if (act === "pinsnip") return pinSnip();
+  if (act === "studio") return void invoke("open_studio", { id: null }).catch(() => {});
   if (act === "noise") { brain.toggleNoise(); return ui.refreshMenu(); }
   if (act === "weather") return void brain.showWeather();
   if (act === "brief") return void brain.showBrief(true);

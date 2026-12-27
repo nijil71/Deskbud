@@ -53,6 +53,7 @@ pub fn snip_to_file() -> Result<PathBuf, String> {
     let path = dir.join(format!("pin-{ms}.png"));
     // snips are 32-bit DIBs whose alpha is often 0 (= invisible): keep RGB only
     image::DynamicImage::ImageRgb8(img.to_rgb8()).save(&path).map_err(|e| e.to_string())?;
+    crate::capture::ingest_after_snip();
     Ok(path)
 }
 

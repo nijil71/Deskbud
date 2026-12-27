@@ -1,0 +1,392 @@
+// Capture Studio: recent snips, backdrop styling, OCR auto-redact. All local.
+import "./studio.css";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { icon } from "../shared/icons";
+import {
+  BACKDROPS, boxesForLine, dragToNorm, findSecrets, inflateBox, mergeBoxes, smartName,
+  type Aspect, type BackdropId, type Box, type CaptureMeta, type OcrWord, type Pad, type Radius, type Shadow,
+} from "../services/capture";
+import { drawStudio, type DrawOpts, type RedactStyle } from "./draw";
+
+interface OcrLine { text: string; words: OcrWord[] }
+interface Redact { id: string; box: Box; on: boolean; label: string; manual?: boolean }
+
+const preview = new URLSearchParams(location.search).get("preview") === "1";
+const win = preview ? null : getCurrentWindow();
+const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
+const canvas = $<HTMLCanvasElement>("#view");
+const empty = $("#empty");
+const listEl = $("#list");
+const dropEl = $("#drop");
+const side = $("#side");
+
+let captures: CaptureMeta[] = [];
+let current: CaptureMeta | null = null;
+let image: HTMLImageElement | null = null;
+let thumbs = new Map<string, string>();
+let ocrLines: OcrLine[] = [];
+let redacts: Redact[] = [];
+let undo: Redact[][] = [];
+let imgView = { x: 0, y: 0, w: 0, h: 0 };
+let drag: { x: number; y: number } | null = null;
+
+const opts: DrawOpts = {
+  backdrop: "paper", pad: "m", radius: 16, shadow: "soft", aspect: "auto", frame: false,
+  redacts: [], redactStyle: "ink", scale: 1,
+};
+
+const copySwap = () =>
+  `<span class="ico-swap" aria-hidden="true"><span class="ico-from">${icon("copy")}</span><span class="ico-to">${icon("check")}</span></span>`;
+
+function flashCopied(btn: HTMLElement) {
+  btn.classList.add("copied");
+  window.setTimeout(() => btn.classList.remove("copied"), 1200);
+}
+
+function pills<T extends string | number>(items: { id: T; label: string }[], cur: T, set: (v: T) => void) {
+  return `<div class="pills">${items.map((it) =>
+    `<button type="button" class="pill${it.id === cur ? " on" : ""}" data-v="${it.id}">${it.label}</button>`).join("")}</div>`;
+}
+
+function renderSide() {
+  const n = redacts.filter((r) => r.on).length;
+  side.innerHTML = `<div class="side-scroll">
+    <div class="group"><div class="lbl">Backdrop</div>
+      <div class="pills">${BACKDROPS.map((b) =>
+        `<button type="button" class="pill${opts.backdrop === b.id ? " on" : ""}" data-bd="${b.id}">${b.label}</button>`).join("")}</div>
+    </div>
+    <div class="group"><div class="lbl">Padding</div>${pills(
+      [{ id: "none", label: "None" }, { id: "s", label: "S" }, { id: "m", label: "M" }, { id: "l", label: "L" }], opts.pad, () => {})}</div>
+    <div class="group"><div class="lbl">Corners</div>${pills(
+      [{ id: 0, label: "0" }, { id: 10, label: "10" }, { id: 16, label: "16" }, { id: 24, label: "24" }], opts.radius, () => {})}</div>
+    <div class="group"><div class="lbl">Shadow</div>${pills(
+      [{ id: "none", label: "None" }, { id: "soft", label: "Soft" }, { id: "deep", label: "Deep" }], opts.shadow, () => {})}</div>
+    <div class="group"><div class="lbl">Aspect</div>${pills(
+      [{ id: "auto", label: "Auto" }, { id: "16:9", label: "16:9" }, { id: "4:3", label: "4:3" }, { id: "1:1", label: "1:1" }], opts.aspect, () => {})}</div>
+    <div class="group"><div class="lbl">Window frame</div>
+      <div class="pills">
+        <button type="button" class="pill${!opts.frame ? " on" : ""}" data-fr="0">Borderless</button>
+        <button type="button" class="pill${opts.frame ? " on" : ""}" data-fr="1">Clean chrome</button>
+      </div>
+    </div>
+    <div class="group"><div class="lbl">Redact ${n ? `<span class="chip">${n} redacted</span>` : ""}</div>
+      <div class="row">
+        <button class="btn" id="auto">${icon("eye")} Auto-redact secrets</button>
+      </div>
+      <div class="pills" style="margin-top:6px">
+        <button type="button" class="pill${opts.redactStyle === "ink" ? " on" : ""}" data-rs="ink">Solid ink</button>
+        <button type="button" class="pill${opts.redactStyle === "pixel" ? " on" : ""}" data-rs="pixel">Pixelate</button>
+      </div>
+      <div class="hits">${redacts.map((r) =>
+        `<label class="hit"><input type="checkbox" data-rid="${r.id}" ${r.on ? "checked" : ""}><span>${r.label}</span></label>`).join("")}</div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="undo">Undo</button>
+        <button class="btn" id="clear">Clear</button>
+      </div>
+      <p class="hint">Drag on the picture to cover more.</p>
+    </div>
+    </div>
+    <div class="side-out">
+      <button class="btn primary" id="copy">${copySwap()} Copy PNG</button>
+      <button class="btn" id="save">${icon("download")} Save PNG</button>
+    </div>`;
+
+  side.querySelectorAll<HTMLButtonElement>("[data-bd]").forEach((b) => b.onclick = () => { opts.backdrop = b.dataset.bd as BackdropId; paint(); renderSide(); });
+  const bind = (sel: string, apply: (v: string) => void) => {
+    const groups = [...side.querySelectorAll(".group")];
+    const g = groups.find((el) => el.querySelector(".lbl")?.textContent?.startsWith(sel));
+    g?.querySelectorAll<HTMLButtonElement>(".pill[data-v]").forEach((b) => b.onclick = () => { apply(b.dataset.v!); paint(); renderSide(); });
+  };
+  bind("Padding", (v) => { opts.pad = v as Pad; });
+  bind("Corners", (v) => { opts.radius = Number(v) as Radius; });
+  bind("Shadow", (v) => { opts.shadow = v as Shadow; });
+  bind("Aspect", (v) => { opts.aspect = v as Aspect; });
+  side.querySelectorAll<HTMLButtonElement>("[data-fr]").forEach((b) => b.onclick = () => { opts.frame = b.dataset.fr === "1"; paint(); renderSide(); });
+  side.querySelectorAll<HTMLButtonElement>("[data-rs]").forEach((b) => b.onclick = () => { opts.redactStyle = b.dataset.rs as RedactStyle; paint(); renderSide(); });
+  $("#auto").onclick = () => void autoRedact();
+  $("#undo").onclick = () => { const prev = undo.pop(); if (prev) { redacts = prev; paint(); renderSide(); } };
+  $("#clear").onclick = () => { pushUndo(); redacts = []; paint(); renderSide(); };
+  $("#copy").onclick = () => void copyPng($("#copy"));
+  $("#save").onclick = () => void savePng();
+  side.querySelectorAll<HTMLInputElement>("[data-rid]").forEach((c) => c.onchange = () => {
+    const r = redacts.find((x) => x.id === c.dataset.rid);
+    if (r) { r.on = c.checked; paint(); renderSide(); }
+  });
+}
+
+function pushUndo() { undo.push(redacts.map((r) => ({ ...r, box: { ...r.box } }))); }
+
+function paint() {
+  if (!image || !current) {
+    canvas.hidden = true;
+    empty.hidden = false;
+    return;
+  }
+  empty.hidden = true;
+  canvas.hidden = false;
+  opts.redacts = redacts;
+  const lay = drawStudio(canvas, image, current.w, current.h, { ...opts, scale: 1 });
+  const rect = canvas.getBoundingClientRect();
+  const sx = rect.width / lay.canvasW;
+  const sy = rect.height / lay.canvasH;
+  imgView = { x: rect.left + lay.imgX * sx, y: rect.top + lay.imgY * sy, w: lay.imgW * sx, h: lay.imgH * sy };
+}
+
+function renderTray() {
+  listEl.innerHTML = captures.map((c) => `
+    <div class="shot${current?.id === c.id ? " on" : ""}" data-id="${c.id}" tabindex="0">
+      <img alt="" src="${thumbs.get(c.id) ?? ""}">
+      <div class="meta">
+        <div class="name" title="${c.name}">${c.name.replace(/-/g, "-<wbr>")}</div>
+        <div class="dim">${c.w} × ${c.h}</div>
+        <div class="acts">
+          <button class="mini copy" data-act="copy" title="Copy">${copySwap()}</button>
+          <button class="mini" data-act="pin" title="Pin">${icon("monitor")}</button>
+          <button class="mini" data-act="reveal" title="Reveal / Save">${icon("folder")}</button>
+          <button class="mini" data-act="del" title="Delete">${icon("trash")}</button>
+        </div>
+      </div>
+    </div>`).join("") || `<p class="hint">No captures yet.</p>`;
+
+  listEl.querySelectorAll<HTMLElement>(".shot").forEach((row) => {
+    const id = row.dataset.id!;
+    row.onclick = (e) => {
+      const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;
+      if (act) { e.stopPropagation(); void trayAct(id, act, e.target as HTMLElement); return; }
+      void openCapture(id);
+    };
+  });
+}
+
+async function trayAct(id: string, act: string, el: HTMLElement) {
+  if (act === "copy") {
+    await openCapture(id);
+    await copyPng(el.closest("button") ?? el);
+  } else if (act === "pin") {
+    if (!preview) await invoke("capture_pin", { id }).catch(() => {});
+  } else if (act === "reveal") {
+    if (!preview) await invoke("capture_reveal", { id }).catch(() => {});
+  } else if (act === "del") {
+    const row = listEl.querySelector<HTMLElement>(`.shot[data-id="${id}"]`);
+    if (row && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const h = row.getBoundingClientRect().height;
+      row.style.height = `${h}px`;
+      row.classList.add("collapsing");
+      await new Promise((r) => requestAnimationFrame(() => { row.style.height = "0"; row.style.opacity = "0"; row.style.margin = "0"; row.style.padding = "0"; setTimeout(r, 200); }));
+    }
+    if (!preview) await invoke("capture_delete", { id }).catch(() => {});
+    captures = captures.filter((c) => c.id !== id);
+    thumbs.delete(id);
+    if (current?.id === id) { current = captures[0] ?? null; if (current) await openCapture(current.id); else { image = null; paint(); } }
+    renderTray();
+  }
+}
+
+async function loadBytes(id: string): Promise<Blob> {
+  if (preview) {
+    const src = thumbs.get(id);
+    if (!src) throw new Error("missing preview");
+    return await (await fetch(src)).blob();
+  }
+  const buf = await invoke<ArrayBuffer>("capture_data", { id });
+  return new Blob([buf], { type: "image/png" });
+}
+
+async function openCapture(id: string) {
+  const meta = captures.find((c) => c.id === id);
+  if (!meta) return;
+  current = meta;
+  const blob = await loadBytes(id);
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  await new Promise<void>((res, rej) => { img.onload = () => res(); img.onerror = () => rej(); img.src = url; });
+  image = img;
+  current = { ...meta, w: img.naturalWidth, h: img.naturalHeight };
+  redacts = [];
+  undo = [];
+  if (!preview) ocrLines = [];
+  renderTray();
+  renderSide();
+  paint();
+}
+
+async function refresh(select?: string) {
+  if (preview) return;
+  captures = await invoke<CaptureMeta[]>("capture_list");
+  for (const c of captures) {
+    if (thumbs.has(c.id)) continue;
+    try {
+      const blob = await loadBytes(c.id);
+      thumbs.set(c.id, URL.createObjectURL(blob));
+    } catch { /* missing file */ }
+  }
+  renderTray();
+  const pick = select ?? current?.id ?? captures[0]?.id;
+  if (pick) await openCapture(pick);
+  else { current = null; image = null; paint(); renderSide(); }
+}
+
+async function addBlob(blob: Blob, app = "dropped") {
+  const buf = new Uint8Array(await blob.arrayBuffer());
+  if (preview) {
+    const id = `p${Date.now()}`;
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    await new Promise<void>((res) => { img.onload = () => res(); img.src = url; });
+    const meta = { id, name: smartName({ app }), w: img.naturalWidth, h: img.naturalHeight, at: Date.now(), app };
+    captures = [meta, ...captures];
+    thumbs.set(id, url);
+    await openCapture(id);
+    return;
+  }
+  const meta = await invoke<CaptureMeta>("capture_add_bytes", { bytes: Array.from(buf), app });
+  await refresh(meta.id);
+}
+
+async function autoRedact() {
+  if (!current) return;
+  pushUndo();
+  if (!preview) {
+    try { ocrLines = await invoke<OcrLine[]>("ocr_boxes", { id: current.id }); }
+    catch { ocrLines = []; }
+  }
+  const found: Redact[] = [];
+  for (const line of ocrLines) {
+    const hits = findSecrets(line.text);
+    const boxes = boxesForLine(line.text, line.words, hits);
+    boxes.forEach((box, i) => {
+      found.push({
+        id: `a${found.length}`,
+        box: inflateBox(box, 0.006),
+        on: true,
+        label: hits[i]?.text ?? "secret",
+      });
+    });
+  }
+  redacts = [...redacts.filter((r) => r.manual), ...found];
+  paint();
+  renderSide();
+}
+
+async function exportPng(): Promise<{ blob: Blob; bytes: Uint8Array }> {
+  if (!image || !current) throw new Error("nothing to export");
+  const out = document.createElement("canvas");
+  drawStudio(out, image, current.w, current.h, { ...opts, redacts, scale: 2 });
+  const blob = await new Promise<Blob>((res, rej) => out.toBlob((b) => b ? res(b) : rej(), "image/png"));
+  return { blob, bytes: new Uint8Array(await blob.arrayBuffer()) };
+}
+
+async function copyPng(btn: HTMLElement) {
+  try {
+    const { blob, bytes } = await exportPng();
+    if (preview) {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    } else {
+      await invoke("clip_png", { bytes: Array.from(bytes) });
+    }
+    flashCopied(btn);
+  } catch { /* copy can fail without clipboard permission in preview */ }
+}
+
+async function savePng() {
+  if (!current) return;
+  const { blob, bytes } = await exportPng();
+  const name = current.name.replace(/\.png$/i, "") + "-studio.png";
+  if (preview) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    return;
+  }
+  await invoke("capture_save_png", { name, bytes: Array.from(bytes) });
+}
+
+function wireDrop() {
+  const over = (e: DragEvent) => { e.preventDefault(); dropEl.classList.add("on"); };
+  dropEl.addEventListener("dragover", over);
+  document.addEventListener("dragover", (e) => e.preventDefault());
+  dropEl.addEventListener("dragleave", () => dropEl.classList.remove("on"));
+  const take = async (files: FileList | File[] | null) => {
+    dropEl.classList.remove("on");
+    const file = [...(files ?? [])].find((f) => f.type.startsWith("image/"));
+    if (file) await addBlob(file);
+  };
+  dropEl.addEventListener("drop", (e) => { e.preventDefault(); void take(e.dataTransfer?.files ?? null); });
+  document.addEventListener("drop", (e) => { e.preventDefault(); void take(e.dataTransfer?.files ?? null); });
+  document.addEventListener("paste", (e) => {
+    const item = [...(e.clipboardData?.items ?? [])].find((i) => i.type.startsWith("image/"));
+    const file = item?.getAsFile();
+    if (file) void addBlob(file, "paste");
+  });
+}
+
+function wireCanvas() {
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!current) return;
+    canvas.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, y: e.clientY };
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (!drag || !current) { drag = null; return; }
+    const box = dragToNorm(drag.x, drag.y, e.clientX, e.clientY, imgView);
+    drag = null;
+    if (!box) return;
+    pushUndo();
+    redacts.push({ id: `m${Date.now()}`, box, on: true, label: "Manual box", manual: true });
+    paint();
+    renderSide();
+  });
+}
+
+async function bootPreview() {
+  const { demoCaptures, demoOcr } = await import("../dev/studio-preview");
+  const demo = await demoCaptures();
+  captures = demo.list;
+  thumbs = demo.thumbs;
+  ocrLines = demoOcr(new URLSearchParams(location.search).get("view") ?? "backdrop");
+  renderTray();
+  const view = new URLSearchParams(location.search).get("view") ?? "backdrop";
+  const pick = view === "tray" ? captures[0]?.id : view === "redact" ? captures.find((c) => c.app === "terminal")?.id ?? captures[0]?.id : captures[0]?.id;
+  if (pick) await openCapture(pick);
+  if (view === "redact") {
+    opts.backdrop = "studio";
+    opts.pad = "m";
+    opts.radius = 16;
+    opts.shadow = "soft";
+    await autoRedact();
+  } else if (view === "backdrop") {
+    opts.backdrop = "paper";
+    opts.pad = "m";
+    opts.radius = 16;
+    opts.shadow = "soft";
+    opts.frame = true;
+    paint();
+    renderSide();
+  } else {
+    opts.backdrop = "fog";
+    paint();
+    renderSide();
+    document.body.classList.add("tray-demo");
+    const first = listEl.querySelector<HTMLElement>(".shot");
+    first?.classList.add("on");
+  }
+}
+
+$("#close").onclick = () => win?.close();
+$("#min").onclick = () => win?.minimize();
+window.addEventListener("resize", () => paint());
+wireDrop();
+wireCanvas();
+renderSide();
+
+if (preview) void bootPreview();
+else {
+  void refresh(new URLSearchParams(location.hash.slice(1)).get("id") ?? undefined);
+  void listen<string>("studio-open", (e) => void refresh(e.payload));
+}
+
+// keep mergeBoxes referenced for the studio's OCR path (overlapping hits)
+void mergeBoxes;

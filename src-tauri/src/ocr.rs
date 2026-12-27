@@ -22,6 +22,10 @@ fn com() {
 }
 
 fn load(path: &Path) -> windows::core::Result<SoftwareBitmap> {
+    load_scaled(path).map(|(b, _, _)| b)
+}
+
+fn load_scaled(path: &Path) -> windows::core::Result<(SoftwareBitmap, u32, u32)> {
     let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))?.join()?;
     let stream = file.OpenAsync(FileAccessMode::Read)?.join()?;
     let dec = BitmapDecoder::CreateAsync(&stream)?.join()?;
@@ -36,14 +40,15 @@ fn load(path: &Path) -> windows::core::Result<SoftwareBitmap> {
         t.SetScaledHeight(((h as f64 * scale) as u32).max(1))?;
         t.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
     }
-    dec.GetSoftwareBitmapTransformedAsync(
+    let bmp = dec.GetSoftwareBitmapTransformedAsync(
         BitmapPixelFormat::Bgra8,
         BitmapAlphaMode::Premultiplied,
         &t,
         ExifOrientationMode::RespectExifOrientation,
         ColorManagementMode::DoNotColorManage,
     )?
-    .join()
+    .join()?;
+    Ok((bmp, bmp.PixelWidth()?, bmp.PixelHeight()?))
 }
 
 pub fn ocr_file(path: &str) -> Result<String, String> {
@@ -109,12 +114,65 @@ pub fn ocr_clipboard() -> Result<Reading, String> {
 /// Open the snipping overlay, wait (up to 90 s) for a new image on the clipboard, OCR it.
 pub fn ocr_snip() -> Result<Reading, String> {
     wait_for_snip()?;
+    crate::capture::ingest_after_snip();
     ocr_clipboard().map_err(|_| "That wasn't a snip — cancelled".to_string())
+}
+
+/// One OCR word or the union of a line, with a box in 0–1 of the source image.
+#[derive(serde::Serialize, Clone)]
+pub struct OcrWord {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+#[derive(serde::Serialize)]
+pub struct OcrLine {
+    pub text: String,
+    pub words: Vec<OcrWord>,
+}
+
+fn norm_rect(r: windows::Foundation::Rect, bw: f32, bh: f32) -> (f32, f32, f32, f32) {
+    let bw = bw.max(1.0);
+    let bh = bh.max(1.0);
+    (r.X / bw, r.Y / bh, r.Width / bw, r.Height / bh)
+}
+
+/// Words and lines with normalized bounding boxes, for Capture Studio redaction.
+pub fn ocr_boxes(path: &str) -> Result<Vec<OcrLine>, String> {
+    com();
+    let engine = OcrEngine::TryCreateFromUserProfileLanguages()
+        .map_err(|_| "Windows has no OCR language installed (Settings → Time & language → Language)".to_string())?;
+    let (bmp, bw, bh) = load_scaled(Path::new(path)).map_err(|e| format!("Couldn't read that image: {}", e.message()))?;
+    let res = engine.RecognizeAsync(&bmp).and_then(|op| op.join()).map_err(|e| format!("OCR failed: {}", e.message()))?;
+    let (bw, bh) = (bw as f32, bh as f32);
+    let mut lines = vec![];
+    for line in res.Lines().map_err(|e| e.message().to_string())? {
+        let text = line.Text().map(|s| s.to_string()).unwrap_or_default();
+        if text.trim().is_empty() {
+            continue;
+        }
+        let mut words = vec![];
+        for word in line.Words().map_err(|e| e.message().to_string())? {
+            let t = word.Text().map(|s| s.to_string()).unwrap_or_default();
+            if t.trim().is_empty() {
+                continue;
+            }
+            let r = word.BoundingRect().map_err(|e| e.message().to_string())?;
+            let (x, y, w, h) = norm_rect(r, bw, bh);
+            words.push(OcrWord { text: t, x, y, w, h });
+        }
+        lines.push(OcrLine { text, words });
+    }
+    Ok(lines)
 }
 
 /// Open the snipping overlay and wait (up to 90 s) until the snip is on the clipboard.
 /// The Snipping Tool also auto-saves every snip as a file; we only wanted the clipboard copy.
 pub fn wait_for_snip() -> Result<(), String> {
+    crate::capture::remember_source();
     let seq = crate::win::clipboard_seq();
     let began = std::time::SystemTime::now();
     if !crate::win::shell_open("ms-screenclip:") {

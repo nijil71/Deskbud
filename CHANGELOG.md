@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Capture Studio: every Deskbud snip lands in a Recent captures tray with a smart name (`deskbud-2026-12-27-vscode-1102.png`). Open one to put it on a quiet backdrop, copy or save a 2× PNG, or auto-redact keys, emails and other secrets with Windows OCR. Drop or paste any picture to style it.
 - Focus tab: four circular timer faces (dotted radial, sweeping arc, liquid wave, breathing rings) and a Dark / Paper dial. Deskbud remembers the face and surface you pick.
 - Small panel motions: a sliding tab pill, copy icons that blur into a check, rows that collapse when deleted, hold-to-clear on destructive buttons, a shake on rejected input, and quicker tooltips once you've seen one. His right-click More list can open beside the menu, and a safe-triangle keeps it open while you move toward it.
 - Richer Allow / Deny previews: file edits show a short old → new snippet, and shell commands still show in full with scrolling.

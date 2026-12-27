@@ -22,6 +22,7 @@ mod net;
 mod notify;
 mod ocr;
 mod pin;
+mod capture;
 mod ports;
 mod apps;
 mod bright;
@@ -993,6 +994,99 @@ fn pin_data(app: AppHandle, window: tauri::WebviewWindow) -> Result<tauri::ipc::
     std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
 }
 
+/// Recent captures for the Capture Studio tray.
+#[tauri::command]
+fn capture_list() -> Vec<capture::Meta> {
+    capture::list()
+}
+
+#[tauri::command]
+fn capture_data(id: String) -> Result<tauri::ipc::Response, String> {
+    let path = capture::file_of(&id).ok_or("That capture is gone")?;
+    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn capture_delete(id: String) -> Result<(), String> {
+    capture::delete(&id)
+}
+
+#[tauri::command]
+fn capture_reveal(id: String) -> bool {
+    capture::file_of(&id).is_some_and(|p| convert::reveal(&p.to_string_lossy()))
+}
+
+#[tauri::command]
+fn capture_pin(app: AppHandle, id: String) -> Result<(), String> {
+    let path = capture::file_of(&id).ok_or("That capture is gone")?;
+    pin::open(&app, path, false)
+}
+
+#[tauri::command]
+fn capture_add_bytes(bytes: Vec<u8>, app: String) -> Result<capture::Meta, String> {
+    capture::ingest_png(&bytes, &app)
+}
+
+#[tauri::command]
+async fn capture_add_path(path: String) -> Result<capture::Meta, String> {
+    tauri::async_runtime::spawn_blocking(move || capture::ingest_path(std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Snip an area, keep it in Recent captures, return the new entry.
+#[tauri::command]
+async fn capture_snip() -> Result<capture::Meta, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        ocr::wait_for_snip()?;
+        capture::ingest_clipboard()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn open_studio(app: AppHandle, id: Option<String>) -> Result<(), String> {
+    capture::open_studio(&app, id)
+}
+
+#[tauri::command]
+async fn ocr_boxes(id: String) -> Result<Vec<ocr::OcrLine>, String> {
+    let path = capture::file_of(&id).ok_or("That capture is gone")?;
+    tauri::async_runtime::spawn_blocking(move || ocr::ocr_boxes(&path.to_string_lossy()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn clip_png(st: St, bytes: Vec<u8>) -> bool {
+    let ok = win::set_clipboard_png(&bytes);
+    st.clip_skip_seq.store(win::clipboard_seq(), Ordering::Relaxed);
+    ok
+}
+
+/// Save a studio PNG to Downloads under the smart name. Never overwrites.
+#[tauri::command]
+fn capture_save_png(name: String, bytes: Vec<u8>) -> Result<String, String> {
+    let dir = win::downloads_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let safe = capture::slug_app(name.trim_end_matches(".png"));
+    let stem = if name.to_ascii_lowercase().ends_with(".png") {
+        name[..name.len() - 4].chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(70).collect::<String>()
+    } else {
+        safe
+    };
+    let stem = if stem.is_empty() { "deskbud-capture".into() } else { stem };
+    let mut path = dir.join(format!("{stem}.png"));
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem}-{n}.png"));
+        n += 1;
+    }
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// Save a pinned image to Pictures\Deskbud. Returns the new file's path.
 #[tauri::command]
 fn pin_save(app: AppHandle, window: tauri::WebviewWindow) -> Result<String, String> {
@@ -1599,6 +1693,18 @@ pub fn run() {
             pin_image,
             pin_data,
             pin_save,
+            capture_list,
+            capture_data,
+            capture_delete,
+            capture_reveal,
+            capture_pin,
+            capture_add_bytes,
+            capture_add_path,
+            capture_snip,
+            open_studio,
+            ocr_boxes,
+            clip_png,
+            capture_save_png,
             hotkeys::hotkeys_set,
             hotkeys::hotkeys_status,
             hotkeys::hotkeys_pause,

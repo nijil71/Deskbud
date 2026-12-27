@@ -148,6 +148,7 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
       const imgBtns = d.path ? [
         ...lockBtn,
         btn("Pin to screen", () => { invoke("pin_image", { path: d.path }).catch((e) => ui.say(`${esc(String(e))} 😕`, { html: true, ms: 3500 })); }, !lockBtn.length),
+        btn("Open in Studio", () => { invoke<{ id: string }>("capture_add_path", { path: d.path }).then((c) => invoke("open_studio", { id: c.id })).catch((e) => ui.say(`${esc(String(e))} 😕`, { html: true, ms: 3500 })); }),
         btn("Open", () => open(ui, d.path!)), ...holdBtn, ...phoneBtn, ...convertBtn, btn("Copy text", () => void ocrFile(b, ui, d.path!)), ...yeetBtn,
       ] : [];
       say(`${pick(["Ooh, nice picture!", "Look what you gave me!", "Framing this one!"])} ${ic("camera")}<br><small>${esc(short(d.name, 34))} · ${fmtBytes(d.size ?? 0)}</small>${more}`, imgBtns);
