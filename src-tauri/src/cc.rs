@@ -430,15 +430,13 @@ pub(crate) fn perm_request_for(input: &str, id: &str, ts: u64, agent: &str) -> V
     out
 }
 
-/// Allow / deny for the day log. `no:…` and `answers:…` count too, once those answers exist.
-pub(crate) fn perm_event(answer: Option<&str>) -> Option<&'static str> {
-    let a = answer?;
-    if a == "yes" || a.starts_with("answers:") {
-        Some("allow")
-    } else if a == "no" || a.starts_with("no:") {
-        Some("deny")
-    } else {
-        None
+/// How a request ended, for the event log: "allow", "deny", or "cancel" when nobody answered in time
+/// or you chose to answer in the terminal. `no:…` and `answers:…` count too, once those answers exist.
+pub(crate) fn perm_event(answer: Option<&str>) -> &'static str {
+    match answer {
+        Some(a) if a == "yes" || a.starts_with("answers:") => "allow",
+        Some(a) if a == "no" || a.starts_with("no:") => "deny",
+        _ => "cancel",
     }
 }
 
@@ -475,11 +473,9 @@ pub(crate) fn perm_hook_for(input: &str, agent: &str) {
     if got.is_none() {
         let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": id, "ts": now_ms() }));
     }
-    if let Some(kind) = perm_event(got.as_deref()) {
-        append_event(&json!({
-            "event": kind, "id": id, "agent": agent, "project": req["project"], "session": req["session"], "ts": now_ms(),
-        }));
-    }
+    append_event(&json!({
+        "event": perm_event(got.as_deref()), "id": id, "agent": agent, "project": req["project"], "session": req["session"], "ts": now_ms(),
+    }));
     if let Some(out) = perm_output(got.as_deref()) {
         println!("{out}");
     }
@@ -506,11 +502,9 @@ pub(crate) fn cursor_perm_hook(input: &str) {
     if got.is_none() {
         let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": id, "ts": now_ms() }));
     }
-    if let Some(kind) = perm_event(got.as_deref()) {
-        append_event(&json!({
-            "event": kind, "id": id, "agent": "cursor", "project": req["project"], "session": req["session"], "ts": now_ms(),
-        }));
-    }
+    append_event(&json!({
+        "event": perm_event(got.as_deref()), "id": id, "agent": "cursor", "project": req["project"], "session": req["session"], "ts": now_ms(),
+    }));
     let out = match got.as_deref() {
         Some("yes") => json!({ "permission": "allow" }),
         Some("no") => json!({ "permission": "deny", "user_message": "Denied from Deskbud.", "agent_message": "The user denied this from Deskbud." }),
@@ -1494,11 +1488,11 @@ mod tests {
 
     #[test]
     fn permission_answers_beyond_yes_and_no_still_count() {
-        assert_eq!(perm_event(Some("yes")), Some("allow"));
-        assert_eq!(perm_event(Some("answers:{\"Which?\":\"This\"}")), Some("allow"));
-        assert_eq!(perm_event(Some("no")), Some("deny"));
-        assert_eq!(perm_event(Some("no:use pnpm instead")), Some("deny"));
-        assert_eq!(perm_event(Some("dismiss")), None);
-        assert_eq!(perm_event(None), None);
+        assert_eq!(perm_event(Some("yes")), "allow");
+        assert_eq!(perm_event(Some("answers:{\"Which?\":\"This\"}")), "allow");
+        assert_eq!(perm_event(Some("no")), "deny");
+        assert_eq!(perm_event(Some("no:use pnpm instead")), "deny");
+        assert_eq!(perm_event(Some("dismiss")), "cancel");
+        assert_eq!(perm_event(None), "cancel");
     }
 }

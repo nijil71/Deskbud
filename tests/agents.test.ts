@@ -79,6 +79,14 @@ test("a timed-out permission leaves the waiting queue", () => {
   assert.equal(box.rows(t0 + 3000).length, 0, "no longer waiting once the request is gone");
 });
 
+test("a timed-out permission stays gone when the log is read again", () => {
+  const log = [ev({ event: "prompt", ts: t0 }), ev({ event: "perm", id: "p1", ts: t0 + 1000, detail: "cargo test" })];
+  assert.equal(inboxFrom(log).rows(t0 + 30_000)[0].permId, "p1");
+  assert.equal(inboxFrom([...log, ev({ event: "cancel", id: "p1", ts: t0 + 61_000 })]).rows(t0 + 62_000).length, 0);
+  // the hook was stopped, so no line says how it ended: no buttons that do nothing
+  assert.ok(inboxFrom(log).rows(t0 + 12 * 60_000).every((r) => r.state !== "waiting" && !r.permId));
+});
+
 test("permission handles stay on waiting rows until allow or deny", () => {
   const box = inboxFrom(
     [ev({ event: "prompt", ts: t0 })],

@@ -322,6 +322,7 @@ pub fn worker(app: AppHandle) {
     std::thread::spawn(move || {
         let path = inbox_file();
         let _ = std::fs::create_dir_all(dir());
+        crate::agentdesk::sweep_closed();
         // stale answers from a previous run
         if let Ok(rd) = std::fs::read_dir(dir().join("answers")) {
             for e in rd.flatten() {

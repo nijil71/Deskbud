@@ -69,6 +69,9 @@ interface Session {
 export const STUCK_MS = 8 * 60_000;
 /** Finished rows stay until dismissed, or this long. */
 export const FINISHED_KEEP_MS = 45 * 60_000;
+/** No hook waits longer for Allow / Deny (PERM_PHONE_WAIT in cc.rs, and a little). One that was
+ *  stopped halfway never says so. */
+export const PERM_MAX_MS = 11 * 60_000;
 /** Silent sessions drop off, matching the buddy's own stale window. */
 export const STALE_MS = 3 * 3600_000;
 
@@ -164,6 +167,11 @@ export class AttentionInbox {
         s.progressAt = e.ts;
         s.seen = e.ts;
       }
+      return;
+    }
+    // nobody answered in time, or you're answering in the terminal
+    if (e.event === "cancel") {
+      if (e.id) this.dropPerm(e.id);
       return;
     }
     if (e.event === "perm") {
@@ -322,6 +330,7 @@ export class AttentionInbox {
   private gc(now: number) {
     for (const [k, s] of this.live) {
       if (now - s.seen > STALE_MS) this.live.delete(k);
+      else if (s.permId && now - s.since > PERM_MAX_MS) this.dropPerm(s.permId);
     }
     for (const [k, t] of this.dismissed) {
       if (now - t > STALE_MS) this.dismissed.delete(k);

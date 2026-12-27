@@ -2,7 +2,7 @@
 // Pure matching is unit-tested; focusing uses the existing Win32 helpers.
 
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
 pub struct WinHint {
@@ -20,8 +20,30 @@ pub fn events_path() -> PathBuf {
     data_dir().join("claude-events.jsonl")
 }
 
-pub fn day_log_path() -> PathBuf {
-    data_dir().join("agent-day.jsonl")
+/// The day log: one file per (UTC) day, only ever appended to. Several hook processes write at the
+/// same moment, so rewriting a shared file would lose lines.
+const DAY_MS: u64 = 24 * 3600_000;
+/// Today's file and the two before it cover today and yesterday in every time zone.
+const DAY_KEEP: u64 = 2;
+
+fn day_file(day: u64) -> String {
+    format!("agent-day-{day}.jsonl")
+}
+
+/// A day file nobody needs any more (or the single file earlier builds kept).
+fn old_day_file(name: &str, today: u64) -> bool {
+    if name == "agent-day.jsonl" {
+        return true;
+    }
+    let day = name.strip_prefix("agent-day-").and_then(|n| n.strip_suffix(".jsonl")).and_then(|n| n.parse::<u64>().ok());
+    day.is_some_and(|d| d + DAY_KEEP < today)
+}
+
+fn read_day_logs(dir: &Path, now: u64) -> Vec<Value> {
+    let today = now / DAY_MS;
+    (today.saturating_sub(DAY_KEEP)..=today)
+        .flat_map(|d| parse_lines(&std::fs::read_to_string(dir.join(day_file(d))).unwrap_or_default()))
+        .collect()
 }
 
 fn parse_lines(text: &str) -> Vec<Value> {
@@ -40,7 +62,7 @@ pub fn read_events() -> Vec<Value> {
 
 /// Compact day log (prompt / stop / perm / allow / deny) plus the same kinds from the live file.
 pub fn read_day_events() -> Vec<Value> {
-    let mut v = parse_lines(&std::fs::read_to_string(day_log_path()).unwrap_or_default());
+    let mut v = read_day_logs(&data_dir(), crate::cc::now_ms());
     for e in read_events() {
         let kind = e["event"].as_str().unwrap_or("");
         if matches!(kind, "prompt" | "stop" | "notify" | "end" | "perm" | "allow" | "deny") {
@@ -64,32 +86,32 @@ pub fn day_line(line: &Value) -> Value {
     v
 }
 
-/// Keep two local days of compact events so the day card survives events-file truncation.
+/// Keep today and yesterday's compact events so the day card survives events-file truncation.
 pub fn remember_day(line: &Value) {
-    let event = line["event"].as_str().unwrap_or("");
-    if !day_worthy(event) {
-        return;
-    }
-    let path = day_log_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let stored = day_line(line);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        use std::io::Write;
-        let _ = f.write_all(format!("{stored}\n").as_bytes());
-    }
-    prune_day_log(&path);
+    remember_in(&data_dir(), line, crate::cc::now_ms());
 }
 
-fn prune_day_log(path: &std::path::Path) {
-    let cutoff = crate::cc::now_ms().saturating_sub(2 * 24 * 3600_000);
-    let kept: Vec<String> = parse_lines(&std::fs::read_to_string(path).unwrap_or_default())
-        .into_iter()
-        .filter(|v| v["ts"].as_u64().unwrap_or(0) >= cutoff)
-        .map(|v| day_line(&v).to_string())
-        .collect();
-    let _ = std::fs::write(path, kept.join("\n") + if kept.is_empty() { "" } else { "\n" });
+fn remember_in(dir: &Path, line: &Value, now: u64) {
+    if !day_worthy(line["event"].as_str().unwrap_or("")) {
+        return;
+    }
+    let _ = std::fs::create_dir_all(dir);
+    let today = now / DAY_MS;
+    let path = dir.join(day_file(today));
+    let first = !path.exists();
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        use std::io::Write;
+        // one write per line: processes writing at once don't mix
+        let _ = f.write_all(format!("{}\n", day_line(line)).as_bytes());
+    }
+    if !first {
+        return;
+    }
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if old_day_file(&e.file_name().to_string_lossy(), today) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 fn closed_dir() -> PathBuf {
@@ -104,6 +126,16 @@ pub fn mark_perm_closed(id: &str) {
     let dir = closed_dir();
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(dir.join(id), "");
+}
+
+/// Drop marks of requests that are too old to be listed anyway (Deskbud's start calls this).
+pub fn sweep_closed() {
+    for e in std::fs::read_dir(closed_dir()).into_iter().flatten().flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if old.is_some_and(|a| a.as_millis() as u64 > DAY_MS) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 fn perm_closed(id: &str) -> bool {
@@ -172,13 +204,15 @@ pub fn focus_agent(recorded: isize, project: &str, agent: &str) -> bool {
 pub fn pending_perms() -> Vec<Value> {
     let dir = data_dir();
     let text = std::fs::read_to_string(dir.join("inbox.jsonl")).unwrap_or_default();
-    let answered: std::collections::HashSet<String> = read_events()
+    let answered: std::collections::HashSet<String> = read_day_events()
         .into_iter()
-        .chain(parse_lines(&std::fs::read_to_string(day_log_path()).unwrap_or_default()))
         .filter(|e| matches!(e["event"].as_str(), Some("allow" | "deny")))
         .filter_map(|e| e["id"].as_str().map(str::to_string))
         .collect();
-    open_perms(&parse_lines(&text), |id| {
+    // no hook waits longer than this, whatever became of it
+    let oldest = crate::cc::now_ms().saturating_sub(crate::cc::PERM_PHONE_WAIT.as_millis() as u64 + 60_000);
+    let lines: Vec<Value> = parse_lines(&text).into_iter().filter(|v| v["ts"].as_u64().unwrap_or(0) >= oldest || v["kind"] == "cancel").collect();
+    open_perms(&lines, |id| {
         perm_closed(id) || answered.contains(id) || dir.join("answers").join(format!("{id}.txt")).is_file()
     })
 }
@@ -239,6 +273,33 @@ mod tests {
         assert!(line.get("detail").is_none());
         assert!(line.get("preview").is_none());
         assert_eq!(line["id"], "p1");
+    }
+
+    #[test]
+    fn the_day_log_loses_nothing_when_agents_write_at_once() {
+        let dir = std::env::temp_dir().join(format!("deskbud-day-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = 100 * DAY_MS + 5;
+        for n in ["agent-day.jsonl", "agent-day-97.jsonl", "agent-day-98.jsonl", "keep.jsonl"] {
+            std::fs::write(dir.join(n), "").unwrap();
+        }
+        std::thread::scope(|s| {
+            for t in 0..8 {
+                let dir = &dir;
+                s.spawn(move || {
+                    for i in 0..50 {
+                        remember_in(dir, &serde_json::json!({ "event": "stop", "session": t, "ts": now + i }), now);
+                    }
+                });
+            }
+        });
+        assert_eq!(read_day_logs(&dir, now).len(), 400);
+        assert_eq!(read_day_logs(&dir, now + DAY_MS).len(), 400, "yesterday is still there");
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(left, ["agent-day-100.jsonl", "agent-day-98.jsonl", "keep.jsonl"]);
     }
 
     #[test]
