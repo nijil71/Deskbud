@@ -4,8 +4,9 @@ import { listen } from "@tauri-apps/api/event";
 import { icon } from "../shared/icons";
 import { collapseAway, copySwap, flashCopied, mountPill } from "./micro-ui";
 import {
-  AttentionInbox, agentLabel, fmtWait, inboxFrom, type AgentEvent, type AttentionRow, type PermHint,
+  AttentionInbox, agentLabel, inboxFrom, type AgentEvent, type AttentionRow, type PermHint,
 } from "../services/agents";
+import { fmtAgoWait } from "../shared/when";
 import { dayKey, statsForDay, type AgentDayStats } from "../services/agentday";
 import { dayCardPng, dayCardSvg, normalizeDayCardTheme, type DayCardTheme } from "../comic/daycard";
 import type { Settings } from "../shared/settings";
@@ -49,9 +50,13 @@ export function previewAgentSeed(now = demoNow()): { events: AgentEvent[]; perms
   return {
     cost: 1.84,
     events: [
-      { event: "prompt", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 18 * min, win: 11 },
-      { event: "pre", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 16 * min, act: "edit" },
-      { event: "notify", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 14 * min - 8000, message: "Allow edit to panel.ts?", win: 11 },
+      { event: "prompt", agent: "claude", project: "atlas-api", session: "cl-wait", ts: now - 18 * min, win: 11 },
+      { event: "pre", agent: "claude", project: "atlas-api", session: "cl-wait", ts: now - 16 * min, act: "edit" },
+      { event: "notify", agent: "claude", project: "atlas-api", session: "cl-wait", ts: now - 6 * min, message: "migrations/0002_index.sql", win: 11 },
+      { event: "prompt", agent: "claude", project: "deskbud-website", session: "cl-wait2", ts: now - 12 * min, win: 14 },
+      { event: "notify", agent: "claude", project: "deskbud-website", session: "cl-wait2", ts: now - 4 * min, message: "npm run build", win: 14 },
+      { event: "prompt", agent: "claude", project: "Deskbud", session: "cl-wait3", ts: now - 10 * min, win: 15 },
+      { event: "notify", agent: "claude", project: "Deskbud", session: "cl-wait3", ts: now - 2 * min, message: "src/panel/panel.ts", win: 15 },
       { event: "prompt", agent: "codex", project: "atlas-api", session: "cx-stuck", ts: now - 22 * min, win: 12 },
       { event: "pre", agent: "codex", project: "atlas-api", session: "cx-stuck", ts: now - 19 * min, act: "test" },
       { event: "prompt", agent: "cursor", project: "notes-app", session: "cu-fin", ts: now - 9 * min, win: 13 },
@@ -65,10 +70,11 @@ export function previewAgentSeed(now = demoNow()): { events: AgentEvent[]; perms
       { event: "prompt", agent: "cursor", project: "notes-app", session: "cu-old", ts: now - 80 * min },
       { event: "stop", agent: "cursor", project: "notes-app", session: "cu-old", ts: now - 74 * min },
     ],
-    perms: [{
-      id: "p-demo", agent: "claude", session: "cl-wait", project: "Deskbud",
-      tool: "Edit", detail: "src/panel/panel.ts", ts: now - 14 * min - 8000,
-    }],
+    perms: [
+      { id: "p-demo", agent: "claude", session: "cl-wait", project: "atlas-api", tool: "Edit", detail: "migrations/0002_index.sql", ts: now - 6 * min },
+      { id: "p-demo2", agent: "claude", session: "cl-wait2", project: "deskbud-website", tool: "Bash", detail: "npm run build", ts: now - 4 * min },
+      { id: "p-demo3", agent: "claude", session: "cl-wait3", project: "Deskbud", tool: "Edit", detail: "src/panel/panel.ts", ts: now - 2 * min },
+    ],
   };
 }
 
@@ -101,11 +107,11 @@ function rebuild() {
   box = inboxFrom(events, perms);
 }
 
-function rowHtml(r: AttentionRow, now: number) {
-  const wait = fmtWait(now - r.since);
+function rowHtml(r: AttentionRow, now: number, primaryAllow: boolean) {
+  const wait = fmtAgoWait(now - r.since);
   const pill = r.state === "waiting" ? "Waiting" : r.state === "stuck" ? "Stuck" : "Finished";
   const allow = r.state === "waiting" && r.permId && !r.permCut
-    ? `<button class="btn primary ag-allow" data-id="${esc(r.permId)}">Allow</button>
+    ? `<button class="btn${primaryAllow ? " primary" : ""} ag-allow" data-id="${esc(r.permId)}">Allow</button>
        <button class="btn ag-deny" data-id="${esc(r.permId)}">Deny</button>`
     : "";
   const dismiss = r.state !== "waiting" || !r.permId
@@ -138,7 +144,13 @@ function inboxHtml(rows: AttentionRow[], now: number, hooked: boolean) {
       ${setup}
     </div>`;
   }
-  return `<div class="ag-list">${rows.map((r) => rowHtml(r, now)).join("")}</div>`;
+  let primaryUsed = false;
+  return `<div class="ag-list">${rows.map((r) => {
+    const canAllow = r.state === "waiting" && !!r.permId && !r.permCut;
+    const primary = canAllow && !primaryUsed;
+    if (primary) primaryUsed = true;
+    return rowHtml(r, now, primary);
+  }).join("")}</div>`;
 }
 
 function cardChrome(theme: DayCardTheme) {
@@ -184,7 +196,7 @@ function tickWaits(root: ParentNode) {
   const now = Date.now();
   root.querySelectorAll<HTMLElement>(".ag-wait").forEach((el) => {
     const since = Number(el.getAttribute("datetime"));
-    if (since) el.textContent = fmtWait(now - since);
+    if (since) el.textContent = fmtAgoWait(now - since);
   });
 }
 
@@ -197,7 +209,7 @@ export function agentDeskHtml(S: Settings) {
       <div id="agBody"><p class="muted">Looking…</p></div>
     </section>
     <section class="card ag-card" id="agCard">
-      <h3>${icon("sparkles")} Agent day card</h3>
+      <h3>${icon("calendar")} Agent day card</h3>
       ${cardChrome(theme)}
       <div class="adc-frame" id="adcFrame"><div class="muted">Drawing…</div></div>
     </section>`;

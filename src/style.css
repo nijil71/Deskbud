@@ -313,7 +313,7 @@ html, body {
 .bubble .ie-dot { color: var(--t-green); width: .8em; height: .8em; vertical-align: -0.05em; }
 
 /* ---- news card in the bubble ---- */
-.nw-h { display: flex; align-items: center; gap: 5px; font-size: var(--fs-1); font-weight: 800; color: #ff6600; text-transform: uppercase; letter-spacing: .03em; margin-bottom: 3px; }
+.nw-h { display: flex; align-items: center; gap: 5px; font-size: var(--fs-1); font-weight: 800; color: #ff6600; letter-spacing: .01em; margin-bottom: 3px; }
 .nw-h .ie { width: 13px; height: 13px; margin: 0; }
 .nw-t { font-weight: 700; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .nw-m { margin-top: 3px; font-size: var(--fs-1); font-weight: 600; color: var(--ui-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -540,6 +540,7 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
   border-radius: 8px; padding: 2px 7px;
 }
 .attn-allow { background: var(--ui-ink) !important; color: var(--ui-bg) !important; }
+.attn-allow.secondary { background: var(--ui-bg) !important; color: var(--ui-ink) !important; }
 .attn-x { width: 22px; padding: 0 !important; }
 .attn-more {
   display: block; width: 100%; margin-top: 8px; padding: 4px 0 0;

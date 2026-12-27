@@ -73,11 +73,11 @@ const CSS = `
 export const group = {
   id: "ai",
   label: "AI",
-  icon: "sparkles",
+  icon: "wand",
   about: "Optional helpers, on this PC. Off until you switch them on.",
   html: (H: Helpers) => `
     <section class="card">
-      <h3>${H.icon("sparkles")} AI helpers</h3>
+      <h3>${H.icon("wand")} AI helpers</h3>
       ${H.row("Use AI helpers", H.hint("Off: no model runs, no hotkeys are taken and nothing downloads.", "Everything runs on this PC on Deskbud's own models, downloaded when you switch a helper on, unless you pick a model of your own below. Each helper is its own switch."), H.sw("aion", false))}
       ${H.subs("aisubs", false, FEATURES.map((f) => H.row(
         `${f.title}${f.experimental ? `<span class="ai-tag">Experimental</span>` : ""}`,

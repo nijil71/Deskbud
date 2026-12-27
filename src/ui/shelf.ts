@@ -70,7 +70,7 @@ export function entries(held: ShelfItem[], recent: Recent[], cleared: Cleared, n
   return [...fresh, ...held.map((h): Entry => ({ ...h, kind: "held" }))];
 }
 
-const ago = (ms: number) => { const m = Math.round(ms / 60_000); return m < 1 ? "just now" : `${m} min ago`; };
+const ago = (ms: number) => { const m = Math.round(ms / 60_000); return m < 1 ? "just now" : `${m}m ago`; };
 
 export class Shelf {
   items: ShelfItem[] = [];

@@ -69,7 +69,7 @@ function status(r: Report, moved: number, renamed: number) {
   const box = el("section", `ai ${r.stage === "running" ? "files" : r.stage}`);
   const head = el("div", "ai-head");
   const spark = el("span", "ai-ico");
-  spark.innerHTML = icon(r.stage === "undone" ? "refresh" : "sparkles");
+  spark.innerHTML = icon(r.stage === "undone" ? "refresh" : "wand");
   const txt = el("div", "ai-txt");
   const line = (t: string, sub = "") => {
     txt.append(el("b", "", t));

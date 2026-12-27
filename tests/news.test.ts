@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pickStory, randomStory, type Story } from "../src/services/news.ts";
+import { ago, pickStory, randomStory, type Story } from "../src/services/news.ts";
 
 const now = Date.now() / 1000;
 const st = (id: number, score: number, hoursAgo = 1): Story => ({ id, title: `Story ${id}`, url: "", score, comments: 0, by: "", time: now - hoursAgo * 3600, domain: "" });
@@ -16,4 +16,9 @@ test("no big story → pickStory gives nothing, randomStory still finds a good r
 test("randomStory skips stories already shown and returns null when exhausted", () => {
   assert.equal(randomStory(items, { 2: 1 }, () => 0)!.id, 3);
   assert.equal(randomStory(items, { 2: 1, 3: 1 }), null);
+});
+
+test("story age is a short relative label", () => {
+  assert.equal(ago(now - 5 * 60), "5m ago");
+  assert.equal(ago(now - 2 * 3600), "2h ago");
 });

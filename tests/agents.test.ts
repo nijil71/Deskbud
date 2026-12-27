@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   AttentionInbox, STUCK_MS, agentLabel, clampBox, fmtWait, inboxFrom, pillSummary, sessionKey, type AgentEvent,
 } from "../src/services/agents.ts";
+import { fmtAgoWait } from "../src/shared/when.ts";
 
 const t0 = Date.parse("2026-12-26T10:00:00");
 const ev = (e: Partial<AgentEvent> & { event: string; ts: number }): AgentEvent => ({
@@ -16,10 +17,16 @@ test("session keys keep Claude, Codex and Cursor apart", () => {
   assert.equal(agentLabel("claude"), "Claude Code");
 });
 
-test("wait clock uses tabular minutes and seconds", () => {
+test("run duration keeps tabular minutes and seconds", () => {
   assert.equal(fmtWait(9_000), "9s");
   assert.equal(fmtWait(134_000), "2m 14s");
   assert.equal(fmtWait(3_600_000 + 4 * 60_000), "1h 04m");
+});
+
+test("inbox wait times are relative ages", () => {
+  assert.equal(fmtAgoWait(9_000), "9s ago");
+  assert.equal(fmtAgoWait(6 * 60_000 + 1000), "6m ago");
+  assert.equal(fmtAgoWait(3_600_000 + 4 * 60_000), "1h ago");
 });
 
 test("waiting beats stuck beats finished, then longest wait first", () => {

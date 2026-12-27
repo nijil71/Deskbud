@@ -113,7 +113,7 @@ export function clampBox(
   };
 }
 
-/** Live wait clock: `2m 14s`, `9s`, `1h 04m`. */
+/** Elapsed run duration: `2m 14s`, `9s`, `1h 04m`. Inbox wait times use `fmtAgoWait`. */
 export function fmtWait(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   if (s < 60) return `${s}s`;

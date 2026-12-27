@@ -75,7 +75,7 @@ button { cursor: pointer; }
 .step.in > *:nth-child(5) { animation-delay: .16s; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 
-.kicker { margin: 0 0 10px; font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #8a6d3b; }
+.kicker { margin: 0 0 10px; font-size: 12px; font-weight: 700; letter-spacing: .02em; color: #8a6d3b; }
 h1 { margin: 0 0 10px; font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; font-weight: 650; font-size: 28px; line-height: 1.14; letter-spacing: -.02em; }
 /* the highlighter: drawn left to right as the step arrives */
 h1 mark { position: relative; background: none; color: inherit; white-space: nowrap; }

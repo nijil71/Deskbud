@@ -236,8 +236,8 @@ header button:focus-visible, a:focus-visible, [tabindex]:focus-visible, .look:fo
 
 /* lists */
 .list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.list li { display: flex; align-items: center; gap: 10px; padding: var(--row-pad) 10px; border-radius: var(--row-r); background: var(--card); border: 2px solid var(--soft); transition: border-color .12s, background .12s, transform .12s; }
-.list li.empty { color: var(--muted); justify-content: center; border-style: dashed; font-size: var(--fs-3); text-align: center; }
+.list li { display: flex; align-items: center; gap: 10px; padding: var(--row-pad) 10px; border-radius: var(--row-r); background: color-mix(in srgb, var(--ink) 5%, var(--card)); border: 0; transition: background .12s, transform .12s; }
+.list li.empty { color: var(--muted); justify-content: center; border: 1px dashed var(--hair); background: transparent; font-size: var(--fs-3); text-align: center; }
 .list li small { display: block; color: var(--muted); font-size: var(--fs-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Clipboard and Launcher: one container, hairline rows, hover and keyboard selection */
 .clips, .launch {
@@ -255,7 +255,7 @@ header button:focus-visible, a:focus-visible, [tabindex]:focus-visible, .look:fo
 .clips li.empty:hover, .launch li.empty:hover { background: transparent; }
 .clips li.clip-h {
   cursor: default; background: color-mix(in srgb, var(--ink) 3%, transparent); border-top: 1px solid var(--hair);
-  padding: 7px 12px 5px; font-size: var(--fs-2); font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; gap: 5px;
+  padding: 7px 12px 5px; font-size: var(--fs-2); font-weight: 800; color: var(--muted); letter-spacing: .01em; gap: 5px;
 }
 .clips li.clip-h:hover { background: color-mix(in srgb, var(--ink) 3%, transparent); }
 .clips li.clip-h .i { width: 12px; height: 12px; }
@@ -318,9 +318,16 @@ input.bad, textarea.bad { border-color: var(--red-ink); }
 
 /* you & your buddy */
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 2px 0 8px; }
-.stats div { background: var(--bg); border: 2px solid var(--soft); border-radius: var(--tile-r); padding: 8px 6px; text-align: center; }
+.stats div { position: relative; background: color-mix(in srgb, var(--ink) 5%, var(--bg)); border: 0; border-radius: var(--tile-r); padding: 8px 6px; text-align: center; }
+.stats div.has-delta { padding-top: 18px; }
 .stats b { display: block; font-size: var(--fs-4); font-weight: 800; }
 .stats small { color: var(--muted); font-size: var(--fs-1); font-weight: 600; }
+.stat-delta {
+  position: absolute; top: 5px; right: 5px;
+  font-size: 10px; font-weight: 800; line-height: 1.2; padding: 1px 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--green) 16%, var(--card)); color: var(--green);
+}
+.stat-delta.down { background: color-mix(in srgb, var(--red) 14%, var(--card)); color: var(--red-ink); }
 .seg { display: inline-flex; border: 1px solid var(--hair-2); border-radius: var(--btn-r); overflow: hidden; }
 .segb { font: inherit; font-weight: 700; font-size: var(--fs-2); border: 0; background: var(--card); color: var(--muted); padding: 5px 9px; cursor: pointer; transition: background .15s, color .15s; }
 .segb + .segb { border-left: 1px solid var(--hair); }
@@ -712,7 +719,7 @@ main.searching .when-on.off { display: block; }
 .ag-list { display: grid; gap: 8px; }
 .ag-row {
   display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center;
-  padding: var(--row-pad) 10px; border: 1px solid var(--hair); border-radius: var(--row-r); background: var(--bg);
+  padding: var(--row-pad) 10px; border: 0; border-radius: var(--row-r); background: color-mix(in srgb, var(--ink) 5%, var(--card));
 }
 .ag-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .ag-tag {

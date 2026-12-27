@@ -21,7 +21,33 @@ const clips = [
 ];
 
 const q = new URLSearchParams(location.search);
-const previewSettings: Record<string, unknown> = { firstRun: false };
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const addDays = (key: string, n: number) => { const d = new Date(key + "T12:00:00"); d.setDate(d.getDate() + n); return dayKey(d); };
+const today = dayKey();
+const atToday = (h: number, m: number) => { const d = new Date(); d.setHours(h, m, 0, 0); return d.getTime(); };
+const previewDay = (day: string, activeH: number, first = 9 * 60 + 5) => ({
+  day, first, last: first + Math.round(activeH * 60), active: Math.round(activeH * 3600),
+  apps: { "VS Code": Math.round(activeH * 1800), Chrome: Math.round(activeH * 900), Terminal: Math.round(activeH * 600) },
+  things: {}, cats: {}, calls: 3, callSec: 18 * 60, focus: 5, breaks: 4, nudges: 0, pets: 0, news: 0, lunch: 12 * 60 + 30, songs: {},
+});
+const previewActivity: Record<string, ReturnType<typeof previewDay>> = { [today]: previewDay(today, 5) };
+for (let i = 1; i <= 16; i++) previewActivity[addDays(today, -i)] = previewDay(addDays(today, -i), i < 7 ? 6.2 : 5.2);
+try {
+  localStorage.setItem("deskbud.phone.log", JSON.stringify([
+    { id: "p1", dir: "out", kind: "text", text: "Standup notes for Monday", ts: Date.now() - 5 * 60_000 },
+    { id: "p2", dir: "in", kind: "file", name: "boarding-pass.pdf", size: 184320, ts: Date.now() - 26 * 3600_000 },
+    { id: "p3", dir: "out", kind: "file", name: "deskbud-agents.png", size: 462848, ts: Date.now() - 27 * 3600_000 },
+    { id: "p4", dir: "in", kind: "text", text: "https://github.com/nijil71/Deskbud/pull/18", ts: Date.now() - 28 * 3600_000 },
+    { id: "p5", dir: "out", kind: "text", text: "Groceries: oat milk, rice, coffee", ts: Date.now() - 50 * 3600_000 },
+  ]));
+} catch { /* private mode */ }
+const previewSettings: Record<string, unknown> = {
+  firstRun: false,
+  meetings: [
+    { id: "m1", time: "12:00", title: "Standup", date: today },
+    { id: "m2", time: "15:30", title: "Design review", date: today },
+  ],
+};
 if (q.get("face")) previewSettings.focusFace = q.get("face");
 if (q.get("theme")) previewSettings.focusDialTheme = q.get("theme");
 if (q.get("card")) previewSettings.agentCardTheme = q.get("card") === "paper" ? "paper" : "dark";
@@ -58,6 +84,7 @@ w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
   if (cmd === "plugin:store|get") {
     if (args?.key === "notes") return [notes, true];
     if (args?.key === "settings") return [previewSettings, true];
+    if (args?.key === "activity") return [previewActivity, true];
     return real(cmd, args);
   }
   if (cmd === "plugin:store|set") {
@@ -95,11 +122,22 @@ w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
         focus = { phase: "idle", endsAt: 0, remaining: 25 * 60_000, total: 25 * 60_000, round: 1, rounds: 4, paused: false, task: "" };
       }
       fire("focus-state", { ...focus });
+    } else if (args.event === "calendar-query") {
+      fire("calendar-state", {
+        at: Date.now(),
+        sources: [{ name: "Outlook", ok: true, note: "", count: 4 }],
+        events: [
+          { id: "e1", title: "Daily standup", start: atToday(9, 5), end: atToday(9, 20), allDay: false, location: "", url: "https://teams.microsoft.com/l/meetup-join/demo", busy: true },
+          { id: "e2", title: "Design review · Capture Studio", start: atToday(11, 30), end: atToday(12, 0), allDay: false, location: "", url: "", busy: true },
+          { id: "e3", title: "1:1 with Arun", start: atToday(14, 5), end: atToday(14, 35), allDay: false, location: "", url: "https://meet.google.com/demo", busy: true },
+          { id: "e4", title: "Focus block", start: atToday(16, 0), end: atToday(17, 0), allDay: false, location: "", url: "", busy: false },
+        ],
+      });
     } else fire(args.event, args.payload);
     return null;
   }
   if (cmd === "clip_history") return clips;
-  if (cmd === "clip_pins") return [];
+  if (cmd === "clip_pins") return clips.slice(0, 1);
   if (cmd === "clip_remove") {
     if (args?.text == null) clips.splice(0, clips.length);
     else {
@@ -129,6 +167,7 @@ w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
     return previewAgentSeed().perms.map((p) => ({ kind: "perm", ...p }));
   }
   if (cmd === "claude_usage") return q.get("empty") === "1" ? null : { cost_usd: 1.84 };
+  if (cmd === "tg_status") return { linked: true, bot: "deskbud_bot", low: true, unplug: false, full: false, claude: true, inbox: true, approvals: false, handoff: true, status: true, reply: false, error: "", levels: [20, 10], hasBattery: true };
   if (cmd === "agent_focus" || cmd === "clip_set_png") return true;
   if (cmd === "save_day_png") return "Downloads\\\\deskbud-agents.png";
   if (cmd === "inbox_answer") return null;

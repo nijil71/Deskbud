@@ -63,6 +63,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - README, winget manifests and Scoop manifest match the v2.0.0 release (about 3 MB, `nijil71/Deskbud`).
 - The panel is quieter to scan: Settings drops section subtitles and restating hints, Help and News rows are fully clickable, Clipboard and Launcher use one list with hairline dividers, and Hacker News shows story-shaped placeholders while it loads.
+- The panel uses line icons instead of sparkles, one clock format (`9:05 AM`, `Dec 27, 9:05 AM`, `5m ago`), softer nested rows, a weekly delta pill, sentence-case section labels, and a single solid Allow in the agent inbox.
 
 ## 2.0.0 - 2026-12-23
 

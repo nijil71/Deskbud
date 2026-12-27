@@ -54,5 +54,5 @@ export function randomStory(items: Story[], seen: Record<string, number>, rnd = 
 
 export function ago(time: number) {
   const m = Math.max(1, Math.round((Date.now() / 1000 - time) / 60));
-  return m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`;
+  return m < 60 ? `${m}m ago` : m < 48 * 60 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
 }

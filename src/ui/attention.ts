@@ -6,9 +6,10 @@ import type { Buddy } from "../buddy/buddy";
 import { CX, FACE, HIP_Y, NECK } from "../buddy/rig";
 import { collapseAway } from "../panel/micro-ui";
 import {
-  AttentionInbox, agentLabel, clampBox, fmtWait, inboxFrom, pillSummary,
+  AttentionInbox, agentLabel, clampBox, inboxFrom, pillSummary,
   type AgentEvent, type AttentionRow, type PermHint,
 } from "../services/agents";
+import { fmtAgoWait } from "../shared/when";
 import type { Overlay } from "./overlay";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -206,7 +207,7 @@ export class AttentionHud {
     const rows = this.box.rows();
     const now = Date.now();
     this.pop.innerHTML = `
-      <div class="attn-list">${rows.map((r) => this.rowHtml(r, now)).join("")}</div>
+      <div class="attn-list">${this.rowsHtml(rows, now)}</div>
       <button type="button" class="attn-more">Open My day →</button>`;
     this.pop.querySelector(".attn-more")?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -216,10 +217,20 @@ export class AttentionHud {
     this.bindRows();
   }
 
-  private rowHtml(r: AttentionRow, now: number) {
+  private rowsHtml(rows: AttentionRow[], now: number) {
+    let primaryUsed = false;
+    return rows.map((r) => {
+      const canAllow = r.state === "waiting" && !!r.permId && !r.permCut;
+      const primary = canAllow && !primaryUsed;
+      if (primary) primaryUsed = true;
+      return this.rowHtml(r, now, primary);
+    }).join("");
+  }
+
+  private rowHtml(r: AttentionRow, now: number, primaryAllow: boolean) {
     const pill = r.state === "waiting" ? "Waiting" : r.state === "stuck" ? "Stuck" : "Finished";
     const allow = r.state === "waiting" && r.permId && !r.permCut
-      ? `<button type="button" class="attn-allow" data-id="${esc(r.permId)}">Allow</button>
+      ? `<button type="button" class="attn-allow${primaryAllow ? "" : " secondary"}" data-id="${esc(r.permId)}">Allow</button>
          <button type="button" class="attn-deny" data-id="${esc(r.permId)}">Deny</button>`
       : "";
     const dismiss = r.state !== "waiting" || !r.permId
@@ -230,7 +241,7 @@ export class AttentionHud {
         <span class="attn-tag">${esc(agentLabel(r.agent))}</span>
         <b>${esc(r.project || "Untitled workspace")}</b>
         <span class="attn-st ${r.state}">${pill}</span>
-        <time class="attn-wait" datetime="${r.since}">${fmtWait(now - r.since)}</time>
+        <time class="attn-wait" datetime="${r.since}">${fmtAgoWait(now - r.since)}</time>
       </div>
       <p>${esc(r.context)}</p>
       <div class="attn-acts">
@@ -288,7 +299,7 @@ export class AttentionHud {
     const now = Date.now();
     this.host.querySelectorAll<HTMLElement>(".attn-wait").forEach((el) => {
       const since = Number(el.getAttribute("datetime"));
-      if (since) el.textContent = fmtWait(now - since);
+      if (since) el.textContent = fmtAgoWait(now - since);
     });
     const sig = this.box.rows(now).map((r) => r.state + r.key).join();
     if (sig !== this.pop.dataset.sig) {
