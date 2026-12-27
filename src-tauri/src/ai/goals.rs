@@ -694,8 +694,8 @@ pub fn sum(q: &str) -> Option<f64> {
     let p: String = c.iter().enumerate().map(|(i, &x)| if x == 'x' && i > 0 && c[i - 1].is_ascii_digit() && c.get(i + 1).is_some_and(char::is_ascii_digit) { " times ".into() } else { x.to_string() }).collect();
     let w: Vec<String> = p.split_whitespace().map(|w| w.trim_end_matches(['?', '.', '!'])).map(|w| if ["percentage", "percents"].contains(&w) { "percent" } else { w }.to_string()).filter(|w| !w.is_empty() && !["what", "what's", "is", "the", "a", "how", "much", "equals", "equal", "to", "and", "plus?", "calculate", "work", "out", "please", "are", "whats"].contains(&w.as_str())).collect();
     let w: Vec<&str> = w.iter().map(String::as_str).collect();
-    let (mut i, mut v) = (0, terms(&w, &mut 0)?);
-    let _ = terms(&w, &mut i)?;
+    let (mut i, mut v) = (0, terms(&w, &mut 0, 0)?);
+    let _ = terms(&w, &mut i, 0)?;
     if i < w.len() {
         return None;
     }
@@ -704,8 +704,11 @@ pub fn sum(q: &str) -> Option<f64> {
     }
     v.is_finite().then_some(v)
 }
-fn terms(w: &[&str], i: &mut usize) -> Option<f64> {
-    let mut v = product(w, i)?;
+/// Brackets in brackets, or "minus minus…": nobody asks for more, and without an end a long paste
+/// would run him out of stack.
+const DEEPEST: usize = 60;
+fn terms(w: &[&str], i: &mut usize, deep: usize) -> Option<f64> {
+    let mut v = product(w, i, deep)?;
     while *i < w.len() {
         let neg = match w[*i] {
             "plus" | "add" => false,
@@ -717,15 +720,15 @@ fn terms(w: &[&str], i: &mut usize) -> Option<f64> {
             *i += 1;
         }
         let at = *i;
-        let b = product(w, i)?;
+        let b = product(w, i, deep)?;
         // "80 minus 15 percent": of the 80
         let b = if w.get(*i - 1).is_some_and(|x| *x == "percent" || *x == "percents") && *i > at { v * b } else { b };
         v += if neg { -b } else { b };
     }
     Some(v)
 }
-fn product(w: &[&str], i: &mut usize) -> Option<f64> {
-    let mut v = one(w, i)?;
+fn product(w: &[&str], i: &mut usize, deep: usize) -> Option<f64> {
+    let mut v = one(w, i, deep)?;
     while *i < w.len() {
         match w[*i] {
             "times" | "multiplied" | "of" | "into" => {
@@ -733,21 +736,24 @@ fn product(w: &[&str], i: &mut usize) -> Option<f64> {
                 if matches!(w.get(*i), Some(&"by" | &"with")) {
                     *i += 1;
                 }
-                v *= one(w, i)?;
+                v *= one(w, i, deep)?;
             }
             "divided" | "over" | "by" => {
                 *i += 1;
                 if w.get(*i) == Some(&"by") {
                     *i += 1;
                 }
-                v /= one(w, i)?;
+                v /= one(w, i, deep)?;
             }
             _ => break,
         }
     }
     Some(v)
 }
-fn one(w: &[&str], i: &mut usize) -> Option<f64> {
+fn one(w: &[&str], i: &mut usize, deep: usize) -> Option<f64> {
+    if deep > DEEPEST {
+        return None;
+    }
     match *w.get(*i)? {
         "half" => {
             *i += 1;
@@ -763,24 +769,24 @@ fn one(w: &[&str], i: &mut usize) -> Option<f64> {
         }
         "double" | "twice" => {
             *i += 1;
-            return Some(2.0 * one(w, i)?);
+            return Some(2.0 * one(w, i, deep + 1)?);
         }
         "square" if w.get(*i + 1) == Some(&"root") => {
             *i += 2;
             if w.get(*i) == Some(&"of") {
                 *i += 1;
             }
-            return Some(one(w, i)?.sqrt());
+            return Some(one(w, i, deep + 1)?.sqrt());
         }
         "minus" | "-" => {
             *i += 1;
-            return Some(-one(w, i)?);
+            return Some(-one(w, i, deep + 1)?);
         }
         _ => {}
     }
     let mut v = if w[*i] == "(" {
         *i += 1;
-        let v = terms(w, i)?;
+        let v = terms(w, i, deep + 1)?;
         if w.get(*i) != Some(&")") {
             return None;
         }
@@ -1122,6 +1128,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_sum_only_goes_so_deep() {
+        assert_eq!(sum(&format!("{}2{}", "(".repeat(20), ")".repeat(20))), Some(2.0));
+        assert_eq!(sum(&["1"; 2000].join("+")), Some(2000.0)); // long is fine
+        for t in ["(", "- ", "double ", "square root of ", "-("] {
+            assert_eq!(sum(&format!("{}2", t.repeat(100_000))), None, "{t}");
+        }
+    }
     #[test]
     fn sums_asked() {
         for (q, a) in [("What is fifty into fifty?", "50 × 50 is 2500."), ("what is 50 * 50", "That's 2500."), ("What's fifteen percent of eighty", "That's 12."), ("how much is 7 x 8?", "That's 56."), ("calculate 10 / 4", "That's 2.5.")] {
