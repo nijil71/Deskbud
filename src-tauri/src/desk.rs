@@ -353,6 +353,12 @@ mod tests {
             v
         };
         assert_eq!(names(&z), ["Website v1.2/.env", "Website v1.2/a.txt", "Website v1.2/empty/", "Website v1.2/hidden.txt", "Website v1.2/sub ü/naïve 🦊.txt"]);
+        // the same names when the path comes in its short form (C:\Users\RUNNER~1\…)
+        let mut short = [0u16; 1024];
+        let n = unsafe { windows::Win32::Storage::FileSystem::GetShortPathNameW(super::PCWSTR(super::wide(&s(&f)).as_ptr()), Some(&mut short)) } as usize;
+        let z3 = zip(&[String::from_utf16_lossy(&short[..n])]).unwrap();
+        assert_eq!(names(&z3), names(&z), "{z3}");
+        std::fs::remove_file(&z3).unwrap();
         // never over the one before; and two files called a.txt
         let two = zip(&[s(&f.join("a.txt")), s(&d.join("a.txt"))]).unwrap();
         assert_eq!(names(&two), ["a (2).txt", "a.txt"]);

@@ -21,10 +21,14 @@ try {
   try {
     foreach ($p in ($env:DESKBUD_ZIP_IN -split "`n" | Where-Object { $_ })) {
       if ([IO.Directory]::Exists($p)) {
-        $root = $p.TrimEnd('\'); $base = [IO.Path]::GetFileName($root); $any = $false
-        foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -Force -File) { $any = $true; Add-One $f.FullName (($base + $f.FullName.Substring($root.Length)) -replace '\\', '/') }
+        $root = $p.TrimEnd('\'); $any = $false
+        # the folder as its files spell it: a short path (C:\Users\RUNNER~1) comes back longer
+        $first = Get-ChildItem -LiteralPath $root -Force | Select-Object -First 1
+        $long = if ($first) { [IO.Path]::GetDirectoryName($first.FullName) } else { $root }
+        $base = [IO.Path]::GetFileName($long)
+        foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -Force -File) { $any = $true; Add-One $f.FullName (($base + $f.FullName.Substring($long.Length)) -replace '\\', '/') }
         # empty folders are kept too
-        foreach ($d in Get-ChildItem -LiteralPath $root -Recurse -Force -Directory) { if (-not [IO.Directory]::EnumerateFileSystemEntries($d.FullName).GetEnumerator().MoveNext()) { [void]$zip.CreateEntry((($base + $d.FullName.Substring($root.Length)) -replace '\\', '/') + '/') } }
+        foreach ($d in Get-ChildItem -LiteralPath $root -Recurse -Force -Directory) { if (-not [IO.Directory]::EnumerateFileSystemEntries($d.FullName).GetEnumerator().MoveNext()) { [void]$zip.CreateEntry((($base + $d.FullName.Substring($long.Length)) -replace '\\', '/') + '/') } }
         if (-not $any) { [void]$zip.CreateEntry("$base/") }
       } else { Add-One $p ([IO.Path]::GetFileName($p)) }
     }
