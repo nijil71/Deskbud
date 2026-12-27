@@ -35,6 +35,7 @@ import { icon } from "./shared/icons";
 import { chime } from "./services/focus";
 import { NOISE_KINDS } from "./services/noise";
 import { menuShows, menuPlace, splitMenu, type MenuItemId } from "./shared/menu";
+import { magneticSnapPoint } from "./shared/polish";
 import { flushBeforeQuit, loadSession, onBeforeQuit, saveSession } from "./services/session";
 import { ocrSnip } from "./ui/ocr";
 import { Quests } from "./ui/quests";
@@ -451,38 +452,45 @@ let menuMore = false;
 /** …and so was "n more" under what needs you */
 let alertsMore = false;
 
+const MENU_BAND: Record<MenuItemId, string> = {
+  claude: "Now", ports: "Tools", updates: "Tools", bright: "Tools", copytext: "Tools", pinsnip: "Tools",
+  phone: "Tools", clipboard: "Tools", launcher: "Tools", reminders: "Day", day: "Day", place: "Day", brief: "Day",
+  weather: "Day", news: "Day", nap: "Play", surprise: "Play", crazy: "Play", lab: "Play", noise: "Play",
+};
+
 /** The list section: the entries you put in the menu in Settings → Right-click menu, then "More…" with the
  *  ones you put there, so the menu stays short. "…" = opens more. */
 function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (e: unknown) => void, asleep: boolean): MenuAct[] {
   const all: [MenuItemId, MenuAct][] = [
-    ...(devPorts.length ? [["ports", { label: `Dev servers · ${devPorts.length}`, icon: "plug", fn: showPorts, tip: "What's running on which port. Open it, or stop the one in your way" }]] as [MenuItemId, MenuAct][] : []),
-    ...(updates?.pending.length ? [["updates", { label: `Updates · ${updates.pending.length}`, icon: "download", fn: () => showUpdates(), tip: "Apps with a newer version. Update them from here" }]] as [MenuItemId, MenuAct][] : []),
+    ...(devPorts.length ? [["ports", { label: `Dev servers · ${devPorts.length}`, icon: "plug", fn: showPorts, tip: "What's running on which port. Open it, or stop the one in your way", band: "Tools" }]] as [MenuItemId, MenuAct][] : []),
+    ...(updates?.pending.length ? [["updates", { label: `Updates · ${updates.pending.length}`, icon: "download", fn: () => showUpdates(), tip: "Apps with a newer version. Update them from here", band: "Tools" }]] as [MenuItemId, MenuAct][] : []),
     // only with a second screen: on a laptop alone, Windows' own slider already does this
-    ...(brain.multiScreen ? [["bright", { label: "Brightness…", icon: "sun", fn: () => void showBrightness(), tip: "Every screen's brightness, external monitors too" }]] as [MenuItemId, MenuAct][] : []),
-    ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
-    ["pinsnip", { label: "Pin a snip…", icon: "monitor", fn: pinSnip, tip: `Snip an area and keep it floating on top.${settings.pinHotkey ? ` ${keysOf("pin")} keeps any window on top` : ""}` }],
-    ...(phoneLinked() ? [["phone", { label: "Phone…", icon: "phone", fn: panel("phone"), tip: "Send text, links and files to your phone, and see what came from it" }]] as [MenuItemId, MenuAct][] : []),
-    ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: `Your last 30 copies.${settings.plainPaste ? ` ${keysOf("paste")} pastes as plain text` : ""}` }],
-    ["launcher", { label: "Launcher…", icon: "rocket", fn: panel("launcher"), tip: `Open apps, folders and sites.${settings.launcherHotkey ? ` ${keysOf("launcher")} from anywhere` : ""}` }],
-    ["reminders", { label: "Reminders…", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns" }],
-    ["day", { label: "My day…", icon: "comic", fn: panel("day"), tip: "Your day as a comic, standup notes and the weekly report" }],
-    ...(settings.place ? [["place", { label: "Hold my place…", icon: "bookmark", fn: () => brain.askPlace(), tip: "Someone needs you? Leave yourself a line, and I'll bring you back here" }]] as [MenuItemId, MenuAct][] : []),
-    ["brief", { label: "Today's brief", icon: "calendar", fn: () => void brain.showBrief(true), tip: "Meetings ahead, your longest free stretch, GitHub and loose ends" }],
-    ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")), tip: "The weather where you are (set your city in Settings)" }],
-    ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")), tip: "A story from Hacker News" }],
-    ["nap", { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }), tip: asleep ? "Wake him up" : "He naps until you wake him" }],
-    ["surprise", { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }), tip: "A random trick" }],
-    ["crazy", { label: "Go crazy", icon: "zap", fn: () => void goCrazy(), tip: "A stunt: jetpack, headspin, DVD bounce, zoomies, ninja or fireworks" }],
-    ["lab", { label: "Animations…", icon: "film", fn: panel("lab"), tip: "Play any of his animations" }],
+    ...(brain.multiScreen ? [["bright", { label: "Brightness…", icon: "sun", fn: () => void showBrightness(), tip: "Every screen's brightness, external monitors too", band: "Tools" }]] as [MenuItemId, MenuAct][] : []),
+    ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard", band: "Tools" }],
+    ["pinsnip", { label: "Pin a snip…", icon: "monitor", fn: pinSnip, tip: `Snip an area and keep it floating on top.${settings.pinHotkey ? ` ${keysOf("pin")} keeps any window on top` : ""}`, band: "Tools" }],
+    ...(phoneLinked() ? [["phone", { label: "Phone…", icon: "phone", fn: panel("phone"), tip: "Send text, links and files to your phone, and see what came from it", band: "Tools" }]] as [MenuItemId, MenuAct][] : []),
+    ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: `Your last 30 copies.${settings.plainPaste ? ` ${keysOf("paste")} pastes as plain text` : ""}`, band: "Tools" }],
+    ["launcher", { label: "Launcher…", icon: "rocket", fn: panel("launcher"), tip: `Open apps, folders and sites.${settings.launcherHotkey ? ` ${keysOf("launcher")} from anywhere` : ""}`, band: "Tools" }],
+    ["reminders", { label: "Reminders…", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns", band: "Day" }],
+    ["day", { label: "My day…", icon: "comic", fn: panel("day"), tip: "Your day as a comic, standup notes and the weekly report", band: "Day" }],
+    ...(settings.place ? [["place", { label: "Hold my place…", icon: "bookmark", fn: () => brain.askPlace(), tip: "Someone needs you? Leave yourself a line, and I'll bring you back here", band: "Day" }]] as [MenuItemId, MenuAct][] : []),
+    ["brief", { label: "Today's brief", icon: "calendar", fn: () => void brain.showBrief(true), tip: "Meetings ahead, your longest free stretch, GitHub and loose ends", band: "Day" }],
+    ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")), tip: "The weather where you are (set your city in Settings)", band: "Day" }],
+    ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")), tip: "A story from Hacker News", band: "Day" }],
+    ["nap", { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }), tip: asleep ? "Wake him up" : "He naps until you wake him", band: "Play" }],
+    ["surprise", { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }), tip: "A random trick", band: "Play" }],
+    ["crazy", { label: "Go crazy", icon: "zap", fn: () => void goCrazy(), tip: "A stunt: jetpack, headspin, DVD bounce, zoomies, ninja or fireworks", band: "Play" }],
+    ["lab", { label: "Animations…", icon: "film", fn: panel("lab"), tip: "Play any of his animations", band: "Play" }],
   ];
   // what the AI helpers add sits with the entries that show straight away
-  const ai = extraMenu.flatMap((f) => { const it = f(); return it ? [it] : []; });
+  const ai = extraMenu.flatMap((f) => { const it = f(); return it ? [{ ...it, band: it.band ?? "Tools" }] : []; });
   const { first, rest } = splitMenu(all, ([id]) => menuPlace(settings, id));
   const top = first.filter(([id]) => menuPlace(settings, id) === "menu"), last = first.filter(([id]) => menuPlace(settings, id) !== "menu");
-  if (menuMore || !rest.length) return [...top.map(([, it]) => it), ...ai, ...[...last, ...rest].map(([, it]) => it)];
-  return [...top.map(([, it]) => it), ...ai, {
+  const tagged = (rows: [MenuItemId, MenuAct][]) => rows.map(([id, it]) => ({ ...it, band: it.band ?? MENU_BAND[id] }));
+  if (menuMore || !rest.length) return [...tagged(top), ...ai, ...tagged([...last, ...rest])];
+  return [...tagged(top), ...ai, {
     label: `More (${rest.length})…`, icon: "dots", expands: true, tip: rest.map(([, it]) => it.label.replace(/…$/, "")).join(", "),
-    more: rest.map(([, it]) => it), fn: () => { menuMore = true; ui.refreshMenu(); },
+    more: tagged(rest), fn: () => { menuMore = true; ui.refreshMenu(); }, band: tagged(top).at(-1)?.band ?? "Tools",
   }];
 }
 
@@ -997,6 +1005,14 @@ buddy.onFrame = (dt) => {
       if (!down || Number.isNaN(down.offX)) return;
       w.fx = x + down.offX;
       w.fy = y + down.offY;
+      const m = w.monitorAt(w.fx, w.fy);
+      const pad = w.edgePad();
+      const snapped = magneticSnapPoint(w.fx, w.fy, {
+        x: [m.bounds.x + pad, m.bounds.x + m.bounds.w - pad, m.work.x + pad, m.work.x + m.work.w - pad],
+        y: [m.bounds.y, m.work.y, w.floorY(w.fx), m.bounds.y + m.bounds.h],
+      });
+      w.fx = snapped.x;
+      w.fy = snapped.y;
       dragSamples.push({ x: w.fx, y: w.fy, t: performance.now() });
       if (dragSamples.length > 12) dragSamples.shift();
       // a swing = 30 px or more in the other direction from the last one

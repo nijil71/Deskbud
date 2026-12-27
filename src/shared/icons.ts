@@ -120,7 +120,7 @@ const P: Record<string, string> = {
 /** Inline SVG for an icon name (unknown → empty). */
 export function icon(name: string, cls = "i") {
   const d = P[name];
-  return d ? `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>` : "";
+  return d ? `<svg class="${cls}" data-icon="${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>` : "";
 }
 
 // Emoji that might appear in speech → closest icon. Anything else gets dropped.

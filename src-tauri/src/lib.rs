@@ -432,6 +432,16 @@ fn clip_remove(st: St, text: Option<String>) {
     }
 }
 
+/// Put a clip back after Undo, at the index it had. Does not rewrite the OS clipboard.
+#[tauri::command]
+fn clip_restore(st: St, text: String, index: usize) {
+    let mut c = st.clip.lock().unwrap();
+    c.retain(|s| s != &text);
+    let i = index.min(c.len());
+    c.insert(i, text);
+    c.truncate(30);
+}
+
 // async = runs off the main thread (ShellExecute can block briefly)
 #[tauri::command]
 async fn shell_open(target: String) -> bool {
@@ -1872,6 +1882,7 @@ pub fn run() {
             clip_set,
             clip_transform,
             clip_remove,
+            clip_restore,
             shell_open,
             convert_targets,
             convert_file,
