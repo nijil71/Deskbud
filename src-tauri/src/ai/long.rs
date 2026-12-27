@@ -430,4 +430,20 @@ mod tests {
         assert_eq!((p.len(), p[0].len(), p.iter().map(Vec::len).sum::<usize>()), (3, 90, 200));
         assert_eq!((asks("the price"), asks("how long it takes")), ("what's the price".into(), "how long it takes".into()));
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("tidy", |t| { let _ = tidy(t); }),
+            ("next", |t| { let _ = next(t); }),
+            ("words", |t| { let _ = words(t); }),
+            ("written", |t| { let _ = written(t); }),
+            ("asks", |t| { let _ = asks(t); }),
+            ("pages", |t| { let _ = pages(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

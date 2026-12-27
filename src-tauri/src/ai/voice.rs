@@ -7,6 +7,7 @@
 //!   3. the rest goes to the model on this PC, if you've got the phone assistant on (agent.rs): it
 //!      answers, or works it out step by step (doer.rs).
 //! Called once, he stays and listens for the next thing until it's been quiet for a while.
+//! A sentence typed in the Launcher takes the same way (typed), microphone or not.
 //! In a call the microphone is let go, and only holding Ctrl+Alt+B listens.
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -44,6 +45,9 @@ struct Helper {
     pipe: ChildStdin,
 }
 static APP: OnceLock<AppHandle> = OnceLock::new();
+/// What he'd have shown, in a test.
+#[cfg(test)]
+static SHOWN: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 static HELPER: Mutex<Option<Helper>> = Mutex::new(None);
 static READY: AtomicBool = AtomicBool::new(false);
 static HELD: AtomicBool = AtomicBool::new(false);
@@ -56,12 +60,17 @@ static OWES: AtomicBool = AtomicBool::new(false);
 /// Dealt with: stay for what's next, this many seconds (0: the usual).
 fn again(secs: u32) {
     OWES.store(false, Ordering::SeqCst);
+    if by_hand() {
+        return typed_over();
+    }
     tell(&format!("again {secs}"));
 }
 fn alive() -> bool {
     HELPER.lock().unwrap().as_mut().is_some_and(|h| matches!(h.child.try_wait(), Ok(None)))
 }
 fn show(v: Value) {
+    #[cfg(test)]
+    SHOWN.lock().unwrap().push(v.clone());
     if let Some(app) = APP.get() {
         let _ = app.emit_to("main", "ears", v);
     }
@@ -125,6 +134,7 @@ fn on_event(v: Value) {
             NO_MIC.store(0, Ordering::SeqCst);
             KEPT.store(false, Ordering::SeqCst);
             TALKING.store(true, Ordering::SeqCst);
+            TYPED.store(false, Ordering::SeqCst);
             quieter(true);
             show(v);
             // what's on the screen, read while you're still saying what you want
@@ -249,7 +259,7 @@ pub fn setup(app: &AppHandle) {
     });
     app.listen_any("ears:get", move |_| is());
     app.listen_any("ears:bye", |_| {
-        tell("bye");
+        leave();
     });
     // a button under his question
     app.listen_any("ears:pick", |e| {
@@ -297,6 +307,7 @@ pub fn setup(app: &AppHandle) {
 
 // ------------------------------------------------------------------ what was said
 
+#[derive(Clone)]
 struct Heard {
     text: String,
     /// his name was in it; else it's what you said next
@@ -536,7 +547,7 @@ pub fn halt() {
     }
     log("esc twice: stopping");
     call_off();
-    if READY.load(Ordering::SeqCst) {
+    if READY.load(Ordering::SeqCst) || by_hand() {
         show(json!({ "ev": "done", "text": "OK, stopping." }));
     }
 }
@@ -546,11 +557,143 @@ pub fn stops() -> u64 {
     GEN.load(Ordering::SeqCst)
 }
 
+// ------------------------------------------------------------------ typed instead of said
+
+/// What's being answered was typed in the Launcher, and nobody's talking to him.
+static TYPED: AtomicBool = AtomicBool::new(false);
+fn by_hand() -> bool {
+    TYPED.load(Ordering::SeqCst) && !TALKING.load(Ordering::SeqCst)
+}
+/// The words of his question that's still open.
+static QUESTION: Mutex<String> = Mutex::new(String::new());
+/// How long a question waits for its button, or for you to type the answer.
+const TYPED_WAIT: Duration = Duration::from_secs(60);
+/// Typed, a guess costs nothing: he asks "Search the web for pasta recipes?" from this sure.
+pub(super) const GUESS: f32 = 0.35;
+
+/// Sentences typed in the Launcher are understood: AI is on, and Deskbud Mind is here.
+pub fn takes_typing() -> bool {
+    super::aicfg::get().on && super::mind::on()
+}
+/// The question he's waiting for an answer to, for the Launcher.
+pub fn open_question() -> Option<String> {
+    let w = WAITING.lock().unwrap();
+    w.as_ref().filter(|w| w.0.elapsed() < TYPED_WAIT).map(|_| QUESTION.lock().unwrap().clone()).filter(|q| !q.is_empty())
+}
+/// You're typing a sentence: Deskbud Mind loads meanwhile.
+pub fn typing_soon() {
+    if takes_typing() && !super::mind::is_up() {
+        std::thread::spawn(super::mind::up_for_writing);
+    }
+}
+/// A whole sentence, typed: understood and done as if you'd said it. The Launcher has closed, or is
+/// about to.
+pub fn typed(text: &str) -> Result<(), String> {
+    let text = text.trim().chars().take(600).collect::<String>();
+    if text.is_empty() {
+        return Err("There's nothing to do in that".into());
+    }
+    if !takes_typing() {
+        return Err("Turn on Deskbud Mind first: Settings, AI".into());
+    }
+    std::thread::spawn(move || {
+        let gen = GEN.load(Ordering::SeqCst);
+        if !TALKING.load(Ordering::SeqCst) {
+            TYPED.store(true, Ordering::SeqCst);
+            show(json!({ "ev": "wake", "typed": true }));
+        }
+        show(json!({ "ev": "think" }));
+        back_to_your_window();
+        super::mind::up_for_writing();
+        if gen != GEN.load(Ordering::SeqCst) {
+            return again(0);
+        }
+        log(&format!("typed: {} words", text.split_whitespace().count()));
+        agent::keep_words(&format!("typed: {text}"));
+        let mark = text.chars().last().filter(|c| ".?!".contains(*c));
+        take(Heard { text, named: true, near: true, mark, gen, steps: Vec::new() });
+    });
+    Ok(())
+}
+/// The Launcher was in front of what you mean by "this": wait until your window is back.
+fn back_to_your_window() {
+    let t = Instant::now();
+    let theirs = || {
+        let h = crate::win::foreground_hwnd();
+        control::app_windows().iter().any(|w| w.hwnd == h && !w.exe.to_lowercase().starts_with("deskbud"))
+    };
+    while t.elapsed() < Duration::from_millis(900) {
+        if theirs() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    // (a remote desktop is never brought up)
+    if let Some(w) = control::app_windows().iter().find(|w| !w.minimized && !w.exe.to_lowercase().starts_with("deskbud")).filter(|w| !w.remote) {
+        control::focus(w.hwnd);
+    }
+}
+/// What you typed is dealt with: he goes, unless he asked something. Then he waits for that.
+fn typed_over() {
+    let asked = WAITING.lock().unwrap().as_ref().map(|w| w.0);
+    let Some(since) = asked else { return show(json!({ "ev": "bye" })) };
+    std::thread::spawn(move || {
+        std::thread::sleep(TYPED_WAIT);
+        let still = by_hand() && WAITING.lock().unwrap().take_if(|w| w.0 == since).is_some();
+        if still {
+            *REST.lock().unwrap() = None;
+            refuse();
+            show(json!({ "ev": "bye" }));
+        }
+    });
+}
+/// He goes: the listener says so, or for something typed, he does himself.
+fn leave() {
+    if by_hand() { show(json!({ "ev": "bye" })) } else { tell("bye"); }
+}
+/// Nothing he can do with it: said plainly. Typed, he asks what you meant, and what you add is read
+/// together with what you said first.
+fn lost(text: &str, huh: &str) -> End {
+    if !by_hand() {
+        return End::Huh(huh.into());
+    }
+    let q = format!("search google for {}", text.trim_end_matches(['.', '?', '!']));
+    let first = text.to_string();
+    let end = ask("I'm not sure what you mean. Can you tell me a bit more?", vec![
+        ("Tell you more".into(), Box::new(move || {
+            let q = super::mind::MORE;
+            then(ask_for(q, Wait::Fill(Box::new(move |more| match super::mind::answer_to(&first, &more, q) {
+                Did::Model => Did::Cant("I still can't work that one out, so I left it.".into()),
+                d => d,
+            }))))
+        })),
+        ("Search the web".into(), Box::new(move || then(quick(&q).unwrap_or_else(|| End::Huh("The browser didn't open.".into()))))),
+        ("Never mind".into(), Box::new(|| "OK, I left it.".into())),
+    ]);
+    *UNCLEAR.lock().unwrap() = Some(text.to_string());
+    end
+}
+/// What he asked you to say more about.
+static UNCLEAR: Mutex<Option<String>> = Mutex::new(None);
+
+/// He's asked something, and this isn't one of the buttons under it.
+fn to_answer(t: &str) -> bool {
+    matches!(&*WAITING.lock().unwrap(), Some((at, Wait::Pick(v))) if at.elapsed() < TYPED_WAIT && !v.iter().any(|x| plain(&x.0) == t))
+}
 fn take(h: Heard) {
-    let h = Heard { text: mend(&h.text), ..h };
+    // (what's typed isn't misheard)
+    let h = if by_hand() { h } else { Heard { text: mend(&h.text), ..h } };
     let t = plain(&h.text);
     let t = t.trim_end_matches(" buddy");
     let picking = matches!(*WAITING.lock().unwrap(), Some((_, Wait::Pick(_))));
+    // "never mind" to a question of his ends it. (A plain "no" to a guess lets him try again, and the
+    // doer has to hear its no)
+    if NEVER_MIND.contains(&t) && to_answer(t) && PERM.lock().unwrap().is_none() {
+        WAITING.lock().unwrap().take();
+        *UNCLEAR.lock().unwrap() = None;
+        show(json!({ "ev": "done", "text": "OK, I left it." }));
+        return stay(0);
+    }
     // these don't wait behind what he's doing
     let busy = super::doer::busy() || PENDING.load(Ordering::SeqCst) > 0;
     // (someone across the room said it: not to him. But when he's busy, stopping is always safe)
@@ -561,7 +704,7 @@ fn take(h: Heard) {
             show(json!({ "ev": "done", "text": "OK, stopping." }));
             again(0);
         } else {
-            tell("bye");
+            leave();
         }
         return;
     }
@@ -575,7 +718,7 @@ fn take(h: Heard) {
         show(json!({ "ev": "done", "text": if t.contains("thank") { "Anytime!" } else { "See you!" } }));
         std::thread::spawn(|| {
             std::thread::sleep(Duration::from_millis(900));
-            tell("bye");
+            leave();
         });
         return;
     }
@@ -607,14 +750,15 @@ fn work(gen: u64, f: impl FnOnce() -> End) {
 
 /// What needs the model (it takes a while) waits in a line of its own: "mute", said meanwhile,
 /// doesn't wait behind it.
-fn later(text: String, gen: u64) -> End {
-    static TX: OnceLock<Mutex<Sender<(String, u64, u64)>>> = OnceLock::new();
+/// `unsure`: nothing before it could tell what you want (by_voice).
+fn later(text: String, gen: u64, unsure: bool) -> End {
+    static TX: OnceLock<Mutex<Sender<(String, u64, u64, bool)>>> = OnceLock::new();
     let tx = TX.get_or_init(|| {
-        let (tx, rx) = channel::<(String, u64, u64)>();
+        let (tx, rx) = channel::<(String, u64, u64, bool)>();
         std::thread::spawn(move || {
-            for (text, gen, n) in rx {
+            for (text, gen, n, unsure) in rx {
                 THINKS.set(Some(n));
-                work(gen, || think(&text));
+                work(gen, || think(&text, unsure));
             }
         });
         Mutex::new(tx)
@@ -632,7 +776,7 @@ fn later(text: String, gen: u64) -> End {
     if rewords {
         REWORDING.store(true, Ordering::SeqCst);
     }
-    let _ = tx.lock().unwrap().send((text, gen, LAST_THINK.fetch_add(1, Ordering::SeqCst) + 1));
+    let _ = tx.lock().unwrap().send((text, gen, LAST_THINK.fetch_add(1, Ordering::SeqCst) + 1, unsure));
     End::Later
 }
 
@@ -681,6 +825,9 @@ fn finish(end: End) {
             return;
         }
         End::Working => return, // he shows the steps, and listens meanwhile ("stop")
+        End::NotMine if by_hand() => {
+            show(json!({ "ev": "huh", "text": "I didn't get that one. Try it in other words?" }));
+        }
         End::NotMine => {
             log("voice: not for him");
             if PENDING.load(Ordering::SeqCst) == 0 && !super::doer::busy() {
@@ -707,7 +854,7 @@ fn about_volume(text: &str) -> bool {
 
 /// What he'd do at once (no model): for telling an order from talk.
 pub fn known(o: &str) -> bool {
-    point::claims(o) || screen::claims(o) || control::claims(o) || voicecmd::claims(o) || buddycmd::parse(o).is_some() || glance(o).is_some()
+    super::look::lists(o).is_some() || point::claims(o) || screen::claims(o) || control::claims(o) || voicecmd::claims(o) || buddycmd::parse(o).is_some() || glance(o).is_some()
 }
 
 /// He asked you something in his own words: what you say next is for him.
@@ -726,6 +873,35 @@ fn mistake(h: &Heard) {
 }
 
 fn answer(h: &Heard) -> End {
+    MIND_KNEW.set(false);
+    // "merge these", with files just dropped on him (filedo.rs): theirs, unless he's waiting for an answer
+    if (h.named || h.near) && WAITING.lock().unwrap().is_none() {
+        // "merge these and email it to Anna": before the first half is taken for all of it
+        if let Some(d) = super::toolbox::chain(&bare(&h.text), false) {
+            show(json!({ "ev": "heard", "text": h.text }));
+            return settle(d);
+        }
+        // "make these one PDF" with files selected in Explorer: those (toolbox.rs)
+        let these = match crate::filedo::heard(&bare(&h.text)) {
+            None => match super::toolbox::these(bare(&h.text).trim_end_matches(['.', '!', '?'])) { Some(Err(e)) => return settle(Did::Cant(e)), x => x.and_then(Result::ok) },
+            x => x,
+        };
+        if let Some((paths, want)) = these {
+            if let Some(app) = APP.get().cloned() {
+                std::thread::spawn(move || {
+                    // (after his "On it", or that would cover the result of a quick one)
+                    std::thread::sleep(Duration::from_millis(900));
+                    let _ = app.emit_to("main", "file-said", json!({ "paths": paths, "want": want }));
+                });
+                return End::Done("On it.".into());
+            }
+        }
+        // files by name, a spreadsheet question, a plugged-in tool (toolbox.rs)
+        if let Some(d) = super::toolbox::hear(&bare(&h.text), false) {
+            show(json!({ "ev": "heard", "text": h.text }));
+            return settle(d);
+        }
+    }
     mistake(h);
     super::mind::said(&h.text);
     let asked = ASKED.swap(false, Ordering::SeqCst);
@@ -739,10 +915,20 @@ fn answer(h: &Heard) -> End {
     let (least, small) = (lowest(&h.steps), surest(&h.steps));
     let order = sure && (all_known || small || for_him || sees.is_some() || (h.text.split_whitespace().count() <= 22 && super::callname::asks(&h.text)));
     let waiting = WAITING.lock().unwrap().take().filter(|(t, _)| t.elapsed() < Duration::from_secs(60));
+    let first = UNCLEAR.lock().unwrap().take();
     if let Some((since, w)) = waiting {
+        // "I'm not sure what you mean", and you typed what you meant instead of pressing a button
+        if let (Some(first), Wait::Pick(v), true, false) = (&first, &w, by_hand(), all_known) {
+            if choice(&v.iter().map(|x| plain(&x.0)).collect::<Vec<_>>(), &h.text).is_none() {
+                match super::mind::answer_to(first, &h.text, super::mind::MORE) {
+                    Did::Model => {}
+                    d => return go_on(settle(d)),
+                }
+            }
+        }
         match w {
             // none of the answers: the question stands, unless it's a new order
-            Wait::Pick(v) if choice(&v.iter().map(|x| plain(&x.0)).collect::<Vec<_>>(), &h.text).is_none() && !(sure && (all_known || small)) => {
+            Wait::Pick(v) if choice(&v.iter().map(|x| plain(&x.0)).collect::<Vec<_>>(), &h.text).is_none() && !(sure && (all_known || small)) && !by_hand() => {
                 *WAITING.lock().unwrap() = Some((since, Wait::Pick(v)));
                 return End::NotMine;
             }
@@ -757,6 +943,12 @@ fn answer(h: &Heard) -> End {
         // something else: a new request
         *REST.lock().unwrap() = None;
         refuse();
+    }
+    // for later: nothing in it is done now
+    if sure && (h.named || !screen::dictating()) {
+        if let Some(e) = for_later(h, for_him) {
+            return e;
+        }
     }
     // you're dictating: what isn't an order goes into the text, "type" in front of it or not
     if sure && !h.named && screen::dictating() && !parts.iter().all(|p| firm(p)) {
@@ -809,9 +1001,16 @@ fn answer(h: &Heard) -> End {
     // "write a mail to Nijil" is to someone, not into the window in front, when it's sure of that
     let to_someone = small && h.steps.iter().any(|s| ["email", "message", "reply", "forward", "share", "call"].contains(&s.intent.as_str()));
     let mut minded = false;
-    if !(all_known && !to_someone && parts.iter().all(|p| !weak(p)) && h.steps.len() <= parts.len() && h.steps.iter().all(|s| s.slot("which").is_empty())) {
+    if !asked && super::orders::only_forbids(&h.text) {
+        return End::Done("OK, I won't.".into());
+    }
+    // ("what can you do", "tell me a joke": his own words, whatever the small model made of it)
+    let talk = matches!(&parts[..], [p] if super::look::lists(p).is_some() || matches!(buddycmd::parse(p), Some(buddycmd::Act::Say(_))));
+    if !talk && !(all_known && !to_someone && parts.iter().all(|p| !weak(p)) && h.steps.len() <= parts.len() && h.steps.iter().all(|s| s.slot("which").is_empty())) {
         minded = true;
-        if let Some(e) = mind_turn(h) {
+        if small && !asked && clear(&h.steps) {
+            log("voice: clear as it is: no need for Deskbud Mind");
+        } else if let Some(e) = mind_turn(h) {
             return e;
         }
         if small {
@@ -824,15 +1023,25 @@ fn answer(h: &Heard) -> End {
                 return ask(&q, vec![
                     ("Yes".into(), Box::new(move || then(run_steps(steps, Vec::new(), 0)))),
                     // then it was something else: the big model works it out
-                    ("No".into(), Box::new(move || then(if super::aicfg::has(super::aicfg::Feature::Phone) { later(text, gen) } else { End::Done("OK, I left it.".into()) }))),
+                    ("No".into(), Box::new(move || then(if super::aicfg::has(super::aicfg::Feature::Phone) { later(text, gen, true) } else { End::Done("OK, I left it.".into()) }))),
                 ]);
             }
+        }
+    }
+    // the very words on a button in front of you ("Book a table")
+    if minded && (2..=6).contains(&plain(&h.text).split(' ').count()) {
+        if let Some((f, name)) = screen::front().filter(|f| !f.remote).and_then(|f| super::doer::ui::only(f.hwnd, &h.text).map(|n| (f, n))) {
+            if screen::is_final(&name) {
+                let n = name.clone();
+                return ask(&format!("Click “{name}”?"), vec![("Yes".into(), Box::new(move || then(on_screen(&screen::Act::Click(n), &f, true)))), ("No".into(), Box::new(|| "OK, I left it.".into()))]);
+            }
+            return on_screen(&screen::Act::Click(name), &f, false);
         }
     }
     // a few words that aren't an order or a question ("up and crown"): heard wrong. The model can't
     // make sense of that either, and would take its time to say so
     if !all_known && plain(&h.text).split(' ').count() <= 3 && !super::callname::asks(&h.text) && !agent::is_question(&h.text) && !asked && !parts.iter().any(|p| edit::about_text(p) || voicecmd::parse(p, &voicecmd::ctx(None)).is_some()) {
-        return End::Huh(format!("I heard “{}”. Say that again?", h.text));
+        return lost(&h.text, &format!("I heard “{}”. Say that again?", h.text));
     }
     let mut said: Vec<String> = Vec::new();
     for (i, o) in parts.iter().enumerate() {
@@ -855,11 +1064,11 @@ fn answer(h: &Heard) -> End {
                 if small {
                     return run_steps(h.steps.clone(), Vec::new(), 0);
                 }
-                return later(h.text.clone(), h.gen);
+                return later(h.text.clone(), h.gen, !MIND_KNEW.get());
             }
             None if i == 0 && small => return run_steps(h.steps.clone(), Vec::new(), 0),
             // (what came before it is done already)
-            None => return later(if i == 0 { h.text.clone() } else { parts[i..].join(" and ") }, h.gen),
+            None => return later(if i == 0 { h.text.clone() } else { parts[i..].join(" and ") }, h.gen, !MIND_KNEW.get()),
         }
     }
     log(&format!("voice: done, {} order(s)", parts.len()));
@@ -872,15 +1081,42 @@ fn answer(h: &Heard) -> End {
 /// was right 45 times out of 45 at 80% or more.
 const MIND_SURE: f32 = 0.8;
 
+thread_local! {
+    /// Deskbud Mind made sense of what's being answered now, even if it leaves the doing to others.
+    static MIND_KNEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// "put flight in the search box" → "search": the box you named, at the end of what you said.
+fn in_box(said: &str) -> Option<String> {
+    let p = plain(said);
+    let b = [" box", " field"].iter().find_map(|e| p.strip_suffix(e))?;
+    let name = [" into the ", " in the "].iter().filter_map(|c| b.rfind(c).map(|i| &b[i + c.len()..])).min_by_key(|n| n.len())?;
+    (!name.is_empty() && name.split(' ').count() <= 3 && !["text", "this", "same", "right"].contains(&name)).then(|| name.to_string())
+}
+
+/// Sure enough that what's picked for it after this is done unasked, as if it had picked it itself.
+/// ("Do the this way", 60% sure it was about the screen, set off a task nobody asked for.)
+fn knew(sure: f32, act: &str) -> bool {
+    sure >= MIND_SURE && act != "none"
+}
+
 /// Deskbud Mind reads the screen and what was said before: what it's sure of is done, what it's
 /// nearly sure of is asked, and None leaves the rest to the order model, the rules and the big model.
 fn mind_turn(h: &Heard) -> Option<End> {
-    let r = super::mind::read(&h.text)?;
+    MIND_KNEW.set(false);
+    // it only knows the names of what's open: this takes eyes (agent::by_voice)
+    if agent::told_to_look(&h.text) && super::aicfg::has(super::aicfg::Feature::Phone) {
+        return None;
+    }
+    let least = if by_hand() { GUESS } else { NEARLY };
+    let r = super::mind::read_from(&h.text, least).filter(super::mind::worth_asking)?;
     log(&format!("voice: Deskbud Mind read it in {} ms, {:.0}% sure", r.took.as_millis(), r.sure * 100.0));
     agent::keep_words(&format!("  mind ({:.0}%): {}", r.sure * 100.0, r.lines.join(" / ")));
     let (act, slots) = super::mind::parse(&r.lines[0]);
+    MIND_KNEW.set(knew(r.sure, &act));
     match act.as_str() {
         // not for him: only when it's sure (it's quiet, and wrong is worse than asking)
+        "none" if by_hand() => return None,
         "none" if r.sure >= MIND_SURE => return Some(End::NotMine),
         // his own question back: "Close which? 1. Gmail, 2. Outlook"
         "ask" if r.sure >= NEARLY => {
@@ -891,6 +1127,13 @@ fn mind_turn(h: &Heard) -> Option<End> {
             return Some(ask_for(&q, Wait::Fill(Box::new(move |reply| super::mind::answer_to(&heard, &reply, &q2)))));
         }
         _ => {}
+    }
+    // a question it can't place, or that's for its own knowledge: does what's in front of you say it?
+    if (r.sure < NEARLY || super::mind::talk(&act) && act != "say") && agent::is_question(&h.text) {
+        if let Some(t) = screen::front().and_then(|f| super::look::on_page(&h.text, &f)) {
+            log("voice: the window in front says it");
+            return Some(End::Done(t));
+        }
     }
     let slot = |k: &str| slots.iter().find(|s| s.0 == k).map(|s| s.1.clone()).unwrap_or_default();
     if r.sure >= NEARLY {
@@ -932,17 +1175,44 @@ fn mind_turn(h: &Heard) -> Option<End> {
     if steps.iter().any(|s| super::mind::talk(&s.intent)) {
         return None;
     }
+    // "put flight in the search box": in that box, wherever the cursor is
+    if let [s] = &mut steps[..] {
+        if let Some(b) = (s.intent == "type").then(|| in_box(&h.text)).flatten() {
+            s.intent = "fill".into();
+            s.slots.push(("box".into(), b));
+        }
+    }
+    // "where do I save this" asks where: he shows you the button, and never presses it
+    if point::claims(&h.text) && !matches!(&steps[..], [s] if s.intent == "settings") {
+        let [s] = &steps[..] else { return None };
+        if r.sure < NEARLY || !["click", "where"].contains(&s.intent.as_str()) {
+            return None;
+        }
+        let f = screen::front()?;
+        return match point::find(&point::Ask::Thing { name: s.slot("q").to_string(), sure: true }, Some(&f)) {
+            point::Found::At(at, r, t) => Some(point_at(at, r, &t)),
+            _ => None,
+        };
+    }
     show(json!({ "ev": "heard", "text": h.text }));
     long::begin(&h.text);
     if !steps.iter().any(long::risky_click) && steps.iter().all(|s| r.sure >= if tasks::harmless(s) { NEARLY } else { MIND_SURE }) {
         log(&format!("voice: Deskbud Mind does it, {} step(s)", steps.len()));
         return Some(run_steps(steps, Vec::new(), 0));
     }
-    if r.sure >= NEARLY {
+    if r.sure >= least {
         if let Some(q) = asking(&steps) {
+            let (text, gen, guess) = (h.text.clone(), h.gen, r.sure < NEARLY);
             return Some(ask(&q, vec![
-                ("Yes".into(), Box::new(move || then(run_steps(steps, Vec::new(), 0)))),
-                ("No".into(), Box::new(|| then(End::Done("OK, I left it.".into())))),
+                ("Yes".into(), Box::new(move || {
+                    // (that was the question: not another one about the same button)
+                    screen::agreed(match &steps[..] { [s] if s.intent == "click" => s.slot("q"), _ => "" });
+                    let e = run_steps(steps, Vec::new(), 0);
+                    screen::agreed("");
+                    then(e)
+                })),
+                // (a guess that was wrong: then it was something else)
+                ("No".into(), Box::new(move || then(if guess { later(text, gen, true) } else { End::Done("OK, I left it.".into()) }))),
             ]));
         }
     }
@@ -954,7 +1224,27 @@ fn mind_turn(h: &Heard) -> Option<End> {
 /// This sure, and it's done at once. Measured on orders it never saw: ml/orders/README.md.
 const SURE: f32 = 0.95;
 /// This sure, and he asks: "Close Chrome?"
-const NEARLY: f32 = 0.6;
+const NEARLY: f32 = super::mind::LEAST;
+/// What's in front of you, or was said before, can't make it mean something else: then the small model
+/// is enough, and nobody waits for Deskbud Mind to read the screen. Only these: on orders it never saw
+/// it had all 25 of them right (2026-12-23), but at 98% it still closes the window where you meant the
+/// tab, calls the wrong Sam, or turns up the sound where you meant the screen.
+fn clear(steps: &[Step]) -> bool {
+    let [s] = steps else { return false };
+    if s.sure < SURE {
+        return false;
+    }
+    match s.intent.as_str() {
+        "calc" | "weather" | "clock" | "timers" | "volume_ask" | "wifi_info" | "disk" | "ip" | "uptime" | "bt_on" | "bt_off" | "wifi_on" | "wifi_off" | "dark_on" | "dark_off" | "screenshot" => true,
+        // (a name alone, or "and Spotify", goes on from what was said; a name heard wrong isn't an app's)
+        "open" => {
+            let app = plain(s.slot("app"));
+            let said = plain(&s.said);
+            !said.starts_with("and ") && said.split(' ').count() >= app.split(' ').count() + 2 && s.slots.len() == 1 && agent::resolve_open(&app).is_some_and(|(n, _)| plain(&n) == app)
+        }
+        _ => false,
+    }
+}
 
 /// How sure it is of the step it's least sure of. 0: some of it isn't his to do.
 fn lowest(steps: &[Step]) -> f32 {
@@ -968,7 +1258,7 @@ fn surest(steps: &[Step]) -> bool {
 /// find that on this PC", or only a search of the web for all of it.
 fn weak(o: &str) -> bool {
     let b = bare(o);
-    if screen::claims(&b) || point::claims(&b) || buddycmd::parse(&b).is_some() || glance(&b).is_some() {
+    if super::look::lists(&b).is_some() || screen::claims(&b) || point::claims(&b) || buddycmd::parse(&b).is_some() || glance(&b).is_some() {
         return false;
     }
     match voicecmd::parse(&b, &voicecmd::ctx(None)) {
@@ -1023,7 +1313,7 @@ fn after(t: String) -> End {
 fn go_on(e: End) -> End {
     let t = match e {
         End::Asked | End::Later => return e,
-        End::Done(t) if !t.starts_with("OK, I left it") => t,
+        End::Done(t) if !t.contains("OK, I left it") => t,
         e => {
             *REST.lock().unwrap() = None;
             return e;
@@ -1061,10 +1351,10 @@ fn run_steps(steps: Vec<Step>, mut said: Vec<String>, mut done: usize) -> End {
             // not his after all: the big model takes it from here
             Did::Model => {
                 let left = steps[i..].iter().map(|s| s.said.as_str()).collect::<Vec<_>>().join(" ");
-                return later(bare(&left), gen);
+                return later(bare(&left), gen, false);
             }
             // (it takes a while: in its own line, so "mute" doesn't wait behind it)
-            Did::Reword(t) if all == 1 => return later(t, gen),
+            Did::Reword(t) if all == 1 => return later(t, gen, false),
             d => settle(d),
         };
         let end = match end {
@@ -1154,31 +1444,10 @@ fn carry_on(heard: &str, mut said: Vec<String>, done: usize, failed: Option<Stri
 }
 
 /// What a step came to, as the end of a request.
-/// A step's result for Telegram (agent.rs), in words. A question in it is asked on the PC.
-/// …and whether it worked, so that the phone's next step can follow (Err: it didn't, or it asks here).
-pub(super) fn settle_step(d: Did) -> Result<String, String> {
-    match settle(d) {
-        End::Done(t) => Ok(t),
-        End::Huh(t) => Err(t),
-        End::Asked => Err("I asked about that on the PC's screen.".into()),
-        End::Off => Err("Stopped.".into()),
-        _ => Err(String::new()),
-    }
-}
-pub(super) fn settle_words(d: Did) -> String {
-    match settle(d) {
-        End::Done(t) | End::Huh(t) => t,
-        End::Asked => "I asked about that on the PC's screen.".into(),
-        End::Working => "On it: I'll say when it's done.".into(),
-        End::Off => "Stopped.".into(),
-        End::NotMine | End::Later => String::new(),
-    }
-}
-
 fn settle(d: Did) -> End {
     match d {
         Did::Done(t) | Did::Opened(t) => End::Done(t),
-        Did::Cant(t) if t.starts_with("OK, I left it") => End::Done(t),
+        Did::Cant(t) if t.contains("OK, I left it") => End::Done(t),
         Did::Cant(t) => End::Huh(t),
         Did::Say(o) => quick(&o).unwrap_or_else(|| End::Huh(format!("I couldn't work out how to do “{o}”."))),
         Did::Screen(a) => {
@@ -1292,7 +1561,7 @@ fn reply(w: Wait, text: &str) -> Option<End> {
                 format!("remind me to {what} at {text}")
             };
             match buddycmd::parse(&full)? {
-                a @ (buddycmd::Act::Timer { .. } | buddycmd::Act::At { .. }) => Some(End::Done(buddycmd::run(APP.get()?, &a))),
+                a @ (buddycmd::Act::Timer { .. } | buddycmd::Act::At { .. } | buddycmd::Act::Every { .. }) => Some(End::Done(buddycmd::run(APP.get()?, &a))),
                 _ => None,
             }
         }
@@ -1338,16 +1607,141 @@ fn pick(i: usize) {
     }
 }
 
+thread_local! {
+    /// The order came from your phone: what he asks goes there, not to a screen nobody's looking at.
+    /// Some(None): nothing asked so far.
+    static PHONE: std::cell::RefCell<Option<Option<(String, Wait)>>> = const { std::cell::RefCell::new(None) };
+}
+fn ask_away(q: &str, w: Wait) -> Option<Wait> {
+    PHONE.with(|a| {
+        let mut a = a.borrow_mut();
+        if a.is_none() {
+            return Some(w);
+        }
+        *a = Some(Some((q.to_string(), w)));
+        None
+    })
+}
+/// A step for your phone: done, or not, or a question with what each answer does.
+/// What's being done now was asked from your phone.
+pub(super) fn for_phone() -> bool {
+    PHONE.with(|p| p.borrow().is_some())
+}
+pub(super) fn from_phone(d: Did) -> Did {
+    away(Box::new(move || settle(d)))
+}
+fn away(f: Box<dyn FnOnce() -> End>) -> Did {
+    let was = PHONE.replace(Some(None));
+    let e = f();
+    let asked = PHONE.replace(was).flatten();
+    match (e, asked) {
+        (End::Asked, Some((q, Wait::Pick(v)))) => Did::Choose(q, v.into_iter().map(|(n, f)| (n, Box::new(move || away(Box::new(move || after(f())))) as tasks::Act)).collect()),
+        (End::Asked, Some((q, Wait::Fill(f)))) => Did::Fill(q, f),
+        (End::Asked, Some((q, w))) => Did::Fill(q, Box::new(move |t| away(Box::new(move || reply(w, &t).unwrap_or_else(|| End::Huh("I didn't get that, so I left it.".into())))))),
+        (End::Asked, None) => Did::Cant("I asked about that on the PC's screen.".into()),
+        (End::Done(t), _) => Did::Done(t),
+        (End::Huh(t), _) => Did::Cant(t),
+        (End::Working, _) => Did::Done("On it: I'll say when it's done.".into()),
+        (End::Off, _) => Did::Cant("Stopped.".into()),
+        (End::NotMine | End::Later, _) => Did::Done(String::new()),
+    }
+}
+
+// ------------------------------------------------------------------ for automations (auto.rs)
+
+/// He knows this one for sure, without a model.
+pub(super) fn known_order(o: &str) -> bool {
+    quick_known(o) && !weak(o)
+}
+/// One saved step, done to its end. `more`: another one follows, so what it opens has to be there.
+pub(super) fn one_step(s: &Step, more: bool) -> Did {
+    let before = windows();
+    match from_phone(tasks::run(s)) {
+        Did::Done(t) if more => match arrives(s, &before) {
+            Ok(()) => Did::Done(t),
+            Err(e) => Did::Cant(e),
+        },
+        d => d,
+    }
+}
+/// What this thread does from here on ends when you say "stop".
+pub(super) fn stoppable() {
+    MINE.set(Some(GEN.load(Ordering::SeqCst)));
+}
+/// He's on something you asked, or waiting for your answer.
+pub(super) fn occupied() -> bool {
+    PENDING.load(Ordering::SeqCst) > 0 || WAITING.lock().unwrap().as_ref().is_some_and(|w| w.0.elapsed() < Duration::from_secs(22))
+}
+pub(super) fn bubble(ev: &str, text: &str) {
+    show(json!({ "ev": ev, "text": text }));
+}
+/// A question of his own, nothing you'd just said.
+/// What came of something you did with the mouse (a button on his bubble): his question, or how it went.
+pub fn shown(d: Did) {
+    match d {
+        Did::Choose(q, v) => put(&q, v, 120_000),
+        Did::Done(t) | Did::Cant(t) | Did::Opened(t) => finished(&t),
+        _ => {}
+    }
+}
+pub(super) fn put(q: &str, v: Vec<(String, tasks::Act)>, ms: u64) {
+    let v = v.into_iter().map(|(n, f)| (n, Box::new(move || then(settle(f()))) as Do)).collect();
+    ask_ms(q, v, ms);
+}
+thread_local! {
+    /// You said "now" to "now, or when…?": not asked again.
+    static NOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// "When my call ends, unmute the sound": the card, before anything in it could be done at once.
+fn for_later(h: &Heard, for_him: bool) -> Option<End> {
+    if NOW.take() {
+        return None;
+    }
+    let again = h.clone();
+    let now = Box::new(move || {
+        away(Box::new(move || {
+            NOW.set(true);
+            let e = answer(&again);
+            NOW.set(false);
+            if matches!(e, End::Later) {
+                PENDING.fetch_add(1, Ordering::SeqCst); // (it counts for itself there)
+                return End::Done(String::new());
+            }
+            e
+        }))
+    });
+    let d = super::auto::hear(&h.text, false, now)?;
+    // (talk near him: "when I get home I'll cook" isn't his to refuse)
+    if !for_him && matches!(d, Did::Cant(_) | Did::Fill(..)) {
+        return Some(End::NotMine);
+    }
+    show(json!({ "ev": "heard", "text": h.text }));
+    Some(match d {
+        // (more to read than "which one?")
+        Did::Choose(q, v) => ask_ms(&q, v.into_iter().map(|(n, f)| (n, Box::new(move || then(settle(f()))) as Do)).collect(), 60_000),
+        d => settle(d),
+    })
+}
+
 /// Ask, with a button for each answer; saying it works too.
 fn ask(q: &str, v: Vec<(String, Do)>) -> End {
     // (a task on the PC waits a minute for its answer: so does the question)
-    let ms = if PERM.lock().unwrap().is_some() { 60_000 } else { 22_000 };
+    let ms = if PERM.lock().unwrap().is_some() || by_hand() { 60_000 } else { 22_000 };
+    ask_ms(q, v, ms)
+}
+fn ask_ms(q: &str, v: Vec<(String, Do)>, ms: u64) -> End {
+    // (a whole form to check takes longer to read than "Print it?")
+    let ms = ms.max(q.chars().count() as u64 * 250).min(180_000);
+    let Some(Wait::Pick(v)) = ask_away(q, Wait::Pick(v)) else { return End::Asked };
+    *QUESTION.lock().unwrap() = q.to_string();
     show(json!({ "ev": "ask", "text": q, "options": v.iter().map(|x| &x.0).collect::<Vec<_>>(), "ms": ms }));
     *WAITING.lock().unwrap() = Some((Instant::now(), Wait::Pick(v)));
     End::Asked
 }
 fn ask_for(q: &str, w: Wait) -> End {
-    show(json!({ "ev": "ask", "text": q, "options": [] }));
+    let Some(w) = ask_away(q, w) else { return End::Asked };
+    *QUESTION.lock().unwrap() = q.to_string();
+    show(if by_hand() { json!({ "ev": "ask", "text": q, "options": [], "typed": true, "ms": 60_000 }) } else { json!({ "ev": "ask", "text": q, "options": [] }) });
     *WAITING.lock().unwrap() = Some((Instant::now(), w));
     End::Asked
 }
@@ -1599,6 +1993,44 @@ fn point_at(h: isize, r: point::Rect, t: &str) -> End {
     End::Done(String::new())
 }
 
+/// "search on claude": what to click, and which of these open windows it's in, when you named an app.
+fn click_in(name: &str, ws: &[control::AppWin]) -> Option<(String, usize)> {
+    let (i, n) = [" on ", " in "].iter().filter_map(|x| name.rfind(x).map(|i| (i, x.len()))).max()?;
+    let (what, at) = (name[..i].trim(), plain(&name[i + n..]));
+    let at = at.strip_prefix("the ").unwrap_or(&at);
+    let at = [" app", " window"].iter().find_map(|e| at.strip_suffix(e)).unwrap_or(at);
+    if what.is_empty() || at.len() < 3 {
+        return None;
+    }
+    let short = at.replace(' ', "");
+    ws.iter()
+        .position(|w| {
+            let (app, exe) = (plain(&w.app), w.exe.to_lowercase());
+            !w.remote && !exe.starts_with("deskbud") && (format!(" {app} ").contains(&format!(" {at} ")) || exe.trim_end_matches(".exe") == at || agent::shortens(&short, &app))
+        })
+        .map(|k| (what.to_string(), k))
+}
+/// A click in an app that isn't in front: that one comes up first. None: it's about what's in front.
+fn click_there(name: &str, f: &screen::Front) -> Option<End> {
+    let ws = control::app_windows();
+    let (what, k) = click_in(name, &ws)?;
+    let w = &ws[k];
+    // (a button may be called exactly that: "Open in VS Code")
+    if w.hwnd == f.hwnd || !f.remote && super::doer::ui::named(f.hwnd, name).is_some() {
+        return None;
+    }
+    log(&format!("voice: {} comes up first", w.app));
+    let up = control::focus(w.hwnd).then(|| {
+        std::thread::sleep(Duration::from_millis(450));
+        screen::front().filter(|n| n.hwnd == w.hwnd && n.exact)
+    });
+    let Some(there) = up.flatten() else {
+        return Some(End::Huh(format!("I couldn't bring {} to the front, so I clicked nothing.", w.app)));
+    };
+    let a = screen::parse(&format!("click {what}"), &there).unwrap_or(screen::Act::Click(what));
+    Some(on_screen(&a, &there, false))
+}
+
 /// The ones that need no thinking. None: not one of those.
 fn quick(o: &str) -> Option<End> {
     if let Some(end) = back_again(o) {
@@ -1616,6 +2048,11 @@ fn quick(o: &str) -> Option<End> {
                 return None; // the model's, in its own line: think()
             }
             doing(o);
+            if let screen::Act::Click(name) = &a {
+                if let Some(end) = click_there(name, &f) {
+                    return Some(end);
+                }
+            }
             return Some(on_screen(&a, &f, false));
         }
         if let Some(end) = closing(o, &f) {
@@ -1638,7 +2075,13 @@ fn quick(o: &str) -> Option<End> {
     if let Some(a) = glance(o) {
         return Some(End::Done(a));
     }
+    if let Some(l) = super::look::lists(o) {
+        return Some(super::look::listed(l).map_or_else(End::Huh, End::Done));
+    }
     if let Some(a) = buddycmd::parse(o) {
+        if let buddycmd::Act::Say(t) = &a {
+            return Some(End::Done(t.to_string()));
+        }
         let app = APP.get()?;
         if let buddycmd::Act::When { what } = &a {
             return Some(ask_for(&buddycmd::run(app, &a), Wait::When(what.clone())));
@@ -1744,7 +2187,7 @@ fn on_screen(a: &screen::Act, f: &screen::Front, sure: bool) -> End {
     match screen::run(a, f, sure) {
         screen::Did::Done(t) => {
             // once in a conversation: "type" isn't needed again
-            let more = matches!(a, screen::Act::Write { send: false, .. }) && screen::dictating() && !KEPT.swap(true, Ordering::SeqCst);
+            let more = matches!(a, screen::Act::Write { send: false, .. }) && !for_phone() && screen::dictating() && !KEPT.swap(true, Ordering::SeqCst);
             End::Done(if more { format!("{t} Keep talking and I'll keep typing.") } else { t })
         }
         screen::Did::Cant(t) => End::Huh(t),
@@ -1770,30 +2213,48 @@ fn closing(o: &str, f: &screen::Front) -> Option<End> {
     // "the Gmail tab in Brave"
     let what = what.split_once(" tab ").filter(|x| x.1.starts_with("in ") || x.1.starts_with("on ")).map_or(what, |x| x.0);
     let what = what.trim_end_matches(" tab").trim_end_matches(" page").trim_end_matches(" website");
+    let tab = p.split(' ').any(|w| w == "tab");
     // "close this tab" in Notepad or VS Code
     let tabs = p.ends_with(" tab") && ["notepad", "code", "cursor"].contains(&f.exe.as_str());
-    if what.contains("window") || what.contains("all") {
+    // ("wallpaper" isn't "all")
+    if what.split(' ').any(|w| ["window", "windows", "all"].contains(&w)) {
         return None;
     }
-    let this = ["this", "it", "that", "this one", "this video", "video"].contains(&what);
+    let this = ["this", "it", "that", "this one", "that one", "this video", "video", "tab", "current", "the current"].contains(&what);
+    // "that sound booster tab": the one called that
+    let what = if this { what } else { ["this ", "that ", "current "].iter().find_map(|v| what.strip_prefix(v)).unwrap_or(what) };
     // the browser by its own name is the browser
     let named = !is_it(what, &f.app, &f.exe) && format!(" {} ", plain(&f.title)).contains(&format!(" {what} ")) && what.len() > 2 && what != "browser";
     if (f.browser() || tabs) && (this || named) {
+        return Some(on_screen(&screen::Act::CloseTab, f, false));
+    }
+    // you said a tab: whatever happens from here, a whole window never closes for it
+    let no_tab = |t: String| if tab { Some(End::Huh(t)) } else { None };
+    // "close the Brave tab": the one that's open in Brave
+    if tab && !this && f.browser() && is_it(what, &f.app, &f.exe) {
         return Some(on_screen(&screen::Act::CloseTab, f, false));
     }
     // another tab, or a browser behind this window: never the whole browser because one of its tabs
     // is called that (it nearly closed Brave for "close Gmail", 2026-12-17)
     let ws = control::app_windows();
     if this || what.len() < 3 || what == "browser" || ws.iter().any(|w| is_it(what, &w.app, &w.exe)) {
-        return None;
+        let browser = ws.iter().find(|w| tab && !this && !w.remote && !w.minimized && is_it("", &w.app, &w.exe) && (what == "browser" || is_it(what, &w.app, &w.exe)));
+        let up = browser.filter(|w| control::focus(w.hwnd)).and_then(|w| {
+            std::thread::sleep(Duration::from_millis(350));
+            screen::front().filter(|f| f.hwnd == w.hwnd && f.browser())
+        });
+        return match up {
+            Some(f) => Some(on_screen(&screen::Act::CloseTab, &f, false)),
+            None => no_tab("I'm not sure which tab you mean, so I closed nothing. Tell me a word from its title.".into()),
+        };
     }
     let bs: Vec<(isize, String)> = ws.iter().filter(|w| !w.remote && is_it("", &w.app, &w.exe)).map(|w| (w.hwnd, w.app.clone())).collect();
     if bs.is_empty() {
-        return None;
+        return no_tab("There's no browser open, so there's no tab to close.".into());
     }
     let has = |t: &str| format!(" {} ", plain(t)).contains(&format!(" {what} "));
     // a window of something else is called that: control.rs's
-    if ws.iter().any(|w| !bs.iter().any(|b| b.0 == w.hwnd) && has(&w.title)) {
+    if !tab && ws.iter().any(|w| !bs.iter().any(|b| b.0 == w.hwnd) && has(&w.title)) {
         return None;
     }
     let h = match super::doer::ui::pick_tab(&bs, what) {
@@ -1801,7 +2262,7 @@ fn closing(o: &str, f: &screen::Front) -> Option<End> {
         Err(e) if e.contains("tabs have") => return Some(End::Huh(format!("There's more than one {what} tab, so I closed nothing. Go to the one you mean and say “close this tab”."))),
         // (the browser it's in isn't what you asked to close)
         Err(_) if ws.iter().any(|w| bs.iter().any(|b| b.0 == w.hwnd) && has(&w.title)) => return Some(End::Huh(format!("I couldn't get to the {what} tab, so I closed nothing."))),
-        Err(_) => return None,
+        Err(_) => return no_tab(format!("I can't see a {what} tab, so I closed nothing.")),
     };
     control::focus(h);
     std::thread::sleep(Duration::from_millis(350));
@@ -1826,6 +2287,9 @@ fn glance(o: &str) -> Option<String> {
     let any = |l: &[&str]| l.iter().any(|x| w.contains(x));
     if w.len() > 8 {
         return None;
+    }
+    if let Some(t) = super::goals::asked_sum(o).or_else(|| super::goals::asked_open(o)) {
+        return Some(t);
     }
     if any(&["battery"]) && !any(&["settings", "when", "if", "search", "remind", "saver", "buy", "for"]) {
         return Some(agent::battery_line());
@@ -1877,7 +2341,7 @@ fn reword(parts: &[String]) -> Option<End> {
 }
 
 /// Anything else: the model works out what you want (agent.rs).
-fn think(text: &str) -> End {
+fn think(text: &str, unsure: bool) -> End {
     let parts = orders(text);
     if parts.first().is_some_and(|o| screen::rewords(o)) {
         let end = reword(&parts);
@@ -1890,13 +2354,27 @@ fn think(text: &str) -> End {
         }
     }
     if !super::aicfg::has(super::aicfg::Feature::Phone) {
-        return End::Huh(format!("I heard “{text}”, but I don't know how to do that yet."));
+        return lost(text, &format!("I heard “{text}”, but I don't know how to do that yet."));
+    }
+    // (you want to be told how: not one of your files opened because it's called that)
+    if by_hand() && unsure && super::mind::how_to(text) {
+        let q = format!("search google for {}", text.trim_end_matches(['.', '?', '!']));
+        return ask("I'm not sure how. Shall I look it up on the web?", vec![
+            ("Yes".into(), Box::new(move || then(quick(&q).unwrap_or_else(|| End::Huh("The browser didn't open.".into()))))),
+            ("No".into(), Box::new(|| "OK, I left it.".into())),
+        ]);
     }
     // about what you're looking at: the one that can look at it. ("It's too loud in here" isn't:
     // the model here tells which, in about a second)
     if !agent::quick_to_sort() && screen::points(text) && !agent::is_question(text) {
-        super::doer::run_here(text);
-        return End::Working;
+        let go = {
+            let text = text.to_string();
+            move || {
+                super::doer::run_here(&text);
+                Voiced::Working
+            }
+        };
+        return came(if unsure { Voiced::Check(agent::heard_as(text, "Shall I do that?"), Box::new(go)) } else { go() }, text);
     }
     if let Some(a) = point::parse(text).filter(|_| point::claims(text)) {
         let Some(f) = screen::front() else { return End::Huh("There's no window in front to look in.".into()) };
@@ -1906,15 +2384,41 @@ fn think(text: &str) -> End {
             Err(t) => End::Huh(t),
         };
     }
-    match agent::by_voice(text) {
+    came(agent::by_voice(text, unsure), text)
+}
+/// "Open Zebra parade plan.txt?" for "sort out that thing": a file with nothing of what you typed in its name.
+fn out_of_nowhere(q: &str, text: &str) -> bool {
+    let Some(name) = q.rsplit("”. ").next().and_then(|q| q.strip_prefix("Open ")).and_then(|q| q.strip_suffix('?')) else { return false };
+    let Some((name, ext)) = name.rsplit_once('.').filter(|x| (2..=5).contains(&x.1.chars().count()) && !x.1.contains(' ')) else { return false };
+    let (name, text) = (plain(name), plain(text));
+    let end = |w: &str| w.trim_end_matches('s').to_string();
+    !text.split(' ').filter(|w| w.chars().count() > 2 || w.chars().all(|c| c.is_ascii_digit())).any(|w| name.contains(&end(w)) || end(w) == ext.to_lowercase())
+}
+/// What the model made of it.
+fn came(v: Voiced, text: &str) -> End {
+    match v {
+        // his own words back: it doesn't know. The web does
+        Voiced::Say(t) if plain(&t) == plain(text) => {
+            let web = voicecmd::parse(text, &voicecmd::ctx(None)).filter(|_| agent::is_question(text));
+            web.map_or_else(|| lost(text, &format!("I heard “{text}”, but I couldn't work out what to do with it.")), |a| web_do(&a))
+        }
         Voiced::Say(t) => {
             ASKED.store(t.trim_end().ends_with('?'), Ordering::SeqCst);
             End::Done(t)
         }
+        Voiced::Cant(t) if t == agent::LOST => lost(text, &t),
         Voiced::Cant(t) => End::Huh(t),
         Voiced::Pick(q, v) => ask(&q, v),
+        // typed, "Shall I do that?" asks nothing: he doesn't know what "that" is
+        Voiced::Check(q, _) if by_hand() && (q.ends_with("Shall I do that?") || out_of_nowhere(&q, text)) => lost(text, ""),
+        Voiced::Check(q, yes) => {
+            // (what you typed is right there: only what's heard is said back)
+            let q = if by_hand() { q.split_once("”. ").map_or(q.clone(), |x| x.1.to_string()) } else { q };
+            let text = text.to_string();
+            ask(&q, vec![("Yes".into(), Box::new(move || then(came(yes(), &text)))), ("No".into(), Box::new(|| "OK, I left it.".into()))])
+        }
         Voiced::Working => End::Working,
-        Voiced::Again(o) => quick(&o).unwrap_or_else(|| End::Huh(format!("I heard “{text}”, but I couldn't work out how to do it."))),
+        Voiced::Again(o) => quick(&o).unwrap_or_else(|| lost(text, &format!("I heard “{text}”, but I couldn't work out how to do it."))),
     }
 }
 
@@ -1948,6 +2452,36 @@ pub fn finished(t: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_in_the_app_you_named() {
+        let w = |app: &str, exe: &str, remote| control::AppWin { hwnd: 1, pid: 1, exe: exe.into(), app: app.into(), title: String::new(), minimized: false, remote };
+        let ws = [w("Brave", "brave.exe", false), w("Claude", "claude.exe", false), w("Visual Studio Code", "Code.exe", false), w("Omnissa Horizon Client", "horizon-client.exe", true)];
+        let at = |t: &str| click_in(t, &ws);
+        assert_eq!(at("search on claude"), Some(("search".into(), 1)));
+        assert_eq!(at("New chat in the Claude app"), Some(("New chat".into(), 1)));
+        assert_eq!(at("run in vs code"), Some(("run".into(), 2)));
+        for t in ["search", "sign in", "log in with google", "save on photoshop", "ok on horizon", " on claude", ""] {
+            assert_eq!(at(t), None, "{t}");
+        }
+    }
+
+    /// None of the quick ways, tried before Deskbud Mind, takes a "don't" or an "except" for the order in it.
+    #[test]
+    fn a_dont_isnt_a_do() {
+        for t in ["don't close teams", "do not close teams", "dont close this tab", "never delete that file", "don't send it", "please don't mute it", "close everything except notepad", "close all windows but keep notepad open", "minimize everything except the browser", "don't lock the pc", "don't turn off the wifi", "do not mute", "don't open chrome", "don't call mum"] {
+            assert!(!orders(t).iter().any(|p| quick_known(p)) && !control::claims(t) && voicecmd::parse(t, &voicecmd::ctx(None)).is_none(), "{t}");
+        }
+        assert!(matches!(control::plan("do not restart"), Some(control::Outcome::Run(control::Cmd::CancelShutdown))));
+        assert!(control::claims("turn on do not disturb") == control::claims("turn off do not disturb"));
+    }
+
+    #[test]
+    fn a_file_out_of_nowhere_isnt_offered() {
+        assert!(out_of_nowhere("I heard “sort out that thing for me”. Open Zebra parade plan.txt?", "sort out that thing for me"));
+        assert!(!out_of_nowhere("Open Zebra parade plan.txt?", "where's my parade thing") && !out_of_nowhere("Open Scan 12.pdf?", "get me the pdfs") && !out_of_nowhere("Open Notepad?", "that writing app") && !out_of_nowhere("Play jazz?", "some music"));
+        crate::odd::each("out_of_nowhere", &|t: &str| { let _ = out_of_nowhere(&format!("Open {t}.txt?"), t); });
+    }
 
     #[test]
     fn politeness_isnt_part_of_the_order() {
@@ -1999,7 +2533,40 @@ mod tests {
     }
 
     #[test]
+    fn how_sure_is_sure() {
+        assert!(!knew(0.6, "look") && !knew(0.06, "click") && !knew(0.99, "none") && knew(0.8, "think"));
+    }
+
+    /// "What's my battery", heard as "Hey Billy, one side of it", once pressed a media key.
+    #[test]
+    fn asks_before_a_guess() {
+        let _g = NEXT_TEST.lock().unwrap();
+        let _ = NEXT.lock().unwrap().take();
+        let ran = std::sync::Arc::new(AtomicBool::new(false));
+        let check = || {
+            let ran = ran.clone();
+            came(Voiced::Check("Skip to the next track?".into(), Box::new(move || { ran.store(true, Ordering::SeqCst); Voiced::Cant("nothing's playing".into()) })), "one side of it")
+        };
+        let options = || match WAITING.lock().unwrap().take() {
+            Some((_, Wait::Pick(v))) => v,
+            _ => panic!("he didn't ask"),
+        };
+        assert!(matches!(check(), End::Asked) && !ran.load(Ordering::SeqCst));
+        let no = options().pop().unwrap();
+        assert!(no.0 == "No" && no.1().starts_with("OK, I left it") && !ran.load(Ordering::SeqCst));
+        assert!(matches!(check(), End::Asked));
+        let yes = options().remove(0);
+        let t = yes.1();
+        assert!(yes.0 == "Yes" && ran.load(Ordering::SeqCst));
+        // how it ended isn't lost behind the yes
+        assert!(matches!(after(t), End::Huh(t) if t == "nothing's playing"));
+    }
+    /// These two share NEXT.
+    static NEXT_TEST: Mutex<()> = Mutex::new(());
+
+    #[test]
     fn steps_after_a_question() {
+        let _g = NEXT_TEST.lock().unwrap();
         let _ = NEXT.lock().unwrap().take();
         assert!(matches!(after("ok".into()), End::Done(t) if t == "ok"));
         let t = then(End::Huh("no such file".into()));
@@ -2086,10 +2653,46 @@ mod tests {
     }
 
     #[test]
+    fn clear_without_the_screen() {
+        let s = |said: &str, intent: &str, slots: &[(&str, &str)], sure| Step { said: said.into(), intent: intent.into(), slots: slots.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), sure };
+        assert!(clear(&[s("fifty into fifty", "calc", &[("q", "fifty into fifty")], 0.98)]));
+        assert!(clear(&[s("get me the calculator", "open", &[("app", "calculator")], 0.99)]));
+        for x in [
+            s("turn off bluetooth", "bt_off", &[], 0.9),
+            s("open north pad", "open", &[("app", "north pad")], 0.99),
+            s("notepad please", "open", &[("app", "notepad")], 0.99),
+            s("and also notepad", "open", &[("app", "notepad")], 0.99),
+            s("close it", "win_close", &[], 1.0),
+            s("turn it up", "volume_up", &[], 1.0),
+            s("call sam", "call", &[("to", "sam")], 1.0),
+        ] {
+            assert!(!clear(&[x.clone()]), "{}", x.said);
+        }
+        assert!(!clear(&[s("a", "bt_on", &[], 1.0), s("b", "bt_off", &[], 1.0)]));
+    }
+
+    #[test]
+    fn the_box_you_named() {
+        assert_eq!(in_box("Put flight in the search box").as_deref(), Some("search"));
+        assert_eq!(in_box("type Rivera into the last name field.").as_deref(), Some("last name"));
+        assert_eq!(in_box("type the cat sat in the box"), None);
+        assert_eq!(in_box("type hello"), None);
+    }
+    #[test]
+    fn small_talk_needs_no_model() {
+        for t in ["what can you do", "Tell me a joke", "What tabs are open here?", "what buttons are on this window", "can you see all the buttons here"] {
+            assert!(quick_known(&bare(t)) && !weak(&bare(t)), "{t}");
+        }
+        for t in ["close all my tabs", "how do i close tabs", "what do these buttons do", "press all the buttons"] {
+            assert_eq!(super::super::look::lists(t), None, "{t}");
+        }
+    }
+    #[test]
     fn glances() {
         assert!(glance("what's my battery").is_some());
         assert!(glance("What time is it?").unwrap().contains(':'));
         assert!(glance("what's the date today").is_some());
+        assert_eq!(glance("What is fifty into fifty?").as_deref(), Some("50 × 50 is 2500."));
         for t in ["what time is my next meeting", "what time is it in London", "open battery settings", "what day does it ship"] {
             assert_eq!(glance(t), None, "{t}");
         }
@@ -2142,6 +2745,98 @@ mod tests {
         }
     }
 
+    /// From sound to what he does: each .wav in E2E goes through the listener, Deskbud Mind and the
+    /// rest, and really is done, so only harmless things belong there. A question he asks is never
+    /// answered. "look" in a file's name: what he saw stays out of the output.
+    /// E2E=folder AGENT_BRAIN_PORT=18483 cargo test ... end_to_end -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn end_to_end() {
+        assert!(std::env::var("AGENT_BRAIN_PORT").is_ok(), "beside the app's own");
+        let mut files: Vec<_> = std::fs::read_dir(std::env::var("E2E").unwrap()).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+        files.sort();
+        let heard = super::super::ears::hear_files(&files);
+        // E2E_HEAR: only what he hears, nothing is done
+        if std::env::var("E2E_HEAR").is_ok() {
+            for (f, v) in files.iter().zip(heard) {
+                println!("E2E {}: {}", f.file_stem().unwrap().to_string_lossy(), v.map_or("(not called)".to_string(), |v| v["text"].as_str().unwrap_or_default().to_string()));
+            }
+            return;
+        }
+        let mut held = 0isize;
+        for (f, v) in files.iter().zip(heard) {
+            let name = f.file_stem().unwrap().to_string_lossy().to_string();
+            let Some(v) = v else {
+                println!("E2E {name}: not called, or nothing heard");
+                continue;
+            };
+            if control::app_windows().iter().any(|w| w.remote && w.hwnd == crate::win::foreground_hwnd()) {
+                return println!("E2E a remote desktop is in front: stopped");
+            }
+            // E2E_FRONT: a throwaway window's title. It's in front for each one, or nothing is done
+            let front = std::env::var("E2E_FRONT").unwrap_or_default().to_lowercase();
+            let title = || control::app_windows().into_iter().find(|w| w.hwnd == crate::win::foreground_hwnd()).map_or(String::new(), |w| w.title);
+            if !front.is_empty() {
+                let ws = control::app_windows();
+                if !ws.iter().any(|w| w.hwnd == held) {
+                    let Some(w) = ws.iter().find(|w| held == 0 && !w.remote && w.title.to_lowercase().contains(&front)) else { return println!("E2E no test window: stopped before {name}") };
+                    held = w.hwnd;
+                }
+                if crate::win::foreground_hwnd() != held {
+                    control::focus(held);
+                    std::thread::sleep(Duration::from_millis(900));
+                }
+                if crate::win::foreground_hwnd() != held {
+                    return println!("E2E another window stays in front ({}): stopped before {name}", title());
+                }
+            }
+            SHOWN.lock().unwrap().clear();
+            *WAITING.lock().unwrap() = None;
+            // he's called, and it takes you about this long to say it and him to hear it
+            // (AHEAD=0: without reading the screen meanwhile)
+            if !std::env::var("AHEAD").is_ok_and(|v| v == "0") {
+                READY.store(true, Ordering::SeqCst);
+                super::super::mind::look_ahead(Duration::ZERO);
+                std::thread::sleep(Duration::from_millis(2500));
+            }
+            let t = Instant::now();
+            take(Heard { text: v["text"].as_str().unwrap_or_default().into(), named: v["named"] == true, near: v["near"] == true, mark: None, gen: GEN.load(Ordering::SeqCst), steps: serde_json::from_value(v["steps"].clone()).unwrap_or_default() });
+            let end = loop {
+                std::thread::sleep(Duration::from_millis(50));
+                let last = SHOWN.lock().unwrap().iter().rev().find(|e| ["done", "huh", "ask"].contains(&e["ev"].as_str().unwrap_or_default())).cloned();
+                if last.is_some() && !thinking() && !super::super::doer::busy() {
+                    break last;
+                }
+                if last.as_ref().is_some_and(|e| e["ev"] == "ask") {
+                    break last;
+                }
+                if t.elapsed() > Duration::from_secs(std::env::var("E2E_MOST").ok().and_then(|n| n.parse().ok()).unwrap_or(120)) || (t.elapsed() > Duration::from_secs(2) && last.is_none() && !thinking() && !super::super::doer::busy()) {
+                    break None;
+                }
+            };
+            let said = end.as_ref().map_or("(nothing)".to_string(), |e| {
+                let t = e["text"].as_str().unwrap_or_default();
+                if name.contains("look") && std::env::var("E2E_FRONT").is_err() { format!("{}: {} letters", e["ev"], t.chars().count()) } else { format!("{}: {t}", e["ev"]) }
+            });
+            println!("E2E {name}: heard “{}” → {said} ({:.1} s)", v["text"].as_str().unwrap_or_default(), t.elapsed().as_secs_f32());
+            // "…-yes": and you say yes to what he asks
+            if name.ends_with("-yes") && end.as_ref().is_some_and(|e| e["ev"] == "ask") {
+                SHOWN.lock().unwrap().clear();
+                take(Heard { text: "yes".into(), named: false, near: true, mark: None, gen: GEN.load(Ordering::SeqCst), steps: Vec::new() });
+                std::thread::sleep(Duration::from_secs(4));
+                println!("E2E   yes → {:?}", SHOWN.lock().unwrap().iter().filter(|e| e["ev"] != "heard").map(|e| format!("{}: {}", e["ev"], e["text"])).collect::<Vec<_>>());
+            } else if end.is_none_or(|e| e["ev"] == "ask") {
+                call_off();
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            if !front.is_empty() {
+                std::thread::sleep(Duration::from_millis(700));
+                println!("E2E   in front: {}", title().chars().take(60).collect::<String>());
+            }
+        }
+        agent::brain::stop();
+    }
+
     /// What people might well say, and what he'd do with it: cargo test ... coverage -- --ignored --nocapture
     #[test]
     #[ignore]
@@ -2150,7 +2845,8 @@ mod tests {
             let o = orders(&mend(t));
             let all = o.iter().all(|p| quick_known(p) || edit::about_text(p));
             let web: Vec<bool> = o.iter().map(|p| voicecmd::parse(p, &voicecmd::ctx(None)).is_some_and(|a| voicecmd::is_fallback(&a))).collect();
-            println!("{}\t{t}\t{:?}\twhole={} firm={} web={web:?} his={}", if all { "quick" } else { "MODEL" }, o, whole(t), o.iter().all(|p| firm(p)), agent::sees_screen(t).is_some() || agent::about_him(t));
+            println!("{}\t{t}\t{:?}\twhole={} firm={} web={web:?} his={}\tdoes={:?}", if all { "quick" } else { "MODEL" }, o, whole(t), o.iter().all(|p| firm(p)), agent::sees_screen(t).is_some() || agent::about_him(t),
+                o.iter().map(|p| format!("{:?} {:?} {:?} {}", buddycmd::parse(p), voicecmd::parse(p, &voicecmd::ctx(None)), control::plan(p), if screen::claims(p) { "screen" } else { "" })).collect::<Vec<_>>());
         }
     }
 
@@ -2176,6 +2872,30 @@ mod tests {
         }
         for t in ["I think we should ship it on Friday", "did you see the game last night", "she said the report is late"] {
             assert!(!quick_known(t), "{t}");
+        }
+    }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("tell", |t| { let _ = tell(t); }),
+            ("half_heard", |t| { let _ = half_heard(t); }),
+            ("mend", |t| { let _ = mend(t); }),
+            ("about_volume", |t| { let _ = about_volume(t); }),
+            ("weak", |t| { let _ = weak(t); }),
+            ("firm", |t| { let _ = firm(t); }),
+            ("bare", |t| { let _ = bare(t); }),
+            ("bare_start", |t| { let _ = bare_start(t); }),
+            ("opens", |t| { let _ = opens(t); }),
+            ("sound", |t| { let _ = sound(t); }),
+            ("whole", |t| { let _ = whole(t); }),
+            ("orders", |t| { let _ = orders(t); }),
+            ("another", |t| { let _ = another(t); }),
+        ];
+        let _ = agent::resolve_open("warm it up"); // (the PC's list of apps takes seconds to load, once)
+        for (name, f) in all {
+            crate::odd::each(name, f);
         }
     }
 }

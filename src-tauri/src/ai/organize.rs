@@ -1071,4 +1071,20 @@ mod tests {
         assert_eq!(file_url_to_path("file://server/share/x").unwrap(), PathBuf::from(r"\\server\share\x"));
         assert!(file_url_to_path("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}").is_none());
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("esc", |t| { let _ = esc(t); }),
+            ("looks_secret", |t| { let _ = looks_secret(t); }),
+            ("is_site_verification", |t| { let _ = is_site_verification(t); }),
+            ("ext", |t| { let _ = ext(t); }),
+            ("stem", |t| { let _ = stem(t); }),
+            ("looks_like_copy", |t| { let _ = looks_like_copy(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

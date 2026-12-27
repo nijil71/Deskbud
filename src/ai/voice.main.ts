@@ -4,8 +4,10 @@
 //    means "talk", the light off means "call me". He stays after each thing he does.
 //  • If what you asked for is something he does himself (dance, the weather), he does it lit up, and
 //    then he's listening again.
+//  • A sentence typed in the Launcher goes the same way, without the light: nobody is listening.
 //  • Right-click → Listen for "Hey buddy": the microphone's switch.
 import { keysOf } from "../shared/hotkeys";
+import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { registerVoice, type VoiceNow, type VoiceState } from "../buddy/anims/voice";
 import { registerPoint } from "../buddy/anims/point";
@@ -23,9 +25,10 @@ interface Ctx {
   menu: (f: () => { label: string; icon: string; fn: () => void; tip?: string } | null) => void;
 }
 interface Ear {
-  ev: "wake" | "level" | "think" | "listen" | "heard" | "doing" | "done" | "huh" | "ask" | "bye" | "act" | "brief" | "timer" | "loading" | "error" | "point" | "unpoint";
+  ev: "wake" | "level" | "think" | "listen" | "heard" | "doing" | "done" | "huh" | "ask" | "bye" | "act" | "brief" | "timer" | "loading" | "error" | "point" | "unpoint" | "auto" | "auto_did";
   v?: number; text?: string; step?: boolean; options?: string[]; action?: string; ms?: number;
   x?: number; y?: number; w?: number; h?: number;
+  typed?: boolean;
 }
 
 const KEY = "voice";
@@ -83,14 +86,14 @@ export function init(ctx: object) {
     void b.play("voice", { get: () => now, calm: calm.matches }, { force: true });
   }
 
-  function called() {
+  function called(typed = false) {
     cut();
     now.state = "listen"; now.level = 0;
     aside = 0; gone = true;
     if (encore) { clearTimeout(encore); encore = 0; b.stop(); }
     c.ui.drop(KEY);
     on = true; asking = false;
-    if (!b.hidden) aura.show(() => now, calm.matches);
+    if (!b.hidden && !typed) aura.show(() => now, calm.matches);
     attend();
     clearInterval(tick);
     tick = window.setInterval(attend, 250);
@@ -154,7 +157,7 @@ export function init(ctx: object) {
 
   void listen<Ear>("ears", ({ payload: e }) => {
     switch (e.ev) {
-      case "wake": return called();
+      case "wake": return called(e.typed);
       case "level": now.level = now.state === "listen" ? e.v ?? 0 : 0; return;
       case "think": cut(); return then("think", () => { if (e.text) say(e.text, { ms: 12_000, thought: true }); });
       case "listen": return then("listen");
@@ -164,8 +167,8 @@ export function init(ctx: object) {
       case "huh": return then("huh", () => { say(e.text || "Sorry, what was that?"); then("listen"); });
       case "ask": return then("listen", () => say(e.text ?? "", {
         ms: e.ms ?? 22_000,
-        // without choices it's a question to answer out loud
-        buttons: e.options?.length ? e.options.map((label, i) => ({ label, primary: i === 0, fn: () => { asking = false; void emit("ears:pick", { i }); } })) : undefined,
+        // without choices it's a question to answer out loud, or where you typed it
+        buttons: e.typed ? [{ label: "Answer", primary: true, fn: () => void invoke("open_panel", { tab: "launcher" }) }] : e.options?.length ? e.options.map((label, i) => ({ label, primary: i === 0, fn: () => { asking = false; void emit("ears:pick", { i }); } })) : undefined,
       }));
       case "bye": return then("bye", bye);
       case "act": return then(undefined, () => perform(e.action ?? ""));
@@ -178,6 +181,14 @@ export function init(ctx: object) {
         c.ui.say(e.text ?? "Time's up!", { key: `timer ${Date.now()}`, prio: c.PRIO.you, buttons: [{ label: "Got it", primary: true, fn: () => {} }] });
         if (!on) void b.play("celebrate", undefined, { force: !b.dragging && b.world.surface.kind !== "air" });
         return;
+      // an automation (auto.rs): what you wanted to be told stays until you've seen it; what it did, a moment
+      case "auto":
+        if (b.hidden) return;
+        chime();
+        return c.ui.say(e.text ?? "", { key: `auto ${Date.now()}`, prio: c.PRIO.you, buttons: [{ label: "Got it", primary: true, fn: () => {} }] });
+      case "auto_did":
+        if (b.hidden || on) return;
+        return c.ui.say(e.text ?? "", { key: "auto", prio: c.PRIO.normal, ms: 7000 });
       case "loading": return say("One moment, I'm still waking my ears up.", { ms: 3000 });
       case "error": then("bye", bye); return say(`I can't hear you: ${e.text}`);
     }

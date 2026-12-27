@@ -224,4 +224,17 @@ mod tests {
         assert!(find_in(&d, "1.0.10").is_none());
         assert!(find_in(&d, "2.0.0").is_none());
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("ver", |t| { let _ = ver(t); }),
+            ("installer_version", |t| { let _ = installer_version(t); }),
+            ("sum_for", |t| { let _ = sum_for(t, "a.exe"); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }

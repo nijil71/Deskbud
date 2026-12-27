@@ -158,7 +158,7 @@ pub fn hook_drop_paths(app: &AppHandle) {
                 return Ok(());
             }
             let mut paths = Vec::new();
-            for i in 0..n.min(32) {
+            for i in 0..n.min(500) {
                 let Ok(obj) = col.GetValueAtIndex(i) else { continue };
                 let Ok(f) = obj.cast::<ICoreWebView2File>() else { continue };
                 let mut p = PWSTR::null();

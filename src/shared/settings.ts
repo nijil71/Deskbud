@@ -53,6 +53,8 @@ export interface Settings {
   roam: boolean;            // walk around / climb windows
   oneScreen: boolean;
   /** acts out what you do in Windows: files copied, downloads, USB drives, the bin, the internet (ui/deskwatch.ts) */
+  /** a bill, contract or ticket lands in Downloads: he offers a reminder for its date */
+  dueDates: boolean;
   deskReact: boolean;       // never goes to another monitor on his own (dragging him there still works)
   /** daily life: needs (fun, company, curiosity, rest) drive what he does, as little routines at
    *  places on your desktop. Off = the older moment-to-moment random picks. */
@@ -77,6 +79,8 @@ export interface Settings {
   /** start-of-day brief: early in your shift, one bubble with the meetings ahead, the longest free
    *  stretch, GitHub things waiting, loose ends and the weather (services/brief.ts) */
   brief: boolean;
+  /** he holds your place: after a call or a break, where you were and how to get back (buddy/place.ts) */
+  place: boolean;
   /** a fun fact from Wikipedia's "Did you know" at the end of the brief (services/funfact.ts; offline) */
   briefFact: boolean;
   /** sing along: while a song plays he shows its lyrics in time, from LRCLIB (sends the song's
@@ -169,6 +173,7 @@ export const DEFAULTS: Settings = {
   birthday: "",
   roam: true,
   oneScreen: false,
+  dueDates: true,
   deskReact: true,
   life: true,
   hideFullscreen: true,
@@ -193,6 +198,7 @@ export const DEFAULTS: Settings = {
   snippets: { on: false, list: SNIPPET_DEFAULTS.map((s) => ({ ...s })) },
   github: { on: false },
   brief: true,
+  place: true,
   briefFact: true,
   singAlong: false,
   hearing: true,

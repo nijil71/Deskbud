@@ -12,6 +12,7 @@ import { registerDance } from "./buddy/anims/dance";
 import { registerClaude } from "./buddy/anims/claude";
 import { registerCrazy, STUNTS } from "./buddy/anims/crazy";
 import { registerDesk } from "./buddy/anims/desk";
+import { registerPlace } from "./buddy/anims/place";
 import { wireDesk } from "./ui/deskwatch";
 import { Helpers } from "./ui/helpers";
 import { rhythm } from "./services/rhythm";
@@ -64,6 +65,7 @@ registerDance(buddy);
 registerClaude(buddy);
 registerCrazy(buddy);
 registerDesk(buddy);
+registerPlace(buddy);
 const ui = new Overlay(stage, buddy);
 /** a little helper beside him for each Claude Code session he isn't acting out himself */
 const helpers = new Helpers(stage, ui);
@@ -424,6 +426,7 @@ function menuAlerts(meetingOnTop: boolean): MenuAct[] {
     inbox?.pending() ? { label: `Answer: ${inbox.pending()}`, icon: "chat", fn: () => inbox!.reshow(), tip: "The question that's waiting for you" } : null,
     cc && menuShows(settings.menu, "claude") ? { label: `Claude · ${cc}`, icon: "laptop", fn: showClaudeSessions, tip: "Which Claude Code sessions are working or waiting for you" } : null,
     plan ? { label: plan, icon: "zap", fn: () => brain.showUsage(), tip: "Your Claude 5-hour window: when it resets and how much is used" } : null,
+    brain.placeHeld ? { label: `Back to: ${short(brain.placeHeld.what || brain.placeHeld.note, 22)}`, icon: "bookmark", fn: () => brain.showHeldPlace(), tip: "The place I'm holding for you, and your note" } : null,
     shelf.count ? { label: `Shelf · ${shelf.count}`, icon: "box", fn: () => void shelf.show(), tip: "Files I'm holding for you. Drag them out onto any app" } : null,
     github?.todo.length ? { label: `GitHub · ${github.todo.length}`, icon: "branch", fn: showGitHub, tip: "Pull requests and checks waiting for you" } : null,
     brain.loose.length ? { label: `Loose ends · ${brain.loose.length}`, icon: "folder", fn: () => void brain.checkLoose(true, true), tip: "Repos with uncommitted or unpushed work" } : null,
@@ -438,6 +441,8 @@ function menuAlerts(meetingOnTop: boolean): MenuAct[] {
     more: rest, fn: () => { alertsMore = true; ui.refreshMenu(); },
   }];
 }
+
+const short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
 /** "More…" was opened (until the menu closes) */
 let menuMore = false;
@@ -459,6 +464,7 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ["launcher", { label: "Launcher…", icon: "rocket", fn: panel("launcher"), tip: `Open apps, folders and sites.${settings.launcherHotkey ? ` ${keysOf("launcher")} from anywhere` : ""}` }],
     ["reminders", { label: "Reminders…", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns" }],
     ["day", { label: "My day…", icon: "comic", fn: panel("day"), tip: "Your day as a comic, standup notes and the weekly report" }],
+    ...(settings.place ? [["place", { label: "Hold my place…", icon: "bookmark", fn: () => brain.askPlace(), tip: "Someone needs you? Leave yourself a line, and I'll bring you back here" }]] as [MenuItemId, MenuAct][] : []),
     ["brief", { label: "Today's brief", icon: "calendar", fn: () => void brain.showBrief(true), tip: "Meetings ahead, your longest free stretch, GitHub and loose ends" }],
     ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")), tip: "The weather where you are (set your city in Settings)" }],
     ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")), tip: "A story from Hacker News" }],
@@ -1121,6 +1127,7 @@ async function boot() {
   brain.activity.on = settings.activity.on; brain.activity.ignore = settings.activity.ignore;
   await brain.activity.load();
   // the panel asks for fresh numbers / to forget a day; the diary lives here, so we do the writing
+  await listen("unmute-all", () => voice.unmuteAll());
   await listen("activity-flush", () => brain.activity.flush().then(() => emit("activity-flushed")));
   await listen<string | null>("activity-forget", (e) => {
     brain.activity.forget(e.payload ?? undefined);
@@ -1132,7 +1139,7 @@ async function boot() {
   pushKeepalive(settings);
 
   await listen<[number, number]>("cursor", (e) => { ui.onCursor(e.payload[0], e.payload[1]); buddy.setCursor(e.payload[0], e.payload[1]); brain.play.onCursor(e.payload[0], e.payload[1]); brain.onCursorSense(e.payload[0], e.payload[1]); });
-  const desk = await wireDesk({ buddy, ui, voice, shelf, on: () => settings.deskReact !== false });
+  const desk = await wireDesk({ buddy, ui, voice, shelf, on: () => settings.deskReact !== false, dates: () => settings.dueDates !== false });
   await listen<[number, number, boolean?]>("keys", (e) => { brain.onKeys(e.payload[0], e.payload[1]); desk.onKeys(e.payload[0], !!e.payload[2]); });
   // what you're doing right now; the Lab tab can watch it live (heartbeat, so a closed panel stops the feed)
   let workWatchUntil = 0;
@@ -1200,11 +1207,17 @@ async function boot() {
     changed: () => ui.refreshMenu(),
     asking: () => inbox?.permSessions() ?? new Set(),
     fg: () => brain.fgId,
+    idleMs: () => brain.presence.youIdleMs ?? brain.presence.idleMs,
     sound: () => settings.claudeWait,
     hush: () => voice.inCall || voice.mode === "quiet" || brain.presence.locked,
     helpers,
     onActivity: () => brain.onClaudeActivity(),
   });
+  brain.placeNews = (since) => {
+    const { done, waiting } = claude?.news(since) ?? { done: [], waiting: [] };
+    const names = (l: string[]) => l.length > 2 ? `${l.length} projects` : l.join(" and ");
+    return [waiting.length ? `Claude needs you in ${names(waiting)}` : "", done.length ? `Claude finished in ${names(done)}` : ""].filter(Boolean).join(". ");
+  };
   // he acts out the session he follows; helpers hide while he's carried or flying
   brain.claudeNow = () => claude?.lead() ?? null;
   helpers.visible = () => settings.claudeShow && !buddy.dragging && buddy.world.surface.kind !== "air" && !buddy.hidden;
@@ -1404,7 +1417,16 @@ async function boot() {
   if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, quests, github, updates, refreshPorts, showPorts, showUpdates, showBrightness, singTick, hearTick, tellHearing, get sing() { return sing; }, get hear() { return hear; }, chipsTick, onUpdProgress, tellUpdating, showFocusControls, chipTest: { mic: (v: boolean) => { micMuted = v; }, ports: (v: Listener[]) => { devPorts = v; }, upd: (on: boolean, name = "") => { updating = on; updNow = name; }, hear: (v: HearState) => { hear = v; } }, patchSettings, get settings() { return settings; } };
 }
 
-boot();
+// Something at start-up failed (a file in use, a busy PC): try once more rather than stay invisible.
+boot().then(() => sessionStorage.removeItem("boot-again")).catch((e) => {
+  console.error("start-up:", e);
+  if (!sessionStorage.getItem("boot-again")) {
+    sessionStorage.setItem("boot-again", "1");
+    setTimeout(() => location.reload(), 3000);
+    return;
+  }
+  void getCurrentWindow().show().then(() => ui.say(`I couldn't start properly: ${String(e).slice(0, 120)}`, { ms: 0, buttons: [{ label: "Try again", primary: true, fn: () => location.reload() }] }));
+});
 
 // keep CX/GROUND imports used for type-checkers / future tweaks
 void CX; void GROUND;

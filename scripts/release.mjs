@@ -4,7 +4,8 @@
 //   npm run release -- minor   → 1.0.1 → 1.1.0
 //   npm run release -- 2.0.0   → exact version
 //   npm run release -- test    → local test build of the next version: 1.0.7 → 1.0.8-test.1, then
-//                                -test.2 … Your buddy offers it like any update, the real 1.0.8
+//                                -test.2 … (or on from the newest test build in releases/, if
+//                                that's higher). Your buddy offers it like any update, the real 1.0.8
 //                                outranks every test build, and the version files are put back
 //                                afterwards, so nothing needs committing.
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -28,12 +29,13 @@ const cmp = (x, y) => y[0] - x[0] || y[1] - x[1] || y[2] - x[2] || (y[3] === x[3
 
 let next;
 if (test) {
-  const target = pre ? base : `${ma}.${mi}.${pa + 1}`;
   mkdirSync("releases", { recursive: true });
-  const n = Math.max(0, ...readdirSync("releases")
-    .map((f) => f.match(new RegExp(`^Deskbud_${target.replace(/\./g, "\\.")}-test\\.(\\d+)_x64-setup\\.exe$`)))
-    .filter(Boolean).map((m) => +m[1]));
-  next = `${target}-test.${n + 1}`;
+  // Count on from the newest test build, even when it's further ahead (2.0.0-test.9 while the repo
+  // says 1.0.19): a lower one would never be offered to a buddy that runs it.
+  const first = [...(pre ? [ma, mi, pa] : [ma, mi, pa + 1]), 0];
+  const tests = readdirSync("releases").filter((f) => /^Deskbud_\d+\.\d+\.\d+-test\.\d+_x64-setup\.exe$/.test(f)).map(vkey);
+  const [a, b, c, n] = [first, ...tests].sort(cmp)[0];
+  next = `${a}.${b}.${c}-test.${n + 1}`;
 } else {
   next =
     arg === "patch" ? (pre ? base : `${ma}.${mi}.${pa + 1}`) :

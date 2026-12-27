@@ -319,7 +319,8 @@ async function run(a: Act | null, custom = "") {
   doodle.toggleAttribute("hidden", false); textEl.textContent = ""; textEl.className = ""; acts.innerHTML = "";
   boil(true);
   result = "";
-  const task = (_port: number) => Promise.resolve(a ? a.prompt : `Change the text as asked: ${custom}`);
+  bold = false;
+  const task = (port: number) => Promise.resolve(a?.id === "fix" && !cur?.remote && port === MIND_PORT ? (bold = true, FIX_BOLD) : a ? a.prompt : `Change the text as asked: ${custom}`);
   // Explain and Summarise are three sentences or bullets; a rewrite can be as long as its text
   // (about 3 characters a token), and cutting it off would paste half of it
   const budget = a && !a.replace ? 220 : Math.min(1800, Math.round(cur.text.length / 3) + 120);
@@ -578,6 +579,10 @@ function button(label: string, key: string, i: number, fn: () => void, primary =
   acts.append(b);
 }
 
+/** Deskbud Mind mends more when it's asked like this; textfx.rs puts right what it says in other words. */
+const FIX_BOLD = "Fix the grammar.", MIND_PORT = 8490;
+let bold = false;
+
 /** A Fix with your own words put back: names, jargon and Manglish the model "corrected"
  *  (textfx.rs keepwords). Its answer as it is if Rust doesn't reply in a second. */
 let keepId = 0;
@@ -587,9 +592,11 @@ function keepYours(original: string, text: string): Promise<string> {
   return new Promise((resolve) => {
     let un: (() => void) | undefined, over = false;
     const end = (t: string) => { if (over) return; over = true; un?.(); resolve(t); };
-    setTimeout(() => end(text), 1000);
+    // (a sentence put in other words is asked for again: that takes as long as the first time. No answer
+    // by then: a bold fix nobody checked isn't shown as one)
+    setTimeout(() => end(bold ? "" : text), bold ? 60000 : 1000);
     void listen<{ id: number; text: string }>("fx:kept", (e) => { if (e.payload.id === id) end(e.payload.text); })
-      .then((u) => { un = u; if (over) u(); else void emit("fx:keep", { id, original, text }); });
+      .then((u) => { un = u; if (over) u(); else void emit("fx:keep", { id, original, text, bold }); });
   });
 }
 
@@ -599,7 +606,13 @@ async function done(a: Act | null) {
   nib.classList.remove("on");
   if (!result) return fail("Nothing came back. Try again?");
   const canReplace = (a ? a.replace : true) && !cur?.copyOnly;
-  if (a?.id === "fix" && cur) result = await keepYours(cur.text, result);
+  if (a?.id === "fix" && cur) {
+    const o = cur;
+    if (bold) { note.textContent = "checking"; note.classList.add("on"); }
+    result = await keepYours(o.text, result);
+    if (cur !== o || closing) return;
+    if (!result) return fail("The model didn't answer. Try again?");
+  }
   if (canReplace) proof();
   let i = 0;
   if (canReplace) button("Replace", "↵", i++, replace, true);

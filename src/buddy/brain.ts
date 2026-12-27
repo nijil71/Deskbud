@@ -20,6 +20,7 @@ import { rhythm } from "../services/rhythm";
 import { parseUsage, current, usageNudge, clock, untilText, looseText, liveEstimate, type Usage, type Repo, type UsageNudge, type Estimate } from "../services/devtools";
 import { summarizeWeek, weekRecap, weekStart, addDays, lastWorkday } from "../services/report";
 import { WorkStateTracker, isHelp, remindMoment, type StateOut } from "./state";
+import { PlaceKeeper, goneText, type Back } from "./place";
 import type { Session } from "../services/session";
 import { route, sameMon, type Mon } from "./screens";
 import { walkAcross } from "./cross";
@@ -126,6 +127,10 @@ export class Brain {
   private looseAt = 0;
   /** set by main.ts: GitHub's to-do list (null while it's on but hasn't looked yet) and its bubble */
   briefHooks: { gh: () => { note: string }[] | null; showGh: () => void } | null = null;
+  /** he holds your place while a call or a break pulls you away (place.ts) */
+  place = new PlaceKeeper();
+  /** set by main.ts: what Claude finished, or is waiting for, since you left (words for the card, or "") */
+  placeNews: (since: number) => string = () => "";
   private bootAt = Date.now();
   /** meeting hush: background programs turned down for the call you're in */
   hushed: string[] = [];
@@ -204,11 +209,12 @@ export class Brain {
   /** Short-term memory to carry across a restart (see services/session.ts). */
   sessionSnapshot(): Session {
     const now = Date.now();
-    return { at: now, focus: { ...this.focus.s }, work: this.work.snapshot(now) };
+    return { at: now, focus: { ...this.focus.s }, work: this.work.snapshot(now), place: this.s.place ? this.place.snapshot() : null };
   }
   restoreSession(s: Session | null) {
     if (!s || !(Date.now() - s.at <= 30 * 60_000)) return;
     this.work.restore(s.work, Date.now());
+    if (this.s.place) this.place.restore(s.place, Date.now());
     if (this.focus.restore(s.focus) && this.focus.working) this.b.play("focus", undefined, { force: true });
   }
 
@@ -232,6 +238,8 @@ export class Brain {
     this.b.mood.shift = this.shift;
     this.activity.on = s.activity.on; this.activity.ignore = s.activity.ignore;
     this.diary.on = s.activity.on;
+    this.place.ignore = s.activity.ignore;
+    if (!s.place) this.place.forget();
     this.focus.cfg = s.focus;
     this.syncNoise();
     // a reminder's interval changed in Settings: reschedule it now, from when it last showed
@@ -571,12 +579,15 @@ export class Brain {
     this.work.presence(p.idleMs, p.inCall, p.locked, Date.now());
     this.voice.inCall = p.inCall;
     this.voice.idleMs = p.idleMs;
+    const back = this.s.place ? this.place.presence({ idleMs: p.youIdleMs ?? p.idleMs, locked: p.locked, inCall: p.inCall }, Date.now()) : null;
+    if (back) this.placeDue = back;
     this.activity.presence(p.idleMs, p.inCall, p.locked);
     const now = Date.now();
     const nudgedRecently = now - this.lastNudge < 9000;
     if (p.idleMs < 6000 && !nudgedRecently && !p.locked) {
       this.diary.seen(now);
       if (this.away) this.welcomeBack(now - this.lastReal);
+      else this.showPlaceDue();
       this.lastReal = now - p.idleMs;
       this.away = false;
     } else if (!this.away && now - this.lastReal > 5 * 60_000 && !this.focus.working) {
@@ -633,6 +644,11 @@ export class Brain {
       if (!sameMon(m, this.attn.mon)) this.attn = { mon: m, since: Date.now() };
     }
     const cat = categorize(f.exe, f.title);
+    if (this.s.place) {
+      const held = this.place.held, back = this.place.fg(f, cat, Date.now());
+      if (back) { this.placeDue = back; this.showPlaceDue(); }
+      else if (held && !this.place.held) this.ui.drop("place"); // you found your own way back
+    }
     this.work.fg(cat, thingOf(f.exe, f.title, this.s.activity.ignore)?.name ?? null, isHelp(f.exe, f.title), Date.now());
     const catChanged = cat !== this.category;
     this.category = cat;
@@ -719,6 +735,7 @@ export class Brain {
   }
 
   onClipboard(preview: string) {
+    if (this.s.place) this.place.copied(preview, Date.now());
     if (!this.calm || this.b.priority >= 2) return;
     if (this.cooldown("clip", 25_000)) this.react("catchPaper", { text: preview.length > 40 ? preview.slice(0, 40) + "…" : preview }, "clip");
   }
@@ -726,6 +743,7 @@ export class Brain {
   /** Keystrokes from Rust (count + Backspace/Delete count per 250 ms). */
   onKeys(n: number, corr: number) {
     this.work.keys(n, corr, Date.now());
+    if (this.s.place && n > 0) this.place.keys(n, Date.now());
     if (n > 0) this.play.onKeys(n);
   }
 
@@ -1005,7 +1023,7 @@ export class Brain {
       this.snoozes[kind] = (this.snoozes[kind] ?? 0) + 1;
       if (this.snoozes[kind] >= 2) {
         // snoozed twice in a row: stop asking about this one for the rest of the day
-        const end = new Date(); end.setHours(23, 59, 0, 0);
+        const end = new Date(); end.setHours(28, 0, 0, 0); // 4 in the morning, when nobody is asked
         this.remindAt[kind] = end.getTime();
         this.snoozes[kind] = 0;
         this.ui.say("Got it — I'll leave that one for today 👍", { ms: 2400 });
@@ -1109,7 +1127,7 @@ export class Brain {
         // a meeting that's on or about to start: Join comes first
         ...(rows.some((r) => r.act === "join") ? [{ label: "Join", primary: true, fn: () => { this.voice.engaged("brief"); act("join"); } }] : []),
         { label: "Got it", primary: !rows.some((r) => r.act === "join"), fn: () => {} },
-        ...(notes ? [{ label: "Copy standup", fn: () => { this.voice.engaged("brief"); invoke("clip_set", { text: notes }).catch(() => {}); this.ui.say("Standup notes copied 📋", { ms: 2000 }); } }] : []),
+        ...(notes ? [{ label: "Copy standup", fn: () => { this.voice.engaged("brief"); invoke("clip_set", { text: notes }).then(() => this.ui.say("Standup notes copied 📋", { ms: 2000 }), () => this.ui.say("Another app is using the clipboard. They're in My day too", { ms: 4000 })); } }] : []),
       ],
     }), asked ? 0 : 1600);
   }
@@ -1132,10 +1150,98 @@ export class Brain {
     this.b.mood.nudge(mins >= 30 ? 0.12 : 0.05);
     this.b.play("wakeUp", undefined, { force: true }).then(() => {
       if (this.voice.mode === "quiet") return;
+      if (this.placeDue && this.showPlaceDue()) return; // more use than a hello
       if (lunch) this.b.play("wave", { text: pick([`How was ${mealWord(this.mem.m.lunchMin ?? mealGuess(this.shift)).toLowerCase()}${name}? 🍜`, `Welcome back${name}! Good break?`]) });
       else if (mins >= 30) this.b.play("celebrate", { text: `Welcome back${name}! You were away ${mins >= 90 ? Math.round(mins / 60) + "h" : mins + " min"}.` });
       else if (Math.random() < 0.5) this.play.highFive(pick([`You're back${name}! High five? ✋`, `Hey${name}! Up top ✋`]));
       else this.b.play("wave", { text: pick([`Oh! You're back${name} 👋`, `Welcome back${name}!`, "Hey there!"]) });
+    });
+  }
+
+  // ------------------------------------------------------------------ holding your place
+
+  private placeDue: Back | null = null;
+
+  /** You're back from a call or a break: show where you were. False if there's nothing to say. */
+  private showPlaceDue(): boolean {
+    const back = this.placeDue;
+    if (!back) return false;
+    this.placeDue = null;
+    if (this.voice.mode === "quiet" || this.voice.muted("place") || !this.userVisible) return false;
+    const p = back.place, news = this.placeNews(p.leftAt);
+    // already in it: only your own line or news is worth a word
+    if (this.fg?.id === p.id && !p.note && !news) { this.place.release(); return false; }
+    void this.showPlace(back, news);
+    return true;
+  }
+
+  /** The card: the last few steps in order, ending at where you were, and the way back. */
+  private async showPlace(back: Back, news: string, asked = false) {
+    const p = back.place;
+    const there = p.id ? await invoke<boolean>("window_there", { id: p.id, exe: p.exe }).catch(() => false) : false;
+    if (!there && !p.note && !news && !asked) { this.place.release(); return; }
+    // you went back to it yourself, or left again, while we looked
+    if (!asked && (this.presence.inCall || this.presence.locked)) return;
+    const inIt = there && this.fg?.id === p.id;
+    const head = back.by === "call" ? "Before your call" : back.by === "away" ? "Before you left" : "Your place";
+    const step = (s: { t: number; what: string; where: string; copy?: boolean }) =>
+      `<li${s.copy ? ` class="cp"` : ""}><time>${clock(s.t)}</time><span>${s.copy ? icon("copy", "i ie") : ""}${escHtml(s.what)}</span></li>`;
+    const now = p.what ? `<li class="pl-now"><i>${icon("bookmark", "i")}</i><span><b>${escHtml(p.what)}</b><em>${escHtml(p.where)}${there ? "" : " · closed now"}</em></span></li>` : "";
+    const html = `<div class="place"><small>${head} · ${goneText(back.gone)} ago</small>`
+      + (p.trail.length || now ? `<ol>${p.trail.map(step).join("")}${now}</ol>` : "")
+      + (p.note ? `<p class="pl-note">${escHtml(p.note)}</p>` : "")
+      + (news ? `<p class="pl-news">${icon("laptop", "i ie")}${escHtml(news)}</p>` : "") + `</div>`;
+    const go = () => {
+      this.voice.engaged("place");
+      this.place.release();
+      invoke<boolean>("window_focus", { id: p.id }).then((ok) => { if (!ok) this.ui.say("Windows wouldn't switch to it. It's flashing on the taskbar", { ms: 3000 }); }).catch(() => {});
+    };
+    const say = () => this.voice.say("place", html, {
+      html: true, ms: p.note ? 0 : 30_000, prio: asked ? PRIO.you : PRIO.normal, once: asked,
+      buttons: [
+        ...(there && !inIt ? [{ label: "Take me back", primary: true, fn: go }] : []),
+        { label: "OK", primary: !there || inIt, fn: () => { this.voice.engaged("place"); this.place.release(); } },
+      ],
+    });
+    // the card opens as the book does; if something more important has him, it comes without
+    let said = false;
+    const open = () => { if (!said) { said = true; say(); } };
+    void this.b.play("yourPlace", { onOpen: open }).then(open);
+  }
+
+  /** What the menu shows while he's holding a place. */
+  get placeHeld() { return this.s.place ? this.place.held : null; }
+  showHeldPlace() {
+    const p = this.place.held;
+    if (p) void this.showPlace({ place: p, by: p.by, gone: Date.now() - p.leftAt }, this.placeNews(p.leftAt), true);
+  }
+
+  /** "Hold my place": a line to yourself, for when you're back. The bubble takes the keyboard while it's open. */
+  askPlace() {
+    let note = "", kept = false;
+    const keep = () => {
+      kept = true;
+      const p = this.place.hold(note, Date.now());
+      const what = p.what ? `<b>${escHtml(p.what)}</b>` : p.note ? "your note" : "";
+      this.ui.hideBubble();
+      if (!what) { this.place.release(); this.ui.say("There's nothing open I can keep your place in 🤔", { ms: 2800 }); return; }
+      void this.b.play("holdPlace", undefined, { force: true });
+      this.ui.say(`Got it. I'm holding ${what} for you`, { html: true, ms: 2600 });
+    };
+    const html = `<form class="place-ask"><label for="pl-in">What's next when you're back?</label><input id="pl-in" maxlength="200" autocomplete="off" placeholder="Leave empty to just hold it"></form>`;
+    this.ui.say(html, {
+      html: true, ms: 0, key: "!place-ask", prio: PRIO.you, once: true,
+      onShow: (el) => {
+        const f = el.querySelector("form")!, inp = el.querySelector("input")!;
+        inp.value = note;
+        inp.oninput = () => { note = inp.value; };
+        f.onsubmit = (e) => { e.preventDefault(); keep(); };
+        f.onclick = (e) => e.stopPropagation(); // clicking into the field isn't waving the bubble away
+        inp.onkeydown = (e) => { if (e.key === "Escape") this.ui.hideBubble(); };
+        void invoke<boolean>("menu_focus", { take: true }).then(() => { if (!kept) inp.focus(); }).catch(() => {});
+      },
+      onHide: () => void invoke("menu_focus", { take: false }).catch(() => {}),
+      buttons: [{ label: "Hold it", primary: true, fn: () => keep() }, { label: "Never mind", fn: () => {} }],
     });
   }
 
@@ -1168,7 +1274,7 @@ export class Brain {
       fire("5", mins <= 5 && mins > 1.2, () => {
         chime();
         this.b.play("holdSign", { text: "5 min!", dur: 7 }, { force: true });
-        this.ui.say(`📅 <b>${escHtml(m.title)}</b> starts in 5 minutes`, { html: true, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), { label: "OK", fn: () => {} }] });
+        this.ui.say(`📅 <b>${escHtml(m.title)}</b> starts in 5 minutes`, { html: true, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), ...(this.s.place ? [{ label: "Hold my place", fn: () => this.askPlace() }] : []), { label: "OK", fn: () => {} }] });
       });
       fire("1", mins <= 1.2 && mins > 0, () => {
         chime();
@@ -1197,14 +1303,12 @@ export class Brain {
   // ------------------------------------------------------------------ focus
 
   /** length of the focus round now running (the state's `total` becomes the break's when it ends) */
-  private focusLen = 0;
 
   private onFocusPhase(next: string, prev: string) {
     if (next === "work" && this.noiseManual === false) this.noiseManual = null; // "off" lasts until the next round
     this.syncNoise();
     if (next === "work") {
       if (prev !== "work") this.guard.reset();
-      this.focusLen = this.focus.s.total;
       chime("up");
       this.b.play("focus", undefined, { force: true });
       const task = this.focus.s.task;
@@ -1218,14 +1322,17 @@ export class Brain {
     } else if (next === "short" || next === "long") {
       chime("down");
       this.work.focusBreak(Date.now());
-      if (prev === "work") { this.activity.count("focus"); this.activity.task(this.focus.s.task ?? "", (this.focusLen || this.s.focus.work * 60_000) / 1000); }
+      // skipped early: the minutes you did count, but it's no finished round
+      const { ms, whole } = this.focus.last;
+      if (prev === "work" && whole) this.activity.count("focus");
+      if (prev === "work" && ms >= 60_000) this.activity.task(this.focus.s.task ?? "", ms / 1000);
       this.b.mood.nudge(0.1);
       this.ui.setRing(true, 0, "", "break");
       const brk = () => this.b.play("breakTime", { text: next === "long" ? "Long break! Go for a walk 🚶" : "Break time! Stretch with me 🙆" }, { force: true });
       // a finished round earns a high five first, once you've finished your sentence (at most a minute late)
       this.atPause(() => {
         if (this.focus.s.phase !== next) return; // skipped or stopped meanwhile
-        if (prev === "work") this.play.highFive("Round done! High five ✋").then(brk); else brk();
+        if (prev === "work" && whole) this.play.highFive("Round done! High five ✋").then(brk); else brk();
       }, 60_000);
     } else if (next === "idle" && (prev === "short" || prev === "long")) {
       chime("up");
@@ -1532,7 +1639,7 @@ export class Brain {
     setTimeout(() => this.voice.say("standup", "I wrote your standup notes from yesterday 📝", {
       prio: PRIO.low,
       buttons: [
-        { label: "Copy", primary: true, fn: () => { invoke("clip_set", { text }).catch(() => {}); this.ui.say("Copied! Paste away 📋", { ms: 2000 }); } },
+        { label: "Copy", primary: true, fn: () => { invoke("clip_set", { text }).then(() => this.ui.say("Copied! Paste away 📋", { ms: 2000 }), () => this.ui.say("Another app is using the clipboard. They're in My day too", { ms: 4000 })); } },
         { label: "Show", fn: () => invoke("open_panel", { tab: "day" }) },
       ],
     }), 1200);

@@ -29,6 +29,11 @@ webview2-com = "0.39"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tga", "qoi", "pnm"] }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 rqrr = { version = "0.11.0", default-features = false }
+# PDFs taken apart and put together (filedo.rs): merge, pages, smaller pictures inside
+lopdf = { version = "0.48.0", default-features = false }
+# spreadsheets read (sheet.rs): xlsx, xls, ods; the sums are ours
+calamine = { version = "0.33", features = ["chrono"] }
+chrono = { version = "0.4", default-features = false }
 
 [dependencies.windows]
 version = "0.62"
@@ -37,6 +42,7 @@ features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_System_SystemInformation",
+  "Win32_System_Time",
   "Win32_System_Power",
   "Win32_System_RestartManager",
   "Win32_System_Console",
@@ -84,6 +90,10 @@ features = [
   "Win32_Globalization",
   "Data_Pdf",
   "Devices_Radios",
+  "Networking_Connectivity",
+  "UI_Notifications",
+  "UI_Notifications_Management",
+  "ApplicationModel",
   "Win32_System_ProcessStatus",
 ]
 

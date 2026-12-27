@@ -153,4 +153,17 @@ mod tests {
             assert!(!yours(a, t), "{a} | {t}");
         }
     }
+
+    /// Strange text never stops him (odd.rs).
+    #[test]
+    fn odd_input() {
+        let all: &[(&str, fn(&str))] = &[
+            ("network", |t| { let _ = network(t); }),
+            ("is_address", |t| { let _ = is_address(t); }),
+            ("split", |t| { let _ = split(t); }),
+        ];
+        for (name, f) in all {
+            crate::odd::each(name, f);
+        }
+    }
 }
