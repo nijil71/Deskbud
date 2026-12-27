@@ -48,6 +48,8 @@ let dragGen = 0;
 let held = false;
 let moving = false;
 let queued = false;
+/** this press moved it: a plain click must not snap it anywhere */
+let moved = false;
 
 async function snapPlace(x: number, y: number) {
   const size = await win.innerSize();
@@ -61,9 +63,10 @@ async function snapPlace(x: number, y: number) {
 }
 
 img.addEventListener("pointerdown", async (e) => {
-  if (e.button !== 0 || e.detail !== 1) return;
+  if (e.button !== 0) return; // (a pointerdown has no click count: its detail is always 0)
   img.setPointerCapture(e.pointerId);
   held = true;
+  moved = false;
   const gen = ++dragGen;
   // Win32 cursor + outerPosition are physical pixels, so mixed-DPI screens stay 1:1 with the mouse
   const [pos, cursor] = await Promise.all([win.outerPosition(), invoke<[number, number]>("get_cursor")]);
@@ -91,10 +94,24 @@ const follow = async () => {
 img.addEventListener("pointermove", (e) => {
   if (!drag) return;
   if (e.buttons === 0) { held = false; drag = null; return; }
+  moved = true;
   void follow();
 });
-const endDrag = () => { held = false; dragGen++; drag = null; queued = false; };
-img.addEventListener("pointerup", endDrag);
+const endDrag = () => {
+  if (!held && !drag) return; // lostpointercapture follows every pointerup
+  held = false; dragGen++; drag = null; queued = false;
+};
+/** Letting go: a last move, so a fast drag ends where the mouse did and not a step behind. */
+const drop = async () => {
+  const d = moved ? drag : null;
+  endDrag();
+  if (!d) return;
+  const gen = dragGen;
+  const cursor = await invoke<[number, number]>("get_cursor");
+  const next = await snapPlace(cursor[0] - d.dx, cursor[1] - d.dy);
+  if (gen === dragGen) await win.setPosition(new PhysicalPosition(Math.round(next.x), Math.round(next.y)));
+};
+img.addEventListener("pointerup", () => void drop());
 img.addEventListener("pointercancel", endDrag);
 img.addEventListener("lostpointercapture", endDrag);
 
