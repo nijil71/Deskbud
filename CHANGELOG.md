@@ -27,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Say no to Claude from your phone and tell it what to do instead: reply to its permission request.
 - Screenshots on your phone come with buttons: a new one, each screen, and the buttons of a question that's open on the PC.
 - Phone assistant: "open gmail on brave and send me a screenshot", "open vs code on screen 2", "what tabs are open in chrome", "how much claude usage is left".
+- Focus tab: four circular timer faces (dotted radial, sweeping arc, liquid wave, breathing rings) and a Dark / Paper dial. Deskbud remembers the face and surface you pick.
 - Small panel motions: a sliding tab pill, copy icons that blur into a check, rows that collapse when deleted, hold-to-clear on destructive buttons, a shake on rejected input, and quicker tooltips once you've seen one. His right-click More list can open beside the menu, and a safe-triangle keeps it open while you move toward it.
 - Richer Allow / Deny previews: file edits show a short old → new snippet, and shell commands still show in full with scrolling.
 - Claude plan usage also shows this session's cost and context-window use when Claude Code's status line sends them.
