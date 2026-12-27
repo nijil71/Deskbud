@@ -231,7 +231,7 @@ try {
   await open("panel.html#news", { data: "full" }, 760, 620, "!!document.querySelector('#stories')");
   check("tabs: switching quickly never shows the wrong page", await js(`(async () => {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), p = [];
-    const own = { focus: ".big-ring", notes: "#nt", news: "#stories", day: ".day-nav,.empty-day", clipboard: "#cq", phone: ".card", launcher: "#lq", "settings:basics": ".sset" };
+    const own = { focus: ".focus-dial", notes: "#nt", news: "#stories", day: ".day-nav,.empty-day", clipboard: "#cq", phone: ".card", launcher: "#lq", "settings:basics": ".sset" };
     for (const a of Object.keys(own)) for (const b of Object.keys(own)) {
       if (a === b) continue;
       window.__fire("tab", a); await sleep(0); window.__fire("tab", b); await sleep(b === "day" ? 250 : 60);
