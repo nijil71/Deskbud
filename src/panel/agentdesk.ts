@@ -3,10 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { icon } from "../shared/icons";
 import { collapseAway, copySwap, flashCopied, mountPill } from "./micro-ui";
+import { applyInboxFold, bindInboxChill, mountOdos, odoHtml, setOdo } from "./motion-ui";
 import {
   AttentionInbox, agentLabel, fmtWait, inboxFrom, type AgentEvent, type AttentionRow, type PermHint,
 } from "../services/agents";
-import { dayKey, statsForDay, type AgentDayStats } from "../services/agentday";
+import { dayKey, fmtLongest, statsForDay, type AgentDayStats } from "../services/agentday";
 import { dayCardPng, dayCardSvg, normalizeDayCardTheme, type DayCardTheme } from "../comic/daycard";
 import type { Settings } from "../shared/settings";
 import { refreshCustomCharacters } from "../shared/characters";
@@ -111,7 +112,7 @@ function rowHtml(r: AttentionRow, now: number) {
   const dismiss = r.state !== "waiting" || !r.permId
     ? `<button class="mini ag-dismiss" data-key="${esc(r.key)}" title="Dismiss">${icon("x")}</button>`
     : "";
-  return `<article class="ag-row" data-key="${esc(r.key)}" data-state="${r.state}">
+  return `<article class="ag-row" data-key="${esc(r.key)}" data-state="${r.state}" style="--i:${0}">
     <div class="ag-main">
       <div class="ag-top">
         <span class="ag-tag">${esc(agentLabel(r.agent))}</span>
@@ -168,6 +169,37 @@ async function currentStats(preview?: boolean): Promise<AgentDayStats> {
   return statsForDay(log.length ? log : events, day, cost);
 }
 
+function liveStatsHtml(stats: AgentDayStats) {
+  const approvals = String(stats.allowed + stats.denied);
+  const longest = fmtLongest(stats.longestRunMs);
+  const cost = stats.costUsd != null ? (stats.costUsd < 0.01 ? `$${stats.costUsd.toFixed(3)}` : `$${stats.costUsd.toFixed(2)}`) : "—";
+  return `<div class="adc-live" id="adcLive">
+    <div><b data-stat="tasks">${odoHtml(String(stats.tasksFinished))}</b><small>tasks finished</small></div>
+    <div><b data-stat="appr">${odoHtml(approvals)}</b><small>approvals handled</small></div>
+    <div><b data-stat="long">${odoHtml(longest)}</b><small>longest run</small></div>
+    <div><b data-stat="cost">${odoHtml(cost)}</b><small>session cost</small></div>
+  </div>`;
+}
+
+function paintLiveStats(host: HTMLElement, stats: AgentDayStats, roll: boolean) {
+  const live = host.querySelector("#adcLive") as HTMLElement | null;
+  if (!live) return;
+  const approvals = String(stats.allowed + stats.denied);
+  const longest = fmtLongest(stats.longestRunMs);
+  const cost = stats.costUsd != null ? (stats.costUsd < 0.01 ? `$${stats.costUsd.toFixed(3)}` : `$${stats.costUsd.toFixed(2)}`) : "—";
+  const put = (key: string, text: string) => {
+    const el = live.querySelector<HTMLElement>(`[data-stat="${key}"]`);
+    if (!el) return;
+    if (roll) setOdo(el, text);
+    else { el.innerHTML = odoHtml(text); }
+  };
+  put("tasks", String(stats.tasksFinished));
+  put("appr", approvals);
+  put("long", longest);
+  put("cost", cost);
+  if (!roll) mountOdos(live);
+}
+
 async function paintCard(host: HTMLElement, S: Settings, preview?: boolean) {
   await refreshCustomCharacters();
   const stats = await currentStats(preview);
@@ -178,6 +210,13 @@ async function paintCard(host: HTMLElement, S: Settings, preview?: boolean) {
   host.innerHTML = svg;
   host.dataset.svg = svg;
   host.dataset.theme = normalizeDayCardTheme(S.agentCardTheme);
+  const card = host.closest(".ag-card") ?? host.parentElement;
+  if (card && !card.querySelector("#adcLive")) {
+    host.insertAdjacentHTML("beforebegin", liveStatsHtml(stats));
+    mountOdos(card);
+  } else if (card) {
+    paintLiveStats(card as HTMLElement, stats, true);
+  }
 }
 
 function tickWaits(root: ParentNode) {
@@ -193,11 +232,16 @@ export function agentDeskHtml(S: Settings) {
   const theme = normalizeDayCardTheme(S.agentCardTheme);
   return `
     <section class="card ag-inbox" id="agInbox">
-      <h3>${icon("terminal")} Needs attention</h3>
-      <div id="agBody"><p class="muted">Looking…</p></div>
+      <h3>${icon("terminal")} Needs attention
+        <span class="ag-chill"><span>Chill mode</span><label class="switch" title="Tuck the inbox away"><input type="checkbox" id="agChill" role="switch" aria-label="Chill mode"><i></i></label></span>
+      </h3>
+      <div class="ag-fold" id="agFold">
+        <div class="ag-fold-in"><div id="agBody"><p class="muted">Looking…</p></div></div>
+        <div class="ag-tucked"><span class="ag-tucked-lab">${icon("leaf")}<span class="ag-tuck-n">0 items tucked away</span></span></div>
+      </div>
     </section>
     <section class="card ag-card" id="agCard">
-      <h3>${icon("sparkles")} Agent day card</h3>
+      <h3>${icon("calendar")} Agent day card</h3>
       ${cardChrome(theme)}
       <div class="adc-frame" id="adcFrame"><div class="muted">Drawing…</div></div>
     </section>`;
@@ -215,12 +259,19 @@ export async function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): Promi
   const frame = view.querySelector("#adcFrame") as HTMLElement | null;
   if (!body || !frame) return () => {};
 
+  const inboxCard = view.querySelector("#agInbox") as HTMLElement | null;
   const paintInbox = () => {
     const rows = box.rows();
     body.innerHTML = inboxHtml(rows, Date.now(), hooksOn);
     body.querySelector("#agDev")?.addEventListener("click", () => o.openDev());
     bindRows(body, o, paintInbox);
+    if (inboxCard) {
+      const n = inboxCard.querySelector(".ag-tuck-n");
+      if (n) n.textContent = rows.length === 1 ? "1 item tucked away" : `${rows.length} items tucked away`;
+      applyInboxFold(inboxCard, rows.length);
+    }
   };
+  if (inboxCard) bindInboxChill(inboxCard, () => box.rows().length);
 
   paintInbox();
   await paintCard(frame, S, o.preview);

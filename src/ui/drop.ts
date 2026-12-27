@@ -24,6 +24,7 @@ import { icon } from "../shared/icons";
 import { ocrFile } from "./ocr";
 import type { Shelf } from "./shelf";
 import { phoneReady, sendFilesToPhone, sendNoteToPhone } from "../services/phone";
+import { playDropFx } from "./dropfx";
 
 const ic = (n: string) => icon(n, `i ie ie-${n}`);
 
@@ -94,6 +95,9 @@ export async function setupDrop(b: Buddy, ui: Overlay, onTouch: () => void, s?: 
     onTouch();
     const d = await read(dt);
     if (!d) { if (b.actionName === "eager") b.stop(); return; }
+    const stage = document.getElementById("stage") ?? document.body;
+    const names = d.paths.length ? d.paths : [d.name || d.url || "file"];
+    playDropFx(stage, names, stage);
     // Shift-drop: straight onto the shelf, no questions
     if (e.shiftKey && shelf && d.paths.length) { void shelf.add(holdable(d)); return; }
     const isFile = !!d.path && d.kind !== "folder";

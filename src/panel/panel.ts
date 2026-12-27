@@ -38,6 +38,8 @@ import { devServers, portName, portQuery, type Listener } from "../services/port
 import { weekKey } from "../services/hearing";
 import { addPhoneLog, loadPhoneLog, removePhoneLog, clearPhoneLog, PHONE_LOG_EVENT } from "../shared/phonelog";
 import { bindHold, collapseAway, copySwap, flashCopied, mountPill, mountTips, shake, type PillHandle } from "./micro-ui";
+import { bindRouter, dustAway, mountOdos, odoHtml, routerHtml, setOdo } from "./motion-ui";
+import { playDropFx } from "../ui/dropfx";
 import { bindPatient, bindScrollFade, flashBtn, showUndoToast, slideView } from "./polish-ui";
 import { durationInRange, normalizeHex, parseDuration, slideDir, undoPush, undoRestore, type UndoSlot } from "../shared/polish";
 import { mountFocusDial } from "./focusdial";
@@ -568,7 +570,7 @@ async function notes() {
       body.onblur = keep;
       (card.querySelector("[data-del]") as HTMLElement).onclick = async () => {
         clearTimeout(t);
-        await collapseAway(card);
+        await dustAway(card);
         let slot: UndoSlot<Note> | null = null;
         await change((l) => {
           const i = l.findIndex((x) => x.id === id);
@@ -629,7 +631,7 @@ async function clipboard() {
         const el = e.target as HTMLElement;
         if (el.closest("[data-del]")) {
           const index = all.indexOf(t);
-          await collapseAway(li);
+          await dustAway(li);
           await invoke("clip_remove", { text: t });
           draw();
           showUndoToast(async () => {
@@ -666,7 +668,10 @@ async function clipboard() {
   $<HTMLInputElement>("#cq").onkeydown = (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); $<HTMLElement>("#cl .clip")?.focus(); }
   };
-  bindHold($<HTMLButtonElement>("#cc"), () => { void invoke("clip_remove", { text: null }).catch(() => {}).then(() => draw()); }, "Hold to clear recent copies. Pinned clips stay.");
+  bindHold($<HTMLButtonElement>("#cc"), () => {
+    const rows = $$("#cl .clip:not(.pinned)");
+    void Promise.all(rows.map((r) => dustAway(r))).then(() => invoke("clip_remove", { text: null }).catch(() => {})).then(() => draw());
+  }, "Hold to clear recent copies. Pinned clips stay.");
   $<HTMLInputElement>("#cq").focus();
   listen("clipboard", () => draw()).then((u) => cleanup.push(u));
   draw();
@@ -890,11 +895,13 @@ async function phone() {
     </section>
     <section class="card">
       <h3 class="ph-h">${icon("upload")} Files and photos</h3>
+      <div class="drop-wrap" id="phdropwrap">
       <button class="ph-drop" id="phdrop" type="button">
         <span class="ph-drop-ic">${icon("upload")}</span>
         <b>Drop files here, or choose them</b>
         <small>Up to 50 MB each. Photos go as files, so they keep full quality.</small>
       </button>
+      </div>
       <ul class="list ph-files" id="phfiles"></ul>
       <div class="row gap ph-fbar" id="phfbar"><span class="grow muted" id="phfsum"></span><button class="btn" id="phfclear">Clear</button><button class="btn primary" id="phfsend">${icon("send")}Send</button></div>
     </section>
@@ -991,8 +998,21 @@ async function phone() {
   };
   $("#phfsend").onclick = () => void phoneSendFiles();
   $("#phfclear").onclick = () => { if (!phoneFilesBusy) { phoneFiles = []; phoneDrawFiles?.(); } };
-  phoneTake = (paths) => void phoneQueue(paths);
+  phoneTake = (paths) => {
+    playDropFx(drop, paths, drop.parentElement ?? drop);
+    void phoneQueue(paths);
+  };
   phoneDragging = (on) => drop.classList.toggle("over", on);
+  if (isPreview()) {
+    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+    drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+    drop.addEventListener("drop", (e) => {
+      e.preventDefault();
+      drop.classList.remove("over");
+      const names = [...(e.dataTransfer?.files ?? [])].map((f) => f.name);
+      playDropFx(drop, names.length ? names : ["holiday-photos.zip"], drop.parentElement ?? drop);
+    });
+  }
   phoneDrawFiles();
 
   // ---- recent, both ways
@@ -1147,11 +1167,12 @@ async function day() {
     <section class="card">
       <h3>${icon("clock")} At a glance</h3>
       <div class="stats four">
-        <div><b>${fmtDur(d.active)}</b><small>at the desk</small></div>
-        <div><b>${d.first >= 0 ? fmtMin(d.first) : "–"}</b><small>first seen</small></div>
-        <div><b>${d.calls}${d.callSec ? ` <em>${fmtDur(d.callSec)}</em>` : ""}</b><small>calls</small></div>
-        <div><b>${d.focus} / ${d.breaks}</b><small>focus / breaks</small></div>
+        <div><b>${odoHtml(fmtDur(d.active))}</b><small>at the desk</small></div>
+        <div><b>${d.first >= 0 ? odoHtml(fmtMin(d.first)) : "–"}</b><small>first seen</small></div>
+        <div><b>${odoHtml(String(d.calls))}${d.callSec ? ` <em>${odoHtml(fmtDur(d.callSec))}</em>` : ""}</b><small>calls</small></div>
+        <div><b>${odoHtml(`${d.focus} / ${d.breaks}`)}</b><small>focus / breaks</small></div>
       </div>
+      ${routerHtml(d.apps, d.cats)}
       ${apps.length ? `<div class="bars">${apps.map(([n, s, sub]) => `
         <div class="bar"><span class="grow">${esc(n)}</span><i style="--w:${Math.round((s / maxApp) * 100)}%"></i><b>${fmtDur(s)}</b>${sub ? `<small class="bar-sub">${sub}</small>` : ""}</div>`).join("")}</div>`
         : `<p class="muted">Nothing yet today.</p>`}
@@ -1183,6 +1204,14 @@ async function day() {
   $("#copen").onclick = () => invoke("shell_open", { target: lastSaved ? lastSaved.replace(/[\\/][^\\/]+$/, "") : "shell:My Pictures" }).catch(() => toast("Couldn't open the folder"));
   $("#scopy").onclick = () => copyText($<HTMLTextAreaElement>("#sup").value, "Copied. Paste it in your standup", $("#scopy"));
   bindPrivacy(d.day);
+  bindRouter(view);
+  mountOdos(view);
+  if (isPreview() && new URLSearchParams(location.search).get("tick") === "1") {
+    window.setTimeout(() => {
+      const b = view.querySelector<HTMLElement>(".stats.four b");
+      if (b) setOdo(b, fmtDur(d.active + 60));
+    }, 400);
+  }
 }
 let lastSaved = "";
 
@@ -1219,10 +1248,10 @@ function week(H: History) {
     <section class="card">
       <h3>${icon("clock")} At a glance</h3>
       <div class="stats four">
-        <div><b>${fmtDur(w.active)}${deltaEl}</b><small>at the desk</small></div>
-        <div><b>${w.days ? fmtDur(w.active / w.days) : "–"}</b><small>per workday</small></div>
-        <div><b>${w.calls}${w.callSec ? ` <em>${fmtDur(w.callSec)}</em>` : ""}</b><small>calls</small></div>
-        <div><b>${w.focus} / ${w.breaks}</b><small>focus / breaks</small></div>
+        <div><b>${odoHtml(fmtDur(w.active))}${deltaEl}</b><small>at the desk</small></div>
+        <div><b>${w.days ? odoHtml(fmtDur(w.active / w.days)) : "–"}</b><small>per workday</small></div>
+        <div><b>${odoHtml(String(w.calls))}${w.callSec ? ` <em>${odoHtml(fmtDur(w.callSec))}</em>` : ""}</b><small>calls</small></div>
+        <div><b>${odoHtml(`${w.focus} / ${w.breaks}`)}</b><small>focus / breaks</small></div>
       </div>
       <div class="wk-chart" role="img" aria-label="Time at the desk each day">
         ${keys.map((k, i) => {
@@ -1271,6 +1300,7 @@ function week(H: History) {
     };
   }
   bindPrivacy();
+  mountOdos(view);
 }
 
 /** My day's rows: [app, seconds, the line under it (escaped html) or ""] */
@@ -1683,7 +1713,7 @@ async function settings() {
         <div class="looks" id="chars">
           ${allCharacters().map((c) => `<button class="look ${S.character === c.id ? "on" : ""}" data-char="${esc(c.id)}" aria-pressed="${S.character === c.id}">${c.thumb ? `<img class="char-thumb" alt="" src="${charThumbSrc(c.thumb)}">` : ""}<span>${esc(c.name)}</span></button>`).join("")}
         </div>
-        <div class="pack-drop" id="ch-drop">
+        <div class="pack-drop drop-wrap" id="ch-drop">
           <span>${icon("upload")} Drop a folder, .zip, or skin .json</span>
           <div class="skin-acts">
             <button type="button" class="btn" id="ch-folder">Import folder</button>
@@ -2080,7 +2110,11 @@ async function settings() {
       sayImport(String(e).replace(/^Error:\s*/, "") || "That isn't a character pack.", true);
     }
   };
-  packTake = (paths) => { if (paths[0]) void importPath(paths[0]); };
+  packTake = (paths) => {
+    const zone = document.getElementById("ch-drop");
+    if (zone) playDropFx(zone, paths, zone);
+    if (paths[0]) void importPath(paths[0]);
+  };
   packDragging = (on) => document.getElementById("ch-drop")?.classList.toggle("over", on);
   $("#ch-folder").onclick = async () => {
     const path = await invoke<string>("characters_pick_folder").catch(() => "");
