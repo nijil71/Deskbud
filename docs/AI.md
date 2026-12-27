@@ -65,6 +65,7 @@ API keys are never stored in Deskbud's settings. Each is encrypted with Windows 
 - **Do one thing, then show me.** “Open gmail on brave and send me a screenshot”, “open vs code on screen 2”.
 - **Click by name.** “click allow”, “press escape”, “close the gmail tab”, in the window in front.
 - **Type.** “type yes and enter”, “in the text box type yes”, “type run the tests in claude and send it”. The words go in as you wrote them, on the PC's screen, so it has to be unlocked. “In claude” is the chat that's open in the Claude app or VS Code; `claude: …` starts a run of its own instead.
+- **Write to a Claude session.** `/sessions` shows the sessions running in the Claude app as buttons (🟢 working, ⚪ idle, 🟡 needs you). Tap one and reply with your message: he opens that session on the PC, types it and sends it. Only a reply to a message that names a session goes there; everything else you send means what it always did. He checks that the app shows the right session before typing and again before Enter, and sends nothing when there's a draft in the box, when Claude is waiting for an answer there, or when the PC is locked (a session that stopped and waits for your phone gets it even then). Text only, and not sessions in a terminal or an editor. The list is read from `~/.claude/sessions`, on this PC; Claude Code doesn't document it, so an update of it may break this.
 - **Ask what's open.** “What tabs are open in chrome?”, “how much claude usage is left?” (or `/usage`).
 
 ## Safety rules for the phone assistant

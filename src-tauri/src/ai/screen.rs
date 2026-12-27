@@ -612,6 +612,48 @@ fn write(h: isize, words: &str, send: bool, spot: Spot, lead: Lead) -> Did {
     Did::Done("Typed it.".into())
 }
 
+/// Bring this window up, for another part of the phone assistant.
+pub(super) fn to_front(h: isize) -> Result<(), String> {
+    in_front(h).map_err(|e| format!("{e} Nothing was sent."))
+}
+/// Words sent in the Claude app's message box, all or nothing: only into an empty box, and Enter only
+/// while `still` says it's the same session. An error says what happened to them.
+pub(super) fn send_in_claude(h: isize, words: &str, still: &dyn Fn() -> bool) -> Result<(), String> {
+    // two sessions side by side: which box is whose can't be told
+    if ui::boxes_named(h, "Prompt") > 1 {
+        return Err("The Claude app shows more than one session side by side, so I can't tell which box is the right one. Nothing was sent.".into());
+    }
+    enter(h, Spot::Claude).map_err(|e| format!("{e} Nothing was sent."))?;
+    if ui::focused_value().is_some_and(|v| !v.trim().is_empty()) {
+        return Err("There's something in that session's message box already, so I left it alone. Nothing was sent.".into());
+    }
+    if !still() {
+        return Err("The Claude app went to another session just now. Nothing was sent.".into());
+    }
+    // (a last word like @name or /name opens a list, and Enter would pick from it: a space closes it)
+    let last = words.split_whitespace().last().unwrap_or_default();
+    let all = if last.starts_with(['@', '/']) { format!("{words} ") } else { words.to_string() };
+    ui::words(&all).map_err(|e| format!("I couldn't type it: {e}"))?;
+    std::thread::sleep(Duration::from_millis(250));
+    let shows = |v: String| if flat(words).is_empty() { v.contains(words.trim()) } else { flat(&v).contains(&flat(words)) };
+    if !ui::focused_value().is_some_and(shows) {
+        return Err("I typed it, but the box doesn't show it right, so I didn't send it. It's still in the box.".into());
+    }
+    if crate::win::foreground_hwnd() != h || !still() {
+        return Err("I typed it, but the window changed, so I didn't send it. It's still in the box.".into());
+    }
+    ui::keys("enter");
+    *TYPED.lock().unwrap() = None;
+    // it's gone from the box once it's sent
+    for _ in 0..12 {
+        if ui::focused_value().is_none_or(|v| v.trim().is_empty()) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Err("I typed it and pressed Enter, but it's still in the box, so it may not have gone. Have a look?".into())
+}
+
 fn flat(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
 }

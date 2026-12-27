@@ -559,7 +559,7 @@ fn commands(c: &Cfg, agent: bool) -> Vec<Value> {
         v.push(one("claude", "What Claude Code is doing right now"));
     }
     if agent && c.handoff {
-        v.extend([one("screenshot", "What's on the PC's screen"), one("usage", "How much Claude usage is left"), one("pc", "What I can change on the PC"), one("cancel", "Stop what I'm doing"), one("help", "Things to ask me")]);
+        v.extend([one("sessions", "Write to one of your Claude sessions"), one("screenshot", "What's on the PC's screen"), one("usage", "How much Claude usage is left"), one("pc", "What I can change on the PC"), one("cancel", "Stop what I'm doing"), one("help", "Things to ask me")]);
     }
     v
 }
@@ -639,6 +639,8 @@ struct Waiting {
     /// when Telegram says it was sent (Unix seconds): only what you send after it is a reply
     sent: i64,
     html: String,
+    /// Claude Code's id for the session
+    session: String,
 }
 
 static REPLIES: Mutex<Vec<Waiting>> = Mutex::new(Vec::new());
@@ -870,36 +872,57 @@ fn to_claude(c: &Cfg, m: &Value, text: &str) -> bool {
             true
         }
         Route::To(msg) => {
-            let Some(w) = REPLIES.lock().unwrap().iter().find(|w| w.msg == msg).cloned() else {
-                say("Claude isn't waiting on that one any more, so this didn't reach it.");
-                return true;
-            };
-            if text.is_empty() {
-                say("I can only pass text on to Claude. Type what you want it to do.");
-                return true;
-            }
-            // its hook must still be there to hear it
-            if !crate::inbox::reply_alive(&w.id) {
-                take_reply(&w.id);
-                finish_reply(c, &w, "⏹ Claude stopped waiting: it was stopped on the PC.");
-                say("That session had stopped waiting, so this didn't reach Claude.");
-                return true;
-            }
-            if take_reply(&w.id).is_none() {
-                say("Claude isn't waiting on that one any more, so this didn't reach it.");
-                return true;
-            }
-            if let Err(e) = crate::inbox::answer(&w.id, &format!("say:{text}")) {
-                set_err(&e);
-                finish_reply(c, &w, "⚠️ Couldn't pass your reply on, so Claude stopped.");
-                say("Couldn't pass that on to Claude.");
-                return true;
-            }
-            ack(c, m);
-            finish_reply(c, &w, "📱 You replied. Claude is on it.");
+            pass_on(c, m, msg, text);
             true
         }
     }
+}
+
+/// Your words to the session waiting on this phone message: how it went is said there.
+fn pass_on(c: &Cfg, m: &Value, msg: i64, text: &str) -> bool {
+    let say = |t: &str| {
+        let _ = api(&c.token, "sendMessage", json!({ "chat_id": c.chat, "text": t, "reply_parameters": { "message_id": m["message_id"], "allow_sending_without_reply": true } }), 20);
+    };
+    let Some(w) = REPLIES.lock().unwrap().iter().find(|w| w.msg == msg).cloned() else {
+        say("Claude isn't waiting on that one any more, so this didn't reach it.");
+        return false;
+    };
+    if text.is_empty() {
+        say("I can only pass text on to Claude. Type what you want it to do.");
+        return false;
+    }
+    // its hook must still be there to hear it
+    if !crate::inbox::reply_alive(&w.id) {
+        take_reply(&w.id);
+        finish_reply(c, &w, "⏹ Claude stopped waiting: it was stopped on the PC.");
+        say("That session had stopped waiting, so this didn't reach Claude.");
+        return false;
+    }
+    if take_reply(&w.id).is_none() {
+        say("Claude isn't waiting on that one any more, so this didn't reach it.");
+        return false;
+    }
+    if let Err(e) = crate::inbox::answer(&w.id, &format!("say:{text}")) {
+        set_err(&e);
+        finish_reply(c, &w, "⚠️ Couldn't pass your reply on, so Claude stopped.");
+        say("Couldn't pass that on to Claude.");
+        return false;
+    }
+    ack(c, m);
+    finish_reply(c, &w, "📱 You replied. Claude is on it.");
+    true
+}
+
+/// For a session you picked by name (ai/sessions.rs): when it stopped and waits for your phone, your
+/// words go that way, which works with the PC locked. None: it isn't waiting; false: it didn't get there.
+pub(crate) fn reply_to_session(m: &Value, session: &str, text: &str) -> Option<bool> {
+    let c = cfg()?;
+    let Some(w) = REPLIES.lock().unwrap().iter().find(|w| !session.is_empty() && w.session == session).cloned() else { return None };
+    // (its hook went away: it's an ordinary session again)
+    if !crate::inbox::reply_alive(&w.id) {
+        return None;
+    }
+    Some(pass_on(&c, m, w.msg, text))
 }
 
 // ---------------------------------------------------------------- questions with buttons
@@ -1290,8 +1313,8 @@ fn send_reply(c: &Cfg, v: &Value) {
             set_err("");
             let msg = m["message_id"].as_i64().unwrap_or(0);
             let sent = m["date"].as_i64().unwrap_or(0);
-            REPLIES.lock().unwrap().push(Waiting { id, msg, sent, html });
             let session = s("session");
+            REPLIES.lock().unwrap().push(Waiting { id, msg, sent, html, session: session.clone() });
             let mut r = REPLIED.lock().unwrap();
             r.retain(|(_, t)| t.elapsed() < Duration::from_secs(60));
             r.push((session, Instant::now()));
@@ -1391,6 +1414,7 @@ fn on_callback(c: &Cfg, q: &Value) {
         finish_reply(c, &w, "⏹ You let it stop.");
         return;
     }
+    if crate::ai::sessions::on_callback(q) { return; }
     if crate::ai::agent::on_callback(q) { return; }
     // one of Claude's own questions
     if let Some((at, opt, id)) = q["data"].as_str().and_then(parse_pick) {
@@ -1642,6 +1666,10 @@ fn receive(c: &Cfg, m: &Value) {
     let text = m["text"].as_str().unwrap_or_default().trim();
     // in your own words, to one of the questions with buttons
     if wrote_back(c, m, text) {
+        return;
+    }
+    // a reply to a message that names one of your sessions ("/sessions"): that one's, whatever it says
+    if c.handoff && crate::ai::sessions::on_reply(m) {
         return;
     }
     // a reply to Claude, while a finished session waits for one

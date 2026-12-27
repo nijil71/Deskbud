@@ -3472,9 +3472,23 @@ pub(super) mod ui {
         said_by(&unsafe { auto()?.ElementFromPoint(windows::Win32::Foundation::POINT { x, y }) }.ok()?)
     }
     /// Pressed without the mouse or bringing the window up.
-    #[cfg(test)]
     pub fn invoke(e: &IUIAutomationElement) -> bool {
         unsafe { e.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).is_ok_and(|p| p.Invoke().is_ok()) }
+    }
+    /// The addresses of the pages you can see in this window.
+    pub fn addresses(hwnd: isize) -> Vec<String> {
+        let Some((a, w)) = root(hwnd) else { return vec![] };
+        unsafe { of_type(&a, &w, UIA_DocumentControlTypeId) }.iter().filter(|d| !unsafe { d.CurrentIsOffscreen() }.is_ok_and(|b| b.as_bool())).filter_map(value).collect()
+    }
+    /// Press the link number `n` of those that fit (its words, where it goes if it says). false: there's none.
+    pub fn press_link(hwnd: isize, n: usize, fits: &dyn Fn(&str, &str) -> bool) -> bool {
+        let Some((a, w)) = root(hwnd) else { return false };
+        unsafe { of_type(&a, &w, UIA_HyperlinkControlTypeId) }.iter().filter(|e| fits(&nm(e), &value(e).unwrap_or_default())).nth(n).is_some_and(invoke)
+    }
+    /// How many boxes you can see with exactly this name.
+    pub fn boxes_named(hwnd: isize, name: &str) -> usize {
+        let Some((a, w)) = root(hwnd) else { return 0 };
+        unsafe { of_type(&a, &w, UIA_EditControlTypeId).iter().filter(|e| nm(e).eq_ignore_ascii_case(name) && !e.CurrentIsOffscreen().is_ok_and(|b| b.as_bool())).count() }
     }
     pub fn focused_dialog() -> Option<String> {
         said_by(&unsafe { auto()?.GetFocusedElement() }.ok()?)
@@ -3617,9 +3631,20 @@ pub(super) mod ui {
             }
             let Some((a, w)) = root(hwnd) else { return false };
             let boxes: Vec<(String, i32, IUIAutomationElement)> = unsafe {
-                // on a web page only the page's own boxes: the address bar isn't one of them
-                let from = page(&a, &w).filter(|d| d.CurrentFrameworkId().is_ok_and(|f| ["chrome", "gecko"].contains(&f.to_string().to_lowercase().as_str()))).unwrap_or(w);
-                of_type(&a, &from, UIA_EditControlTypeId)
+                // on a web page only the page's own boxes: the address bar isn't one of them. (An app can
+                // have an empty page lying over its real one: the first that has boxes, then.)
+                let web = |d: &IUIAutomationElement| d.CurrentFrameworkId().is_ok_and(|f| ["chrome", "gecko"].contains(&f.to_string().to_lowercase().as_str()));
+                let found = if page(&a, &w).is_some_and(|d| web(&d)) {
+                    of_type(&a, &w, UIA_DocumentControlTypeId)
+                        .into_iter()
+                        .filter(|d| web(d) && !d.CurrentIsOffscreen().is_ok_and(|b| b.as_bool()))
+                        .map(|d| of_type(&a, &d, UIA_EditControlTypeId))
+                        .find(|l| !l.is_empty())
+                        .unwrap_or_default()
+                } else {
+                    of_type(&a, &w, UIA_EditControlTypeId)
+                };
+                found
                     .into_iter()
                     .filter(|e| !e.CurrentIsOffscreen().is_ok_and(|b| b.as_bool()) && !e.CurrentIsPassword().is_ok_and(|b| b.as_bool()) && e.CurrentIsEnabled().is_ok_and(|b| b.as_bool()))
                     .filter(|e| !e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).is_ok_and(|p| p.CurrentIsReadOnly().is_ok_and(|r| r.as_bool())))

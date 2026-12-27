@@ -44,6 +44,7 @@ pub mod point;
 pub mod provider;
 pub mod reword;
 pub mod screen;
+pub mod sessions;
 mod sherpa;
 mod tasks;
 pub mod textfx;

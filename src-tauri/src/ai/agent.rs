@@ -183,7 +183,15 @@ pub fn on_message(m: &Value) -> bool {
         return true;
     }
     if !enabled() {
+        if text.starts_with("/sessions") {
+            reply_to(m, "That needs the phone assistant: send /agent on first.");
+            return true;
+        }
         return false;
+    }
+    if super::sessions::asked(text) {
+        super::sessions::show(m);
+        return true;
     }
     if text == "/watches" {
         reply_to(m, &watches_text());
@@ -380,6 +388,17 @@ enum Job {
     Msg(Value, u64),
     /// a button you picked ("which note?")
     Do(Act),
+    /// something that uses the PC's screen, in its turn (GEN: a "cancel" since drops it)
+    Turn(Box<dyn FnOnce() + Send>, u64),
+}
+
+/// Do this on the PC after what's being done there now.
+pub(super) fn in_turn(f: Box<dyn FnOnce() + Send>) {
+    if cfg!(test) {
+        return f();
+    }
+    QUEUED.fetch_add(1, Ordering::SeqCst);
+    let _ = worker().send(Job::Turn(f, GEN.load(Ordering::SeqCst)));
 }
 
 fn worker() -> &'static mpsc::Sender<Job> {
@@ -392,6 +411,15 @@ fn worker() -> &'static mpsc::Sender<Job> {
                     Job::Msg(m, gen) => {
                         if gen == GEN.load(Ordering::SeqCst) {
                             handle(&m, gen);
+                        } else {
+                            log("dropped (cancelled)");
+                        }
+                        QUEUED.fetch_sub(1, Ordering::SeqCst);
+                    }
+                    Job::Turn(f, gen) => {
+                        if gen == GEN.load(Ordering::SeqCst) {
+                            let _typing = Typing::start();
+                            f();
                         } else {
                             log("dropped (cancelled)");
                         }
@@ -2452,6 +2480,7 @@ const HELP: &str = "Ask me in your own words, by text or voice note. For example
 • screenshot, screenshot of screen 2, screenshot of chrome\n\
 • click save, press escape, close the gmail tab\n\
 • type yes and enter, type run the tests in claude and send it\n\
+• /sessions: pick one of your Claude sessions and write to it\n\
 • how much claude usage is left? (or /usage)\n\
 • battery\n\
 • what did I copy?\n\
@@ -4381,6 +4410,9 @@ fn watches_text() -> String {
 
 pub(super) fn say(m: &Value, text: &str) {
     reply_to(m, text);
+}
+pub(super) fn say_with(m: &Value, text: &str, buttons: Value) {
+    reply_with(m, text, Some(buttons));
 }
 
 pub(super) fn choose_claude_project(m: &Value, question: &str, picks: Vec<(String, String, String)>) {
