@@ -32,6 +32,8 @@ html, body {
   transform: translate(calc(var(--x) - 50%), calc(var(--y) - 100%)) scale(var(--mz, 1));
   transition: opacity .12s ease-out, transform .22s cubic-bezier(.3,1.35,.55,1);
 }
+/* while the menu is open: out of the way, and back when it closes */
+.bubble.under-menu { opacity: 0; visibility: hidden; transition: opacity .1s ease-out, visibility 0s .1s; }
 .bubble::after {
   content: ""; position: absolute; left: calc(50% + var(--tx, 0px)); bottom: -9px; width: 14px; height: 14px;
   background: var(--ui-bg); border-right: 2.5px solid var(--ui-line); border-bottom: 2.5px solid var(--ui-line);
