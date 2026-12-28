@@ -45,6 +45,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Built-in characters. Settings → Buddy can switch Default Deskbud for Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Those six are drawn on the live rig, with their own hair, clothes, neck, sleeves and shoes.
 
 ### Fixed
+- The "1 finished" pill and the agent inbox beside him no longer cover his right-click menu, a bubble with buttons, or run off the edge of the screen.
 - Clear the shelf once and it stays cleared. A file from your phone, or one you were holding, no longer comes back as a new download, and nothing you cleared returns after a restart.
 - A file that something else is holding for a moment (OneDrive, an antivirus) is moved or renamed once it's free. If that doesn't work, it stays where it was, never in both places.
 - He no longer snaps when one animation ends and the next begins. His arms and legs now travel there: after a landing, after holding something up, after nearly everything he does.

@@ -22,7 +22,7 @@ w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
 };
 
 const stage = document.getElementById("stage")!;
-const SCENE_H = 720, BAR = 44, X = 460;
+const SCENE_H = 720, BAR = 44, X = Number(new URLSearchParams(location.search).get("x") ?? 460); // x: try the screen edges
 stage.style.left = `${X - CX}px`;
 stage.style.top = `${SCENE_H - BAR - GROUND}px`;
 
@@ -58,4 +58,5 @@ if (new URLSearchParams(location.search).get("open") === "1") hud.show();
 const loop = () => { fitScene(); ui.place(); hud.place(); requestAnimationFrame(loop); };
 loop();
 w.previewDrop = (names: string[] = ["holiday-photos.zip", "notes.pdf", "shot.png", "clip.mp4"], kind = "file") => playDropFx(stage, dropLabels(kind, names), stage);
+w.__p = { ui, hud, buddy, stage }; // for checking what covers what
 w.previewReady = true;
