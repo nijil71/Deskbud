@@ -1,7 +1,7 @@
 // Buddy window entry: builds the character, wires Rust events and mouse interactions.
 import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
-import { still } from "./shared/motion";
+import { still } from "./shared/stillness";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Buddy } from "./buddy/buddy";

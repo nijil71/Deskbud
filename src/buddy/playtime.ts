@@ -8,7 +8,7 @@ import type { Buddy } from "./buddy";
 import type { Brain } from "./brain";
 import { ClickSpam, CursorPlay, Typing, touchZone, type Zone } from "./play";
 import { pick } from "./pose";
-import { still } from "../shared/motion";
+import { still } from "../shared/stillness";
 
 /** actions that are fine to interrupt for play */
 const CALM = new Set(["", "idle", "sit", "lookAround", "think", "turn", "stretch", "yawn"]);

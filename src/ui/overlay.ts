@@ -75,7 +75,7 @@ export class Overlay {
     this.bubble.addEventListener("pointerenter", () => { this.hovering = true; clearTimeout(this.hideTimer); });
     this.bubble.addEventListener("pointerleave", () => {
       this.hovering = false;
-      if (this.hideAt && this.bubbleVisible && !this.bubbleKeys) this.hideTimer = window.setTimeout(() => this.hideBubble(), Math.max(4000, this.hideAt - Date.now()));
+      this.resumeHide();
     });
 
     this.menu = div("menu");
@@ -352,8 +352,14 @@ export class Overlay {
     if (!this.sticky && opts.key !== "♪") this.lastSaid = { text, opts, at };
     // another bubble took the place of the one you were in
     if (this.bubbleKeys) this.bubble.focus({ preventScroll: true });
-    if (ms > 0 && !this.hovering && !this.bubbleKeys) this.hideTimer = window.setTimeout(() => this.hideBubble(), ms);
+    if (ms > 0 && !this.hovering && !this.bubbleKeys && !this.menuOpen) this.hideTimer = window.setTimeout(() => this.hideBubble(), ms);
   };
+
+  /** Count a timed bubble down again after a pause (hovered, read from the keyboard, or behind the menu), with time left to read it. */
+  private resumeHide() {
+    clearTimeout(this.hideTimer);
+    if (this.hideAt && this.bubbleVisible && !this.menuOpen && !this.bubbleKeys) this.hideTimer = window.setTimeout(() => this.hideBubble(), Math.max(4000, this.hideAt - Date.now()));
+  }
 
   hideBubble() {
     const was = this.bubbleVisible;
@@ -458,6 +464,9 @@ export class Overlay {
     // the quick buttons beside his head step back while the menu is open: the menu has the same
     // switches, and when it opens on his left they'd sit on top of it
     this.chipBox?.classList.add("under-menu");
+    // a bubble with buttons steps back too, and its time to answer doesn't run out behind the menu
+    this.bubble.classList.add("under-menu");
+    clearTimeout(this.hideTimer);
     this.b.held = false;
     void this.b.play("menuHold", undefined, { force: true }); // stay put while the menu is open…
     this.b.held = true; // …whatever else asks for his attention meanwhile
@@ -491,13 +500,16 @@ export class Overlay {
   /** `restore`: give the keyboard back to the window you were in (not when you clicked another app: it has it). */
   closeMenu(restore = true) {
     clearInterval(this.menuTick);
-    if (this.menuOpen) this.menuClosedAt = performance.now();
+    const wasOpen = this.menuOpen;
+    if (wasOpen) this.menuClosedAt = performance.now();
     this.menu.classList.remove("show");
     this.closeSub();
     this.hideTip();
     const hadFocus = this.menuFocused;
     this.menuOpen = false;
     this.chipBox?.classList.remove("under-menu");
+    this.bubble.classList.remove("under-menu");
+    if (wasOpen) this.resumeHide();
     this.menuFocused = false;
     this.build = null;
     if (hadFocus && restore) invoke("menu_focus", { take: false }).catch(() => {});
@@ -988,7 +1000,7 @@ export class Overlay {
     const rs: DOMRect[] = [];
     if (this.menuOpen) rs.push(this.menu.getBoundingClientRect());
     if (this.sub.classList.contains("show")) rs.push(this.sub.getBoundingClientRect());
-    if (this.bubbleVisible && this.sticky) rs.push(this.bubble.getBoundingClientRect());
+    if (this.bubbleVisible && this.sticky && !this.menuOpen) rs.push(this.bubble.getBoundingClientRect());
     // (quick buttons hidden under the open menu don't take clicks: the screen behind them does)
     for (const el of this.hitExtras) if (el.classList.contains("show") && !el.closest(".under-menu")) rs.push(el.getBoundingClientRect());
     if (!rs.length) return null;

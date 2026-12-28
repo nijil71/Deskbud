@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { icon } from "../shared/icons";
 import { collapseAway, copySwap, flashCopied, mountPill } from "./micro-ui";
+import { applyTuck, bindTuck, tuckHtml } from "./motion-ui";
 import {
   AttentionInbox, agentLabel, fmtWait, inboxFrom, type AgentEvent, type AttentionRow, type PermHint,
 } from "../services/agents";
@@ -125,6 +126,9 @@ function rowHtml(r: AttentionRow) {
   </article>`;
 }
 
+/** An agent that waits for you always shows: only the rest can be tucked away. */
+const needsYou = (r: AttentionRow) => r.state === "waiting" || !!r.asked;
+
 function emptyHtml(hooked: boolean) {
   const setup = hooked ? "" : `<button class="btn" id="agDev">Open Settings → Developers</button>`;
   return `<div class="ag-empty">
@@ -187,11 +191,13 @@ export function agentDeskHtml(S: Settings) {
   const theme = normalizeDayCardTheme(S.agentCardTheme);
   return `
     <section class="card ag-inbox" id="agInbox">
-      <h3>${icon("terminal")} Needs attention</h3>
+      <h3>${icon("terminal")} Needs attention
+        <span class="ag-tuck"><span aria-hidden="true">Tuck away</span><label class="switch" title="Tuck stuck and finished agents away. The ones waiting for you stay."><input type="checkbox" id="agTuck" role="switch" aria-label="Tuck stuck and finished agents away"><i></i></label></span>
+      </h3>
       <div id="agBody"><p class="muted">Looking…</p></div>
     </section>
     <section class="card ag-card" id="agCard">
-      <h3>${icon("sparkles")} Agent day card</h3>
+      <h3>${icon("calendar")} Agent day card</h3>
       ${cardChrome(theme)}
       <div class="adc-frame" id="adcFrame"><div class="muted">Drawing…</div></div>
     </section>`;
@@ -209,6 +215,7 @@ export async function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): Promi
   const frame = view.querySelector("#adcFrame") as HTMLElement | null;
   if (!body || !frame) return () => {};
 
+  const inboxCard = view.querySelector("#agInbox") as HTMLElement | null;
   const paintInbox = () => {
     const rows = box.rows();
     if (!rows.length) {
@@ -217,15 +224,18 @@ export async function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): Promi
       body.querySelector("#agDev")?.addEventListener("click", () => o.openDev());
       return;
     }
-    let list = body.querySelector<HTMLElement>(".ag-list");
-    if (!list) {
-      body.innerHTML = `<div class="ag-list"></div>`;
-      list = body.querySelector<HTMLElement>(".ag-list")!;
-    }
-    syncRows(list, rows.map((r) => ({ key: r.key, html: rowHtml(r) })));
+    if (!body.querySelector(".ag-fold")) body.innerHTML = `<div class="ag-list"></div>${tuckHtml(`<div class="ag-list"></div>`)}`;
+    const [waiting, rest] = body.querySelectorAll<HTMLElement>(".ag-list");
+    const draw = (l: AttentionRow[]) => l.map((r) => ({ key: r.key, html: rowHtml(r) }));
+    syncRows(waiting, draw(rows.filter(needsYou)));
+    const others = rows.filter((r) => !needsYou(r));
+    syncRows(rest, draw(others));
+    body.querySelector<HTMLElement>(".ag-fold")!.hidden = !others.length;
     tickWaits(body);
     bindRows(body, o, paintInbox);
+    if (inboxCard) applyTuck(inboxCard);
   };
+  if (inboxCard) bindTuck(inboxCard);
 
   paintInbox();
   await paintCard(frame, S, o.preview);
@@ -263,7 +273,7 @@ export async function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): Promi
     tickWaits(view);
     const before = body.querySelectorAll(".ag-row").length;
     const rows = box.rows();
-    if (rows.length !== before || rows.some((r, i) => body.querySelectorAll(".ag-row")[i]?.getAttribute("data-state") !== r.state)) {
+    if (rows.length !== before || rows.some((r) => body.querySelector(`.ag-row[data-key="${CSS.escape(r.key)}"]`)?.getAttribute("data-state") !== r.state)) {
       paintInbox();
     }
   }, 1000);
@@ -370,7 +380,7 @@ function bindRows(body: HTMLElement, o: AgentDeskOpts, repaint: () => void) {
       const refocus = focusAfter(row);
       if (row) await collapseAway(row);
       refocus();
-      if (!box.rows().length) repaint();
+      repaint(); // (the list, or the part that folds away, may be empty now)
     };
   });
 }

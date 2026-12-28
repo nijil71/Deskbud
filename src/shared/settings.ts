@@ -7,7 +7,7 @@ import type { NoiseKind } from "../services/noise.ts";
 import type { WaitSound } from "../services/waitsound.ts";
 import { SNIPPET_DEFAULTS, type Snippet } from "../services/snippets.ts";
 import { untouched } from "./onboard.ts";
-import { setMotion, type Motion } from "./motion.ts";
+import { setMotion, type Motion } from "./stillness.ts";
 import { LOOK_DEFAULTS, normalizeLook, type LookCfg } from "./look.ts";
 import { BUILTIN_CHARACTER } from "./characters.ts";
 import {
@@ -147,7 +147,7 @@ export interface Settings {
   pinHotkey: boolean;
   /** a hotkey takes the keyboard to his bubble: a question, a permission request, or the last thing he said */
   answerHotkey: boolean;
-  /** how much he moves: as Windows' Animation effects say, always less, or always everything (shared/motion.ts) */
+  /** how much he moves: as Windows' Animation effects say, always less, or always everything (shared/stillness.ts) */
   motion: Motion;
   /** smooth movement: a see-through window covers his monitor and he moves inside it */
   smoothMove: boolean;

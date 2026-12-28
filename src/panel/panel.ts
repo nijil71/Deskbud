@@ -38,6 +38,9 @@ import { devServers, portName, portQuery, type Listener } from "../services/port
 import { weekKey } from "../services/hearing";
 import { addPhoneLog, loadPhoneLog, removePhoneLog, clearPhoneLog, PHONE_LOG_EVENT } from "../shared/phonelog";
 import { bindHold, collapseAway, copySwap, flashCopied, mountPill, mountTips, shake, type PillHandle } from "./micro-ui";
+import { dustAway, mountTimeBar, odoHtml, setOdo } from "./motion-ui";
+import { formatChip } from "../shared/motion";
+import { playDropFx } from "../ui/dropfx";
 import { bindPatient, bindScrollFade, flashBtn, showUndoToast, slideView } from "./polish-ui";
 import { durationInRange, normalizeHex, parseDuration, slideDir, undoPush, undoRestore, type UndoSlot } from "../shared/polish";
 import { mountFocusDial } from "./focusdial";
@@ -588,7 +591,7 @@ async function notes() {
       body.onblur = keep;
       (card.querySelector("[data-del]") as HTMLElement).onclick = async () => {
         clearTimeout(t);
-        await collapseAway(card);
+        await dustAway(card);
         let slot: UndoSlot<Note> | null = null;
         await change((l) => {
           const i = l.findIndex((x) => x.id === id);
@@ -649,7 +652,7 @@ async function clipboard() {
         const el = e.target as HTMLElement;
         if (el.closest("[data-del]")) {
           const index = all.indexOf(t);
-          await collapseAway(li);
+          await dustAway(li);
           await invoke("clip_remove", { text: t });
           draw();
           showUndoToast(async () => {
@@ -910,11 +913,13 @@ async function phone() {
     </section>
     <section class="card">
       <h3 class="ph-h">${icon("upload")} Files and photos</h3>
+      <div class="drop-wrap" id="phdropwrap">
       <button class="ph-drop" id="phdrop" type="button">
         <span class="ph-drop-ic">${icon("upload")}</span>
         <b>Drop files here, or choose them</b>
         <small>Up to 50 MB each. Photos go as files, so they keep full quality.</small>
       </button>
+      </div>
       <ul class="list ph-files" id="phfiles"></ul>
       <div class="row gap ph-fbar" id="phfbar"><span class="grow muted" id="phfsum"></span><button class="btn" id="phfclear">Clear</button><button class="btn primary" id="phfsend">${icon("send")}Send</button></div>
     </section>
@@ -1011,7 +1016,10 @@ async function phone() {
   };
   $("#phfsend").onclick = () => void phoneSendFiles();
   $("#phfclear").onclick = () => { if (!phoneFilesBusy) { phoneFiles = []; phoneDrawFiles?.(); } };
-  phoneTake = (paths) => void phoneQueue(paths);
+  phoneTake = (paths) => {
+    playDropFx(drop, paths.map(formatChip), drop.parentElement ?? drop);
+    void phoneQueue(paths);
+  };
   phoneDragging = (on) => drop.classList.toggle("over", on);
   phoneDrawFiles();
 
@@ -1119,19 +1127,46 @@ function bindModeSwitch() {
   $$("[data-mode]").forEach((b) => (b.onclick = () => { if (dayMode !== b.dataset.mode) { dayMode = b.dataset.mode as typeof dayMode; day(); } }));
 }
 
+/** Ask the buddy window to write out the latest numbers (it owns the diary). */
+async function flushDiary() {
+  let heard = () => {};
+  const done = new Promise<void>((res) => { heard = res; setTimeout(res, 600); });
+  const off = listen("activity-flushed", () => heard());
+  void off.then(() => emit("activity-flush"));
+  await done;
+  void off.then((u) => u());
+}
+
+/** Today's numbers keep counting while you look at them. */
+let stopLive = () => {};
+function keepLive(key: string, show: (d: DayLog) => void) {
+  let on = true;
+  const t = window.setInterval(async () => {
+    if (document.hidden) return;
+    await flushDiary();
+    const d = (await loadActivity())[key];
+    if (on && d) show(d);
+  }, 30_000);
+  stopLive = () => { on = false; clearInterval(t); stopLive = () => {}; };
+  cleanup.push(() => stopLive());
+}
+
+const barsHtml = (d: DayLog) => {
+  const apps = appRows(d), max = Math.max(1, ...apps.map(([, s]) => s));
+  return apps.length ? `<div class="bars">${apps.map(([n, s, sub]) => `
+        <div class="bar"><span class="grow">${esc(n)}</span><i style="--w:${Math.round((s / max) * 100)}%"></i><b>${fmtDur(s)}</b>${sub ? `<small class="bar-sub">${sub}</small>` : ""}</div>`).join("")}</div>`
+    : `<p class="muted">Nothing yet today.</p>`;
+};
+
 async function day() {
   // the tab you came from doesn't stay under "My day" while he writes the numbers out
   if (!$(".day-nav, .day-mode, .empty-day")) view.innerHTML = "";
   // ask the buddy window to write out the latest numbers first (it owns the diary)
-  await new Promise<void>((res) => {
-    let done = false;
-    listen("activity-flushed", () => { if (!done) { done = true; res(); } }).then((u) => cleanup.push(u));
-    emit("activity-flush");
-    setTimeout(() => { if (!done) { done = true; res(); } }, 600);
-  });
+  await flushDiary();
   const H = await loadHistory();
   if (current !== "day") return; // switched tabs while loading
   closeDesk();
+  stopLive();
   const all = H.days;
   const days = Object.keys(all).sort().reverse();
   if (days.length && dayMode === "week") return week(H);
@@ -1151,8 +1186,6 @@ async function day() {
   const d = all[days[dayIdx]];
   const isToday = d.day === today();
   const label = isToday ? "Today" : dayIdx === 0 || days[dayIdx - 1] === today() ? "Yesterday" : new Date(d.day + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
-  const apps = appRows(d);
-  const maxApp = Math.max(1, ...apps.map(([, s]) => s));
   view.innerHTML = desk + modeSwitch() + `
     <div class="day-nav">
       <button class="mini" id="dprev" ${dayIdx >= days.length - 1 ? "disabled" : ""} title="Earlier">${icon("chevL")}</button>
@@ -1167,14 +1200,12 @@ async function day() {
     <section class="card">
       <h3>${icon("clock")} At a glance</h3>
       <div class="stats four">
-        <div><b>${fmtDur(d.active)}</b><small>at the desk</small></div>
+        <div><b data-live="active">${odoHtml(fmtDur(d.active))}</b><small>at the desk</small></div>
         <div><b>${d.first >= 0 ? fmtMin(d.first) : "–"}</b><small>first seen</small></div>
-        <div><b>${d.calls}${d.callSec ? ` <em>${fmtDur(d.callSec)}</em>` : ""}</b><small>calls</small></div>
-        <div><b>${d.focus} / ${d.breaks}</b><small>focus / breaks</small></div>
+        <div><b><span data-live="calls">${odoHtml(String(d.calls))}</span> <em data-live="callSec">${d.callSec ? odoHtml(fmtDur(d.callSec)) : ""}</em></b><small>calls</small></div>
+        <div><b data-live="focus">${odoHtml(`${d.focus} / ${d.breaks}`)}</b><small>focus / breaks</small></div>
       </div>
-      ${apps.length ? `<div class="bars">${apps.map(([n, s, sub]) => `
-        <div class="bar"><span class="grow">${esc(n)}</span><i style="--w:${Math.round((s / maxApp) * 100)}%"></i><b>${fmtDur(s)}</b>${sub ? `<small class="bar-sub">${sub}</small>` : ""}</div>`).join("")}</div>`
-        : `<p class="muted">Nothing yet today.</p>`}
+      <div id="timebar"></div>
       ${extraDay.map((f) => f(d.day)).join("")}
     </section>
     <section class="card">
@@ -1203,6 +1234,15 @@ async function day() {
   $("#copen").onclick = () => invoke("shell_open", { target: lastSaved ? lastSaved.replace(/[\\/][^\\/]+$/, "") : "shell:My Pictures" }).catch(() => toast("Couldn't open the folder"));
   $("#scopy").onclick = () => copyText($<HTMLTextAreaElement>("#sup").value, "Copied. Paste it in your standup", $("#scopy"));
   bindPrivacy(d.day);
+  const bar = mountTimeBar($("#timebar"), d, barsHtml);
+  if (isToday) keepLive(d.day, (n) => {
+    const put = (key: string, text: string) => { const el = view.querySelector<HTMLElement>(`[data-live="${key}"]`); if (el) setOdo(el, text); };
+    put("active", fmtDur(n.active));
+    put("calls", String(n.calls));
+    if (n.callSec) put("callSec", fmtDur(n.callSec));
+    put("focus", `${n.focus} / ${n.breaks}`);
+    bar.update(n);
+  });
 }
 let lastSaved = "";
 
@@ -1704,7 +1744,7 @@ async function settings() {
         <div class="looks" id="chars">
           ${allCharacters().map((c) => (c.id === BUILTIN_CHARACTER ? { ...c, thumb: defaultFigure() } : c)).map((c) => `<button class="look ${S.character === c.id ? "on" : ""}" data-char="${esc(c.id)}" aria-pressed="${S.character === c.id}">${c.thumb ? `<img class="char-thumb" alt="" src="${charThumbSrc(c.thumb)}">` : ""}<span>${esc(c.name)}</span></button>`).join("")}
         </div>
-        <div class="pack-drop" id="ch-drop">
+        <div class="pack-drop drop-wrap" id="ch-drop">
           <span>${icon("upload")} Drop a folder, .zip, or skin .json</span>
           <div class="skin-acts">
             <button type="button" class="btn" id="ch-folder">Import folder</button>
@@ -2102,7 +2142,11 @@ async function settings() {
       sayImport(String(e).replace(/^Error:\s*/, "") || "That isn't a character pack.", true);
     }
   };
-  packTake = (paths) => { if (paths[0]) void importPath(paths[0]); };
+  packTake = (paths) => {
+    const zone = document.getElementById("ch-drop");
+    if (zone) playDropFx(zone, paths.map(formatChip), zone);
+    if (paths[0]) void importPath(paths[0]);
+  };
   packDragging = (on) => document.getElementById("ch-drop")?.classList.toggle("over", on);
   $("#ch-folder").onclick = async () => {
     const path = await invoke<string>("characters_pick_folder").catch(() => "");

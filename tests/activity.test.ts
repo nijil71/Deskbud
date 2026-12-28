@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { siteOf, thingOf, appBreakdown, appName, newDay } from "../src/services/activity.ts";
+import { siteOf, thingOf, appBreakdown, appName, newDay, ActivityLog } from "../src/services/activity.ts";
 
 test("a site is named by the part of the title that names it", () => {
   assert.equal(siteOf("Inbox (3) - me@x.com - Gmail - Brave"), "Gmail");
@@ -47,4 +47,24 @@ test("apps add up to the whole day, named things under their app", () => {
   assert.deepEqual(rows[0].things, [["Reddit", 360]]);
   assert.equal(rows[0].other, 9600);
   assert.equal(rows[1].other, 0);
+});
+
+test("time is kept per app and category, so a browser can be both browsing and video", () => {
+  const real = Date.now;
+  let now = new Date(2026, 0, 5, 10, 0).getTime();
+  Date.now = () => now;
+  try {
+    const log = new ActivityLog();
+    const spend = (exe: string, title: string, cat: string) => {
+      log.foreground(exe, title, cat); // (credits the app before it first)
+      log.presence(0, false, false);
+      now += 10_000;
+      log.presence(0, false, false);
+    };
+    spend("chrome.exe", "News - Google Chrome", "browser");
+    spend("chrome.exe", "Song - YouTube - Google Chrome", "video");
+    const d = log.day;
+    assert.deepEqual(d.appCats, { Chrome: { browser: 10, video: 10 } });
+    assert.deepEqual(d.cats, { browser: 10, video: 10 });
+  } finally { Date.now = real; }
 });

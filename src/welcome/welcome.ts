@@ -7,7 +7,7 @@
 // main.ts hears "welcome-done" and, on the first run, starts the first steps on the taskbar.
 import "./welcome.css";
 import { invoke } from "@tauri-apps/api/core";
-import { still } from "../shared/motion";
+import { still } from "../shared/stillness";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { enable as autoOn, disable as autoOff, isEnabled as autoIs } from "@tauri-apps/plugin-autostart";

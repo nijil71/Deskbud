@@ -6,7 +6,7 @@ import { armsUp, crouch, eyesUp, gaitPlanted, handToMouth, holdBeside, holdFront
 import { CX, GROUND } from "../rig";
 import { moveTo } from "./flight";
 import { typeTaps } from "./play";
-import { still } from "../../shared/motion";
+import { still } from "../../shared/stillness";
 
 const every = (t: number, dt: number, period: number, offset = 0) =>
   Math.floor((t - offset) / period) !== Math.floor((t - offset - dt) / period) && t > offset;

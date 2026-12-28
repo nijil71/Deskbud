@@ -46,6 +46,8 @@ export interface AttentionRow {
   permCut?: boolean;
   /** what's being asked, all of it; missing when only the events log mentions it (that has one line) */
   request?: PermRequest;
+  /** you never answered its request here, so its terminal is still asking */
+  asked?: boolean;
 }
 
 export interface PermRequest { tool: string; detail: string; preview: string }
@@ -73,6 +75,7 @@ interface Session {
   permCut?: boolean;
   permDetail?: string;
   request?: PermRequest;
+  asked?: boolean;
 }
 
 /** No tool / prompt / stop for this long while a task is open → Stuck. */
@@ -174,6 +177,7 @@ export class AttentionInbox {
         s.permCut = undefined;
         s.permDetail = undefined;
         if (s.phase === "waiting") { s.phase = "working"; s.since = e.ts; }
+        s.asked = false;
         s.progressAt = e.ts;
         s.seen = e.ts;
       }
@@ -212,6 +216,7 @@ export class AttentionInbox {
     s.seen = e.ts;
     if (e.act) s.act = e.act;
     if (e.message) s.message = e.message;
+    if (e.event !== "notify") s.asked = false; // it moved on, so it was answered
 
     if (e.event === "prompt") {
       s.phase = "working";
@@ -282,6 +287,7 @@ export class AttentionInbox {
         s.permDetail = undefined;
         // timed out or taken back: the terminal asks, so this is no longer waiting on the inbox
         if (s.phase === "waiting") {
+          s.asked = true;
           s.phase = "working";
           s.since = s.seen;
           s.progressAt = s.seen;
@@ -319,6 +325,7 @@ export class AttentionInbox {
         permId: state === "waiting" ? s.permId : undefined,
         permCut: state === "waiting" ? s.permCut : undefined,
         request: state === "waiting" && s.permId ? s.request : undefined,
+        asked: state === "stuck" && s.asked ? true : undefined,
       });
     }
     return out.sort((a, b) => {

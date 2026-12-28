@@ -9,7 +9,7 @@ import { isCastId } from "./cast";
 import { Fx } from "./fx";
 import { World } from "./world";
 import { Mood } from "./mood";
-import { still } from "../shared/motion";
+import { still } from "../shared/stillness";
 import { basePose, blendPose, copyPose, easeInOut, rand, Spring, clamp, Inertializer, INERT_KEYS as INERT_CHANNELS, type Pose } from "./pose";
 
 export type Fps = "high" | "mid" | "idle" | "low";

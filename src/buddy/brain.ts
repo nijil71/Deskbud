@@ -16,7 +16,7 @@ import { fetchNews, pickStory, randomStory, matches, hnThread, ago, type Story }
 import { icon } from "../shared/icons";
 import { ActivityLog, appName, standup, thingOf } from "../services/activity";
 import { Guard, distraction } from "../services/guard";
-import { onMotionChange, still } from "../shared/motion";
+import { onMotionChange, still } from "../shared/stillness";
 import { rhythm } from "../services/rhythm";
 import { parseUsage, standing, usageNudge, clock, untilText, looseText, liveEstimate, type Usage, type Repo, type UsageNudge, type Estimate } from "../services/devtools";
 import { summarizeWeek, weekRecap, weekStart, addDays, lastWorkday } from "../services/report";
