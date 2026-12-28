@@ -3,79 +3,66 @@
 export const DUST_MS = 220;
 export const SQUISH_MS = 520;
 export const ODO_MS = 520;
-export const FOLD_MS = 440;
 export const CHIP_MS = 780;
 
+/** The diary's own categories (see `categorize` in buddy/brain.ts), in the order the bar shows them. */
 export const CAT_ORDER = ["code", "terminal", "browser", "office", "mail", "teams", "files", "video", "other"] as const;
 export type CatId = (typeof CAT_ORDER)[number];
 
 export const CAT_NAME: Record<CatId, string> = {
-  code: "Coding", terminal: "Terminal", browser: "Browser", office: "Docs",
-  mail: "Mail", teams: "Calls", files: "Files", video: "Video", other: "Other",
+  code: "Coding", terminal: "Terminal", browser: "Browsing", office: "Documents",
+  mail: "Mail", teams: "Teams", files: "Files", video: "Video", other: "Other",
 };
 
-export interface CatSlice {
-  id: CatId;
-  name: string;
-  sec: number;
-  apps: [string, number][];
-}
+export interface CatSlice { id: CatId; name: string; sec: number }
 
-/** Friendly app name → the same coarse buckets the diary already uses. */
-export function appCategory(app: string): CatId {
-  const a = app.toLowerCase();
-  if (/vs code|cursor|visual studio|intellij|pycharm|rider|webstorm|sublime|notepad\+\+|claude|chatgpt|windsurf|zed|android studio/.test(a)) return "code";
-  if (/terminal|powershell|command prompt/.test(a)) return "terminal";
-  if (/chrome|edge|firefox|brave|opera|arc|vivaldi/.test(a)) return "browser";
-  if (/word|excel|powerpoint|onenote|acrobat|notion|obsidian/.test(a)) return "office";
-  if (/outlook|thunderbird/.test(a)) return "mail";
-  if (/teams|zoom|slack|discord|webex|skype|whatsapp|telegram|signal/.test(a)) return "teams";
-  if (/file explorer|desktop/.test(a)) return "files";
-  if (/vlc|media player|spotify|youtube/.test(a)) return "video";
-  return "other";
-}
+const catId = (id: string): CatId => (CAT_ORDER as readonly string[]).includes(id) ? id as CatId : "other";
 
-/** Group a day's apps into category slices that add up to the tracked app time. */
-export function groupDayCats(apps: Record<string, number>, cats: Record<string, number> = {}): CatSlice[] {
-  const buckets = new Map<CatId, { sec: number; apps: [string, number][] }>();
-  const add = (id: CatId, sec: number, app?: string) => {
-    if (sec < 1) return;
-    const b = buckets.get(id) ?? { sec: 0, apps: [] };
-    b.sec += sec;
-    if (app) b.apps.push([app, sec]);
-    buckets.set(id, b);
-  };
-  const appEntries = Object.entries(apps).filter(([, s]) => s >= 1);
-  if (appEntries.length) {
-    for (const [app, sec] of appEntries) add(appCategory(app), sec, app);
-  } else {
-    for (const [id, sec] of Object.entries(cats)) {
-      const key = (CAT_ORDER as readonly string[]).includes(id) ? id as CatId : "other";
-      add(key, sec);
-    }
-  }
+/** A day's recorded categories, ready to draw. Under a minute would only say "0m". */
+export function daySlices(cats: Record<string, number>): CatSlice[] {
+  const sum = new Map<CatId, number>();
+  for (const [id, sec] of Object.entries(cats)) sum.set(catId(id), (sum.get(catId(id)) ?? 0) + sec);
   return CAT_ORDER.flatMap((id) => {
-    const b = buckets.get(id);
-    if (!b || b.sec < 1) return [];
-    b.apps.sort((a, c) => c[1] - a[1]);
-    return [{ id, name: CAT_NAME[id], sec: b.sec, apps: b.apps.slice(0, 6) }];
+    const sec = sum.get(id) ?? 0;
+    return sec >= 60 ? [{ id, name: CAT_NAME[id], sec }] : [];
   });
 }
 
-export function catTotal(slices: CatSlice[]): number {
-  return slices.reduce((n, s) => n + s.sec, 0);
+type AppCats = Record<string, Record<string, number>>;
+
+/** The apps behind one category. The same app can be in several (a browser: Browsing and Video). */
+export function catApps(appCats: AppCats, id: CatId): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [app, cats] of Object.entries(appCats)) {
+    for (const [c, sec] of Object.entries(cats)) if (catId(c) === id) out[app] = (out[app] ?? 0) + sec;
+  }
+  return out;
+}
+
+/** Days from before apps were recorded per category (or only partly) can't be filtered. */
+export function canFilter(cats: Record<string, number>, appCats?: AppCats): boolean {
+  if (!appCats) return false;
+  const add = (o: Record<string, number>) => Object.values(o).reduce((n, x) => n + x, 0);
+  const all = add(cats);
+  return all > 0 && Object.values(appCats).reduce((n, c) => n + add(c), 0) >= all * 0.95;
 }
 
 /** Short format chip from a file name: PNG, PDF, ZIP, MP4, or FILE. */
 export function formatChip(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? name;
   const dot = base.lastIndexOf(".");
-  if (dot < 0 || dot === base.length - 1) return "FILE";
-  let ext = base.slice(dot + 1).toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (ext === "JPEG") ext = "JPG";
-  if (ext === "MARKDOWN") ext = "MD";
-  if (!ext) return "FILE";
-  return ext.slice(0, 4);
+  const ext = dot < 0 ? "" : base.slice(dot + 1).toUpperCase();
+  if (ext === "JPEG") return "JPG";
+  if (ext === "MARKDOWN") return "MD";
+  return /^[\p{L}\p{N}]{1,5}$/u.test(ext) ? ext : "FILE";
+}
+
+/** What to call the things just dropped: links, text and folders have no format. */
+export function dropLabels(kind: string, names: string[]): string[] {
+  if (kind === "link") return ["LINK"];
+  if (kind === "snippet") return ["TEXT"];
+  if (kind === "folder") return ["FOLDER"];
+  return names.length ? names.map(formatChip) : ["FILE"];
 }
 
 export interface BurstChip { label: string; dx: number; dy: number; r: number }
@@ -89,14 +76,13 @@ export function burstOffsets(labels: string[], maxX = 108, maxY = 42): BurstChip
     const dx = Math.round((i - (n - 1) / 2) * gap);
     const dy = -Math.round(Math.min(maxY, 28 + (i % 2) * 8));
     const r = Math.round((i - (n - 1) / 2) * 7);
-    return { label: used[i]!, dx: Math.max(-maxX, Math.min(maxX, dx)), dy, r };
+    return { label, dx: Math.max(-maxX, Math.min(maxX, dx)), dy, r };
   });
 }
 
-export function chipsForDrop(names: string[]): BurstChip[] {
-  const labels = [...new Set(names.map(formatChip))];
-  if (!labels.length) labels.push("FILE");
-  return burstOffsets(labels);
+export function chipsForDrop(labels: string[]): BurstChip[] {
+  const uniq = [...new Set(labels)];
+  return burstOffsets(uniq.length ? uniq : ["FILE"]);
 }
 
 /** Stagger for folding a stack: bottom card first when tucking, top card first when opening. */
@@ -106,28 +92,18 @@ export function foldDelay(index: number, count: number, tuck: boolean, step = 45
   return (tuck ? n - 1 - i : i) * step;
 }
 
-export interface ReelMove { from: number; to: number; wrap: boolean }
+export interface ReelMove { to: number; settle: number; jump: boolean }
 
-/** Next reel position. A 9 rolling to 0 keeps moving up through 10 instead of spinning back. */
-export function reelMove(prev: number, next: number): ReelMove {
-  const a = ((prev % 10) + 10) % 10;
-  const b = ((next % 10) + 10) % 10;
-  if (b < a) return { from: a, to: b + 10, wrap: true };
-  return { from: a, to: b, wrap: false };
+/** Where a digit's reel (0–9 twice) goes next, from where it is heading now (0–19). It only rolls up,
+ *  9 → 10 for a 0, and `settle` is the same digit on the first half. No room left: jump there. */
+export function reelMove(at: number, next: number): ReelMove {
+  let to = Math.floor(at / 10) * 10 + next;
+  if (to < at) to += 10;
+  return to > 19 ? { to: next, settle: next, jump: true } : { to, settle: next, jump: false };
 }
 
 export function odoDigits(text: string): { ch: string; digit: boolean }[] {
   return [...text].map((ch) => ({ ch, digit: ch >= "0" && ch <= "9" }));
-}
-
-/** Same-length digit strings: which columns actually change. */
-export function digitDiff(prev: string, next: string): number[] {
-  const n = Math.max(prev.length, next.length);
-  const out: number[] = [];
-  for (let i = 0; i < n; i++) {
-    if ((prev[i] ?? "") !== (next[i] ?? "")) out.push(i);
-  }
-  return out;
 }
 
 export const DUST_VARS = ["--ink", "--muted", "--soft", "--accent"] as const;

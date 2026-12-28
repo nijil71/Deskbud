@@ -10,6 +10,7 @@ import { AttentionHud } from "../ui/attention";
 import { CX, GROUND } from "../buddy/rig";
 import { previewAgentSeed } from "../panel/agentdesk";
 import { playDropFx } from "../ui/dropfx";
+import { dropLabels } from "../shared/motion";
 
 const w = window as any;
 const real = w.__TAURI_INTERNALS__.invoke;
@@ -56,11 +57,5 @@ fitScene();
 if (new URLSearchParams(location.search).get("open") === "1") hud.show();
 const loop = () => { fitScene(); ui.place(); hud.place(); requestAnimationFrame(loop); };
 loop();
-const namesFrom = (e: DragEvent) => [...(e.dataTransfer?.files ?? [])].map((f) => f.name);
-stage.addEventListener("dragover", (e) => { e.preventDefault(); });
-stage.addEventListener("drop", (e) => {
-  e.preventDefault();
-  playDropFx(stage, namesFrom(e).length ? namesFrom(e) : ["holiday-photos.zip", "notes.pdf", "shot.png"], stage);
-});
-w.previewDrop = (names?: string[]) => playDropFx(stage, names?.length ? names : ["holiday-photos.zip", "notes.pdf", "shot.png", "clip.mp4"], stage);
+w.previewDrop = (names: string[] = ["holiday-photos.zip", "notes.pdf", "shot.png", "clip.mp4"], kind = "file") => playDropFx(stage, dropLabels(kind, names), stage);
 w.previewReady = true;

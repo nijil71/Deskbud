@@ -1,0 +1,30 @@
+/* file-drop squish + format chips, for the buddy window and the panel */
+.squish:not(#stage) { animation: drop-squish 520ms cubic-bezier(.3,1.35,.55,1) both; transform-origin: 50% 100%; }
+/* #stage's own transform is where he stands and how big he is: squish what's drawn in it instead */
+#stage.squish > .rig, #stage.squish > .sprite { animation: drop-squish 520ms cubic-bezier(.3,1.35,.55,1) both; transform-origin: 50% 100%; }
+@keyframes drop-squish {
+  0% { scale: 1 1; }
+  22% { scale: 1.08 .92; }
+  55% { scale: .97 1.04; }
+  78% { scale: 1.015 .99; }
+  100% { scale: 1 1; }
+}
+.drop-wrap { position: relative; }
+.drop-burst { position: absolute; width: 0; height: 0; pointer-events: none; z-index: 8; }
+.drop-chip {
+  position: absolute; left: 0; top: 0; display: inline-flex; align-items: center;
+  padding: 3px 8px; border-radius: 8px; background: var(--ui-bg, var(--card)); color: var(--ui-ink, var(--ink));
+  font-size: var(--fs-1); font-weight: 800; letter-spacing: .02em; white-space: nowrap;
+  border: 1px solid color-mix(in srgb, currentColor 13%, transparent); box-shadow: var(--float-shadow);
+  opacity: 0; animation: drop-burst 780ms var(--ease-out) both; animation-delay: calc(var(--i) * 28ms + 70ms);
+}
+@keyframes drop-burst {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.4) rotate(0deg); }
+  18% { opacity: 1; }
+  55% { opacity: 1; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1) rotate(var(--r)); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx) * .85), calc(-50% + var(--dy) + 17px)) scale(.86) rotate(var(--r)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .squish, #stage.squish > * { animation: none !important; }
+  .drop-burst { display: none !important; }
+}

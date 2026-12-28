@@ -146,10 +146,14 @@ function previewActivity() {
   const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   return {
     [day]: {
-      day, first: 9 * 60 + 12, last: 17 * 60 + 40, active: 6 * 3600 + 42 * 60,
+      day, first: 9 * 60 + 12, last: 17 * 60 + 40, active: 6 * 3600 + 42 * 60 + (w.previewExtra ?? 0),
       apps: { "VS Code": 8280, Terminal: 3840, Brave: 3720, Chrome: 2040, Notion: 2400, Word: 1440, Teams: 1680, Zoom: 720, Outlook: 900 },
       things: { Deskbud: { s: 5400, app: "VS Code", kind: "project" }, "panel.ts": { s: 2100, app: "VS Code", kind: "doc" } },
-      cats: { code: 12120, browser: 5760, office: 3840, teams: 2400, mail: 900 },
+      cats: { code: 9180, terminal: 3840, browser: 3660, office: 1440, mail: 900, teams: 1680, video: 1200, other: 3120 },
+      appCats: {
+        "VS Code": { code: 8280 }, Terminal: { terminal: 3840 }, Brave: { browser: 2820, code: 900 }, Chrome: { browser: 840, video: 1200 },
+        Notion: { other: 2400 }, Word: { office: 1440 }, Teams: { teams: 1680 }, Zoom: { other: 720 }, Outlook: { mail: 900 },
+      },
       calls: 3, callSec: 2400, focus: 2, breaks: 1, nudges: 4, pets: 2, news: 1, lunch: 12 * 60 + 30, songs: {},
       tasks: { "panel polish": { n: 2, s: 3000 } },
     },

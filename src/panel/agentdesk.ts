@@ -3,11 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { icon } from "../shared/icons";
 import { collapseAway, copySwap, flashCopied, mountPill } from "./micro-ui";
-import { applyInboxFold, bindInboxChill, mountOdos, odoHtml, setOdo } from "./motion-ui";
+import { applyTuck, bindTuck, tuckHtml } from "./motion-ui";
 import {
   AttentionInbox, agentLabel, fmtWait, inboxFrom, type AgentEvent, type AttentionRow, type PermHint,
 } from "../services/agents";
-import { dayKey, fmtLongest, statsForDay, type AgentDayStats } from "../services/agentday";
+import { dayKey, statsForDay, type AgentDayStats } from "../services/agentday";
 import { dayCardPng, dayCardSvg, normalizeDayCardTheme, type DayCardTheme } from "../comic/daycard";
 import type { Settings } from "../shared/settings";
 import { refreshCustomCharacters } from "../shared/characters";
@@ -52,7 +52,7 @@ export function previewAgentSeed(now = demoNow()): { events: AgentEvent[]; perms
     events: [
       { event: "prompt", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 18 * min, win: 11 },
       { event: "pre", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 16 * min, act: "edit" },
-      { event: "notify", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 14 * min - 8000, message: "Allow edit to panel.ts?", win: 11 },
+      { event: "notify", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 4 * min - 8000, message: "Allow edit to panel.ts?", win: 11 },
       { event: "prompt", agent: "codex", project: "atlas-api", session: "cx-stuck", ts: now - 22 * min, win: 12 },
       { event: "pre", agent: "codex", project: "atlas-api", session: "cx-stuck", ts: now - 19 * min, act: "test" },
       { event: "prompt", agent: "cursor", project: "notes-app", session: "cu-fin", ts: now - 9 * min, win: 13 },
@@ -68,7 +68,7 @@ export function previewAgentSeed(now = demoNow()): { events: AgentEvent[]; perms
     ],
     perms: [{
       id: "p-demo", agent: "claude", session: "cl-wait", project: "Deskbud",
-      tool: "Edit", detail: "src/panel/panel.ts", ts: now - 14 * min - 8000,
+      tool: "Edit", detail: "src/panel/panel.ts", ts: now - 4 * min - 8000,
     }],
   };
 }
@@ -112,7 +112,7 @@ function rowHtml(r: AttentionRow, now: number) {
   const dismiss = r.state !== "waiting" || !r.permId
     ? `<button class="mini ag-dismiss" data-key="${esc(r.key)}" title="Dismiss">${icon("x")}</button>`
     : "";
-  return `<article class="ag-row" data-key="${esc(r.key)}" data-state="${r.state}" style="--i:${0}">
+  return `<article class="ag-row" data-key="${esc(r.key)}" data-state="${r.state}">
     <div class="ag-main">
       <div class="ag-top">
         <span class="ag-tag">${esc(agentLabel(r.agent))}</span>
@@ -139,7 +139,10 @@ function inboxHtml(rows: AttentionRow[], now: number, hooked: boolean) {
       ${setup}
     </div>`;
   }
-  return `<div class="ag-list">${rows.map((r) => rowHtml(r, now)).join("")}</div>`;
+  // an agent that waits for you always shows: only the rest can be tucked away
+  const list = (l: AttentionRow[]) => (l.length ? `<div class="ag-list">${l.map((r) => rowHtml(r, now)).join("")}</div>` : "");
+  const needsYou = (r: AttentionRow) => r.state === "waiting" || !!r.asked;
+  return list(rows.filter(needsYou)) + tuckHtml(list(rows.filter((r) => !needsYou(r))));
 }
 
 function cardChrome(theme: DayCardTheme) {
@@ -169,37 +172,6 @@ async function currentStats(preview?: boolean): Promise<AgentDayStats> {
   return statsForDay(log.length ? log : events, day, cost);
 }
 
-function liveStatsHtml(stats: AgentDayStats) {
-  const approvals = String(stats.allowed + stats.denied);
-  const longest = fmtLongest(stats.longestRunMs);
-  const cost = stats.costUsd != null ? (stats.costUsd < 0.01 ? `$${stats.costUsd.toFixed(3)}` : `$${stats.costUsd.toFixed(2)}`) : "—";
-  return `<div class="adc-live" id="adcLive">
-    <div><b data-stat="tasks">${odoHtml(String(stats.tasksFinished))}</b><small>tasks finished</small></div>
-    <div><b data-stat="appr">${odoHtml(approvals)}</b><small>approvals handled</small></div>
-    <div><b data-stat="long">${odoHtml(longest)}</b><small>longest run</small></div>
-    <div><b data-stat="cost">${odoHtml(cost)}</b><small>session cost</small></div>
-  </div>`;
-}
-
-function paintLiveStats(host: HTMLElement, stats: AgentDayStats, roll: boolean) {
-  const live = host.querySelector("#adcLive") as HTMLElement | null;
-  if (!live) return;
-  const approvals = String(stats.allowed + stats.denied);
-  const longest = fmtLongest(stats.longestRunMs);
-  const cost = stats.costUsd != null ? (stats.costUsd < 0.01 ? `$${stats.costUsd.toFixed(3)}` : `$${stats.costUsd.toFixed(2)}`) : "—";
-  const put = (key: string, text: string) => {
-    const el = live.querySelector<HTMLElement>(`[data-stat="${key}"]`);
-    if (!el) return;
-    if (roll) setOdo(el, text);
-    else { el.innerHTML = odoHtml(text); }
-  };
-  put("tasks", String(stats.tasksFinished));
-  put("appr", approvals);
-  put("long", longest);
-  put("cost", cost);
-  if (!roll) mountOdos(live);
-}
-
 async function paintCard(host: HTMLElement, S: Settings, preview?: boolean) {
   await refreshCustomCharacters();
   const stats = await currentStats(preview);
@@ -210,13 +182,6 @@ async function paintCard(host: HTMLElement, S: Settings, preview?: boolean) {
   host.innerHTML = svg;
   host.dataset.svg = svg;
   host.dataset.theme = normalizeDayCardTheme(S.agentCardTheme);
-  const card = host.closest(".ag-card") ?? host.parentElement;
-  if (card && !card.querySelector("#adcLive")) {
-    host.insertAdjacentHTML("beforebegin", liveStatsHtml(stats));
-    mountOdos(card);
-  } else if (card) {
-    paintLiveStats(card as HTMLElement, stats, true);
-  }
 }
 
 function tickWaits(root: ParentNode) {
@@ -233,12 +198,9 @@ export function agentDeskHtml(S: Settings) {
   return `
     <section class="card ag-inbox" id="agInbox">
       <h3>${icon("terminal")} Needs attention
-        <span class="ag-chill"><span>Chill mode</span><label class="switch" title="Tuck the inbox away"><input type="checkbox" id="agChill" role="switch" aria-label="Chill mode"><i></i></label></span>
+        <span class="ag-tuck"><span aria-hidden="true">Tuck away</span><label class="switch" title="Tuck stuck and finished agents away. The ones waiting for you stay."><input type="checkbox" id="agTuck" role="switch" aria-label="Tuck stuck and finished agents away"><i></i></label></span>
       </h3>
-      <div class="ag-fold" id="agFold">
-        <div class="ag-fold-in"><div id="agBody"><p class="muted">Looking…</p></div></div>
-        <div class="ag-tucked"><span class="ag-tucked-lab">${icon("leaf")}<span class="ag-tuck-n">0 items tucked away</span></span></div>
-      </div>
+      <div id="agBody"><p class="muted">Looking…</p></div>
     </section>
     <section class="card ag-card" id="agCard">
       <h3>${icon("calendar")} Agent day card</h3>
@@ -265,13 +227,9 @@ export async function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): Promi
     body.innerHTML = inboxHtml(rows, Date.now(), hooksOn);
     body.querySelector("#agDev")?.addEventListener("click", () => o.openDev());
     bindRows(body, o, paintInbox);
-    if (inboxCard) {
-      const n = inboxCard.querySelector(".ag-tuck-n");
-      if (n) n.textContent = rows.length === 1 ? "1 item tucked away" : `${rows.length} items tucked away`;
-      applyInboxFold(inboxCard, rows.length);
-    }
+    if (inboxCard) applyTuck(inboxCard);
   };
-  if (inboxCard) bindInboxChill(inboxCard, () => box.rows().length);
+  if (inboxCard) bindTuck(inboxCard);
 
   paintInbox();
   await paintCard(frame, S, o.preview);
@@ -304,7 +262,7 @@ export async function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): Promi
     tickWaits(view);
     const before = body.querySelectorAll(".ag-row").length;
     const rows = box.rows();
-    if (rows.length !== before || rows.some((r, i) => body.querySelectorAll(".ag-row")[i]?.getAttribute("data-state") !== r.state)) {
+    if (rows.length !== before || rows.some((r) => body.querySelector(`.ag-row[data-key="${CSS.escape(r.key)}"]`)?.getAttribute("data-state") !== r.state)) {
       paintInbox();
     }
   }, 1000);

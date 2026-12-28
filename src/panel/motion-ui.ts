@@ -1,190 +1,160 @@
-// DOM wiring for fold, router bar, odometer, and dust delete. Pure timing lives in shared/motion.ts.
+// DOM wiring for tuck away, the time bar, the odometer and dust delete. Pure logic lives in shared/motion.ts.
 import {
-  DUST_MS, ODO_MS, catTotal, digitDiff, dustPalette, foldDelay, groupDayCats, odoDigits, reelMove,
-  tuckLabel, type CatSlice,
+  DUST_MS, ODO_MS, canFilter, catApps, daySlices, dustPalette, foldDelay, odoDigits, reelMove, tuckLabel, type CatId,
 } from "../shared/motion";
-import { fmtDur } from "../services/activity";
+import { fmtDur, type DayLog } from "../services/activity";
+import { icon } from "../shared/icons";
 import { reducedMotion } from "./micro-ui";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-const CHILL_KEY = "deskbud.inboxChill";
-export const inboxChillOn = () => localStorage.getItem(CHILL_KEY) === "1";
-export const setInboxChill = (on: boolean) => localStorage.setItem(CHILL_KEY, on ? "1" : "0");
+// ------------------------------------------------------------------ tuck away
 
-/** Fold the inbox stack into a compact pill, or spring it back out. Safe to call on every paint. */
-export function applyInboxFold(card: HTMLElement, count: number) {
+const TUCK_KEY = "deskbud.inboxTuck";
+const tuckOn = () => localStorage.getItem(TUCK_KEY) === "1";
+
+/** The part of the inbox that can be tucked into a pill. The pill opens it again. */
+export const tuckHtml = (list: string) => (list ? `<div class="ag-fold">
+    <div class="ag-fold-in">${list}</div>
+    <div class="ag-tucked"><button type="button" class="ag-tucked-lab" title="Show them again">${icon("leaf")}<span></span></button></div>
+  </div>` : "");
+
+/** Fold or open the stack to match the switch. Safe to call on every paint. */
+export function applyTuck(card: HTMLElement) {
+  const on = tuckOn();
+  const sw = card.querySelector<HTMLInputElement>("#agTuck");
+  if (sw) sw.checked = on;
   const fold = card.querySelector<HTMLElement>(".ag-fold");
-  const pill = card.querySelector<HTMLElement>(".ag-tuck-n");
-  const sw = card.querySelector<HTMLInputElement>("#agChill");
   if (!fold) return;
-  const on = inboxChillOn() && count > 0;
-  fold.classList.toggle("is-chill", on);
-  fold.classList.toggle("is-empty", count === 0);
-  if (pill) pill.textContent = tuckLabel(count);
-  if (sw) sw.checked = inboxChillOn();
-  card.querySelectorAll<HTMLElement>(".ag-row").forEach((row, i, all) => {
-    row.style.setProperty("--d-in", `${foldDelay(i, all.length, true)}ms`);
-    row.style.setProperty("--d-out", `${foldDelay(i, all.length, false)}ms`);
-    row.style.setProperty("--ty", `${18 + (all.length - 1 - i) * 6}px`);
-    row.style.setProperty("--sc", String(1 - (all.length - 1 - i) * 0.03));
-    row.setAttribute("aria-hidden", on ? "true" : "false");
-    row.querySelectorAll<HTMLElement>("button").forEach((b) => { b.tabIndex = on ? -1 : 0; });
+  const rows = [...fold.querySelectorAll<HTMLElement>(".ag-row")], n = rows.length;
+  const tucked = on && n > 0;
+  rows.forEach((row, i) => {
+    row.style.setProperty("--d-in", `${foldDelay(i, n, true)}ms`);
+    row.style.setProperty("--d-out", `${foldDelay(i, n, false)}ms`);
+    row.style.setProperty("--ty", `${18 + (n - 1 - i) * 6}px`);
+    row.style.setProperty("--sc", String(1 - (n - 1 - i) * 0.03));
+  });
+  fold.classList.toggle("is-tucked", tucked);
+  fold.querySelector<HTMLElement>(".ag-fold-in")!.inert = tucked;
+  const pill = fold.querySelector<HTMLElement>(".ag-tucked")!;
+  pill.inert = !tucked;
+  pill.querySelector("span")!.textContent = tuckLabel(n);
+}
+
+export function bindTuck(card: HTMLElement) {
+  const sw = card.querySelector<HTMLInputElement>("#agTuck");
+  if (!sw) return;
+  const set = (on: boolean) => { localStorage.setItem(TUCK_KEY, on ? "1" : "0"); applyTuck(card); };
+  sw.onchange = () => set(sw.checked);
+  card.addEventListener("click", (e) => {
+    if (!(e.target as HTMLElement).closest(".ag-tucked-lab")) return;
+    set(false);
+    sw.focus({ preventScroll: true }); // the pill you pressed is gone
   });
 }
 
-export function bindInboxChill(card: HTMLElement, count: () => number) {
-  const sw = card.querySelector<HTMLInputElement>("#agChill");
-  if (!sw || sw.dataset.bound) return;
-  sw.dataset.bound = "1";
-  sw.checked = inboxChillOn();
-  sw.onchange = () => {
-    setInboxChill(sw.checked);
-    applyInboxFold(card, count());
-  };
-}
+// ------------------------------------------------------------------ time bar
 
-export function routerHtml(apps: Record<string, number>, cats: Record<string, number>): string {
-  const slices = groupDayCats(apps, cats);
-  if (!slices.length) return "";
-  const total = Math.max(1, catTotal(slices));
-  const segs = slices.map((s) =>
-    `<button type="button" class="rt-seg" data-cat="${s.id}" style="flex-grow:${Math.max(1, Math.round(s.sec))}" aria-pressed="false" aria-label="${esc(s.name)} ${esc(fmtDur(s.sec))}"></button>`,
-  ).join("");
-  const legend = slices.map((s) =>
-    `<button type="button" class="rt-leg" data-cat="${s.id}" aria-pressed="false"><i></i>${esc(s.name)}<b>${esc(fmtDur(s.sec))}</b></button>`,
-  ).join("");
-  const panes = slices.map((s) => paneHtml(s, total)).join("");
-  return `<div class="rt" id="rtBar">
-    <div class="rt-segs" role="group" aria-label="Time by category">${segs}</div>
-    <div class="rt-legend">${legend}</div>
-    <div class="rt-bd"><div class="rt-bd-in"><div class="rt-bd-stack">${panes}</div></div></div>
-    <p class="rt-hint muted">Hover a segment to preview. Click to lock it open.</p>
-  </div>`;
-}
-
-function paneHtml(s: CatSlice, total: number) {
-  const pct = Math.round((s.sec / total) * 100);
-  const rows = (s.apps.length ? s.apps : [[s.name, s.sec] as [string, number]]).map(([app, sec]) => {
-    const w = Math.round((sec / Math.max(1, s.sec)) * 100);
-    return `<div class="rt-row"><span>${esc(app)}</span><span class="rt-track"><i data-cat="${s.id}" style="width:${w}%"></i></span><b>${esc(fmtDur(sec))}</b></div>`;
-  }).join("");
-  return `<div class="rt-pane" data-cat="${s.id}">
-    <div class="rt-bd-h"><span><i data-cat="${s.id}"></i>${esc(s.name)}</span>
-      <span class="rt-meta">${esc(fmtDur(s.sec))} · ${pct}% of tracked time</span></div>
-    ${rows}
-  </div>`;
-}
-
-/** Hover / focus preview, click to lock. Stacked panes keep one height so scrubbing never jitters. */
-export function bindRouter(root: ParentNode) {
-  const bar = root.querySelector<HTMLElement>("#rtBar");
-  if (!bar) return;
-  const panes = [...bar.querySelectorAll<HTMLElement>(".rt-pane")];
-  let hover: string | null = null;
-  let locked: string | null = null;
-  const paint = () => {
-    const active = hover ?? locked;
-    const shown = active ?? panes[0]?.dataset.cat ?? "";
-    bar.classList.toggle("open", active !== null);
-    bar.querySelectorAll<HTMLElement>("[data-cat]").forEach((el) => {
-      if (!el.classList.contains("rt-seg") && !el.classList.contains("rt-leg")) return;
-      const id = el.dataset.cat!;
-      el.classList.toggle("on", active === id);
-      el.classList.toggle("dim", !!active && active !== id);
-      el.setAttribute("aria-pressed", String(locked === id));
+/** The day's time by category over its app list. Hovering lights a category up; clicking it lists only
+ *  its apps, in the same space, so nothing below moves. `rowsHtml` draws the app rows of a day. */
+export function mountTimeBar(host: HTMLElement, day: DayLog, rowsHtml: (d: DayLog) => string) {
+  let d = day, ids = "";
+  let hover: CatId | null = null, pick: CatId | null = null;
+  const light = () => {
+    const on = hover ?? pick;
+    host.querySelectorAll<HTMLElement>(".rt [data-cat]").forEach((el) => {
+      el.classList.toggle("on", on === el.dataset.cat);
+      el.classList.toggle("dim", !!on && on !== el.dataset.cat);
+      if (el.matches("button")) el.setAttribute("aria-pressed", String(pick === el.dataset.cat));
     });
-    panes.forEach((p) => {
-      const show = p.dataset.cat === shown;
-      p.classList.toggle("show", show);
-      p.setAttribute("aria-hidden", String(!show));
-      const meta = p.querySelector<HTMLElement>(".rt-meta");
-      if (meta) {
-        const base = meta.dataset.base ?? meta.textContent ?? "";
-        meta.dataset.base = base.replace(/\s*Locked$/, "");
-        meta.innerHTML = `${esc(meta.dataset.base)}${locked === p.dataset.cat ? " <em>Locked</em>" : ""}`;
+  };
+  const list = () => {
+    const box = host.querySelector<HTMLElement>(".rt-list")!;
+    box.toggleAttribute("data-cat", !!pick);
+    if (pick) box.dataset.cat = pick;
+    box.innerHTML = rowsHtml(pick ? { ...d, apps: catApps(d.appCats ?? {}, pick), things: {} } : d);
+  };
+  const choose = (id: CatId) => {
+    const box = host.querySelector<HTMLElement>(".rt-list")!;
+    if (!pick) box.style.minHeight = `${box.offsetHeight}px`; // a shorter list keeps the room of the full one
+    pick = pick === id ? null : id;
+    if (!pick) box.style.minHeight = "";
+    list(); light();
+  };
+  const draw = () => {
+    const slices = daySlices(d.cats), can = canFilter(d.cats, d.appCats);
+    const now = `${can}:${slices.map((s) => s.id).join()}`;
+    if (!can || !slices.some((s) => s.id === pick)) pick = null;
+    if (now === ids) {
+      for (const s of slices) {
+        host.querySelector<HTMLElement>(`.rt-seg[data-cat="${s.id}"]`)!.style.flexGrow = String(Math.round(s.sec));
+        host.querySelector(`.rt-leg[data-cat="${s.id}"] b`)!.textContent = fmtDur(s.sec);
       }
+      list(); light();
+      return;
+    }
+    ids = now;
+    const tag = can ? "button" : "span";
+    host.innerHTML = `${slices.length ? `<div class="rt${can ? " can" : ""}">
+      <div class="rt-segs" aria-hidden="true">${slices.map((s) => `<i class="rt-seg" data-cat="${s.id}" style="flex-grow:${Math.round(s.sec)}"></i>`).join("")}</div>
+      <div class="rt-legend" role="group" aria-label="Time by category">${slices.map((s) =>
+        `<${tag} class="rt-leg" data-cat="${s.id}"${can ? ` type="button" title="Show only these apps"` : ""}><i></i>${esc(s.name)} <b>${esc(fmtDur(s.sec))}</b></${tag}>`).join("")}</div>
+    </div>` : ""}<div class="rt-list"></div>`;
+    host.querySelectorAll<HTMLElement>(".rt [data-cat]").forEach((el) => {
+      const id = el.dataset.cat as CatId;
+      el.onpointerenter = () => { hover = id; light(); };
+      if (can) el.onclick = () => choose(id);
     });
-    const hint = bar.querySelector(".rt-hint");
-    if (hint) hint.textContent = locked ? "Click the locked segment again to release it." : "Hover a segment to preview. Click to lock it open.";
+    const bar = host.querySelector<HTMLElement>(".rt");
+    if (bar) bar.onpointerleave = () => { hover = null; light(); };
+    list(); light();
   };
-  const pick = (id: string) => { locked = locked === id ? null : id; paint(); };
-  bar.querySelectorAll<HTMLElement>(".rt-seg, .rt-leg").forEach((el) => {
-    const id = el.dataset.cat!;
-    el.addEventListener("pointerenter", () => { hover = id; paint(); });
-    el.addEventListener("focus", () => { hover = id; paint(); });
-    el.addEventListener("click", () => pick(id));
-  });
-  bar.addEventListener("pointerleave", () => { hover = null; paint(); });
-  bar.addEventListener("focusout", (e) => {
-    if (!bar.contains((e as FocusEvent).relatedTarget as Node)) { hover = null; paint(); }
-  });
-  paint();
+  draw();
+  return { update(next: DayLog) { d = next; draw(); } };
 }
 
-const REEL = Array.from({ length: 20 }, (_, i) => `<span>${i % 10}</span>`).join("");
+// ------------------------------------------------------------------ odometer
 
+/** What you see is drawn from CSS, so copying or a screen reader gets the number itself, once. */
 export function odoHtml(text: string): string {
   const inner = odoDigits(text).map(({ ch, digit }) =>
-    digit
-      ? `<span class="odo-d" data-d="${ch}"><span class="odo-reel">${REEL}</span></span>`
-      : `<span class="odo-u">${ch === " " ? "&nbsp;" : esc(ch)}</span>`,
+    digit ? `<span class="odo-d"><span class="odo-reel" style="transform:translateY(${-Number(ch) * 1.2}em)"></span></span>`
+      : `<span class="odo-u" data-ch="${ch === " " ? "\u00a0" : esc(ch)}"></span>`,
   ).join("");
-  return `<span class="odo" data-odo="${esc(text)}" aria-label="${esc(text)}">${inner}</span>`;
+  return `<span class="odo" data-odo="${esc(text)}"><span class="sr-only">${esc(text)}</span><span class="odo-v" aria-hidden="true">${inner}</span></span>`;
 }
 
-function setReel(digit: HTMLElement, pos: number, snap: boolean) {
-  const reel = digit.querySelector<HTMLElement>(".odo-reel");
-  if (!reel) return;
-  reel.style.transition = snap || reducedMotion() ? "none" : "";
-  reel.style.transform = `translateY(${-pos * 1.2}em)`;
-}
+/** Where each reel is heading (0–19), and the timer that brings it back to the first half. */
+const reels = new WeakMap<HTMLElement, { at: number; settle: number }>();
+const shapeOf = (text: string) => text.replace(/[0-9]/g, "0");
 
-/** Snap every reel to the value already in the markup. */
-export function bindOdos(root: ParentNode) {
-  root.querySelectorAll<HTMLElement>(".odo").forEach((odo) => {
-    odo.querySelectorAll<HTMLElement>(".odo-d").forEach((d) => setReel(d, Number(d.dataset.d) || 0, true));
-  });
-}
-
-/** Roll only the digits that changed. Rebuilds when the string shape changes (9m → 10m). */
+/** Roll the digits that changed. A number with another shape (9m → 10m) is simply shown. */
 export function setOdo(host: HTMLElement, text: string) {
-  let odo = host.matches(".odo") ? host : host.querySelector<HTMLElement>(".odo");
-  if (!odo || (odo.dataset.odo ?? "").length !== text.length || shapeOf(odo.dataset.odo ?? "") !== shapeOf(text)) {
-    host.innerHTML = odoHtml(text);
-    bindOdos(host);
-    return;
-  }
-  const prev = odo.dataset.odo ?? "";
+  const odo = host.querySelector<HTMLElement>(".odo");
+  const prev = odo?.dataset.odo ?? "";
   if (prev === text) return;
+  if (!odo || shapeOf(prev) !== shapeOf(text) || reducedMotion()) { host.innerHTML = odoHtml(text); return; }
   odo.dataset.odo = text;
-  odo.setAttribute("aria-label", text);
-  const changed = new Set(digitDiff(prev, text));
-  const digits = [...odo.querySelectorAll<HTMLElement>(".odo-d")];
-  let di = 0;
-  [...text].forEach((ch, i) => {
-    if (ch < "0" || ch > "9") return;
-    const node = digits[di++];
-    if (!node) return;
-    const next = Number(ch);
-    const before = Number(prev[i] ?? ch);
-    node.dataset.d = ch;
-    if (!changed.has(i) || reducedMotion()) { setReel(node, next, true); return; }
-    const move = reelMove(before, next);
-    setReel(node, move.to, false);
-    if (move.wrap) {
-      window.setTimeout(() => setReel(node, next, true), ODO_MS);
-    }
+  odo.querySelector(".sr-only")!.textContent = text;
+  const nodes = [...odo.querySelectorAll<HTMLElement>(".odo-reel")];
+  const was = prev.match(/[0-9]/g) ?? [], now = text.match(/[0-9]/g) ?? [];
+  nodes.forEach((reel, i) => {
+    if (was[i] === now[i]) return;
+    const old = reels.get(reel);
+    window.clearTimeout(old?.settle);
+    const go = (pos: number, snap: boolean) => {
+      reel.style.transition = snap ? "none" : "";
+      reel.style.transform = `translateY(${-pos * 1.2}em)`;
+    };
+    const move = reelMove(old?.at ?? Number(was[i]), Number(now[i]));
+    go(move.to, move.jump);
+    const state = { at: move.to, settle: 0 };
+    if (move.to !== move.settle) state.settle = window.setTimeout(() => { go(move.settle, true); state.at = move.settle; }, ODO_MS + 40);
+    reels.set(reel, state);
   });
 }
 
-function shapeOf(text: string) {
-  return [...text].map((ch) => (ch >= "0" && ch <= "9" ? "d" : ch)).join("");
-}
-
-export function mountOdos(root: ParentNode) {
-  bindOdos(root);
-}
+// ------------------------------------------------------------------ dust
 
 interface Speck { x: number; y: number; vx: number; vy: number; s: number; c: string; life: number }
 
@@ -239,18 +209,21 @@ export function dustAway(el: HTMLElement): Promise<void> {
 
   let raf = 0;
   const t0 = performance.now();
+  let last = t0;
   const tick = (now: number) => {
     if (!ctx) return;
+    const dt = Math.max(0, now - last), k = dt / (1000 / 60); // the same dust at 30 or 144 Hz
+    last = now;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     let alive = 0;
     for (const p of parts) {
-      p.life += 16;
+      p.life += dt;
       if (p.life < 0) { alive++; continue; }
       const t = p.life / DUST_MS;
       if (t >= 1) continue;
       alive++;
-      p.x += p.vx; p.y += p.vy; p.vy += 0.06; p.vx *= 0.97;
+      p.x += p.vx * k; p.y += p.vy * k + 0.03 * k * k; p.vy += 0.06 * k; p.vx *= 0.97 ** k;
       ctx.globalAlpha = 1 - t * t;
       ctx.fillStyle = p.c;
       const s = p.s * (1 - t * 0.5);
