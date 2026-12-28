@@ -119,16 +119,22 @@ export class AttentionHud {
     clearInterval(this.tick);
   }
 
+  /** His menu (and the moment it fades out) and his stunts have the room beside him to themselves. */
+  private get aside() {
+    return this.ui.menuOpen || performance.now() - this.ui.menuClosedAt < 160 || document.body.classList.contains("stunt");
+  }
+
   /** Follow him every frame: pill beside the head, popover above, both kept on screen. */
   place() {
     const rows = this.box.rows();
     const sum = pillSummary(rows);
-    const hide = !sum || this.buddy.hidden || this.buddy.dragging;
+    const hide = !sum || this.buddy.hidden || this.buddy.dragging || this.aside;
+    if (this.ui.menuOpen) this.open = false; // the menu takes its place, and it doesn't jump back after
     this.pill.classList.toggle("show", !!sum && !hide && !this.open);
     this.pop.classList.toggle("show", this.open && !!sum && !hide);
     if (!sum) { this.open = false; return; }
 
-    const area = this.visible();
+    const area = this.open ? this.besideBubble(this.visible()) : this.visible();
     const p = this.buddy.pose;
     const headY = HIP_Y + p.y + NECK + FACE;
     const bx = CX + p.x;
@@ -189,7 +195,7 @@ export class AttentionHud {
   close() {
     this.open = false;
     this.pop.classList.remove("show");
-    this.pill.classList.toggle("show", !!pillSummary(this.box.rows()) && !this.buddy.hidden);
+    this.pill.classList.toggle("show", !!pillSummary(this.box.rows()) && !this.buddy.hidden && !this.aside);
   }
 
   private paint() {
@@ -295,6 +301,16 @@ export class AttentionHud {
       this.pop.dataset.sig = sig;
       this.paint();
     } else this.place();
+  }
+
+  /** A bubble above his head may have buttons: the inbox gets the wider side of it, if it fits there. */
+  private besideBubble(a: { x0: number; y0: number; x1: number; y1: number }) {
+    if (!this.ui.bubbleVisible) return a;
+    const h = this.host.getBoundingClientRect(), k = h.width / 280 || 1, b = this.ui.bubble.getBoundingClientRect();
+    const l = (b.left - h.left) / k - 8, r = (b.right - h.left) / k + 8;
+    const right = a.x1 - r, left = l - a.x0;
+    if (Math.max(right, left) < 200) return a;
+    return right >= Math.min(left, 340) ? { ...a, x0: r } : { ...a, x1: l };
   }
 
   private visible() {

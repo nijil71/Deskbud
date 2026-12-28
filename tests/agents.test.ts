@@ -164,3 +164,15 @@ test("a question from Claude waits in the inbox without Allow or Deny", () => {
   assert.equal(r.permCut, true, "so no Allow button");
   assert.match(r.context, /question/);
 });
+
+test("a stuck agent whose request nobody answered is marked, until it moves on", () => {
+  const log = [ev({ event: "prompt", ts: t0 }), ev({ event: "perm", id: "p1", ts: t0 + 1000, detail: "cargo test" })];
+  const box = inboxFrom(log);
+  const late = box.rows(t0 + 20 * 60_000);
+  assert.equal(late[0].state, "stuck");
+  assert.equal(late[0].asked, true);
+  box.handle(ev({ event: "tool", ts: t0 + 21 * 60_000 }));
+  const again = box.rows(t0 + 40 * 60_000);
+  assert.equal(again[0].state, "stuck");
+  assert.equal(again[0].asked, undefined);
+});

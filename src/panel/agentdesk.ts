@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { icon } from "../shared/icons";
 import { collapseAway, copySwap, flashCopied, mountPill } from "./micro-ui";
+import { applyTuck, bindTuck, tuckHtml } from "./motion-ui";
 import {
   AttentionInbox, agentLabel, fmtWait, inboxFrom, type AgentEvent, type AttentionRow, type PermHint,
 } from "../services/agents";
@@ -51,7 +52,7 @@ export function previewAgentSeed(now = demoNow()): { events: AgentEvent[]; perms
     events: [
       { event: "prompt", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 18 * min, win: 11 },
       { event: "pre", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 16 * min, act: "edit" },
-      { event: "notify", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 14 * min - 8000, message: "Allow edit to panel.ts?", win: 11 },
+      { event: "notify", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 4 * min - 8000, message: "Allow edit to panel.ts?", win: 11 },
       { event: "prompt", agent: "codex", project: "atlas-api", session: "cx-stuck", ts: now - 22 * min, win: 12 },
       { event: "pre", agent: "codex", project: "atlas-api", session: "cx-stuck", ts: now - 19 * min, act: "test" },
       { event: "prompt", agent: "cursor", project: "notes-app", session: "cu-fin", ts: now - 9 * min, win: 13 },
@@ -67,7 +68,7 @@ export function previewAgentSeed(now = demoNow()): { events: AgentEvent[]; perms
     ],
     perms: [{
       id: "p-demo", agent: "claude", session: "cl-wait", project: "Deskbud",
-      tool: "Edit", detail: "src/panel/panel.ts", ts: now - 14 * min - 8000,
+      tool: "Edit", detail: "src/panel/panel.ts", ts: now - 4 * min - 8000,
     }],
   };
 }
@@ -138,7 +139,10 @@ function inboxHtml(rows: AttentionRow[], now: number, hooked: boolean) {
       ${setup}
     </div>`;
   }
-  return `<div class="ag-list">${rows.map((r) => rowHtml(r, now)).join("")}</div>`;
+  // an agent that waits for you always shows: only the rest can be tucked away
+  const list = (l: AttentionRow[]) => (l.length ? `<div class="ag-list">${l.map((r) => rowHtml(r, now)).join("")}</div>` : "");
+  const needsYou = (r: AttentionRow) => r.state === "waiting" || !!r.asked;
+  return list(rows.filter(needsYou)) + tuckHtml(list(rows.filter((r) => !needsYou(r))));
 }
 
 function cardChrome(theme: DayCardTheme) {
@@ -193,11 +197,13 @@ export function agentDeskHtml(S: Settings) {
   const theme = normalizeDayCardTheme(S.agentCardTheme);
   return `
     <section class="card ag-inbox" id="agInbox">
-      <h3>${icon("terminal")} Needs attention</h3>
+      <h3>${icon("terminal")} Needs attention
+        <span class="ag-tuck"><span aria-hidden="true">Tuck away</span><label class="switch" title="Tuck stuck and finished agents away. The ones waiting for you stay."><input type="checkbox" id="agTuck" role="switch" aria-label="Tuck stuck and finished agents away"><i></i></label></span>
+      </h3>
       <div id="agBody"><p class="muted">Looking…</p></div>
     </section>
     <section class="card ag-card" id="agCard">
-      <h3>${icon("sparkles")} Agent day card</h3>
+      <h3>${icon("calendar")} Agent day card</h3>
       ${cardChrome(theme)}
       <div class="adc-frame" id="adcFrame"><div class="muted">Drawing…</div></div>
     </section>`;
@@ -215,12 +221,15 @@ export async function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): Promi
   const frame = view.querySelector("#adcFrame") as HTMLElement | null;
   if (!body || !frame) return () => {};
 
+  const inboxCard = view.querySelector("#agInbox") as HTMLElement | null;
   const paintInbox = () => {
     const rows = box.rows();
     body.innerHTML = inboxHtml(rows, Date.now(), hooksOn);
     body.querySelector("#agDev")?.addEventListener("click", () => o.openDev());
     bindRows(body, o, paintInbox);
+    if (inboxCard) applyTuck(inboxCard);
   };
+  if (inboxCard) bindTuck(inboxCard);
 
   paintInbox();
   await paintCard(frame, S, o.preview);
@@ -253,7 +262,7 @@ export async function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): Promi
     tickWaits(view);
     const before = body.querySelectorAll(".ag-row").length;
     const rows = box.rows();
-    if (rows.length !== before || rows.some((r, i) => body.querySelectorAll(".ag-row")[i]?.getAttribute("data-state") !== r.state)) {
+    if (rows.length !== before || rows.some((r) => body.querySelector(`.ag-row[data-key="${CSS.escape(r.key)}"]`)?.getAttribute("data-state") !== r.state)) {
       paintInbox();
     }
   }, 1000);

@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- My day shows where your time went as one bar: click Coding, Browsing or Video to list only those apps. Today's numbers keep counting while you look. Tuck away folds stuck and finished agents into a pill; the ones waiting for you always stay. Dropped files squish him and pop their format, and a deleted note or clip dissolves into dust.
 - A better Deskbud Mind (round 10). He understands whole sentences, long tasks and automations in your own words much better, and Polite really is polite. It downloads by itself (1.3 GB) after the update; the one you have works until then, and is deleted afterwards.
 - "This" is what you've selected. Select files in File Explorer or on the desktop and say or type "merge these", "make this small enough to email" or "how much is the total in this". No dropping, no file names. "Email this to Anna", "send these photos to Sam on Teams", "move these to Taxes", "print these", "rename this to Final report" and "delete these" work on them, too. He shows what he's about to send to someone, print or delete, and waits for your yes.
 - Catches due dates. A bill, contract, ticket or warranty lands in Downloads, he finds the date that matters and offers to remind you: "invoice.pdf is due on 14 January, in 20 days." Two days before, the day before or that morning, in one click. Or select any PDF, Word file or photo and ask "when is this due?". Read on this PC only; switch it off in Settings → Buddy → Catch due dates.
@@ -44,6 +45,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Built-in characters. Settings → Buddy can switch Default Deskbud for Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Those six are drawn on the live rig, with their own hair, clothes, neck, sleeves and shoes.
 
 ### Fixed
+- The "1 finished" pill and the agent inbox beside him no longer cover his right-click menu, a bubble with buttons, or run off the edge of the screen. A bubble with buttons steps aside while the menu is open and comes back after.
 - Clear the shelf once and it stays cleared. A file from your phone, or one you were holding, no longer comes back as a new download, and nothing you cleared returns after a restart.
 - A file that something else is holding for a moment (OneDrive, an antivirus) is moved or renamed once it's free. If that doesn't work, it stays where it was, never in both places.
 - He no longer snaps when one animation ends and the next begins. His arms and legs now travel there: after a landing, after holding something up, after nearly everything he does.
