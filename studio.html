@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Capture Studio</title>
+  </head>
+  <body>
+    <div class="shell">
+      <header data-tauri-drag-region>
+        <div class="brand" data-tauri-drag-region>
+          <span data-tauri-drag-region>Capture Studio</span>
+          <small data-tauri-drag-region>Deskbud</small>
+        </div>
+        <div class="win-btns">
+          <button id="min" title="Minimize" aria-label="Minimize">–</button>
+          <button id="close" title="Close" aria-label="Close">✕</button>
+        </div>
+      </header>
+      <div class="work">
+        <aside class="tray">
+          <h2>Recent snips</h2>
+          <div class="drop" id="drop">Drop or paste a picture</div>
+          <div id="list"></div>
+        </aside>
+        <main class="stage" id="stage">
+          <canvas id="view" hidden></canvas>
+          <div class="empty" id="empty">Take a snip from his menu, or drop a picture here.</div>
+        </main>
+        <aside class="side" id="side"></aside>
+      </div>
+    </div>
+    <script type="module" src="/src/studio/studio.ts"></script>
+  </body>
+</html>

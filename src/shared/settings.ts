@@ -57,6 +57,8 @@ export interface Settings {
   /** acts out what you do in Windows: files copied, downloads, USB drives, the bin, the internet (ui/deskwatch.ts) */
   /** a bill, contract or ticket lands in Downloads: he offers a reminder for its date */
   dueDates: boolean;
+  /** the last 24 screenshots and pinned snips stay in Capture Studio, encrypted (capture.rs) */
+  keepSnips: boolean;
   deskReact: boolean;       // never goes to another monitor on his own (dragging him there still works)
   /** daily life: needs (fun, company, curiosity, rest) drive what he does, as little routines at
    *  places on your desktop. Off = the older moment-to-moment random picks. */
@@ -184,6 +186,7 @@ export const DEFAULTS: Settings = {
   roam: true,
   oneScreen: false,
   dueDates: true,
+  keepSnips: true,
   deskReact: true,
   life: true,
   hideFullscreen: true,

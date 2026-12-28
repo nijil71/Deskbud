@@ -42,9 +42,18 @@ fn temp_dir() -> PathBuf {
     std::env::temp_dir().join("deskbud-pins")
 }
 
+/// PNG bytes as a file in the temp folder, for what needs a path. Whoever asked deletes it.
+pub fn temp_png(png: &[u8]) -> Result<PathBuf, String> {
+    static N: AtomicU32 = AtomicU32::new(0);
+    std::fs::create_dir_all(temp_dir()).map_err(|e| e.to_string())?;
+    let path = temp_dir().join(format!("capture-{}-{}.png", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    std::fs::write(&path, png).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
 /// Snip an area of the screen and keep it as a PNG in the temp folder (blocks until snipped).
 pub fn snip_to_file() -> Result<PathBuf, String> {
-    crate::ocr::wait_for_snip()?;
+    crate::ocr::wait_for_snip(false)?;
     let bmp = crate::win::clipboard_bmp().ok_or("That wasn't a snip — cancelled")?;
     let img = image::load_from_memory_with_format(&bmp, image::ImageFormat::Bmp).map_err(|e| format!("Couldn't read the snip: {e}"))?;
     let dir = temp_dir();
@@ -53,6 +62,7 @@ pub fn snip_to_file() -> Result<PathBuf, String> {
     let path = dir.join(format!("pin-{ms}.png"));
     // snips are 32-bit DIBs whose alpha is often 0 (= invisible): keep RGB only
     image::DynamicImage::ImageRgb8(img.to_rgb8()).save(&path).map_err(|e| e.to_string())?;
+    crate::capture::ingest_after_snip();
     Ok(path)
 }
 
