@@ -349,7 +349,7 @@ function menuModel(): MenuModel {
       value: shushed ? "quiet" : settings.mode,
       // one scale, loudest to quietest (it's also what Do not disturb and Chattiness used to be)
       options: [
-        { value: "chill", label: "Chill", icon: "sparkles" },
+        { value: "chill", label: "Chill", icon: "leaf" },
         { value: "work", label: "Work", icon: "briefcase" },
         { value: "quiet", label: "Quiet", icon: "mute" },
       ],

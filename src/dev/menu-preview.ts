@@ -75,7 +75,7 @@ w.model = () => ({
       { label: "Until tomorrow", aria: "Quiet until 9:00 AM tomorrow", on: false, fn: () => {} },
       { label: "Always", aria: "Quiet until you pick another mode", on: !st.shh, fn: quiet(false) },
     ] : undefined,
-    value: st.shh ? "quiet" : st.mode, options: [{ value: "work", label: "Work", icon: "briefcase" }, { value: "chill", label: "Chill", icon: "sparkles" }, { value: "quiet", label: "Quiet", icon: "mute" }], pick: (v: string) => { if (v === "quiet") quiet(true)(); else { st.shh = false; st.mode = v; ui.refreshMenu(); } } },
+    value: st.shh ? "quiet" : st.mode, options: [{ value: "work", label: "Work", icon: "briefcase" }, { value: "chill", label: "Chill", icon: "leaf" }, { value: "quiet", label: "Quiet", icon: "mute" }], pick: (v: string) => { if (v === "quiet") quiet(true)(); else { st.shh = false; st.mode = v; ui.refreshMenu(); } } },
   toggles: [
     { label: "Keep Teams green", short: "Teams green", icon: "dot", on: st.keep, hint: st.keep ? "Nudges input while you're away" : "Teams may show you as Away", fn: () => { st.keep = !st.keep; ui.refreshMenu(); } },
     { label: "Turn down background apps", short: "Calm apps", icon: "leaf", on: true, hint: "OneDrive, Steam +1 on low power", fn: () => {} },

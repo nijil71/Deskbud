@@ -78,6 +78,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Built-in characters have rounded sloping shoulders, short necks under raised collars, Kaito's curved fringe, and Sora's clean hoodie hem with collar headphones. The Character picker shows those live-rig drawings, labels Character and Skin, and centers imported pack thumbnails.
 
 ### Changed
+- Plainer icons: the sparkles are gone from the menu, the panel and his bubbles. Each place has an icon that says what it is.
 - Every bubble can be closed: there's an × on it (on a short remark it appears when you point at it). Closing a question from Claude leaves it to the terminal, it never allows anything. "OK", "Done" and "Later" buttons that only closed the bubble are gone.
 - Updates no longer interrupt. A new Deskbud downloads and installs while you're away without a bubble, and Right-click → Update Deskbud does it at once. New app updates show one small button beside him, at most every 3 days, and progress shows once instead of for every app.
 - One look everywhere: his bubbles, menu, agent inbox and every window are light like him, whatever Windows is set to, so the menu and the panel always match. Prefer dark at night? Settings → Basics → Colours → Match Windows. The dark bubbles have a clear light edge, so they stand out on dark windows.

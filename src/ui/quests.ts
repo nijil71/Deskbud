@@ -1,7 +1,7 @@
 // First steps: after the welcome window, three things to try with him on the real desktop (right-click
 // him, drop a file on him, rub his head). Learning by doing, not reading: each one is ticked off the
 // moment you do it, wherever you found it.
-//   • a small sparkle button beside his head, its ring filling as you go; click it for the list,
+//   • a small star button beside his head, its ring filling as you go; click it for the list,
 //     right-click it to hide them for good
 //   • his "well done" waits until no bubble or menu is up, so it never covers what you just did
 //     (the convert offer after a drop, the menu itself)
@@ -21,13 +21,13 @@ export class Quests {
 
   get active() { return stepsActive(this.settings().firstSteps, Date.now()); }
 
-  /** Called every tick: the sparkle button, while there's something left to try. */
+  /** Called every tick: the first-steps button, while there's something left to try. */
   tick(ok: boolean) {
     const f = this.settings().firstSteps;
     const left = FIRST_STEPS.filter((x) => !f.done.includes(x.id));
     this.ui.setChip("steps", !ok || !this.active ? null : {
       // a ring that fills a third per step (a red number would read as an alert, not an invitation)
-      icon: "sparkles", progress: Math.round(((FIRST_STEPS.length - left.length) / FIRST_STEPS.length) * 100), tip: `Try: ${left[0]?.title ?? ""}`,
+      icon: "star", progress: Math.round(((FIRST_STEPS.length - left.length) / FIRST_STEPS.length) * 100), tip: `Try: ${left[0]?.title ?? ""}`,
       label: `${left.length} first step${left.length > 1 ? "s" : ""} to try. Click for the list, right-click to hide them`,
       fn: () => this.show(),
       alt: () => this.hide(),
