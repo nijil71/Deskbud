@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Answer him from the keyboard. Ctrl+Alt+J takes you to his bubble: a question, a permission request, the agents waiting for you, or the last thing he said. Tab moves, Esc gives the keyboard back to your app. Screen readers are told what he says. Change or turn off the keys in Settings → Shortcuts.
+- Less motion. Settings → Buddy → How much he moves: on Less he sits still, with no roaming, dancing, games or camera flash, while reminders, meetings and questions still come. It follows Windows' Animation effects unless you choose, so if those are off he now sits still.
+- Name several files in one go: "merge a.pdf, b.pdf and c.pdf". "How big are these" answers for the files you've selected.
 - My day shows where your time went as one bar: click Coding, Browsing or Video to list only those apps. Today's numbers keep counting while you look. Tuck away folds stuck and finished agents into a pill; the ones waiting for you always stay. Dropped files squish him and pop their format, and a deleted note or clip dissolves into dust.
 - A better Deskbud Mind (round 10). He understands whole sentences, long tasks and automations in your own words much better, and Polite really is polite. It downloads by itself (1.3 GB) after the update; the one you have works until then, and is deleted afterwards.
 - "This" is what you've selected. Select files in File Explorer or on the desktop and say or type "merge these", "make this small enough to email" or "how much is the total in this". No dropping, no file names. "Email this to Anna", "send these photos to Sam on Teams", "move these to Taxes", "print these", "rename this to Final report" and "delete these" work on them, too. He shows what he's about to send to someone, print or delete, and waits for your yes.
@@ -35,7 +38,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Menus, buttons and lists feel quieter: soft layered shadows, grouped right-click actions, a press scale, inline Save / Saved on the button, Undo after deleting a note or clip, scroll-edge fades, and magnetic snap when you drag him or a pinned snip near an edge.
 - Focus tab: four circular timer faces (dotted radial, sweeping arc, liquid wave, breathing rings) and a Dark / Paper dial. Deskbud remembers the face and surface you pick.
 - Small panel motions: a sliding tab pill, copy icons that blur into a check, rows that collapse when deleted, hold-to-clear on destructive buttons, a shake on rejected input, and quicker tooltips once you've seen one. His right-click More list can open beside the menu, and a safe-triangle keeps it open while you move toward it.
-- Richer Allow / Deny previews: file edits show a short old → new snippet, and shell commands still show in full with scrolling.
+- Allow / Deny shows the whole request: everything an edit changes, old → new, the full command, and whatever else the tool was given, such as who an email goes to. Allow only appears next to all of it: a request too long to show has none, in his bubble, the agent inbox, My day and on your phone.
 - Claude plan usage also shows this session's cost and context-window use when Claude Code's status line sends them.
 - Optional Codex CLI and Cursor hooks, with one-click setup in Settings → Developers, plus a documented `deskbud --agent` interface.
 - The launcher (Ctrl+Alt+Space) finds Deskbud's own tools as well as apps, folders and sites.
@@ -45,6 +48,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Built-in characters. Settings → Buddy can switch Default Deskbud for Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Those six are drawn on the live rig, with their own hair, clothes, neck, sleeves and shoes.
 
 ### Fixed
+- A new request while he's waiting for a yes or no is taken as a new request, not as the answer.
+- The agent day card no longer counts tasks and approvals twice, and dismissing an agent in My day or beside him clears it in both.
+- Claude plan usage leaves out figures that are too old to be true, instead of showing 0% after a reset.
+- The keyboard stays where it was when panel tabs, the focus timer or the agent inbox update.
+- Opening Deskbud again while he's hidden brings him back.
 - The "1 finished" pill and the agent inbox beside him no longer cover his right-click menu, a bubble with buttons, or run off the edge of the screen. A bubble with buttons steps aside while the menu is open and comes back after.
 - Clear the shelf once and it stays cleared. A file from your phone, or one you were holding, no longer comes back as a new download, and nothing you cleared returns after a restart.
 - A file that something else is holding for a moment (OneDrive, an antivirus) is moved or renamed once it's free. If that doesn't work, it stays where it was, never in both places.
@@ -63,6 +71,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Built-in characters have rounded sloping shoulders, short necks under raised collars, Kaito's curved fringe, and Sora's clean hoodie hem with collar headphones. The Character picker shows those live-rig drawings, labels Character and Skin, and centers imported pack thumbnails.
 
 ### Changed
+- On a new install, nothing on the welcome's "what should I help with" cards is on until you pick it, and he doesn't start with Windows. Skipping the welcome keeps it that way. Your settings stay as they are if you already use him.
+- Notes you ask him to write down go to the Notes tab, not to Notes.txt in your documents.
 - README, winget manifests and Scoop manifest match the v2.0.0 release (about 3 MB, `nijil71/Deskbud`).
 - The panel is quieter to scan: Settings drops section subtitles and restating hints, Help and News rows are fully clickable, Clipboard and Launcher use one list with hairline dividers, and Hacker News shows story-shaped placeholders while it loads.
 
