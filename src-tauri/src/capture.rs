@@ -251,6 +251,7 @@ pub fn open_studio(app: &AppHandle, id: Option<String>) -> Result<(), String> {
         .disable_drag_drop_handler()
         .build()
         .map_err(|e| e.to_string())?;
+    crate::win::focus_ours(&win); // (a new window alone can open behind the one you're in)
     win.on_window_event(|e| {
         if matches!(e, tauri::WindowEvent::Destroyed) && !KEEP.load(Ordering::Relaxed) {
             clear();

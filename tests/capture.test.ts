@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  CAPTURE_LIMIT, boxesForLine, clampBox, coversForLine, dragToNorm, exportScale, findSecrets, findSecretsInLines, inflateBox, layoutShot,
+  CAPTURE_LIMIT, boxesForLine, clampBox, coversForLine, dragToNorm, exportScale, findSecrets, findSecretsInLines, inflateBox, joinCovers, layoutShot,
   ringPush, ringRemove, sanitizeFileName, slugApp, smartName, unionBox,
 } from "../src/services/capture.ts";
 
@@ -160,4 +160,11 @@ test("exports are 2x, and still fit the clipboard for a huge screen", () => {
   assert.equal(exportScale({ canvasW: 1000, canvasH: 700 }), 2);
   const k = exportScale({ canvasW: 5288, canvasH: 1600 });
   assert.ok(k < 2 && Math.round(5288 * k) <= 8192);
+});
+
+test("two readings of a picture: a secret both found is one cover, the lines around it keep their own", () => {
+  const c = (label: string, x: number, y: number, w: number) => ({ label, box: { x, y, w, h: 0.04 } });
+  const out = joinCovers([c("a@b.com", 0.1, 0.1, 0.3), c("a@b.con", 0.1, 0.102, 0.32), c("Hunter2", 0.1, 0.138, 0.3)]);
+  assert.deepEqual(out.map((o) => o.label), ["a@b.com", "Hunter2"]);
+  assert.ok(out[0].box.w >= 0.32);
 });
