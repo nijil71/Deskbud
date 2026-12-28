@@ -1115,9 +1115,12 @@ fn window_there(id: isize, exe: String) -> bool {
 /// its own the drag never hears the mouse and just waits.)
 #[tauri::command]
 async fn shelf_drag(app: AppHandle, st: St<'_>, paths: Vec<String>) -> Result<bool, String> {
+    drag_out(app, st.inner().clone(), paths).await
+}
+
+async fn drag_out(app: AppHandle, shared: Arc<Shared>, paths: Vec<String>) -> Result<bool, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize);
-    let shared = st.inner().clone();
     app.run_on_main_thread(move || {
         // the buddy's window must not catch the drop it started (see win::MouseThrough)
         shared.shelf_dragging.store(true, Ordering::Relaxed);
@@ -1319,6 +1322,22 @@ async fn ocr_boxes(id: String) -> Result<Vec<Vec<ocr::OcrLine>>, String> {
     })
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Drag the studio's finished picture into another app, as a file with its smart name. The bytes come raw (a big
+/// picture as JSON would take longer than you hold the button). The app you drop it on may still be reading the file
+/// after you let go, so it's deleted ten minutes later.
+#[tauri::command]
+async fn studio_drag(app: AppHandle, st: St<'_>, request: tauri::ipc::Request<'_>) -> Result<bool, String> {
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("No picture came with it".into()) };
+    let name = request.headers().get("name").and_then(|h| h.to_str().ok()).unwrap_or("");
+    let path = pin::drag_png(png, name)?;
+    let res = drag_out(app, st.inner().clone(), vec![path.to_string_lossy().into_owned()]).await;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(600));
+        pin::drop_drag(&path);
+    });
+    res
 }
 
 /// The desktop's own picture, to put behind a snip. Err when the desktop is only a colour.
@@ -1993,6 +2012,7 @@ pub fn run() {
             capture_keep,
             capture_save_png,
             studio_wallpaper,
+            studio_drag,
             hotkeys::hotkeys_set,
             hotkeys::hotkeys_status,
             hotkeys::hotkeys_pause,
