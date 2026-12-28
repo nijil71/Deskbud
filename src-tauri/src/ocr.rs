@@ -22,6 +22,11 @@ fn com() {
 }
 
 fn load(path: &Path) -> windows::core::Result<SoftwareBitmap> {
+    load_scaled(path, 1.0).map(|(b, _, _)| b)
+}
+
+/// `more`: this many times larger again, as far as the engine takes it.
+fn load_scaled(path: &Path, more: f64) -> windows::core::Result<(SoftwareBitmap, u32, u32)> {
     let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))?.join()?;
     let stream = file.OpenAsync(FileAccessMode::Read)?.join()?;
     let dec = BitmapDecoder::CreateAsync(&stream)?.join()?;
@@ -30,20 +35,24 @@ fn load(path: &Path) -> windows::core::Result<SoftwareBitmap> {
     let big = w.max(h).max(1);
     // Too large → shrink to the engine's limit. Small snips of UI text → 2× up, which reads much better.
     let scale = if big > max { max as f64 / big as f64 } else if big < 1200 && big * 2 <= max { 2.0 } else { 1.0 };
+    let scale = (scale * more).min(max as f64 / big as f64);
     let t = BitmapTransform::new()?;
     if scale != 1.0 {
         t.SetScaledWidth(((w as f64 * scale) as u32).max(1))?;
         t.SetScaledHeight(((h as f64 * scale) as u32).max(1))?;
         t.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
     }
-    dec.GetSoftwareBitmapTransformedAsync(
+    let bmp = dec.GetSoftwareBitmapTransformedAsync(
         BitmapPixelFormat::Bgra8,
         BitmapAlphaMode::Premultiplied,
         &t,
         ExifOrientationMode::RespectExifOrientation,
         ColorManagementMode::DoNotColorManage,
     )?
-    .join()
+    .join()?;
+    let pw = bmp.PixelWidth()?.max(0) as u32;
+    let ph = bmp.PixelHeight()?.max(0) as u32;
+    Ok((bmp, pw, ph))
 }
 
 pub fn ocr_file(path: &str) -> Result<String, String> {
@@ -127,13 +136,82 @@ pub fn ocr_clipboard() -> Result<Reading, String> {
 
 /// Open the snipping overlay, wait (up to 90 s) for a new image on the clipboard, OCR it.
 pub fn ocr_snip() -> Result<Reading, String> {
-    wait_for_snip()?;
+    wait_for_snip(false)?;
     ocr_clipboard().map_err(|_| "That wasn't a snip — cancelled".to_string())
 }
 
+/// One OCR word or the union of a line, with a box in 0–1 of the source image.
+#[derive(serde::Serialize, Clone)]
+pub struct OcrWord {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+#[derive(serde::Serialize)]
+pub struct OcrLine {
+    pub text: String,
+    pub words: Vec<OcrWord>,
+}
+
+fn norm_rect(r: windows::Foundation::Rect, bw: f32, bh: f32) -> (f32, f32, f32, f32) {
+    let bw = bw.max(1.0);
+    let bh = bh.max(1.0);
+    (r.X / bw, r.Y / bh, r.Width / bw, r.Height / bh)
+}
+
+/// Words and lines with normalized bounding boxes, for Capture Studio redaction. Read twice, the second time
+/// at double the size: each catches small text the other gets wrong (13 of 160 secrets missed became 6).
+pub fn ocr_boxes(path: &str) -> Result<Vec<Vec<OcrLine>>, String> {
+    let first = read_boxes(path, 1.0)?;
+    // (the second is a bonus: without it, what the first one read still counts)
+    Ok(std::iter::once(first).chain(read_boxes(path, 2.0).ok()).collect())
+}
+
+fn read_boxes(path: &str, more: f64) -> Result<Vec<OcrLine>, String> {
+    com();
+    let engine = OcrEngine::TryCreateFromUserProfileLanguages()
+        .map_err(|_| "Windows has no OCR language installed (Settings → Time & language → Language)".to_string())?;
+    let (bmp, bw, bh) = load_scaled(Path::new(path), more).map_err(|e| format!("Couldn't read that image: {}", e.message()))?;
+    let res = engine.RecognizeAsync(&bmp).and_then(|op| op.join()).map_err(|e| format!("OCR failed: {}", e.message()))?;
+    let (bw, bh) = (bw as f32, bh as f32);
+    let mut lines = vec![];
+    for line in res.Lines().map_err(|e| e.message().to_string())? {
+        let text = line.Text().map(|s| s.to_string()).unwrap_or_default();
+        if text.trim().is_empty() {
+            continue;
+        }
+        let mut words = vec![];
+        for word in line.Words().map_err(|e| e.message().to_string())? {
+            let t = word.Text().map(|s| s.to_string()).unwrap_or_default();
+            if t.trim().is_empty() {
+                continue;
+            }
+            let r = word.BoundingRect().map_err(|e| e.message().to_string())?;
+            let (x, y, w, h) = norm_rect(r, bw, bh);
+            words.push(OcrWord { text: t, x, y, w, h });
+        }
+        lines.push(OcrLine { text, words });
+    }
+    Ok(lines)
+}
+
+/// Which wait for a snip is the newest. One you cancelled goes on waiting (Windows doesn't say you did), so the next
+/// snip ends it: otherwise both would take that one, and keep it twice.
+static SNIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn begin_wait() -> impl Fn() -> bool {
+    let mine = SNIP.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    move || SNIP.load(std::sync::atomic::Ordering::SeqCst) == mine
+}
+
 /// Open the snipping overlay and wait (up to 90 s) until the snip is on the clipboard.
-/// The Snipping Tool also auto-saves every snip as a file; we only wanted the clipboard copy.
-pub fn wait_for_snip() -> Result<(), String> {
+/// The Snipping Tool also auto-saves every snip as a file. `keep_file`: leave it (you took a screenshot);
+/// otherwise it goes, we only wanted the clipboard copy.
+pub fn wait_for_snip(keep_file: bool) -> Result<(), String> {
+    let newest = begin_wait();
+    crate::capture::remember_source();
     let seq = crate::win::clipboard_seq();
     let began = std::time::SystemTime::now();
     if !crate::win::shell_open("ms-screenclip:") {
@@ -142,9 +220,10 @@ pub fn wait_for_snip() -> Result<(), String> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(90) {
         std::thread::sleep(Duration::from_millis(250));
+        if !newest() { break; }
         // (text you copy meanwhile isn't the snip, and mustn't cost you a screenshot)
         if crate::win::clipboard_seq() != seq && crate::win::clipboard_has_image() {
-            std::thread::spawn(move || remove_saved_snip(&crate::win::screenshots_dir(), began, Duration::from_secs(6)));
+            if !keep_file { std::thread::spawn(move || remove_saved_snip(&crate::win::screenshots_dir(), began, Duration::from_secs(6))); }
             std::thread::sleep(Duration::from_millis(200)); // let the snipping tool finish writing
             return Ok(());
         }
@@ -179,6 +258,14 @@ fn remove_saved_snip(dir: &Path, since: std::time::SystemTime, wait: Duration) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_snip_ends_the_wait_for_a_cancelled_one() {
+        let first = begin_wait();
+        assert!(first());
+        let second = begin_wait();
+        assert!(!first() && second());
+    }
 
     /// Renders "Hello Deskbud 42" with GDI+ via PowerShell, then reads it back.
     #[test]

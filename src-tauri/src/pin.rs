@@ -42,9 +42,45 @@ fn temp_dir() -> PathBuf {
     std::env::temp_dir().join("deskbud-pins")
 }
 
+/// PNG bytes as a file in the temp folder, for what needs a path. Whoever asked deletes it.
+pub fn temp_png(png: &[u8]) -> Result<PathBuf, String> {
+    static N: AtomicU32 = AtomicU32::new(0);
+    std::fs::create_dir_all(temp_dir()).map_err(|e| e.to_string())?;
+    let path = temp_dir().join(format!("capture-{}-{}.png", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    std::fs::write(&path, png).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// A picture on its way into another app: in a folder of its own, so that it can keep its name. What an earlier run
+/// left behind goes first.
+pub fn drag_png(png: &[u8], name: &str) -> Result<PathBuf, String> {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let root = temp_dir().join("out");
+    for old in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+        let age = old.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if age.is_some_and(|a| a.as_secs() > 600) {
+            let _ = std::fs::remove_dir_all(old.path());
+        }
+    }
+    let dir = root.join(format!("{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stem: String = name.trim_end_matches(".png").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(70).collect();
+    let path = dir.join(format!("{}.png", if stem.is_empty() { "deskbud-capture" } else { &stem }));
+    std::fs::write(&path, png).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// Delete one made by `drag_png`, folder and all.
+pub fn drop_drag(path: &std::path::Path) {
+    let _ = std::fs::remove_file(path);
+    if let Some(d) = path.parent() {
+        let _ = std::fs::remove_dir(d);
+    }
+}
+
 /// Snip an area of the screen and keep it as a PNG in the temp folder (blocks until snipped).
 pub fn snip_to_file() -> Result<PathBuf, String> {
-    crate::ocr::wait_for_snip()?;
+    crate::ocr::wait_for_snip(false)?;
     let bmp = crate::win::clipboard_bmp().ok_or("That wasn't a snip — cancelled")?;
     let img = image::load_from_memory_with_format(&bmp, image::ImageFormat::Bmp).map_err(|e| format!("Couldn't read the snip: {e}"))?;
     let dir = temp_dir();
@@ -53,6 +89,7 @@ pub fn snip_to_file() -> Result<PathBuf, String> {
     let path = dir.join(format!("pin-{ms}.png"));
     // snips are 32-bit DIBs whose alpha is often 0 (= invisible): keep RGB only
     image::DynamicImage::ImageRgb8(img.to_rgb8()).save(&path).map_err(|e| e.to_string())?;
+    crate::capture::ingest_after_snip();
     Ok(path)
 }
 

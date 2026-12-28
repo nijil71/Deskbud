@@ -1183,6 +1183,20 @@ pub fn push_to_front(hwnd: isize) -> bool {
     }
 }
 
+/// The picture on the desktop. Windows' own copy first: it's always a kind every page can show, also
+/// for a slideshow or a HEIC photo, and it's there when the original was moved.
+pub fn wallpaper() -> Option<std::path::PathBuf> {
+    use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
+    let mut buf = [0u16; 1024];
+    unsafe { SystemParametersInfoW(SPI_GETDESKWALLPAPER, buf.len() as u32, Some(buf.as_mut_ptr() as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) }.ok()?;
+    let set = String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(0)]);
+    if set.is_empty() {
+        return None; // just a colour (the copy below would be of an older one)
+    }
+    let own = std::env::var_os("APPDATA").map(|a| std::path::PathBuf::from(a).join(r"Microsoft\Windows\Themes\TranscodedWallpaper"));
+    own.into_iter().chain([std::path::PathBuf::from(set)]).find(|p| p.is_file())
+}
+
 /// bring_to_front for a Tauri window, then its keyboard focus (into the page).
 pub fn focus_ours(w: &tauri::WebviewWindow) {
     if let Ok(h) = w.hwnd() {

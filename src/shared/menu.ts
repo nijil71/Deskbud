@@ -14,6 +14,7 @@ export const MENU_ITEMS = [
   { id: "bright", label: "Brightness", icon: "sun", on: true, first: true, live: true, hint: "With a second screen" },
   { id: "copytext", label: "Copy text", icon: "copy", on: true, first: true, hint: "Copies the text in an area you snip" },
   { id: "pinsnip", label: "Pin a snip", icon: "monitor", on: true, first: true, hint: "Keeps a snip floating on top" },
+  { id: "studio", label: "Capture Studio", icon: "camera", on: true, first: true, hint: "Your last snips: hide private info, add a background" },
   { id: "phone", label: "Phone", icon: "phone", on: true, first: true, live: true, hint: "Once Telegram is linked under Phone" },
   { id: "clipboard", label: "Clipboard", icon: "clipboard", on: false, hint: "Your last 30 copies" },
   { id: "launcher", label: "Launcher", icon: "rocket", on: true, first: true, hint: "Open apps, folders and sites" },

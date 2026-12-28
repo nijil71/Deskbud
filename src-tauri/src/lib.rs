@@ -31,6 +31,7 @@ mod office;
 mod picked;
 mod pdf;
 mod pin;
+mod capture;
 mod ports;
 mod apps;
 mod bright;
@@ -1114,9 +1115,12 @@ fn window_there(id: isize, exe: String) -> bool {
 /// its own the drag never hears the mouse and just waits.)
 #[tauri::command]
 async fn shelf_drag(app: AppHandle, st: St<'_>, paths: Vec<String>) -> Result<bool, String> {
+    drag_out(app, st.inner().clone(), paths).await
+}
+
+async fn drag_out(app: AppHandle, shared: Arc<Shared>, paths: Vec<String>) -> Result<bool, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let hwnd = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize);
-    let shared = st.inner().clone();
     app.run_on_main_thread(move || {
         // the buddy's window must not catch the drop it started (see win::MouseThrough)
         shared.shelf_dragging.store(true, Ordering::Relaxed);
@@ -1236,6 +1240,137 @@ fn pin_image(app: AppHandle, path: String) -> Result<(), String> {
 fn pin_data(app: AppHandle, window: tauri::WebviewWindow) -> Result<tauri::ipc::Response, String> {
     let path = pin::file_of(&app, window.label()).ok_or("Not a pin window")?;
     std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
+/// Recent captures for the Capture Studio tray.
+#[tauri::command(async)]
+fn capture_list() -> Vec<capture::Meta> {
+    capture::list()
+}
+
+#[tauri::command(async)]
+fn capture_data(id: String) -> Result<tauri::ipc::Response, String> {
+    capture::read(&id).map(tauri::ipc::Response::new)
+}
+
+#[tauri::command(async)]
+fn capture_delete(id: String) -> Result<(), String> {
+    capture::delete(&id)
+}
+
+#[tauri::command(async)]
+fn capture_clear() {
+    capture::clear()
+}
+
+/// Settings → Buddy → Keep my snips. Off also deletes the ones kept so far.
+#[tauri::command(async)]
+fn capture_keep(on: bool) {
+    capture::set_keep(on)
+}
+
+/// The capture as it was, saved to Downloads and shown there (the kept one is encrypted).
+#[tauri::command(async)]
+fn capture_reveal(id: String) -> Result<bool, String> {
+    let name = capture::list().into_iter().find(|m| m.id == id).map(|m| m.name).ok_or("That capture is gone")?;
+    let path = capture_save_png(name, capture::read(&id)?)?;
+    Ok(convert::reveal(&path))
+}
+
+#[tauri::command]
+async fn capture_pin(app: AppHandle, id: String) -> Result<(), String> {
+    let path = pin::temp_png(&capture::read(&id)?)?;
+    pin::open(&app, path, true)
+}
+
+#[tauri::command(async)]
+fn capture_add_bytes(bytes: Vec<u8>, app: String) -> Result<capture::Meta, String> {
+    capture::ingest_png(&bytes, &app)
+}
+
+#[tauri::command]
+async fn capture_add_path(path: String) -> Result<capture::Meta, String> {
+    tauri::async_runtime::spawn_blocking(move || capture::ingest_path(std::path::Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Snip an area, keep it in Recent captures, return the new entry.
+#[tauri::command]
+async fn capture_snip() -> Result<capture::Meta, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        // (a screenshot you took: the file Windows saves of it stays)
+        ocr::wait_for_snip(true)?;
+        capture::ingest_clipboard()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn open_studio(app: AppHandle, id: Option<String>) -> Result<(), String> {
+    capture::open_studio(&app, id)
+}
+
+#[tauri::command]
+async fn ocr_boxes(id: String) -> Result<Vec<Vec<ocr::OcrLine>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = pin::temp_png(&capture::read(&id)?)?;
+        let lines = ocr::ocr_boxes(&path.to_string_lossy());
+        let _ = std::fs::remove_file(&path);
+        lines
+    })
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Drag the studio's finished picture into another app, as a file with its smart name. The bytes come raw (a big
+/// picture as JSON would take longer than you hold the button). The app you drop it on may still be reading the file
+/// after you let go, so it's deleted ten minutes later.
+#[tauri::command]
+async fn studio_drag(app: AppHandle, st: St<'_>, request: tauri::ipc::Request<'_>) -> Result<bool, String> {
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else { return Err("No picture came with it".into()) };
+    let name = request.headers().get("name").and_then(|h| h.to_str().ok()).unwrap_or("");
+    let path = pin::drag_png(png, name)?;
+    let res = drag_out(app, st.inner().clone(), vec![path.to_string_lossy().into_owned()]).await;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(600));
+        pin::drop_drag(&path);
+    });
+    res
+}
+
+/// The desktop's own picture, to put behind a snip. Err when the desktop is only a colour.
+#[tauri::command(async)]
+fn studio_wallpaper() -> Result<tauri::ipc::Response, String> {
+    let p = win::wallpaper().ok_or("The desktop has no picture")?;
+    // (one nobody could load into a page isn't worth reading)
+    if std::fs::metadata(&p).map_err(|e| e.to_string())?.len() > 60 << 20 {
+        return Err("That picture is too big".into());
+    }
+    std::fs::read(&p).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
+/// Save a studio PNG to Downloads under the smart name. Never overwrites.
+#[tauri::command(async)]
+fn capture_save_png(name: String, bytes: Vec<u8>) -> Result<String, String> {
+    let dir = win::downloads_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let safe = capture::slug_app(name.trim_end_matches(".png"));
+    let stem = if name.to_ascii_lowercase().ends_with(".png") {
+        name[..name.len() - 4].chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(70).collect::<String>()
+    } else {
+        safe
+    };
+    let stem = if stem.is_empty() { "deskbud-capture".into() } else { stem };
+    let mut path = dir.join(format!("{stem}.png"));
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem}-{n}.png"));
+        n += 1;
+    }
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// Save a pinned image to Pictures\Deskbud. Returns the new file's path.
@@ -1863,6 +1998,21 @@ pub fn run() {
             pin_image,
             pin_data,
             pin_save,
+            capture_list,
+            capture_data,
+            capture_delete,
+            capture_reveal,
+            capture_pin,
+            capture_add_bytes,
+            capture_add_path,
+            capture_snip,
+            open_studio,
+            ocr_boxes,
+            capture_clear,
+            capture_keep,
+            capture_save_png,
+            studio_wallpaper,
+            studio_drag,
             hotkeys::hotkeys_set,
             hotkeys::hotkeys_status,
             hotkeys::hotkeys_pause,
