@@ -4,6 +4,7 @@ import {
   CAPTURE_LIMIT, boxesForLine, clampBox, coversForLine, dragToNorm, exportScale, findSecrets, findSecretsInLines, inflateBox, joinCovers, layoutShot,
   ringPush, ringRemove, sanitizeFileName, slugApp, smartName, unionBox,
 } from "../src/services/capture.ts";
+import { BACKDROPS, evenTrim, fieldOf, fillFor, huesOf, luma, toLab, toRgb, type Rgb } from "../src/studio/backdrops.ts";
 
 const k = (prefix: string, body: string) => `${prefix}${body}`;
 const BODY = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
@@ -114,8 +115,10 @@ test("redaction geometry: union, inflate, clamp, drag, OCR word mapping", () => 
 
 test("export layout: padding, frame and aspect ratios", () => {
   const auto = layoutShot(800, 450, "m", "auto", false);
-  assert.equal(auto.canvasW, 800 + 52 * 2);
-  assert.equal(auto.imgX, 52);
+  assert.equal(auto.canvasW, 800 + 56 * 2);
+  assert.equal(auto.imgX, 56);
+  // (a picture twice the size looks the same, only bigger)
+  assert.equal(layoutShot(1600, 900, "m", "auto", false).canvasW, (800 + 56 * 2) * 2 + 2);
   const wide = layoutShot(800, 450, "m", "16:9", false);
   assert.ok(Math.abs(wide.canvasW / wide.canvasH - 16 / 9) < 0.02);
   const square = layoutShot(800, 450, "s", "1:1", true);
@@ -167,4 +170,50 @@ test("two readings of a picture: a secret both found is one cover, the lines aro
   const out = joinCovers([c("a@b.com", 0.1, 0.1, 0.3), c("a@b.con", 0.1, 0.102, 0.32), c("Hunter2", 0.1, 0.138, 0.3)]);
   assert.deepEqual(out.map((o) => o.label), ["a@b.com", "Hunter2"]);
   assert.ok(out[0].box.w >= 0.32);
+});
+
+/** w × h pixels of one colour, with rectangles of others on it */
+function pixels(w: number, h: number, bg: Rgb, ...rects: [number, number, number, number, Rgb][]) {
+  const px = new Uint8ClampedArray(w * h * 4);
+  const fill = (x: number, y: number, rw: number, rh: number, c: Rgb) => { for (let j = y; j < y + rh; j++) for (let i = x; i < x + rw; i++) px.set([...c, 255], (j * w + i) * 4); };
+  fill(0, 0, w, h, bg);
+  for (const r of rects) fill(...r);
+  return px;
+}
+
+test("backgrounds: colours survive the trip through OKLab", () => {
+  for (const c of [[255, 255, 255], [0, 0, 0], [230, 80, 40], [20, 120, 220]] as Rgb[]) toRgb(toLab(c)).forEach((v, i) => assert.ok(Math.abs(v - c[i]) < 1.5, `${c}`));
+});
+
+test("backgrounds: the picture's own hues, and none in a grey one", () => {
+  const blue = huesOf(pixels(60, 40, [250, 250, 250], [5, 5, 20, 10, [30, 90, 230]]))!;
+  assert.ok(blue[0] > 240 && blue[0] < 280, `${blue}`);
+  const two = huesOf(pixels(60, 40, [250, 250, 250], [0, 0, 30, 20, [30, 90, 230]], [40, 0, 12, 12, [230, 70, 40]]))!;
+  assert.ok(two[1] < 60, `${two}`);
+  assert.equal(huesOf(pixels(60, 40, [240, 240, 240], [5, 5, 20, 10, [30, 30, 30]])), null);
+});
+
+test("backgrounds: every one that's painted has a look; Deep is dark and Soft is light for any hue", () => {
+  const image = ["blur", "color", "wallpaper", "picture", "clear"];
+  for (const { id } of BACKDROPS.flatMap((g) => g.items)) assert.equal(!!fillFor(id, [40, 90]), !image.includes(id), id);
+  for (let h = 0; h < 360; h += 45) {
+    const mid = (id: "deep" | "soft") => { const f = fieldOf(fillFor(id, [h, h + 45])!, 9, 9), i = (4 * 9 + 4) * 4; return luma([f[i], f[i + 1], f[i + 2]]); };
+    assert.ok(mid("deep") < 0.35, `deep ${h}`);
+    assert.ok(mid("soft") > 0.85, `soft ${h}`);
+  }
+});
+
+test("even edges: plain space is evened out, and nothing in the picture is ever cut", () => {
+  const t = evenTrim(pixels(400, 300, [255, 255, 255], [20, 10, 200, 80, [0, 0, 0]]), 400, 300)!;
+  assert.deepEqual([t.l, t.t, t.r, t.b], [20, 10, 180, 210]);
+  const lay = layoutShot(400, 300, "none", "auto", false, t);
+  assert.deepEqual([lay.cardW, lay.cardH], [200 + t.m * 2, 80 + t.m * 2]);
+  // what was at 20,10 in the picture is now m from the card's corner
+  assert.deepEqual([lay.imgX + t.l - lay.cardX, lay.imgY + t.t - lay.cardY], [t.m, t.m]);
+  // a window or photo that reaches the edge, one that's even already, and nothing but one colour stay as they are
+  assert.equal(evenTrim(pixels(400, 300, [255, 255, 255], [0, 0, 400, 30, [0, 0, 0]]), 400, 300), null);
+  assert.equal(evenTrim(pixels(240, 120, [255, 255, 255], [20, 20, 200, 80, [0, 0, 0]]), 240, 120), null);
+  assert.equal(evenTrim(pixels(400, 300, [255, 255, 255]), 400, 300), null);
+  // the faintest grey counts as something
+  assert.equal(evenTrim(pixels(400, 300, [255, 255, 255], [20, 10, 200, 80, [0, 0, 0]], [390, 200, 1, 1, [240, 240, 240]]), 400, 300)!.r, 9);
 });

@@ -5,10 +5,11 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { icon } from "../shared/icons";
 import {
-  BACKDROPS, coversForLine, dragToNorm, exportScale, findSecretsInLines, inflateBox, joinCovers, layoutShot, smartName,
-  type Aspect, type BackdropId, type Box, type CaptureMeta, type OcrWord, type Pad, type Radius, type Shadow,
+  coversForLine, dragToNorm, exportScale, findSecretsInLines, inflateBox, joinCovers, layoutShot, smartName,
+  type Aspect, type Box, type CaptureMeta, type OcrWord, type Pad, type Radius, type Shadow,
 } from "../services/capture";
-import { drawStudio, type DrawOpts, type RedactStyle } from "./draw";
+import { BACKDROPS, evenTrim, huesOf, luma, type BackdropId, type Trim } from "./backdrops";
+import { drawStudio, paintBackdrop, type DrawOpts, type RedactStyle } from "./draw";
 
 interface OcrLine { text: string; words: OcrWord[] }
 interface Redact { id: string; box: Box; on: boolean; label: string; manual?: boolean }
@@ -47,9 +48,73 @@ function say(where: "redact" | "out", text: string) {
 }
 
 const opts: DrawOpts = {
-  backdrop: "paper", pad: "m", radius: 16, shadow: "soft", aspect: "auto", frame: false,
-  redacts: [], redactStyle: "ink", scale: 1,
+  backdrop: "glow", color: "#f4b183", pad: "m", radius: 16, shadow: "soft", aspect: "auto", frame: false,
+  redacts: [], redactStyle: "ink", look: null, behind: null, trim: null, scale: 1,
 };
+/** "Even edges" is on, and what it would do to this picture (null: nothing) */
+let even = true;
+let canEven: Trim | null = null;
+/** your wallpaper, and a picture you chose for behind (that one only until the window closes) */
+let wallpaper: HTMLImageElement | null = null;
+let chosen: HTMLImageElement | null = null;
+
+// The look you left is the look the next picture gets.
+const LOOK = "deskbud.studio.look";
+function keepLook() {
+  const { backdrop, color, pad, radius, shadow, aspect, frame } = opts;
+  try { localStorage.setItem(LOOK, JSON.stringify({ backdrop, color, pad, radius, shadow, aspect, frame, even })); } catch { /* (then it's the usual one next time) */ }
+}
+function recallLook() {
+  try {
+    const l = JSON.parse(localStorage.getItem(LOOK) ?? "{}");
+    const one = <T>(v: T, of: readonly T[], or: T) => (of.includes(v) ? v : or);
+    // (the picture you chose isn't kept)
+    opts.backdrop = one<BackdropId>(l.backdrop, BACKDROPS.flatMap((g) => g.items.map((i) => i.id)).filter((i) => i !== "picture"), "glow");
+    opts.color = /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : opts.color;
+    opts.pad = one<Pad>(l.pad, ["none", "s", "m", "l"], "m");
+    opts.radius = one<Radius>(l.radius, [0, 10, 16, 24], 16);
+    opts.shadow = one<Shadow>(l.shadow, ["none", "soft", "deep"], "soft");
+    opts.aspect = one<Aspect>(l.aspect, ["auto", "16:9", "4:3", "1:1", "4:5"], "auto");
+    opts.frame = l.frame === true;
+    even = l.even !== false;
+  } catch { /* the usual look */ }
+}
+
+const load = async (blob: Blob) => {
+  const img = new Image(), url = URL.createObjectURL(blob);
+  try { await new Promise<void>((res, rej) => { img.onload = () => res(); img.onerror = () => rej("That picture couldn't be opened"); img.src = url; }); } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+  return img;
+};
+
+/** What this picture brings to its background, and the plain space around what's in it. */
+function readShot(img: HTMLImageElement) {
+  const w = img.naturalWidth, h = img.naturalHeight, at = (cw: number, ch: number) => {
+    const c = Object.assign(document.createElement("canvas"), { width: cw, height: ch }), x = c.getContext("2d", { willReadFrequently: true })!;
+    x.imageSmoothingQuality = "high";
+    x.drawImage(img, 0, 0, cw, ch);
+    return { c, px: x.getImageData(0, 0, cw, ch).data };
+  };
+  const px = at(w, h).px, mid = (w >> 1) * 4, tiny = at(20, 13);
+  let light = 0;
+  for (let i = 0; i < tiny.px.length; i += 4) light += luma([tiny.px[i], tiny.px[i + 1], tiny.px[i + 2]]) / (tiny.px.length / 4);
+  opts.look = { hues: huesOf(px), tiny: tiny.c, light, top: [px[mid], px[mid + 1], px[mid + 2]] };
+  canEven = evenTrim(px, w, h);
+}
+
+/** The background as it's painted, in the little squares too. */
+function paintSwatches() {
+  side.querySelectorAll<HTMLCanvasElement>("canvas[data-sw]").forEach((c) => {
+    const id = c.dataset.sw as BackdropId;
+    paintBackdrop(c.getContext("2d")!, { backdrop: id, color: opts.color, look: opts.look, behind: id === "wallpaper" ? wallpaper : id === "picture" ? chosen : null }, c.width, c.height);
+  });
+}
+
+function setBackdrop(id: BackdropId) {
+  if (id === "picture" && (!chosen || opts.backdrop === "picture")) { $<HTMLInputElement>("#behind").click(); return; }
+  if (id === "color") $<HTMLInputElement>("#tint").click();
+  opts.backdrop = id;
+  keepLook(); paint(); renderSide();
+}
 
 const copySwap = () =>
   `<span class="ico-swap" aria-hidden="true"><span class="ico-from">${icon("copy")}</span><span class="ico-to">${icon("check")}</span></span>`;
@@ -91,15 +156,18 @@ function renderSide() {
       ${redacts.length || undo.length ? `<div class="links"><button id="undo" ${undo.length ? "" : "disabled"}>Undo</button><button id="clear" ${redacts.length ? "" : "disabled"}>Uncover all</button></div>` : ""}
     </section>
     <section class="group"><h2>Background</h2>
-      <div class="swatches" role="group" aria-label="Background">${BACKDROPS.map((b) =>
-        `<button type="button" class="swatch sw-${b.id}${opts.backdrop === b.id ? " on" : ""}" data-bd="${b.id}" aria-pressed="${opts.backdrop === b.id}"><i aria-hidden="true"></i>${b.label}</button>`).join("")}</div>
+      ${BACKDROPS.map((g) => `<h3>${g.group}</h3><div class="swatches" role="group" aria-label="${g.group}">${g.items.filter((b) => b.id !== "wallpaper" || wallpaper).map((b) =>
+        `<button type="button" class="swatch sw-${b.id}${opts.backdrop === b.id ? " on" : ""}" data-bd="${b.id}" aria-pressed="${opts.backdrop === b.id}">${b.id === "clear" || b.id === "picture" && !chosen ? `<i aria-hidden="true">${b.id === "picture" ? icon("upload") : ""}</i>` : `<canvas data-sw="${b.id}" width="116" height="68" aria-hidden="true"></canvas>`}${b.label}</button>`).join("")}</div>`).join("")}
+      <input type="color" id="tint" value="${opts.color}" tabindex="-1" aria-label="Your colour">
+      <input type="file" id="behind" accept="image/*" hidden>
     </section>
     <details class="group" id="more" ${more ? "open" : ""}><summary>More options${icon("chevR")}</summary>
       ${set("pad", "Space around", [{ id: "none", label: "None" }, { id: "s", label: "S" }, { id: "m", label: "M" }, { id: "l", label: "L" }], opts.pad)}
       ${set("radius", "Corners", [{ id: 0, label: "Square" }, { id: 10, label: "S" }, { id: 16, label: "M" }, { id: 24, label: "L" }], opts.radius)}
       ${set("shadow", "Shadow", [{ id: "none", label: "None" }, { id: "soft", label: "Soft" }, { id: "deep", label: "Deep" }], opts.shadow)}
-      ${set("aspect", "Shape", [{ id: "auto", label: "Auto" }, { id: "16:9", label: "16:9" }, { id: "4:3", label: "4:3" }, { id: "1:1", label: "1:1" }], opts.aspect)}
+      ${set("aspect", "Shape", [{ id: "auto", label: "Auto" }, { id: "16:9", label: "16:9" }, { id: "4:3", label: "4:3" }, { id: "1:1", label: "1:1" }, { id: "4:5", label: "4:5" }], opts.aspect)}
       ${set("frame", "Window bar", [{ id: 0, label: "Off" }, { id: 1, label: "On" }], opts.frame ? 1 : 0)}
+      ${canEven ? set("even", "Even edges", [{ id: 0, label: "Off" }, { id: 1, label: "On" }], even ? 1 : 0) : ""}
     </details>
     </div>
     <div class="side-out">
@@ -111,12 +179,21 @@ function renderSide() {
   side.querySelector(".side-scroll")!.scrollTop = was;
   if (key) side.querySelector<HTMLElement>(key)?.focus(); // the keyboard stays on the button you pressed
 
-  side.querySelectorAll<HTMLButtonElement>("[data-bd]").forEach((b) => b.onclick = () => { opts.backdrop = b.dataset.bd as BackdropId; paint(); renderSide(); });
+  side.querySelectorAll<HTMLButtonElement>("[data-bd]").forEach((b) => b.onclick = () => setBackdrop(b.dataset.bd as BackdropId));
+  paintSwatches();
+  // (while you pick a colour the picture follows, and the picker stays open)
+  $<HTMLInputElement>("#tint").oninput = (e) => { opts.color = (e.target as HTMLInputElement).value; opts.backdrop = "color"; paint(); paintSwatches(); };
+  $<HTMLInputElement>("#tint").onchange = () => { keepLook(); renderSide(); };
+  $<HTMLInputElement>("#behind").onchange = async (e) => {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try { chosen = await load(file); opts.backdrop = "picture"; paint(); renderSide(); } catch (err) { say("out", why(err)); }
+  };
   const apply: Record<string, (v: string) => void> = {
     pad: (v) => { opts.pad = v as Pad; }, radius: (v) => { opts.radius = Number(v) as Radius; }, shadow: (v) => { opts.shadow = v as Shadow; },
-    aspect: (v) => { opts.aspect = v as Aspect; }, frame: (v) => { opts.frame = v === "1"; },
+    aspect: (v) => { opts.aspect = v as Aspect; }, frame: (v) => { opts.frame = v === "1"; }, even: (v) => { even = v === "1"; },
   };
-  side.querySelectorAll<HTMLButtonElement>(".pill[data-set]").forEach((b) => b.onclick = () => { apply[b.dataset.set!](b.dataset.v!); paint(); renderSide(); });
+  side.querySelectorAll<HTMLButtonElement>(".pill[data-set]").forEach((b) => b.onclick = () => { apply[b.dataset.set!](b.dataset.v!); keepLook(); paint(); renderSide(); });
   $<HTMLDetailsElement>("#more").ontoggle = (e) => { more = (e.target as HTMLDetailsElement).open; };
   side.querySelectorAll<HTMLButtonElement>("[data-rs]").forEach((b) => b.onclick = () => { opts.redactStyle = b.dataset.rs as RedactStyle; paint(); renderSide(); });
   $("#auto").onclick = () => void autoRedact();
@@ -142,6 +219,8 @@ function paint() {
   empty.hidden = true;
   canvas.hidden = false;
   opts.redacts = redacts;
+  opts.trim = even ? canEven : null;
+  opts.behind = opts.backdrop === "wallpaper" ? wallpaper : opts.backdrop === "picture" ? chosen : null;
   const lay = drawStudio(canvas, image, current.w, current.h, { ...opts, scale: 1 });
   const rect = canvas.getBoundingClientRect();
   const sx = rect.width / lay.canvasW;
@@ -171,7 +250,7 @@ function renderTray() {
       if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = `Delete all ${captures.length}?`; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = "Delete all"; } }, 3000); return; }
       if (!preview) await invoke("capture_clear").catch(() => {});
       captures = []; thumbs.forEach((u) => URL.revokeObjectURL(u)); thumbs.clear();
-      turn++; current = null; image = null; redacts = []; undo = []; told = { redact: "", out: "" };
+      turn++; current = null; image = null; opts.look = null; canEven = null; redacts = []; undo = []; told = { redact: "", out: "" };
       renderTray(); renderSide(); paint();
     };
   }
@@ -225,13 +304,13 @@ async function openCapture(id: string) {
   const meta = captures.find((c) => c.id === id);
   if (!meta) return;
   const my = ++turn;
-  const img = new Image();
+  let img: HTMLImageElement;
   try {
-    const url = URL.createObjectURL(await loadBytes(id));
-    await new Promise<void>((res, rej) => { img.onload = () => res(); img.onerror = () => rej("That picture couldn't be opened"); img.src = url; }).finally(() => URL.revokeObjectURL(url));
+    img = await load(await loadBytes(id));
   } catch (e) { if (my === turn) say("out", why(e)); return; }
   if (my !== turn) return; // another one was opened meanwhile
   image = img;
+  readShot(img);
   current = { ...meta, w: img.naturalWidth, h: img.naturalHeight };
   redacts = [];
   undo = [];
@@ -306,7 +385,7 @@ async function autoRedact() {
 async function exportPng(): Promise<{ blob: Blob; bytes: Uint8Array }> {
   if (!image || !current) throw new Error("nothing to export");
   const out = document.createElement("canvas");
-  const scale = exportScale(layoutShot(current.w, current.h, opts.pad, opts.aspect, opts.frame));
+  const scale = exportScale(layoutShot(current.w, current.h, opts.pad, opts.aspect, opts.frame, opts.trim));
   drawStudio(out, image, current.w, current.h, { ...opts, redacts, scale });
   const blob = await new Promise<Blob>((res, rej) => out.toBlob((b) => b ? res(b) : rej(), "image/png"));
   return { blob, bytes: new Uint8Array(await blob.arrayBuffer()) };
@@ -406,21 +485,12 @@ async function bootPreview() {
   const pick = view === "tray" ? captures[0]?.id : view === "redact" ? captures.find((c) => c.app === "terminal")?.id ?? captures[0]?.id : captures[0]?.id;
   if (pick) await openCapture(pick);
   if (view === "redact") {
-    opts.backdrop = "studio";
-    opts.pad = "m";
-    opts.radius = 16;
-    opts.shadow = "soft";
     await autoRedact();
   } else if (view === "backdrop") {
-    opts.backdrop = "paper";
-    opts.pad = "m";
-    opts.radius = 16;
-    opts.shadow = "soft";
     opts.frame = true;
     paint();
     renderSide();
   } else {
-    opts.backdrop = "fog";
     paint();
     renderSide();
     document.body.classList.add("tray-demo");
@@ -434,7 +504,12 @@ $("#min").onclick = () => win?.minimize();
 window.addEventListener("resize", () => paint());
 wireDrop();
 wireCanvas();
+if (!preview) recallLook();
 renderSide();
+// (no wallpaper, just a colour: then there's no such choice)
+if (!preview) void invoke<ArrayBuffer>("studio_wallpaper").then((b) => load(new Blob([b]))).then((img) => { wallpaper = img; paint(); renderSide(); }, () => {
+  if (opts.backdrop === "wallpaper") { opts.backdrop = "glow"; paint(); renderSide(); }
+});
 
 if (preview) void bootPreview();
 else {

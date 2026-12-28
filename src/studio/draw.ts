@@ -1,13 +1,16 @@
-// Paint a capture onto a canvas: backdrop, optional window chrome, rounded shot, shadow, redactions.
-import {
-  type Aspect, type BackdropId, type Box, type Pad, type Radius, type Shadow,
-  denormBox, layoutShot, shadowSpec,
-} from "../services/capture.ts";
+// Paint a capture onto a canvas: background, optional window bar, rounded shot, shadow, redactions.
+import { type Aspect, type Box, type Pad, type Radius, type Shadow, denormBox, layoutShot, radiusPx, shadowsFor } from "../services/capture.ts";
+import { type BackdropId, type Rgb, type Trim, css, fieldOf, fillFor, luma } from "./backdrops.ts";
 
 export type RedactStyle = "ink" | "pixel";
 
+/** What the picture itself gives its background: its hues, a tiny copy for Blur, how light it is (0–1), and the colour of its top edge. */
+export interface ShotLook { hues: [number, number] | null; tiny: HTMLCanvasElement; light: number; top: Rgb }
+
 export interface DrawOpts {
   backdrop: BackdropId;
+  /** "Your colour" */
+  color: string;
   pad: Pad;
   radius: Radius;
   shadow: Shadow;
@@ -15,6 +18,10 @@ export interface DrawOpts {
   frame: boolean;
   redacts: { box: Box; on: boolean }[];
   redactStyle: RedactStyle;
+  look: ShotLook | null;
+  /** the picture behind it: your wallpaper, or one you chose */
+  behind: HTMLImageElement | null;
+  trim: Trim | null;
   scale?: number;
 }
 
@@ -29,29 +36,47 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
-function paintBackdrop(ctx: CanvasRenderingContext2D, id: BackdropId, w: number, h: number) {
-  if (id === "clear") {
-    ctx.clearRect(0, 0, w, h);
-    return;
+const blank = (w: number, h: number) => Object.assign(document.createElement("canvas"), { width: w, height: h });
+
+/** Fill the whole canvas with a picture, cutting what doesn't fit. */
+function cover(ctx: CanvasRenderingContext2D, img: HTMLImageElement | HTMLCanvasElement, w: number, h: number) {
+  const iw = img instanceof HTMLImageElement ? img.naturalWidth : img.width, ih = img instanceof HTMLImageElement ? img.naturalHeight : img.height;
+  const k = Math.max(w / iw, h / ih);
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, (w - iw * k) / 2, (h - ih * k) / 2, iw * k, ih * k);
+}
+
+const fields = new Map<string, HTMLCanvasElement>();
+/** A background is computed once, small, and enlarged. */
+function field(id: BackdropId, hues: [number, number] | null): HTMLCanvasElement | null {
+  const key = `${id}:${hues ?? ""}`, had = fields.get(key);
+  if (had) return had;
+  const fill = fillFor(id, hues);
+  if (!fill) return null;
+  const c = blank(160, 100);
+  c.getContext("2d")!.putImageData(new ImageData(fieldOf(fill, 160, 100) as Uint8ClampedArray<ArrayBuffer>, 160, 100), 0, 0);
+  if (fields.size > 60) fields.clear();
+  fields.set(key, c);
+  return c;
+}
+
+export function paintBackdrop(ctx: CanvasRenderingContext2D, o: Pick<DrawOpts, "backdrop" | "color" | "look" | "behind">, w: number, h: number) {
+  ctx.clearRect(0, 0, w, h);
+  if (o.backdrop === "clear") return;
+  if (o.backdrop === "color") { ctx.fillStyle = o.color; ctx.fillRect(0, 0, w, h); return; }
+  if ((o.backdrop === "wallpaper" || o.backdrop === "picture") && o.behind) return cover(ctx, o.behind, w, h);
+  if (o.backdrop === "blur" && o.look) {
+    // (from a copy far too small to read anything in, so a covered secret can't show through)
+    const soft = blank(160, 100), s = soft.getContext("2d")!;
+    // (a dark picture gets a lighter one behind it and a light one a darker, or its edges would vanish)
+    s.filter = `blur(9px) saturate(1.8) brightness(${o.look.light < 0.35 ? 1.9 : o.look.light > 0.75 ? 0.86 : 1})`;
+    s.imageSmoothingQuality = "high";
+    s.drawImage(o.look.tiny, -30, -20, 220, 140);
+    return cover(ctx, soft, w, h);
   }
-  const g = ctx.createLinearGradient(0, 0, w, h);
-  if (id === "paper") { g.addColorStop(0, "#f6efe4"); g.addColorStop(1, "#e7dccb"); }
-  else if (id === "studio") { g.addColorStop(0, "#2c2b31"); g.addColorStop(1, "#1b1a1e"); }
-  else if (id === "slate") { g.addColorStop(0, "#3d4148"); g.addColorStop(1, "#2a2d33"); }
-  else if (id === "sunset") { g.addColorStop(0, "#f3dcc6"); g.addColorStop(0.55, "#e8c4a8"); g.addColorStop(1, "#d9b396"); }
-  else if (id === "fog") { g.addColorStop(0, "#eceae6"); g.addColorStop(1, "#d8d5cf"); }
-  else { g.addColorStop(0, "#f4eee6"); g.addColorStop(1, "#e4ddd2"); }
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-  if (id === "mesh") {
-    ctx.save();
-    ctx.strokeStyle = "rgba(29,26,26,.06)";
-    ctx.lineWidth = 1;
-    const step = Math.max(18, Math.round(Math.min(w, h) / 18));
-    for (let x = 0; x <= w; x += step) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke(); }
-    for (let y = 0; y <= h; y += step) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(w, y + 0.5); ctx.stroke(); }
-    ctx.restore();
-  }
+  const f = field(o.backdrop, o.look?.hues ?? null) ?? field("glow", o.look?.hues ?? null)!;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(f, 0, 0, w, h);
 }
 
 /** `k`: how much the canvas is scaled. Reading from it is in its own pixels, drawing on it isn't. */
@@ -63,9 +88,7 @@ function pixelate(ctx: CanvasRenderingContext2D, x: number, y: number, w: number
   const cell = Math.max(6, Math.round(Math.min(sw, sh) / 4));
   const tw = Math.max(1, Math.round(sw / cell));
   const th = Math.max(1, Math.round(sh / cell));
-  const tmp = document.createElement("canvas");
-  tmp.width = tw;
-  tmp.height = th;
+  const tmp = blank(tw, th);
   const t = tmp.getContext("2d")!;
   t.imageSmoothingEnabled = false;
   t.drawImage(ctx.canvas, sx * k, sy * k, sw * k, sh * k, 0, 0, tw, th);
@@ -76,46 +99,53 @@ function pixelate(ctx: CanvasRenderingContext2D, x: number, y: number, w: number
 
 export function drawStudio(canvas: HTMLCanvasElement, img: CanvasImageSource, imgW: number, imgH: number, opts: DrawOpts) {
   const scale = opts.scale ?? 1;
-  const lay = layoutShot(imgW, imgH, opts.pad, opts.aspect, opts.frame);
+  const lay = layoutShot(imgW, imgH, opts.pad, opts.aspect, opts.frame, opts.trim);
   canvas.width = Math.round(lay.canvasW * scale);
   canvas.height = Math.round(lay.canvasH * scale);
   const ctx = canvas.getContext("2d")!;
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  paintBackdrop(ctx, opts.backdrop, lay.canvasW, lay.canvasH);
+  paintBackdrop(ctx, opts, lay.canvasW, lay.canvasH);
 
-  const shotX = lay.imgX;
-  const shotY = lay.imgY - lay.frameH;
-  const shotW = lay.imgW;
-  const shotH = lay.imgH + lay.frameH;
-  const r = opts.radius;
+  const { cardX: x0, cardY: y0, cardW: w, cardH: h } = lay;
+  const r = radiusPx(opts.radius, w, h);
 
-  const sh = shadowSpec(opts.shadow);
-  if (sh && opts.backdrop !== "clear") {
+  const t = opts.trim, top = t?.color ?? opts.look?.top ?? [240, 238, 234];
+  // (two shadows, as a real one has: a wide soft one, and a tight one where it touches)
+  if (opts.backdrop !== "clear") for (const s of shadowsFor(opts.shadow, w, h)) {
     ctx.save();
-    ctx.shadowColor = sh.color;
-    ctx.shadowBlur = sh.blur;
-    ctx.shadowOffsetY = sh.y;
-    ctx.fillStyle = "#111";
-    roundRect(ctx, shotX, shotY, shotW, shotH, r);
+    ctx.shadowColor = s.color;
+    ctx.shadowBlur = s.blur * scale; // (the canvas's own scale doesn't reach shadows)
+    ctx.shadowOffsetY = s.y * scale;
+    ctx.fillStyle = css(top); // (its own colour, so nothing darker shows at the round corners)
+    roundRect(ctx, x0, y0, w, h, r);
     ctx.fill();
     ctx.restore();
   }
 
   ctx.save();
-  roundRect(ctx, shotX, shotY, shotW, shotH, r);
+  roundRect(ctx, x0, y0, w, h, r);
   ctx.clip();
   if (opts.frame) {
-    ctx.fillStyle = opts.backdrop === "studio" || opts.backdrop === "slate" ? "#2a292e" : "#efe8dc";
-    ctx.fillRect(shotX, shotY, shotW, lay.frameH);
-    const cy = shotY + lay.frameH / 2;
-    const dots = ["#e06c6c", "#d4b15a", "#6aaa6a"];
-    dots.forEach((c, i) => {
+    ctx.fillStyle = css(top);
+    ctx.fillRect(x0, y0, w, lay.frameH);
+    ctx.fillStyle = luma(top) > 0.5 ? "rgba(0,0,0,.05)" : "rgba(255,255,255,.08)";
+    ctx.fillRect(x0, y0, w, lay.frameH);
+    const cy = y0 + lay.frameH / 2, d = lay.frameH * 0.17;
+    ["#ec6a5e", "#f4bf4f", "#61c554"].forEach((c, i) => {
       ctx.beginPath();
       ctx.fillStyle = c;
-      ctx.arc(shotX + 14 + i * 14, cy, 4.2, 0, Math.PI * 2);
+      ctx.arc(x0 + lay.frameH * (0.5 + i * 0.56), cy, d, 0, Math.PI * 2);
       ctx.fill();
     });
   }
+  if (t) {
+    ctx.fillStyle = css(t.color);
+    ctx.fillRect(x0, y0 + lay.frameH, w, h - lay.frameH);
+    ctx.beginPath();
+    ctx.rect(lay.imgX + t.l, lay.imgY + t.t, imgW - t.l - t.r, imgH - t.t - t.b);
+    ctx.clip();
+  }
+  ctx.imageSmoothingQuality = "high";
   ctx.drawImage(img, lay.imgX, lay.imgY, lay.imgW, lay.imgH);
 
   for (const item of opts.redacts) {
@@ -133,9 +163,9 @@ export function drawStudio(canvas: HTMLCanvasElement, img: CanvasImageSource, im
 
   if (r > 0) {
     ctx.save();
-    ctx.strokeStyle = "rgba(29,26,26,.12)";
+    ctx.strokeStyle = luma(top) > 0.5 ? "rgba(29,26,26,.1)" : "rgba(255,255,255,.1)";
     ctx.lineWidth = 1;
-    roundRect(ctx, shotX + 0.5, shotY + 0.5, shotW - 1, shotH - 1, r);
+    roundRect(ctx, x0 + 0.5, y0 + 0.5, w - 1, h - 1, r);
     ctx.stroke();
     ctx.restore();
   }
