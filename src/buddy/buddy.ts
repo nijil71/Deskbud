@@ -19,7 +19,12 @@ export interface SayOpts {
   over?: boolean;
   ms?: number;                     // auto-hide after; 0 = stay until dismissed
   thought?: boolean;               // cloud-style thought bubble
-  buttons?: { label: string; fn: () => void; primary?: boolean }[];
+  /** One without `fn` only closes the bubble. The × does that already, so it's drawn only when it is the
+   *  one thing to press ("Got it", primary).
+   *  `num`: 1–9 picks it while the bubble has the keyboard. For choices only, never for allowing something. */
+  buttons?: { label: string; fn?: () => void; primary?: boolean; num?: number }[];
+  /** You closed it with the × without choosing: what that means here (never the risky answer). */
+  onClose?: () => void;
   html?: boolean;
   key?: string;                    // which suggestion this is (for dismiss tracking)
   /** How much it matters, for bubbles with buttons (see PRIO in ui/overlay.ts). A bubble with buttons
@@ -32,6 +37,8 @@ export interface SayOpts {
   onHide?: () => void;
   /** Don't bring it back if something more important takes its place (a list you opened yourself). */
   once?: boolean;
+  /** The bubble you just answered folds into this one line for a second (ui.fold), and lets clicks through. */
+  fold?: boolean;
 }
 
 export interface Action {

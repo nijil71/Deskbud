@@ -521,6 +521,18 @@ fn bytes_of(p: &Path) -> u64 {
     n
 }
 
+/// How big these are: each of them, and together.
+pub fn sizes(v: &[PathBuf]) -> Did {
+    if let [p] = v {
+        note(p);
+        return Did::Done(format!("{} is {}.", called(p), doer::size_text(bytes_of(p))));
+    }
+    let all: Vec<u64> = v.iter().map(|p| bytes_of(p)).collect();
+    let l = v.iter().zip(&all).take(5).map(|(p, n)| format!("{}: {}", called(p), doer::size_text(*n))).collect::<Vec<_>>().join("\n");
+    let more = if v.len() > 5 { format!("\n… and {} more", v.len() - 5) } else { String::new() };
+    Did::Done(format!("Those {} are {} together.\n{l}{more}", v.len(), doer::size_text(all.iter().sum())))
+}
+
 pub fn ask(s: &Step) -> Did {
     let q = plain(s.slot("ask"));
     let (name, place) = (s.slot("name"), s.slot("folder"));
@@ -528,15 +540,7 @@ pub fn ask(s: &Step) -> Did {
     let whole_folder = name.is_empty() && !place.is_empty() && s.slot("kind").is_empty() && s.slot("when").is_empty();
     // "how big are these": the ones you've selected, not the last file he worked on
     let v = if sized { picked(s) } else { Vec::new() };
-    if let [p] = &v[..] {
-        note(p);
-        return Did::Done(format!("{} is {}.", called(p), doer::size_text(bytes_of(p))));
-    }
-    if !v.is_empty() {
-        let l = v.iter().take(5).map(|p| format!("{}: {}", called(p), doer::size_text(bytes_of(p)))).collect::<Vec<_>>().join("\n");
-        let more = if v.len() > 5 { format!("\n… and {} more", v.len() - 5) } else { String::new() };
-        return Did::Done(format!("Those {} are {} together.\n{l}{more}", v.len(), doer::size_text(v.iter().map(|p| bytes_of(p)).sum())));
-    }
+    if !v.is_empty() { return sizes(&v) }
     if sized && whole_folder {
         let Some(d) = folder(place) else { return no_folder(place) };
         note(&d);

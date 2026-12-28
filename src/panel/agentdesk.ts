@@ -1,16 +1,17 @@
-// My day: cross-agent attention inbox + shareable agent day card.
+// My day → Agents: the queue of agents that need you, and the day's picture to share.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { icon } from "../shared/icons";
-import { collapseAway, copySwap, flashCopied, mountPill } from "./micro-ui";
-import { applyTuck, bindTuck, tuckHtml } from "./motion-ui";
+import { collapseAway } from "./micro-ui";
+import { openPicture } from "./viewer";
 import {
+  wentTo,
   AttentionInbox, agentLabel, fmtWait, inboxFrom, type AgentEvent, type AttentionRow, type PermHint,
 } from "../services/agents";
 import { applyDismissed, dismissEverywhere, onDismissed } from "../services/dismissed";
 import { aboutHtml, answerHtml, esc, focusAfter, settling, syncRows } from "../shared/attnrows";
 import { dayKey, statsForDay, type AgentDayStats } from "../services/agentday";
-import { dayCardPng, dayCardSvg, normalizeDayCardTheme, type DayCardTheme } from "../comic/daycard";
+import { dayCardPng, dayCardSvg, normalizeDayCardTheme } from "../comic/daycard";
 import type { Settings } from "../shared/settings";
 import { refreshCustomCharacters } from "../shared/characters";
 
@@ -103,20 +104,22 @@ function rebuild(preview?: boolean) {
   if (!preview) applyDismissed(box);
 }
 
+const STATE: Record<AttentionRow["state"], string> = { waiting: "Waiting", stuck: "Stuck", finished: "" };
+
 function rowHtml(r: AttentionRow) {
-  const pill = r.state === "waiting" ? "Waiting" : r.state === "stuck" ? "Stuck" : "Finished";
   const dismiss = r.state !== "waiting" || !r.permId
     ? `<button class="mini ag-dismiss" data-act="x" data-key="${esc(r.key)}" title="Dismiss" aria-label="Dismiss">${icon("x")}</button>`
     : "";
+  const line = [agentLabel(r.agent), STATE[r.state], r.request ? "" : r.context].filter(Boolean).map(esc).join(" · ");
   return `<article class="ag-row${r.request ? " asks" : ""}" tabindex="-1" data-key="${esc(r.key)}" data-state="${r.state}">
     <div class="ag-main">
       <div class="ag-top">
-        <span class="ag-tag">${esc(agentLabel(r.agent))}</span>
-        <b class="ag-proj">${esc(r.project || "Untitled workspace")}</b>
-        <span class="ag-pill ${r.state}">${pill}</span>
-        <time class="ag-wait" datetime="${r.since}"></time>
+        <i class="ag-dot" aria-hidden="true"></i>
+        <b class="ag-proj" title="${esc(r.project)}">${esc(r.project || "Untitled workspace")}</b>
+        <time class="ag-wait" data-since="${r.since}"${r.state === "finished" ? " data-ago" : ""}></time>
       </div>
-      ${aboutHtml(r, "ag-ctx")}
+      <p class="ag-ctx" title="${line}">${line}</p>
+      ${r.request ? aboutHtml(r) : ""}
     </div>
     <div class="ag-acts">
       ${answerHtml(r, "btn", "ag")}
@@ -126,30 +129,13 @@ function rowHtml(r: AttentionRow) {
   </article>`;
 }
 
-/** An agent that waits for you always shows: only the rest can be tucked away. */
-const needsYou = (r: AttentionRow) => r.state === "waiting" || !!r.asked;
+/** Everything that isn't simply done: it waits for you, or it has stopped getting anywhere. */
+const needsYou = (r: AttentionRow) => r.state !== "finished";
 
 function emptyHtml(hooked: boolean) {
-  const setup = hooked ? "" : `<button class="btn" id="agDev">Open Settings → Developers</button>`;
-  return `<div class="ag-empty">
-      <b>No agents need you</b>
-      <p class="muted">${hooked ? "When Claude Code, Codex or Cursor waits, stalls or finishes, it shows up here." : "Connect an agent and Deskbud will queue anything that needs your attention."}</p>
-      ${setup}
-    </div>`;
-}
-
-function cardChrome(theme: DayCardTheme) {
-  return `<div class="adc-tools">
-    <div class="fd-theme" role="radiogroup" aria-label="Day card theme">
-      <button type="button" class="fd-surf ${theme === "dark" ? "on" : ""}" data-card="dark" role="radio" aria-checked="${theme === "dark"}">Dark</button>
-      <button type="button" class="fd-surf ${theme === "paper" ? "on" : ""}" data-card="paper" role="radio" aria-checked="${theme === "paper"}">Paper</button>
-    </div>
-    <div class="row-btns adc-btns">
-      <button class="btn primary" id="adcCopy">${copySwap()} Copy image</button>
-      <button class="btn" id="adcSave">${icon("download")} Save PNG</button>
-    </div>
-  </div>
-  <p class="adc-msg muted" id="adcMsg" hidden></p>`;
+  return `<b>${hooked ? "All clear" : "No agents connected"}</b>
+    <p class="muted">${hooked ? "When Claude Code, Codex or Cursor waits, gets stuck or finishes, it shows up here." : "Connect Claude Code, Codex or Cursor, and you'll see here when one needs you."}</p>
+    ${hooked ? "" : `<button class="btn" id="agDev">Connect one</button>`}`;
 }
 
 async function currentStats(preview?: boolean): Promise<AgentDayStats> {
@@ -166,191 +152,152 @@ async function currentStats(preview?: boolean): Promise<AgentDayStats> {
   return statsForDay(log.length ? log : events, day, cost);
 }
 
-async function paintCard(host: HTMLElement, S: Settings, preview?: boolean) {
+async function cardSvg(S: Settings, preview?: boolean) {
   await refreshCustomCharacters();
-  const stats = await currentStats(preview);
-  const svg = dayCardSvg(stats, {
+  return dayCardSvg(await currentStats(preview), {
     name: S.userName, skin: S.skin, look: S.look, character: S.character,
     theme: normalizeDayCardTheme(S.agentCardTheme),
   });
-  host.innerHTML = svg;
-  host.dataset.svg = svg;
-  host.dataset.theme = normalizeDayCardTheme(S.agentCardTheme);
 }
 
 function tickWaits(root: ParentNode) {
   const now = Date.now();
   root.querySelectorAll<HTMLElement>(".ag-wait").forEach((el) => {
-    const since = Number(el.getAttribute("datetime"));
-    if (since) el.textContent = fmtWait(now - since);
+    const ms = now - Number(el.dataset.since), min = Math.floor(ms / 60_000);
+    // a wait counts up; something that's done only needs "how long ago"
+    const text = !("ago" in el.dataset) ? fmtWait(ms) : min < 1 ? "just now" : min < 60 ? `${min}m ago` : `${Math.floor(min / 60)}h ago`;
+    if (el.textContent !== text) el.textContent = text;
   });
 }
 
-/** Markup for the two My day sections (inbox first, then the day card). */
-export function agentDeskHtml(S: Settings) {
-  const theme = normalizeDayCardTheme(S.agentCardTheme);
-  return `
-    <section class="card ag-inbox" id="agInbox">
-      <h3>${icon("terminal")} Needs attention
-        <span class="ag-tuck"><span aria-hidden="true">Tuck away</span><label class="switch" title="Tuck stuck and finished agents away. The ones waiting for you stay."><input type="checkbox" id="agTuck" role="switch" aria-label="Tuck stuck and finished agents away"><i></i></label></span>
-      </h3>
-      <div id="agBody"><p class="muted">Looking…</p></div>
-    </section>
-    <section class="card ag-card" id="agCard">
-      <h3>${icon("calendar")} Agent day card</h3>
-      ${cardChrome(theme)}
-      <div class="adc-frame" id="adcFrame"><div class="muted">Drawing…</div></div>
-    </section>`;
+/** Read what the agents have been up to. Says whether you use any: without one, My day has no Agents. */
+export async function loadAgents(preview?: boolean): Promise<boolean> {
+  [hooksOn, events, perms] = await Promise.all([preview ? true : loadHooks(), loadEvents(preview), loadPerms(preview)]);
+  rebuild(preview);
+  return hooksOn || box.rows().length > 0;
 }
 
-export async function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): Promise<() => void> {
-  const S = o.settings;
-  S.agentCardTheme = normalizeDayCardTheme(S.agentCardTheme);
-  hooksOn = o.preview ? true : await loadHooks();
-  events = await loadEvents(o.preview);
-  perms = await loadPerms(o.preview);
-  rebuild(o.preview);
-
-  const body = view.querySelector("#agBody") as HTMLElement | null;
-  const frame = view.querySelector("#adcFrame") as HTMLElement | null;
-  if (!body || !frame) return () => {};
-
-  const inboxCard = view.querySelector("#agInbox") as HTMLElement | null;
-  const paintInbox = () => {
-    const rows = box.rows();
-    if (!rows.length) {
-      if (body.querySelector(".ag-empty")) return;
-      body.innerHTML = emptyHtml(hooksOn);
-      body.querySelector("#agDev")?.addEventListener("click", () => o.openDev());
-      return;
-    }
-    if (!body.querySelector(".ag-fold")) body.innerHTML = `<div class="ag-list"></div>${tuckHtml(`<div class="ag-list"></div>`)}`;
-    const [waiting, rest] = body.querySelectorAll<HTMLElement>(".ag-list");
-    const draw = (l: AttentionRow[]) => l.map((r) => ({ key: r.key, html: rowHtml(r) }));
-    syncRows(waiting, draw(rows.filter(needsYou)));
-    const others = rows.filter((r) => !needsYou(r));
-    syncRows(rest, draw(others));
-    body.querySelector<HTMLElement>(".ag-fold")!.hidden = !others.length;
-    tickWaits(body);
-    bindRows(body, o, paintInbox);
-    if (inboxCard) applyTuck(inboxCard);
-  };
-  if (inboxCard) bindTuck(inboxCard);
-
-  paintInbox();
-  await paintCard(frame, S, o.preview);
-
-  const onEvent = (e: AgentEvent) => {
-    events.push(e);
-    box.handle(e);
-    paintInbox();
-  };
-  const unsubs: Array<() => void> = [];
-  if (!o.preview) {
-    unsubs.push(await onDismissed((key, at) => {
+/** Keep the rows up to date, and say when they change. */
+function follow(preview: boolean | undefined, changed: () => void): () => void {
+  const offs: Promise<() => void>[] = [];
+  if (!preview) {
+    offs.push(onDismissed((key, at) => {
       if (box.isDismissed(key, at)) return;
       box.dismiss(key, at);
-      paintInbox();
+      changed();
     }));
-    unsubs.push(await listen<AgentEvent>("claude-event", ({ payload }) => onEvent(payload)));
-    unsubs.push(await listen<InboxItem>("inbox", ({ payload }) => {
+    offs.push(listen<AgentEvent>("claude-event", ({ payload }) => { events.push(payload); box.handle(payload); changed(); }));
+    offs.push(listen<InboxItem>("inbox", ({ payload }) => {
       if (payload.kind === "perm") {
         perms = perms.filter((p) => p.id !== payload.id).concat([{
           id: payload.id, agent: payload.agent, session: payload.session, project: payload.project,
           tool: payload.tool, detail: payload.detail, preview: payload.preview, cut: payload.cut, ts: payload.ts,
         }]);
         rebuild();
-        paintInbox();
+        changed();
       } else if (payload.kind === "cancel") {
         perms = perms.filter((p) => p.id !== payload.id);
         box.dropPerm(payload.id);
-        paintInbox();
+        changed();
       }
     }));
   }
+  // time passing changes them too: one that stopped getting anywhere becomes stuck
+  const look = () => box.rows().map((r) => r.key + r.state).join();
+  let was = look();
+  const tick = window.setInterval(() => { const now = look(); if (now !== was) { was = now; changed(); } }, 1000);
+  return () => { clearInterval(tick); offs.forEach((p) => void p.then((off) => off())); };
+}
 
-  const tick = window.setInterval(() => {
+/** The number on My day's Agents button: how many wait for you. */
+export function mountAgentCount(el: HTMLElement, preview?: boolean): () => void {
+  const paint = () => {
+    const n = box.rows().filter(needsYou).length;
+    el.hidden = !n;
+    el.innerHTML = `${n}<span class="sr-only"> need you</span>`;
+  };
+  paint();
+  return follow(preview, paint);
+}
+
+/** My day → Agents: who needs you on the left, the day's picture on the right. */
+export const agentDeskHtml = () => `
+    <div class="day-cols">
+      <section class="card ag-inbox" id="agInbox">
+        <div id="agNeeds"><h3>Needs you</h3><div class="ag-list" id="agWait"></div></div>
+        <div id="agOver"><div class="ag-h"><h3>Finished</h3><button type="button" class="link" id="agClear">Clear</button></div><div class="ag-list" id="agDone"></div></div>
+        <div class="ag-empty" id="agEmpty" hidden></div>
+      </section>
+      <div class="day-side">
+        <button type="button" class="poster" id="adcOpen" style="--w:640;--h:720" aria-label="Open today's agents as a picture"><span class="poster-pic" id="adcFrame"></span></button>
+        <p class="poster-cap">What they did today, as a picture to share</p>
+      </div>
+    </div>`;
+
+export function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): () => void {
+  const S = o.settings;
+  const $ = <T extends HTMLElement>(id: string) => view.querySelector<T>(`#${id}`)!;
+  const wait = $("agWait"), done = $("agDone"), empty = $("agEmpty"), frame = $("adcFrame"), poster = $<HTMLButtonElement>("adcOpen");
+  let svg = "", gone = false;
+
+  const paintRows = () => {
+    const rows = box.rows(), draw = (l: AttentionRow[]) => l.map((r) => ({ key: r.key, html: rowHtml(r) }));
+    syncRows(wait, draw(rows.filter(needsYou)));
+    syncRows(done, draw(rows.filter((r) => !needsYou(r))));
+    $("agNeeds").hidden = !wait.childElementCount;
+    $("agOver").hidden = !done.childElementCount;
+    // no agents yet: a picture full of zeros says nothing
+    view.querySelector(".day-cols")!.classList.toggle("solo", !hooksOn && !events.length);
+    if (empty.hidden === !rows.length) {
+      empty.hidden = !!rows.length;
+      empty.innerHTML = emptyHtml(hooksOn);
+      empty.querySelector("#agDev")?.addEventListener("click", () => o.openDev());
+    }
     tickWaits(view);
-    const before = body.querySelectorAll(".ag-row").length;
-    const rows = box.rows();
-    if (rows.length !== before || rows.some((r) => body.querySelector(`.ag-row[data-key="${CSS.escape(r.key)}"]`)?.getAttribute("data-state") !== r.state)) {
-      paintInbox();
-    }
-  }, 1000);
-
-  const themeTrack = view.querySelector<HTMLElement>(".ag-card .fd-theme");
-  const themePill = themeTrack ? mountPill(themeTrack, "button", "fd-pill") : null;
-
-  view.querySelectorAll<HTMLButtonElement>("[data-card]").forEach((b) => {
-    b.onclick = async () => {
-      const theme = normalizeDayCardTheme(b.dataset.card);
-      if (S.agentCardTheme === theme) return;
-      S.agentCardTheme = theme;
-      await o.save();
-      view.querySelectorAll<HTMLButtonElement>("[data-card]").forEach((x) => {
-        const on = x.dataset.card === theme;
-        x.classList.toggle("on", on);
-        x.setAttribute("aria-checked", String(on));
-      });
-      themePill?.place();
-      await paintCard(frame, S, o.preview);
-    };
-  });
-
-  const msg = view.querySelector("#adcMsg") as HTMLElement | null;
-  const showMsg = (text: string) => {
-    if (!msg) return;
-    msg.hidden = false;
-    msg.textContent = text;
+    bindRows($("agInbox"), o, paintRows);
+  };
+  const paintCard = async () => {
+    const s = await cardSvg(S, o.preview);
+    if (!gone && s !== svg) frame.innerHTML = svg = s;
   };
 
-  const copyBtn = view.querySelector("#adcCopy") as HTMLButtonElement | null;
-  if (copyBtn) copyBtn.onclick = async () => {
-    try {
-      const svg = frame.dataset.svg || frame.innerHTML;
-      const bytes = await dayCardPng(svg);
-      const ok = await invoke<boolean>("clip_set_png", { bytes: Array.from(bytes) }).catch(() => false);
-      if (!ok) throw new Error("clipboard");
-      flashCopied(copyBtn);
-      showMsg("Copied a 2× PNG. Paste it anywhere.");
-    } catch {
-      showMsg("Couldn't copy the image.");
-    }
+  $("agClear").onclick = () => {
+    for (const r of box.rows().filter((x) => !needsYou(x))) { if (o.preview) box.dismiss(r.key); else dismissEverywhere(box, r.key); }
+    paintRows();
+  };
+  poster.onclick = () => {
+    if (!svg) return;
+    openPicture({
+      title: "Your agents today", svg, png: (x) => dayCardPng(x),
+      save: (bytes) => invoke<string>("save_day_png", { name: `deskbud-agents-${dayKey()}`, bytes: Array.from(bytes) }),
+      looks: {
+        all: [["dark", "Dark"], ["paper", "Paper"]], now: normalizeDayCardTheme(S.agentCardTheme),
+        pick: async (id) => { S.agentCardTheme = normalizeDayCardTheme(id); await o.save(); await paintCard(); return svg; },
+      },
+    });
   };
 
-  const saveBtn = view.querySelector("#adcSave") as HTMLButtonElement | null;
-  if (saveBtn) saveBtn.onclick = async () => {
-    try {
-      const svg = frame.dataset.svg || frame.innerHTML;
-      const bytes = await dayCardPng(svg);
-      const path = await invoke<string>("save_day_png", { name: `deskbud-agents-${dayKey()}`, bytes: Array.from(bytes) });
-      showMsg(path ? `Saved ${path}` : "Save cancelled.");
-    } catch {
-      showMsg("Couldn't save the PNG.");
-    }
-  };
-
-  return () => {
-    clearInterval(tick);
-    themePill?.destroy();
-    unsubs.forEach((u) => u());
-  };
+  paintRows();
+  void paintCard().catch(console.error);
+  let redraw = 0;
+  const stop = follow(o.preview, () => { paintRows(); clearTimeout(redraw); redraw = window.setTimeout(() => void paintCard(), 1500); });
+  const tick = window.setInterval(() => tickWaits(view), 1000);
+  return () => { gone = true; clearInterval(tick); clearTimeout(redraw); stop(); };
 }
 
 function bindRows(body: HTMLElement, o: AgentDeskOpts, repaint: () => void) {
   body.querySelectorAll<HTMLButtonElement>(".ag-go").forEach((b) => {
     b.onclick = async () => {
-      const ok = await invoke<boolean>("agent_focus", {
-        win: Number(b.dataset.win) || 0,
-        project: b.dataset.project ?? "",
-        agent: b.dataset.agent ?? "claude",
-      }).catch(() => false);
-      o.toast(ok ? "Brought that window forward" : "That window seems to be gone");
+      const project = b.dataset.project ?? "";
+      const exe = await invoke<string | null>("agent_focus", {
+        win: Number(b.dataset.win) || 0, project, agent: b.dataset.agent ?? "claude",
+      }).catch(() => null);
+      o.toast(wentTo(exe, project));
     };
   });
   body.querySelectorAll<HTMLButtonElement>(".ag-allow, .ag-deny").forEach((b) => {
     b.onclick = async () => {
-      if (settling(body.querySelector(".ag-list"))) return;
+      if (settling(b.closest(".ag-list"))) return;
       const id = b.dataset.id!;
       const answer = b.classList.contains("ag-allow") ? "yes" : "no";
       try {
@@ -380,7 +327,7 @@ function bindRows(body: HTMLElement, o: AgentDeskOpts, repaint: () => void) {
       const refocus = focusAfter(row);
       if (row) await collapseAway(row);
       refocus();
-      repaint(); // (the list, or the part that folds away, may be empty now)
+      repaint(); // (its list may be empty now)
     };
   });
 }

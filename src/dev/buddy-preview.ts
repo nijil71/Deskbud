@@ -15,7 +15,8 @@ import { dropLabels } from "../shared/motion";
 const w = window as any;
 const real = w.__TAURI_INTERNALS__.invoke;
 w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
-  if (cmd === "agent_focus" || cmd === "inbox_answer" || cmd === "open_panel") return true;
+  if (cmd === "agent_focus") return "claude.exe";
+  if (cmd === "inbox_answer" || cmd === "open_panel") return true;
   if (cmd === "agent_events") return previewAgentSeed().events;
   if (cmd === "inbox_pending") return previewAgentSeed().perms.map((p) => ({ kind: "perm", ...p }));
   return real(cmd, args);
@@ -41,7 +42,7 @@ const seed = previewAgentSeed();
 const hud = new AttentionHud(stage, ui, buddy, {
   preview: true,
   seed,
-  openDay: () => {},
+  openAgents: () => {},
 });
 buddy.start();
 buddy.play("idle", { dur: 0.1 });

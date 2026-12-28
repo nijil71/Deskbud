@@ -12,6 +12,7 @@ import { PRIO } from "../ui/prio.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { answeredBy, type ClaudeEvent } from "./claude.ts";
+import { answeredLine, FOLD_MS } from "../shared/bubble.ts";
 import type { Buddy } from "../buddy/buddy";
 import type { Overlay } from "../ui/overlay";
 
@@ -127,9 +128,17 @@ export async function setupInbox(c: Ctx) {
     invoke("inbox_answer", { id: it.id, answer: a }).catch(() => {});
     next(it.id);
   };
+  /** Allow or Deny, from his bubble: it says which, once the answer is really on its way. */
+  const decide = (it: InboxItem, yes: boolean) => {
+    invoke("inbox_answer", { id: it.id, answer: yes ? "yes" : "no" })
+      .then(() => c.ui.fold(yes ? "check" : "x", answeredLine(yes, it.tool, it.detail)),
+        () => c.ui.say("That answer didn't get through. Answer in the terminal.", { ms: 6000 }));
+    next(it.id, FOLD_MS);
+  };
   // its own key, so taking one back never hides some other bubble, and one waiting in line can be dropped
   const key = (id: string) => `!inbox:${id}`;
-  const next = (id: string) => { c.ui.drop(key(id)); if (q.done(id)) setTimeout(show, 400); c.changed?.(); };
+  const next = (id: string, wait = 400) => { c.ui.drop(key(id)); if (q.done(id)) setTimeout(show, wait); c.ui.showWaiting(); c.changed?.(); };
+  c.ui.moreWaiting = () => q.items.length - 1; // (the first is said, or in his line of bubbles)
 
   function show() {
     const it = q.head;
@@ -138,12 +147,12 @@ export async function setupInbox(c: Ctx) {
     if (it.kind === "page") {
       c.chime();
       c.b.play("holdSign", { text: short(it.text ?? "", 22), dur: 6 }, { force: true });
-      c.ui.say(`📟 ${from}<b>${esc(it.text ?? "")}</b>`, { html: true, ms: 0, key: key(it.id), prio: PRIO.ask, buttons: [{ label: "Got it", primary: true, fn: () => answer(it, "yes") }] });
+      c.ui.say(`📟 ${from}<b>${esc(it.text ?? "")}</b>`, { html: true, ms: 0, key: key(it.id), prio: PRIO.ask, onClose: () => answer(it, "yes"), buttons: [{ label: "Got it", primary: true, fn: () => answer(it, "yes") }] });
     } else if (it.kind === "ask") {
       c.chime();
       c.b.play("holdSign", { text: "Question!", dur: 3 }, { force: true });
       c.ui.say(`❓ ${from}${esc(it.text ?? "")}`, {
-        html: true, ms: 0, key: key(it.id), prio: PRIO.ask,
+        onClose: () => answer(it, "dismiss"), html: true, ms: 0, key: key(it.id), prio: PRIO.ask,
         buttons: [
           { label: it.yes || "Yes", primary: true, fn: () => answer(it, "yes") },
           { label: it.no || "No", fn: () => answer(it, "no") },
@@ -167,11 +176,11 @@ export async function setupInbox(c: Ctx) {
       const cut = it.cut ? `<small class="perm-cut">Too long to show in full. Check it in the terminal.</small>` : "";
       // no button is the highlighted default: allowing should be a choice you read, not a reflex
       const buttons = [
-        ...(it.cut ? [] : [{ label: "Allow", fn: () => answer(it, "yes") }]),
-        { label: "Deny", fn: () => answer(it, "no") },
+        ...(it.cut ? [] : [{ label: "Allow", fn: () => decide(it, true) }]),
+        { label: "Deny", fn: () => decide(it, false) },
         { label: "In terminal", fn: () => answer(it, "dismiss") },
       ];
-      c.ui.say(`🔐 ${who} wants to use <b>${esc(it.tool ?? "a tool")}</b>${where}${detail}${preview}${cut}`, { html: true, ms: 0, key: key(it.id), prio: PRIO.ask, buttons });
+      c.ui.say(`🔐 ${who} wants to use <b>${esc(it.tool ?? "a tool")}</b>${where}${detail}${preview}${cut}`, { onClose: () => answer(it, "dismiss"), html: true, ms: 0, key: key(it.id), prio: PRIO.ask, buttons });
     }
   }
 
@@ -185,9 +194,9 @@ export async function setupInbox(c: Ctx) {
     const about = q.options.filter((o) => o.about).map((o) => `<small class="choice"><b>${esc(o.label)}</b> ${esc(short(o.about!, 110))}</small>`).join("");
     const on = () => { if (a.result) answer(it, a.result as `answers:${string}`); else showQuestion(it, where); };
     c.ui.say(`❓ Claude asks${where}${n}<br><b>${esc(short(q.ask, 400))}</b>${about}`, {
-      html: true, ms: 0, key: key(it.id), prio: PRIO.ask,
+      onClose: () => answer(it, "dismiss"), html: true, ms: 0, key: key(it.id), prio: PRIO.ask,
       buttons: [
-        ...q.options.map((o, i) => ({ label: `${a.picked.has(i) ? "✓ " : ""}${short(o.label, 40)}`, fn: () => { a.pick(i); on(); } })),
+        ...q.options.map((o, i) => ({ num: i < 9 ? i + 1 : undefined, label: `${a.picked.has(i) ? "✓ " : ""}${short(o.label, 40)}`, fn: () => { a.pick(i); on(); } })),
         ...(q.many ? [{ label: "Done", primary: true, fn: () => { a.done(); on(); } }] : []),
         { label: "Answer in Claude", fn: () => answer(it, "dismiss") },
       ],
@@ -199,6 +208,7 @@ export async function setupInbox(c: Ctx) {
     const headChanged = q.add(payload);
     if (payload.kind === "cancel") { held.delete(payload.id); answers.delete(payload.id); c.ui.drop(key(payload.id)); if (wasHead === payload.id) setTimeout(show, 400); }
     else if (headChanged) show();
+    c.ui.showWaiting();
     c.changed?.();
   });
 

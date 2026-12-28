@@ -22,14 +22,14 @@ import { offerDownload, setupDrop } from "./ui/drop";
 import { Shelf } from "./ui/shelf";
 import { isVideoLink } from "./shared/links";
 import { describe as describeClip, type Insight } from "./services/insight";
-import { checkForUpdate, startUpdateChecks } from "./services/update";
+import { checkForUpdate, startUpdateChecks, updateWaiting } from "./services/update";
 import { setupClaude, countLabel, fmtDur, goToSession, ACT_WORDS, type ClaudeWatcher } from "./services/claude";
 import { setupInbox } from "./services/inbox";
 import { setupPhone, phoneLinked } from "./services/phone";
 import { GitHubWatch } from "./services/ghwatch";
 import { alertText, type GhAlert } from "./services/github";
 import { devServers, portName, type Listener } from "./services/ports";
-import { AppUpdateWatch, appName, updatesLine, type AppUpdate } from "./services/appupdates";
+import { AppUpdateWatch, appName, type AppUpdate } from "./services/appupdates";
 import { lineAt, parseLrc, pickLyrics, searchQuery, type Lyric } from "./services/lyrics";
 import { addHeard, hoursText, hoursAllowed, recentLevel, LOUD_DB, SAFE_DB, EMPTY as HEAR_EMPTY, type HearState, type Warn } from "./services/hearing";
 import { icon } from "./shared/icons";
@@ -72,7 +72,7 @@ registerPlace(buddy);
 const ui = new Overlay(stage, buddy);
 /** a little helper beside him for each Claude Code session he isn't acting out himself */
 const helpers = new Helpers(stage, ui);
-const attention = new AttentionHud(stage, ui, buddy, { openDay: () => openPanel("day") });
+const attention = new AttentionHud(stage, ui, buddy, { openAgents: () => openPanel("agents") });
 // actions speak through here: reactions may be silenced, and carry their suggestion key
 buddy.say = (text, opts = {}) => {
   if (buddy.silent) return;
@@ -236,7 +236,7 @@ svg.addEventListener("pointerup", (e) => {
     clickTimer = window.setTimeout(() => {
       clickTimer = 0;
       if (buddy.actionName === "sleep") { buddy.play("wakeUp", undefined, { force: true }); return; }
-      if (ui.bubbleVisible) { dismissBubble(); return; }
+      if (ui.bubbleVisible && !ui.asks) { dismissBubble(); return; }
       brain?.play.touch(wasDown.lx, wasDown.ly); // hair boings, glasses get pushed up, belly giggles…
     }, 260);
   }
@@ -259,9 +259,12 @@ function dismissBubble() {
   else ui.hideBubble();
 }
 ui.bubble.addEventListener("click", (e) => {
-  if ((e.target as HTMLElement).closest("button")) return;
+  // one with something to answer closes by its × only: a stray click isn't an answer
+  if ((e.target as HTMLElement).closest("button, input, label, .shelf-row, code") || ui.asks) return;
   dismissBubble();
 });
+// closed after you'd read it is just closed; waved off at once means "not this again" (twice, and he stops)
+ui.onDismiss = (seen) => { if (seen < 4000) dismissBubble(); else ui.hideBubble(); };
 
 function greeting() {
   return `${greetWord()}! 👋`;
@@ -422,6 +425,7 @@ function menuAlerts(meetingOnTop: boolean): MenuAct[] {
   const plan = brain.usageLabel;
   // the next meeting, once it's within the hour (Join from its bubble)
   const nm = brain.nextMeeting(), nmIn = nm ? Math.round((nm.at - Date.now()) / 60_000) : 0;
+  const upd = updateWaiting(buddy, ui);
   const all: (MenuAct | null)[] = [
     nm && nmIn <= 60 && !meetingOnTop ? {
       label: `${nmIn <= 0 ? "Now" : nmIn < 60 ? `In ${nmIn} min` : "In 1 h"}: ${nm.title.length > 22 ? nm.title.slice(0, 21) + "…" : nm.title}`,
@@ -435,9 +439,11 @@ function menuAlerts(meetingOnTop: boolean): MenuAct[] {
     github?.todo.length ? { label: `GitHub · ${github.todo.length}`, icon: "branch", fn: showGitHub, tip: "Pull requests and checks waiting for you" } : null,
     brain.loose.length ? { label: `Loose ends · ${brain.loose.length}`, icon: "folder", fn: () => void brain.checkLoose(true, true), tip: "Repos with uncommitted or unpushed work" } : null,
     copiedVideo ? { label: "Download copied link…", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo), tip: "Save the video you copied, as MP4 or MP3" } : null,
+    upd ? { label: `Update Deskbud · v${upd.version}`, icon: "download", fn: upd.fn, tip: upd.tip } : null,
   ];
   const list = all.filter((a): a is MenuAct => !!a);
-  if (alertsMore || list.length <= 3) return list;
+  if (list.length <= 3) return list;
+  if (alertsMore) return [...list, lessRow(() => { alertsMore = false; })];
   // more than three stop reading as "needs you": the first two, and the rest a click away
   const rest = list.slice(2);
   return [...list.slice(0, 2), {
@@ -448,50 +454,50 @@ function menuAlerts(meetingOnTop: boolean): MenuAct[] {
 
 const short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
-/** "More…" was opened (until the menu closes) */
+/** The way back from "More…": the last row of what it opened. The menu stays open. */
+const lessRow = (shut: () => void): MenuAct => ({
+  label: "Less", icon: "arrowUp", collapses: true, tip: "Back to the short list", fn: () => { shut(); ui.refreshMenu(); },
+});
+
+/** "More…" was opened (until you press Less, or the menu closes) */
 let menuMore = false;
 /** …and so was "n more" under what needs you */
 let alertsMore = false;
-
-const MENU_BAND: Record<MenuItemId, string> = {
-  claude: "Now", ports: "Tools", updates: "Tools", bright: "Tools", copytext: "Tools", pinsnip: "Tools",
-  phone: "Tools", clipboard: "Tools", launcher: "Tools", reminders: "Day", day: "Day", place: "Day", brief: "Day",
-  weather: "Day", news: "Day", nap: "Play", surprise: "Play", crazy: "Play", lab: "Play", noise: "Play",
-};
 
 /** The list section: the entries you put in the menu in Settings → Right-click menu, then "More…" with the
  *  ones you put there, so the menu stays short. "…" = opens more. */
 function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (e: unknown) => void, asleep: boolean): MenuAct[] {
   const all: [MenuItemId, MenuAct][] = [
-    ...(devPorts.length ? [["ports", { label: `Dev servers · ${devPorts.length}`, icon: "plug", fn: showPorts, tip: "What's running on which port. Open it, or stop the one in your way", band: "Tools" }]] as [MenuItemId, MenuAct][] : []),
-    ...(updates?.pending.length ? [["updates", { label: `Updates · ${updates.pending.length}`, icon: "download", fn: () => showUpdates(), tip: "Apps with a newer version. Update them from here", band: "Tools" }]] as [MenuItemId, MenuAct][] : []),
+    ...(devPorts.length ? [["ports", { label: `Dev servers · ${devPorts.length}`, icon: "plug", fn: showPorts, tip: "What's running on which port. Open it, or stop the one in your way" }]] as [MenuItemId, MenuAct][] : []),
+    ...(updates?.pending.length ? [["updates", { label: `Updates · ${updates.pending.length}`, icon: "download", fn: () => showUpdates(), tip: "Apps with a newer version. Update them from here" }]] as [MenuItemId, MenuAct][] : []),
     // only with a second screen: on a laptop alone, Windows' own slider already does this
-    ...(brain.multiScreen ? [["bright", { label: "Brightness…", icon: "sun", fn: () => void showBrightness(), tip: "Every screen's brightness, external monitors too", band: "Tools" }]] as [MenuItemId, MenuAct][] : []),
-    ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard", band: "Tools" }],
-    ["pinsnip", { label: "Pin a snip…", icon: "monitor", fn: pinSnip, tip: `Snip an area and keep it floating on top.${settings.pinHotkey ? ` ${keysOf("pin")} keeps any window on top` : ""}`, band: "Tools" }],
-    ...(phoneLinked() ? [["phone", { label: "Phone…", icon: "phone", fn: panel("phone"), tip: "Send text, links and files to your phone, and see what came from it", band: "Tools" }]] as [MenuItemId, MenuAct][] : []),
-    ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: `Your last 30 copies.${settings.plainPaste ? ` ${keysOf("paste")} pastes as plain text` : ""}`, band: "Tools" }],
-    ["launcher", { label: "Launcher…", icon: "rocket", fn: panel("launcher"), tip: `Open apps, folders and sites.${settings.launcherHotkey ? ` ${keysOf("launcher")} from anywhere` : ""}`, band: "Tools" }],
-    ["reminders", { label: "Reminders…", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns", band: "Day" }],
-    ["day", { label: "My day…", icon: "comic", fn: panel("day"), tip: "Your day as a comic, standup notes and the weekly report", band: "Day" }],
-    ...(settings.place ? [["place", { label: "Hold my place…", icon: "bookmark", fn: () => brain.askPlace(), tip: "Someone needs you? Leave yourself a line, and I'll bring you back here", band: "Day" }]] as [MenuItemId, MenuAct][] : []),
-    ["brief", { label: "Today's brief", icon: "calendar", fn: () => void brain.showBrief(true), tip: "Meetings ahead, your longest free stretch, GitHub and loose ends", band: "Day" }],
-    ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")), tip: "The weather where you are (set your city in Settings)", band: "Day" }],
-    ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")), tip: "A story from Hacker News", band: "Day" }],
-    ["nap", { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }), tip: asleep ? "Wake him up" : "He naps until you wake him", band: "Play" }],
-    ["surprise", { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }), tip: "A random trick", band: "Play" }],
-    ["crazy", { label: "Go crazy", icon: "zap", fn: () => void goCrazy(), tip: "A stunt: jetpack, headspin, DVD bounce, zoomies, ninja or fireworks", band: "Play" }],
-    ["lab", { label: "Animations…", icon: "film", fn: panel("lab"), tip: "Play any of his animations", band: "Play" }],
+    ...(brain.multiScreen ? [["bright", { label: "Brightness…", icon: "sun", fn: () => void showBrightness(), tip: "Every screen's brightness, external monitors too" }]] as [MenuItemId, MenuAct][] : []),
+    ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
+    ["pinsnip", { label: "Pin a snip…", icon: "monitor", fn: pinSnip, tip: `Snip an area and keep it floating on top.${settings.pinHotkey ? ` ${keysOf("pin")} keeps any window on top` : ""}` }],
+    ...(phoneLinked() ? [["phone", { label: "Phone…", icon: "phone", fn: panel("phone"), tip: "Send text, links and files to your phone, and see what came from it" }]] as [MenuItemId, MenuAct][] : []),
+    ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: `Your last 30 copies.${settings.plainPaste ? ` ${keysOf("paste")} pastes as plain text` : ""}` }],
+    ["launcher", { label: "Launcher…", icon: "rocket", fn: panel("launcher"), tip: `Open apps, folders and sites.${settings.launcherHotkey ? ` ${keysOf("launcher")} from anywhere` : ""}` }],
+    ["reminders", { label: "Reminders…", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns" }],
+    ["day", { label: "My day…", icon: "comic", fn: panel("day"), tip: "Your day as a comic, standup notes and the weekly report" }],
+    ...(settings.place ? [["place", { label: "Hold my place…", icon: "bookmark", fn: () => brain.askPlace(), tip: "Someone needs you? Leave yourself a line, and I'll bring you back here" }]] as [MenuItemId, MenuAct][] : []),
+    ["brief", { label: "Today's brief", icon: "calendar", fn: () => void brain.showBrief(true), tip: "Meetings ahead, your longest free stretch, GitHub and loose ends" }],
+    ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")), tip: "The weather where you are (set your city in Settings)" }],
+    ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")), tip: "A story from Hacker News" }],
+    ["nap", { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }), tip: asleep ? "Wake him up" : "He naps until you wake him" }],
+    ["surprise", { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }), tip: "A random trick" }],
+    ["crazy", { label: "Go crazy", icon: "zap", fn: () => void goCrazy(), tip: "A stunt: jetpack, headspin, DVD bounce, zoomies, ninja or fireworks" }],
+    ["lab", { label: "Animations…", icon: "film", fn: panel("lab"), tip: "Play any of his animations" }],
   ];
   // what the AI helpers add sits with the entries that show straight away
-  const ai = extraMenu.flatMap((f) => { const it = f(); return it ? [{ ...it, band: it.band ?? "Tools" }] : []; });
+  const ai = extraMenu.flatMap((f) => { const it = f(); return it ? [it] : []; });
   const { first, rest } = splitMenu(all, ([id]) => menuPlace(settings, id));
   const top = first.filter(([id]) => menuPlace(settings, id) === "menu"), last = first.filter(([id]) => menuPlace(settings, id) !== "menu");
-  const tagged = (rows: [MenuItemId, MenuAct][]) => rows.map(([id, it]) => ({ ...it, band: it.band ?? MENU_BAND[id] }));
-  if (menuMore || !rest.length) return [...tagged(top), ...ai, ...tagged([...last, ...rest])];
-  return [...tagged(top), ...ai, {
+  const acts = (rows: [MenuItemId, MenuAct][]) => rows.map(([, it]) => it);
+  if (!rest.length) return [...acts(top), ...ai, ...acts(last)];
+  if (menuMore) return [...acts(top), ...ai, ...acts([...last, ...rest]), lessRow(() => { menuMore = false; })];
+  return [...acts(top), ...ai, {
     label: `More (${rest.length})…`, icon: "dots", expands: true, tip: rest.map(([, it]) => it.label.replace(/…$/, "")).join(", "),
-    more: tagged(rest), fn: () => { menuMore = true; ui.refreshMenu(); }, band: tagged(top).at(-1)?.band ?? "Tools",
+    more: acts(rest), fn: () => { menuMore = true; ui.refreshMenu(); },
   }];
 }
 
@@ -543,7 +549,7 @@ function showPorts() {
       else void invoke("shell_open", { target: `http://localhost:${l.port}` });
     }));
   };
-  ui.say(`<div class="shelf"><small>Running on this PC · click one to open it</small>${rows}${more}</div>`, { html: true, ms: 20_000, key: "!ports", buttons: [{ label: "Done", fn: () => {} }], prio: PRIO.you, once: true, onShow: wire });
+  ui.say(`<div class="shelf"><small>Running on this PC · click one to open it</small>${rows}${more}</div>`, { html: true, ms: 20_000, key: "!ports", buttons: [{ label: "Done" }], prio: PRIO.you, once: true, onShow: wire });
 }
 
 async function stopPort(l: Listener) {
@@ -565,14 +571,14 @@ function showUpdates(page = 0) {
   const list = updates?.pending ?? [];
   if (!list.length) { ui.say(updates?.error ? `Couldn't check for updates: ${escHtml(updates.error)} 😕` : "All your apps are up to date ✨", { ms: 3000 }); return; }
   if (updating) { ui.say("I'm already updating. One thing at a time 🔧", { ms: 2500 }); return; }
-  updatesSeen = list.length; // the button beside him has done its job
-  const PER = 6, pages = Math.ceil(list.length / PER);
+  updatesSeen(); // the button beside him has done its job
+  const PER = 4, pages = Math.ceil(list.length / PER);
   page = Math.max(0, Math.min(page, pages - 1));
   const shown = list.slice(page * PER, page * PER + PER);
   const rows = shown.map((u, i) =>
-    `<div class="shelf-row upd" data-i="${i}">${icon("download", "i ie")}<span>${escHtml(appName(u))}<em>${escHtml(u.version)} → ${escHtml(u.available)}</em></span>`
-    + `<button class="port-stop" data-up="${i}" aria-label="Update ${escHtml(appName(u))}">Update</button>`
-    + `<button class="shelf-x" data-skip="${i}" title="Skip this version" aria-label="Skip ${escHtml(appName(u))} ${escHtml(u.available)}">×</button></div>`).join("");
+    `<div class="shelf-row upd" data-i="${i}"><span>${escHtml(appName(u))}<em>${escHtml(u.version)} → ${escHtml(u.available)}</em></span>`
+    + `<button class="quiet" data-skip="${i}" aria-label="Skip ${escHtml(appName(u))} ${escHtml(u.available)}">Skip</button>`
+    + `<button data-up="${i}" aria-label="Update ${escHtml(appName(u))}">Update</button></div>`).join("");
   // more than fit: page through them, PER at a time
   const first = page * PER + 1, last = page * PER + shown.length;
   const more = pages > 1 ? `<div class="upd-pager"><small>${first}–${last} of ${list.length}</small>`
@@ -597,9 +603,9 @@ function showUpdates(page = 0) {
       showUpdates(+b.dataset.page!);
     }));
   };
-  ui.say(`<div class="shelf"><small>Updates waiting · some may ask for admin rights</small>${rows}${more}</div>`, {
+  ui.say(`<div class="shelf"><b class="b-title">${list.length} app update${list.length > 1 ? "s" : ""}</b><small>Windows may ask for permission for some.</small>${rows}${more}</div>`, {
     html: true, ms: 30_000, key: "!updates", prio: PRIO.you, once: true, onShow: wire,
-    buttons: [{ label: list.length > 1 ? `Update all ${list.length}` : "Update", primary: true, fn: () => void runUpdates(list) }, { label: "Done", fn: () => {} }],
+    buttons: [{ label: list.length > 1 ? `Update all ${list.length}` : "Update", primary: true, fn: () => void runUpdates(list) }, { label: "Done" }],
   });
 }
 
@@ -625,7 +631,7 @@ function updHtml() {
 
 /** Show (or bring back) the progress bubble. */
 function tellUpdating() {
-  if (updating) ui.say(updHtml(), { html: true, ms: 30 * 60_000, key: "!updating" });
+  if (updating) ui.say(updHtml(), { html: true, ms: 10_000, key: "!updating" });
 }
 
 function onUpdProgress(p: UpdProgress) {
@@ -656,7 +662,9 @@ async function runUpdates(list: AppUpdate[]) {
   try {
     for (const [i, u] of list.entries()) {
       updNow = appName(u); updOf = list.length > 1 ? `${i + 1} of ${list.length}` : ""; updState = null; updProgress = "…";
-      tellUpdating();
+      // once, as it starts. After that the button beside him carries it; an open bubble moves on to the next app
+      if (!i) tellUpdating();
+      else if (ui.bubbleVisible && ui.currentKey === "!updating") ui.bubble.querySelector(".bubble-text")!.innerHTML = updHtml();
       try {
         await invoke("app_update", { id: u.id });
         ok++;
@@ -675,10 +683,12 @@ async function runUpdates(list: AppUpdate[]) {
   updates?.soon(Date.now() + 60_000);
 }
 
-/** A new batch of updates, at a good moment (at most once every 20 hours). */
-function tellUpdates(news: AppUpdate[]) {
-  ui.say(`${escHtml(updatesLine(news))} ⬆️`, { html: true, ms: 20_000, key: "!updates-new", prio: PRIO.low, once: true, buttons: [{ label: "Show", primary: true, fn: () => showUpdates() }, { label: "Not now", fn: () => {} }] });
-}
+/** A new batch of updates, at a good moment (at most once every 3 days): a small button beside him, no
+ *  bubble. It goes once you've opened the list or right-clicked it; the menu keeps the list. */
+const UPD_NEW_KEY = "deskbud.updatesNew";
+let updNew = localStorage.getItem(UPD_NEW_KEY) === "1";
+function tellUpdates() { updNew = true; localStorage.setItem(UPD_NEW_KEY, "1"); chipsTick(); }
+function updatesSeen() { updNew = false; localStorage.removeItem(UPD_NEW_KEY); }
 
 // ---------------------------------------------------------------- brightness (every screen)
 
@@ -720,7 +730,7 @@ async function showBrightness() {
     // the wheel works too (the buddy window doesn't take the keyboard)
     r.addEventListener("wheel", (e) => { e.preventDefault(); r.value = String(Math.max(0, Math.min(100, +r.value + (e.deltaY < 0 ? 5 : -5)))); apply(); }, { passive: false });
   });
-  ui.say(`<div class="shelf bri"><small>Brightness</small>${rows}${off}</div>`, { html: true, ms: 60_000, key: "!bright", prio: PRIO.you, once: true, onShow: wire, buttons: [{ label: "Done", fn: () => {} }] });
+  ui.say(`<div class="shelf bri"><small>Brightness</small>${rows}${off}</div>`, { html: true, ms: 60_000, key: "!bright", prio: PRIO.you, once: true, onShow: wire, buttons: [{ label: "Done" }] });
 }
 
 // ---------------------------------------------------------------- sing along (lyrics in time)
@@ -740,14 +750,6 @@ const maySing = () => settings.singAlong && !voice.inCall && !brain.focus.workin
 
 // ---------------------------------------------------------------- quick buttons beside his head
 // Each one shows only while it's useful, and does its thing in one click (no menu, no Settings).
-
-/** the update count when you last opened the list: the button hides until that changes */
-let updatesSeen = -1;
-/** right-click on the updates button: out of the way until tomorrow, unless more updates come */
-const UPD_HIDE_KEY = "deskbud.updatesHidden";
-const updHidden = (n: number) => {
-  try { const h = JSON.parse(localStorage.getItem(UPD_HIDE_KEY) ?? "null"); return !!h && h.day === today() && n <= h.n; } catch { return false; }
-};
 
 function chipsTick() {
   const ok = !buddy.hidden && !buddy.dragging && buddy.world.surface.kind !== "air";
@@ -780,20 +782,20 @@ function chipsTick() {
     alt: showPorts,
   });
 
-  // app updates: until you've looked at them (or while they install, with how far along)
+  // app updates: new ones, until you've looked (or while they install, with how far along)
   const n = updates?.pending.length ?? 0;
-  ui.setChip("updates", !ok || (!updating && (!n || n === updatesSeen || updHidden(n))) ? null : updating ? {
+  ui.setChip("updates", !ok || (!updating && (!n || !updNew)) ? null : updating ? {
     icon: "arrowDownCircle", tip: `Updating ${updNow}${updProgress.endsWith("%") ? ` · ${updProgress}` : "…"}`, progress: updState?.stage === "download" && updState.pct !== null ? updState.pct : null,
     label: `Updating ${updNow}${updProgress.endsWith("%") ? ` (${updProgress})` : ""}. Click to see how it's going`,
     fn: () => tellUpdating(),
   } : {
     icon: "arrowDownCircle", badge: String(n), tip: `${n} app update${n > 1 ? "s" : ""} · right-click hides`,
-    label: `${n} app update${n > 1 ? "s" : ""} waiting. Click to see them, right-click to hide this until tomorrow`,
+    label: `${n} app update${n > 1 ? "s" : ""} waiting. Click to see them, right-click to hide this`,
     fn: () => showUpdates(),
     alt: () => {
-      localStorage.setItem(UPD_HIDE_KEY, JSON.stringify({ day: today(), n }));
+      updatesSeen();
       chipsTick();
-      ui.say("OK, out of the way until tomorrow 👍<br><small>They're still under right-click → App updates</small>", { html: true, ms: 3500 });
+      ui.say("Hidden. They're under right-click → Updates", { ms: 3000 });
     },
   });
 
@@ -825,7 +827,7 @@ function showHearing() {
     html: true, ms: 15_000, key: "!hearing", prio: PRIO.you, once: true,
     buttons: [{ label: "Turn it down", primary: true, fn: () => {
       invoke<number>("hearing_turn_down", { by: 0.15 }).then((v) => ui.say(`Turned down to ${Math.round(v * 100)}% 🎧`, { ms: 2500 })).catch((e) => ui.say(`${escHtml(String(e))} 😕`, { ms: 3000 }));
-    } }, { label: "OK", fn: () => {} }],
+    } }, { label: "OK" }],
   });
 }
 
@@ -922,7 +924,7 @@ function tellHearing(w: Warn) {
     html: true, ms: 30_000, key: "!hearing-warn", prio: PRIO.low,
     buttons: [{ label: "Turn it down", primary: true, fn: () => {
       invoke<number>("hearing_turn_down", { by: 0.15 }).then((v) => ui.say(`Turned down to ${Math.round(v * 100)}% 🎧`, { ms: 2500 })).catch((e) => ui.say(`${escHtml(String(e))} 😕`, { ms: 3000 }));
-    } }, { label: "OK", fn: () => {} }],
+    } }, { label: "OK" }],
   });
 }
 
@@ -933,7 +935,7 @@ function tellGitHub(a: GhAlert) {
   else if (t.good) buddy.play("celebrate", undefined, { force: true });
   else buddy.play("holdSign", { text: t.sign, dur: 3.5 }, { force: true });
   const open = a.url.startsWith("https://github.com/") ? [{ label: "Open", primary: true, fn: () => void invoke("shell_open", { target: a.url }) }] : [];
-  ui.say(t.html, { html: true, ms: 20_000, key: `!gh:${a.url}`, prio: PRIO.normal, buttons: [...open, { label: "OK", fn: () => {} }] });
+  ui.say(t.html, { html: true, ms: 20_000, key: `!gh:${a.url}`, prio: PRIO.normal, buttons: [...open, { label: "OK" }] });
 }
 
 /** Right-click → GitHub · n: what's waiting for you, click one to open it. */
@@ -949,7 +951,7 @@ function showGitHub() {
     const url = list[+row.dataset.i!].url;
     if (url.startsWith("https://github.com/")) void invoke("shell_open", { target: url });
   }));
-  ui.say(`<div class="shelf"><small>Waiting for you on GitHub · click to open</small>${rows}${more}</div>`, { html: true, ms: 20_000, key: "!github", prio: PRIO.you, once: true, onShow: wire, buttons: [{ label: "Done", fn: () => {} }] });
+  ui.say(`<div class="shelf"><small>Waiting for you on GitHub · click to open</small>${rows}${more}</div>`, { html: true, ms: 20_000, key: "!github", prio: PRIO.you, once: true, onShow: wire, buttons: [{ label: "Done" }] });
 }
 
 /** Snip an area of the screen; it opens as a small window floating above everything. */
@@ -1117,6 +1119,7 @@ function showInsight(i: Insight) {
 async function boot() {
   settings = await loadSettings();
   invoke("set_capture_hidden", { hidden: settings.hideFromCapture }).catch(() => {});
+  invoke("set_colours", { windows: settings.colours === "windows" }).catch(() => {});
   pushHotkeys(settings);
   invoke("snippets_set", { on: settings.snippets.on, list: settings.snippets.list }).catch((e) => console.warn("text shortcuts:", e));
   await refreshCustomSkins();
@@ -1374,6 +1377,7 @@ async function boot() {
     invoke("set_typing", { on: s.play.typing }).catch(() => {});
     invoke("set_dnd", { on: s.mode === "quiet" });
     invoke("set_capture_hidden", { hidden: s.hideFromCapture }).catch(() => {});
+    invoke("set_colours", { windows: s.colours === "windows" }).catch(() => {});
     pushHotkeys(s);
     ui.refreshMenu(); // a switch in the menu flipped: show its new state
   });

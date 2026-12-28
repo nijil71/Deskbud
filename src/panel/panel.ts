@@ -45,7 +45,8 @@ import { bindPatient, bindScrollFade, flashBtn, showUndoToast, slideView } from 
 import { durationInRange, normalizeHex, parseDuration, slideDir, undoPush, undoRestore, type UndoSlot } from "../shared/polish";
 import { mountFocusDial } from "./focusdial";
 import { FOCUS_FACES, FOCUS_FACE_LABEL, normalizeFocusDialTheme, normalizeFocusFace } from "../shared/focusdial";
-import { agentDeskHtml, mountAgentDesk } from "./agentdesk";
+import { agentDeskHtml, loadAgents, mountAgentCount, mountAgentDesk } from "./agentdesk";
+import { closeSheet, openNotes, openPicture } from "./viewer";
 import { defaultFigure } from "../comic/daycard";
 
 /** " This week: 23% of the safe amount." (what the buddy has counted, same storage as his window) */
@@ -96,9 +97,10 @@ document.addEventListener("keydown", (e) => {
 });
 document.addEventListener("contextmenu", (e) => { if (!(e.target as HTMLElement).closest("input,textarea")) e.preventDefault(); });
 
+// your day, then the things you reach for, then what runs by itself
 const TABS = [
-  ["focus", "headphones", "Focus"], ["automations", "zap", "Automations"], ["notes", "note", "Notes"], ["news", "news", "News"], ["day", "comic", "My day"],
-  ["clipboard", "clipboard", "Clipboard"], ["phone", "phone", "Phone"], ["launcher", "rocket", "Launcher"], ["settings", "gear", "Settings"], ["help", "book", "Help"], ["lab", "film", "Lab"],
+  ["focus", "headphones", "Focus"], ["day", "comic", "My day"], ["notes", "note", "Notes"], ["clipboard", "clipboard", "Clipboard"], ["launcher", "rocket", "Launcher"],
+  ["automations", "zap", "Automations"], ["phone", "phone", "Phone"], ["news", "news", "News"], ["settings", "gear", "Settings"], ["help", "book", "Help"], ["lab", "film", "Lab"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -148,6 +150,12 @@ function toast(msg: string) {
   setTimeout(() => { t.classList.remove("show"); setTimeout(() => t.remove(), 300); }, 1600);
 }
 
+/** Put the cursor in a page's box as it opens, unless you're walking along the tabs with the keyboard: then
+ *  it stays on them, or the arrow keys would end in the first box they pass. */
+function startIn(box: HTMLElement) {
+  if (!document.activeElement?.matches("#tabs button:focus-visible")) box.focus();
+}
+
 function renderTabs() {
   // Lab and Help only show as a tab while you're on them (Help opens from the header's button)
   const tabs = TABS.filter(([id]) => (id !== "lab" && id !== "help") || current === id);
@@ -184,14 +192,17 @@ const MOVED: Record<string, string> = { reminders: "settings:day" };
 const copyText = (text: string, said = "Copied", btn?: HTMLElement | null) =>
   invoke("clip_set", { text }).then(() => { if (btn) flashCopied(btn); toast(said); }, () => toast("Couldn't copy: another app is using the clipboard. Try again"));
 
-/** Open a tab: "notes", "week" (My day's week), or a Settings section like "settings:phone". */
+/** Open a tab: "notes", "week" or "agents" (parts of My day), or a Settings section like "settings:phone". */
 function show(route: string) {
   route = MOVED[route] ?? route;
-  if (route === "week") { dayMode = "week"; weekIdx = 0; route = "day"; } // the buddy's weekly recap opens this
+  // the buddy's weekly recap opens "week", his list of agents opens "agents"
+  if (route === "day" || route === "week" || route === "agents") { dayMode = route; dayIdx = weekIdx = 0; route = "day"; }
   const [tab, at] = route.split(":");
   if (tab === "settings") settingsAt = at ?? "";
   current = TABS.some((t) => t[0] === tab) ? tab as Tab : "focus";
   cleanup.forEach((f) => f()); cleanup = [];
+  closeSheet();
+  view.dataset.tab = current;
   if (current !== "settings") view.classList.remove("two");
   renderTabs();
   const nextIdx = tabIndex(current);
@@ -222,64 +233,14 @@ async function focus() {
         <svg viewBox="0 0 200 200"></svg>
         <div class="fd-label"><b id="ft">${S.focus.work}:00</b><small id="fp">Ready</small><em id="fq">100%</em></div>
       </div>
-      <div class="fd-tools">
-        <div class="fd-faces" role="radiogroup" aria-label="Timer face">
-          ${FOCUS_FACES.map((f) => `<button type="button" class="fd-face${f === S.focusFace ? " on" : ""}" data-face="${f}" role="radio" aria-checked="${f === S.focusFace}">${FOCUS_FACE_LABEL[f]}</button>`).join("")}
-        </div>
-        <div class="fd-theme" role="radiogroup" aria-label="Dial surface">
-          <button type="button" class="fd-surf${S.focusDialTheme === "dark" ? " on" : ""}" data-theme="dark" role="radio" aria-checked="${S.focusDialTheme === "dark"}">Dark</button>
-          <button type="button" class="fd-surf${S.focusDialTheme === "ink" ? " on" : ""}" data-theme="ink" role="radio" aria-checked="${S.focusDialTheme === "ink"}">Paper</button>
-        </div>
-      </div>
       <input id="ftask" class="task-in" maxlength="80" placeholder="What are you working on? (optional)">
       ${recent.length ? `<div class="chips" id="frecent">${recent.map((t) => `<button class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div>` : ""}
+      <div class="seg lens" id="presets" role="radiogroup" aria-label="Focus length"></div>
       <div id="fbtns"></div>
-      <div class="chips" id="presets">
-        ${[10, 15, 25, 45, 60].map((m) => `<button class="chip" data-m="${m}">${m} min</button>`).join("")}
-      </div>
     </section>
-    <section class="card">
-      <h3>Timer lengths</h3>
-      <div class="grid2">
-        <label>Focus <span><input type="text" id="fw" inputmode="text" value="${S.focus.work}" aria-label="Focus length"> min</span></label>
-        <label>Short break <span><input type="text" id="fs" inputmode="text" value="${S.focus.short}" aria-label="Short break length"> min</span></label>
-        <label>Long break <span><input type="text" id="fl" inputmode="text" value="${S.focus.long}" aria-label="Long break length"> min</span></label>
-        <label>Rounds before long <span><input type="number" id="fr" min="2" max="8" value="${S.focus.rounds}"></span></label>
-      </div>
-    </section>
-    <p class="muted go-set"><a href="#" id="fset">${icon("gear")} Focus guard and background noise</a></p>`;
+    <p class="muted go-set"><a href="#" id="fset">${icon("gear")}Timer look, breaks and background noise</a></p>`;
   const dial = mountFocusDial($("#fdial"), S.focusFace, S.focusDialTheme);
   cleanup.push(() => dial.destroy());
-  const facePill = mountPill($(".fd-faces"), ".fd-face", "fd-pill");
-  cleanup.push(() => facePill.destroy());
-  const themePill = mountPill($(".fd-theme"), ".fd-surf", "fd-pill");
-  cleanup.push(() => themePill.destroy());
-  const markFace = () => {
-    $$(".fd-face").forEach((b) => {
-      const on = b.dataset.face === S.focusFace;
-      b.classList.toggle("on", on);
-      b.setAttribute("aria-checked", String(on));
-    });
-    $$(".fd-surf").forEach((b) => {
-      const on = b.dataset.theme === S.focusDialTheme;
-      b.classList.toggle("on", on);
-      b.setAttribute("aria-checked", String(on));
-    });
-    facePill.place();
-    themePill.place();
-  };
-  $$(".fd-face").forEach((b) => (b.onclick = () => {
-    S.focusFace = normalizeFocusFace(b.dataset.face);
-    dial.setFace(S.focusFace);
-    markFace();
-    save();
-  }));
-  $$(".fd-surf").forEach((b) => (b.onclick = () => {
-    S.focusDialTheme = normalizeFocusDialTheme(b.dataset.theme);
-    dial.setTheme(S.focusDialTheme);
-    markFace();
-    save();
-  }));
   let drawnBtns = "";
   const render = (st: FocusState) => {
     dial.render(st, S.focus.work);
@@ -290,6 +251,7 @@ async function focus() {
     ti.disabled = running;
     if (running) ti.value = st.task ?? "";
     $("#frecent")?.classList.toggle("dim", running);
+    $("#presets").classList.toggle("dim", running);
     const btn = (a: string, l: string, cls = "") => `<button class="btn ${cls}" data-a="${a}">${l}</button>`;
     // it's told every second, but the buttons only change with the round: redrawing them each time took
     // the keyboard off Pause
@@ -302,34 +264,28 @@ async function focus() {
     $("#fbtns").innerHTML = st.phase === "idle"
       ? btn("start", `${icon("play")} Start focus`, "primary") + btn("break", `${icon("coffee")} Take a break`)
       : (st.paused ? btn("resume", `${icon("play")} Resume`, "primary") : btn("pause", `${icon("pause")} Pause`, "primary")) + btn("skip", `${icon("skip")} Skip`) + btn("stop", `${icon("stop")} Stop`);
-    $$("#fbtns button").forEach((b) => (b.onclick = () => emit("focus-cmd", { action: b.dataset.a, ...(b.dataset.a === "start" ? { task: ti.value } : {}) })));
+    $$("#fbtns button").forEach((b) => (b.onclick = () => emit("focus-cmd", { action: b.dataset.a, ...(b.dataset.a === "start" ? { minutes: S.focus.work, task: ti.value } : {}) })));
     if (had) ($$("#fbtns button").find((b) => b.dataset.a === had) ?? $$("#fbtns button")[0])?.focus({ preventScroll: true });
   };
-  render({ phase: "idle", endsAt: 0, remaining: S.focus.work * 60000, total: 1, round: 1, rounds: 4, paused: false });
+  const idle = () => render({ phase: "idle", endsAt: 0, remaining: S.focus.work * 60000, total: 1, round: 1, rounds: 4, paused: false });
+  idle();
   listen<FocusState>("focus-state", (e) => render(e.payload)).then((u) => cleanup.push(u));
   emit("focus-query");
-  $$("#presets .chip").forEach((b) => (b.onclick = () => emit("focus-cmd", { action: "start", minutes: +b.dataset.m!, task: $<HTMLInputElement>("#ftask").value })));
+  // picking a length only picks it; Start is what starts it (the same length as his menu's Focus tile)
+  const lens = () => {
+    const l = [...new Set([10, 15, 25, 45, 60, S.focus.work])].sort((a, b) => a - b);
+    $("#presets").innerHTML = l.map((m) => `<button type="button" class="segb${m === S.focus.work ? " on" : ""}" data-m="${m}" role="radio" aria-checked="${m === S.focus.work}">${m} min</button>`).join("");
+    $$("#presets .segb").forEach((b) => (b.onclick = () => {
+      S.focus.work = +b.dataset.m!;
+      void save();
+      lens();
+      $(`#presets [data-m="${S.focus.work}"]`).focus({ preventScroll: true });
+      idle();
+    }));
+  };
   $$("#frecent .chip").forEach((b) => (b.onclick = () => { $<HTMLInputElement>("#ftask").value = b.dataset.t!; }));
-  $<HTMLInputElement>("#ftask").onkeydown = (e) => { if (e.key === "Enter") emit("focus-cmd", { action: "start", task: (e.target as HTMLInputElement).value }); };
-  const bindDur = (id: string, key: "work" | "short" | "long", min: number, max: number) => {
-    const i = $<HTMLInputElement>(id);
-    const field = bindPatient(i, (v) => durationInRange(parseDuration(v), min, max) ? null : `${min} to ${max} minutes, like 25, 25m or 1h 30m`);
-    const commit = () => {
-      const mins = parseDuration(i.value);
-      if (!durationInRange(mins, min, max)) { field.show(); shake(i); return; }
-      S.focus[key] = Math.round(mins);
-      i.value = String(S.focus[key]);
-      save();
-    };
-    i.onchange = commit;
-    i.onblur = commit;
-  };
-  bindDur("#fw", "work", 5, 180); bindDur("#fs", "short", 1, 30); bindDur("#fl", "long", 5, 60);
-  $<HTMLInputElement>("#fr").onchange = () => {
-    const i = $<HTMLInputElement>("#fr");
-    S.focus.rounds = Math.max(+i.min, Math.min(+i.max, +i.value || S.focus.rounds));
-    i.value = String(S.focus.rounds); save();
-  };
+  $<HTMLInputElement>("#ftask").onkeydown = (e) => { if (e.key === "Enter") emit("focus-cmd", { action: "start", minutes: S.focus.work, task: (e.target as HTMLInputElement).value }); };
+  lens();
   $("#fset").onclick = (e) => { e.preventDefault(); show("settings:focus"); };
 }
 
@@ -573,7 +529,7 @@ async function notes() {
     $("#nadd").onclick = add;
     bindScrollFade(view.querySelector(".notes"));
     box.onkeydown = (e) => { if (e.key === "Enter" && e.ctrlKey) add(); };
-    if (focusBox) box.focus();
+    if (focusBox) startIn(box);
     $$(".note").forEach((card) => {
       const id = card.dataset.id!;
       const body = card.querySelector("[contenteditable]") as HTMLElement;
@@ -682,7 +638,7 @@ async function clipboard() {
     <div class="row gap"><input id="cq" class="grow" placeholder="Search clipboard history…"><button class="btn" id="cc" title="Hold to clear recent copies; pinned clips stay">Clear recent</button></div>
     <ul class="list clips" id="cl"></ul>
     <div class="setting"><span class="grow">${keyCaps(keysOf("paste"))} pastes as plain text<small>Without fonts, colours or links. <a href="#" data-go="settings:keys">Change the keys</a></small></span><label class="switch"><input type="checkbox" id="pp" ${S.plainPaste ? "checked" : ""}><i></i></label></div>
-    <div class="setting"><span class="grow">Smart clipboard<small>When you copy a token, a timestamp, a colour, JSON or encoded text, I say what it is: when a token expires, what time a timestamp is here, the colour as a swatch, with buttons to prettify JSON or decode text. It all happens on this PC; a token itself is never shown or stored. Click a note away twice and that kind stops.</small></span><label class="switch"><input type="checkbox" id="scl" ${S.smartClip ? "checked" : ""}><i></i></label></div>`;
+    <div class="setting"><span class="grow">Smart clipboard${hint("When you copy a token, a timestamp or a colour, I say what it is.", "When a token expires, what time a timestamp is here, the colour as a swatch, and buttons to prettify JSON or decode text. It all happens on this PC; a token itself is never shown or stored. Click a note away twice and that kind stops.")}</span><label class="switch"><input type="checkbox" id="scl" ${S.smartClip ? "checked" : ""}><i></i></label></div>`;
   $<HTMLInputElement>("#pp").onchange = (e) => { S.plainPaste = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#scl").onchange = (e) => { S.smartClip = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#cq").oninput = (e) => { q = (e.target as HTMLInputElement).value; draw(); };
@@ -690,7 +646,7 @@ async function clipboard() {
     if (e.key === "ArrowDown") { e.preventDefault(); $<HTMLElement>("#cl .clip")?.focus(); }
   };
   bindHold($<HTMLButtonElement>("#cc"), () => { void invoke("clip_remove", { text: null }).catch(() => {}).then(() => draw()); }, "Hold to clear recent copies. Pinned clips stay.");
-  $<HTMLInputElement>("#cq").focus();
+  startIn($("#cq"));
   listen("clipboard", () => draw()).then((u) => cleanup.push(u));
   draw();
   cleanup.push(bindScrollFade($("#cl")));
@@ -720,8 +676,8 @@ async function automations() {
       <div id="aud" aria-live="polite"></div>
     </section>
     <ul class="list au-list" id="aul"></ul>
-    <section class="au-ideas"><p class="muted">Try one, or say it your own way</p><div class="chips">${AUTO_IDEAS.map((t) => `<button class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div></section>
-    <p class="muted">You can also say these to me, or send them from your phone. They run on this PC only, and I always ask before I send or delete anything.</p>`;
+    <section class="au-ideas"><p class="muted">Try one, or say it your own way</p><div class="chips">${AUTO_IDEAS.slice(0, 5).map((t) => `<button class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div></section>
+    <p class="muted center">You can also say these to me, or send them from your phone. They run on this PC only, and I always ask before I send or delete anything.</p>`;
   const box = $<HTMLInputElement>("#aut"), out = $("#aud"), go = $<HTMLButtonElement>("#aug");
 
   const reset = () => { cards = []; editing = null; box.value = ""; out.innerHTML = ""; go.textContent = "Set it up"; };
@@ -800,7 +756,7 @@ async function automations() {
   };
   listen("auto:changed", () => draw()).then((u) => cleanup.push(u));
   await draw();
-  box.focus();
+  startIn(box);
 }
 
 // ------------------------------------------------------------------ Phone: text, links and files to your phone (Telegram)
@@ -896,29 +852,18 @@ async function phone() {
     return;
   }
   view.innerHTML = `
-    <section class="card ph-head">
-      <div class="setting first"><span class="ico">${icon("phone")}</span><span class="grow">Sending to <b>@${esc(t.bot)}</b><small>Your own Telegram bot. Open it on your phone to see what you send.</small></span><button class="btn" id="phset">Settings</button></div>
-      <div class="setting"><span class="grow">Receive from my phone<small>Send <b>@${esc(t.bot)}</b> a photo, file, link or text and it comes here: files to Downloads and his shelf, text and links in his bubble.</small></span><label class="switch"><input type="checkbox" id="phho" ${t.handoff ? "checked" : ""}><i></i></label></div>
-      <p class="muted warn">${esc(t.error)}</p>
-    </section>
     <section class="card">
-      <h3 class="ph-h">${icon("send")} Text or a link</h3>
-      <textarea id="phtext" rows="4" placeholder="Type or paste anything: a note, a link, an address, a code…"></textarea>
+      <p class="muted warn ph-err">${esc(t.error)}</p>
+      <h3>Send to your phone</h3>
+      <textarea id="phtext" rows="3" placeholder="Type or paste a note, a link, an address, a code…"></textarea>
       <div class="row gap">
         <button class="btn" id="phpaste" title="Paste the last thing you copied">${icon("clipboard")}Paste</button>
         <span class="grow ph-count" id="phcount" aria-live="polite"></span>
         <button class="btn primary" id="phsend">${icon("send")}Send</button>
       </div>
       <p class="muted" id="phthint"></p>
-    </section>
-    <section class="card">
-      <h3 class="ph-h">${icon("upload")} Files and photos</h3>
       <div class="drop-wrap" id="phdropwrap">
-      <button class="ph-drop" id="phdrop" type="button">
-        <span class="ph-drop-ic">${icon("upload")}</span>
-        <b>Drop files here, or choose them</b>
-        <small>Up to 50 MB each. Photos go as files, so they keep full quality.</small>
-      </button>
+      <button class="ph-drop" id="phdrop" type="button">${icon("upload")}<b>Drop files here, or choose them</b><small>Up to 50 MB each</small></button>
       </div>
       <ul class="list ph-files" id="phfiles"></ul>
       <div class="row gap ph-fbar" id="phfbar"><span class="grow muted" id="phfsum"></span><button class="btn" id="phfclear">Clear</button><button class="btn primary" id="phfsend">${icon("send")}Send</button></div>
@@ -926,19 +871,10 @@ async function phone() {
     <section class="card">
       <div class="row"><h3 class="grow ph-h">Recent</h3><button class="btn ph-small" id="phlclear">Clear</button></div>
       <ul class="list ph-log" id="phlog"></ul>
-    </section>`;
+    </section>
+    <p class="muted go-set"><a href="#" id="phset">${icon("gear")}${t.handoff ? "Linked to" : "Sending only, to"} @${esc(t.bot)}</a></p>`;
 
-  // ---- receiving switch (the rest of the alert options stay as they are)
-  $("#phset").onclick = () => openTelegramSettings();
-  $<HTMLInputElement>("#phho").onchange = async (e) => {
-    const el = e.target as HTMLInputElement;
-    const { low, unplug, full, claude, inbox, approvals } = t;
-    try {
-      await invoke("tg_set", { opts: { low, unplug, full, claude, inbox, approvals, handoff: el.checked, status: t.status } });
-      t.handoff = el.checked;
-      toast(el.checked ? "Your phone can send things here" : "Not receiving from your phone");
-    } catch (err) { el.checked = !el.checked; toast(String(err).slice(0, 120)); }
-  };
+  $("#phset").onclick = (e) => { e.preventDefault(); openTelegramSettings(); };
 
   // ---- text
   const ta = $<HTMLTextAreaElement>("#phtext"), sendB = $<HTMLButtonElement>("#phsend"), hint = $("#phthint"), count = $("#phcount");
@@ -983,7 +919,7 @@ async function phone() {
   };
   phoneRedrawText = drawText;
   drawText();
-  if (!phoneDraft) ta.focus();
+  if (!phoneDraft) startIn(ta);
 
   // ---- files
   const drop = $<HTMLButtonElement>("#phdrop");
@@ -1102,30 +1038,48 @@ async function phone() {
 /** Settings, scrolled to "Alerts on my phone". */
 function openTelegramSettings() { show("settings:phone"); }
 
-// ------------------------------------------------------------------ My day: comic + standup + diary
+// ------------------------------------------------------------------ My day: Day, Week and Agents
+// Each is one question answered on one screen: how is my day going, how was my week, who needs me.
+// Pictures are small here and open whole (viewer.ts); nothing is stacked under something else.
 
 let dayIdx = 0; // 0 = most recent day
 let weekIdx = 0; // 0 = this week
-let dayMode: "day" | "week" = "day";
+let dayMode: "day" | "week" | "agents" = "day";
 const isPreview = () => location.pathname.includes("panel-preview") || !!(window as any).previewReady;
-/** The agent inbox and day card fill in on their own, so the rest of My day never waits for them, and
- *  another day or tab closes the ones from before (even if they were still loading). */
-let closeDesk = () => {};
-function openDesk() {
-  let off = () => {}, gone = false;
-  closeDesk = () => { gone = true; off(); off = () => {}; };
-  cleanup.push(closeDesk);
-  void mountAgentDesk(view, { settings: S, save, toast, openDev: () => show("settings:dev"), preview: isPreview() })
-    .then((f) => { if (gone) f(); else off = f; }, console.error);
+
+/** The line at the top of all three: which day or week on the left, which of the three on the right. */
+function dayBar(label: string, agents: boolean, earlier?: boolean, later?: boolean) {
+  const seg = (m: typeof dayMode, name: string, more = "") => `<button type="button" class="segb ${dayMode === m ? "on" : ""}" data-mode="${m}" aria-pressed="${dayMode === m}">${name}${more}</button>`;
+  const step = (id: string, title: string, ic: string, on: boolean) => `<button type="button" class="mini" id="${id}" title="${title}" aria-label="${title}" ${on ? "" : "disabled"}>${icon(ic)}</button>`;
+  return `
+    <div class="day-nav">
+      ${earlier === undefined ? "" : step("dprev", "Earlier", "chevL", earlier)}<h2>${label}</h2>${later === undefined ? "" : step("dnext", "Later", "chevR", later)}
+      <span class="grow"></span>
+      <div class="seg" role="group" aria-label="Show">${seg("day", "Day")}${seg("week", "Week")}${agents ? seg("agents", "Agents", `<span class="seg-n" id="agCount" hidden></span>`) : ""}</div>
+    </div>`;
+}
+/** what keeps the open one current: the agents or their number, and today's counting */
+let closeDay = () => {};
+function bindDayBar(agents: boolean) {
+  $$("[data-mode]").forEach((b) => (b.onclick = () => {
+    if (dayMode === b.dataset.mode) return;
+    dayMode = b.dataset.mode as typeof dayMode;
+    void day().then(() => $(`[data-mode="${dayMode}"]`)?.focus({ preventScroll: true }));
+  }));
+  if (!agents) return;
+  const off = dayMode === "agents"
+    ? mountAgentDesk(view, { settings: S, save, toast, openDev: () => show("settings:dev"), preview: isPreview() })
+    : () => {};
+  const offCount = mountAgentCount($("#agCount"), isPreview());
+  closeDay = () => { off(); offCount(); closeDay = () => {}; };
 }
 
-const modeSwitch = () => `
-    <div class="day-mode"><div class="seg">
-      <button class="segb ${dayMode === "day" ? "on" : ""}" data-mode="day">Day</button><button class="segb ${dayMode === "week" ? "on" : ""}" data-mode="week">Week</button>
-    </div></div>`;
-function bindModeSwitch() {
-  $$("[data-mode]").forEach((b) => (b.onclick = () => { if (dayMode !== b.dataset.mode) { dayMode = b.dataset.mode as typeof dayMode; day(); } }));
-}
+/** The headline: one big number, and the few that explain it. */
+const sumCard = (big: string, small: string, facts: [string, string][]) => `
+    <section class="card day-sum">
+      <div class="ds-big"><b>${big}</b><small>${small}</small></div>
+      ${facts.map(([v, l]) => `<div class="ds-fact"><b>${v}</b><small>${l}</small></div>`).join("")}
+    </section>`;
 
 /** Ask the buddy window to write out the latest numbers (it owns the diary). */
 async function flushDiary() {
@@ -1151,104 +1105,112 @@ function keepLive(key: string, show: (d: DayLog) => void) {
   cleanup.push(() => stopLive());
 }
 
-const barsHtml = (d: DayLog) => {
-  const apps = appRows(d), max = Math.max(1, ...apps.map(([, s]) => s));
-  return apps.length ? `<div class="bars">${apps.map(([n, s, sub]) => `
-        <div class="bar"><span class="grow">${esc(n)}</span><i style="--w:${Math.round((s / max) * 100)}%"></i><b>${fmtDur(s)}</b>${sub ? `<small class="bar-sub">${sub}</small>` : ""}</div>`).join("")}</div>`
+/** the apps of a day: the first few, unless you ask for all */
+const TOP_APPS = 4;
+const barsHtml = (d: DayLog, all: boolean) => {
+  const apps = appRows(d), max = Math.max(1, ...apps.map(([, s]) => s)), more = apps.length > TOP_APPS;
+  return apps.length ? `<div class="bars">${apps.slice(0, all ? undefined : TOP_APPS).map(([n, s, sub]) => `
+        <div class="bar"><span class="grow" title="${esc(n)}">${esc(n)}</span><i style="--w:${Math.round((s / max) * 100)}%"></i><b>${fmtDur(s)}</b>${sub ? `<small class="bar-sub" title="${sub}">${sub}</small>` : ""}</div>`).join("")}</div>
+        ${more ? `<button type="button" class="link" data-more aria-expanded="${all}">${all ? "Show fewer" : `Show all ${apps.length} apps`}</button>` : ""}`
     : `<p class="muted">Nothing yet today.</p>`;
 };
-
 async function day() {
   // the tab you came from doesn't stay under "My day" while he writes the numbers out
-  if (!$(".day-nav, .day-mode, .empty-day")) view.innerHTML = "";
+  if (!$(".day-nav")) view.innerHTML = "";
   // ask the buddy window to write out the latest numbers first (it owns the diary)
-  await flushDiary();
-  const H = await loadHistory();
+  const [H, usesAgents] = await Promise.all([flushDiary().then(loadHistory), loadAgents(isPreview())]);
   if (current !== "day") return; // switched tabs while loading
-  closeDesk();
+  closeDay();
   stopLive();
+  view.scrollTop = 0;
+  const agents = usesAgents || dayMode === "agents";
+  cleanup.push(() => closeDay());
+  if (dayMode === "agents") {
+    view.innerHTML = dayBar("Today's agents", true) + agentDeskHtml();
+    bindDayBar(true);
+    return;
+  }
   const all = H.days;
   const days = Object.keys(all).sort().reverse();
-  if (days.length && dayMode === "week") return week(H);
   const A = S.activity;
-  const desk = agentDeskHtml(S);
+  if (days.length && dayMode === "week") return week(H, agents);
   if (!days.length) {
-    view.innerHTML = desk + `
+    view.innerHTML = dayBar(dayMode === "week" ? "This week" : "Today", agents) + `
       <section class="card empty-day">
-        <h3>${icon("comic")} Your day, as a comic</h3>
-        <p class="muted">${A.on ? "Nothing logged yet. Work for a bit and your buddy will start sketching. At the end of the day he draws it as a comic, and each morning he writes your standup notes." : "The activity diary is off, so there's nothing to draw yet."}</p>
-      </section>` + privacyCard(A);
+        <div class="ph-hero">${icon("comic")}</div>
+        <h3>${!A.on ? "The diary is off" : dayMode === "week" ? "Your week starts here" : "Your day starts here"}</h3>
+        <p class="muted">${A.on ? "Work for a bit and he starts sketching: where your time went, your day as a comic, and standup notes for tomorrow." : "Turn it on and he keeps track of where your time goes, draws your day as a comic and writes your standup notes."} It stays on this PC.</p>
+        ${A.on ? "" : `<button class="btn primary" id="aturn">Turn on</button>`}
+      </section>`;
+    bindDayBar(agents);
     bindPrivacy();
-    openDesk();
     return;
   }
   dayIdx = Math.min(dayIdx, days.length - 1);
   const d = all[days[dayIdx]];
   const isToday = d.day === today();
-  const label = isToday ? "Today" : dayIdx === 0 || days[dayIdx - 1] === today() ? "Yesterday" : new Date(d.day + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
-  view.innerHTML = desk + modeSwitch() + `
-    <div class="day-nav">
-      <button class="mini" id="dprev" ${dayIdx >= days.length - 1 ? "disabled" : ""} title="Earlier">${icon("chevL")}</button>
-      <b>${label}</b>
-      <button class="mini" id="dnext" ${dayIdx === 0 ? "disabled" : ""} title="Later">${icon("chevR")}</button>
-    </div>
-    <div class="comic" id="comic"><div class="muted">Drawing…</div></div>
-    <div class="row-btns">
-      <button class="btn primary" id="csave">${icon("download")} Save image</button>
-      <button class="btn" id="copen">${icon("folder")} Open folder</button>
-    </div>
-    <section class="card">
-      <h3>${icon("clock")} At a glance</h3>
-      <div class="stats four">
-        <div><b data-live="active">${odoHtml(fmtDur(d.active))}</b><small>at the desk</small></div>
-        <div><b>${d.first >= 0 ? fmtMin(d.first) : "–"}</b><small>first seen</small></div>
-        <div><b><span data-live="calls">${odoHtml(String(d.calls))}</span> <em data-live="callSec">${d.callSec ? odoHtml(fmtDur(d.callSec)) : ""}</em></b><small>calls</small></div>
-        <div><b data-live="focus">${odoHtml(`${d.focus} / ${d.breaks}`)}</b><small>focus / breaks</small></div>
+  const label = isToday ? "Today" : d.day === addDays(today(), -1) ? "Yesterday" : new Date(d.day + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" });
+  const live = (key: string, text: string) => `<span data-live="${key}">${odoHtml(text)}</span>`;
+  view.innerHTML = dayBar(label, agents, dayIdx < days.length - 1, dayIdx > 0)
+    + sumCard(live("active", fmtDur(d.active)), d.first >= 0 ? `at the desk since ${fmtMin(d.first)}` : "at the desk", [
+      [live("calls", String(d.calls)), `${d.calls === 1 ? "call" : "calls"}<span data-live="callSec">${d.callSec ? `, ${fmtDur(d.callSec)}` : ""}</span>`],
+      [live("focus", String(d.focus)), d.focus === 1 ? "focus round" : "focus rounds"],
+      [live("breaks", String(d.breaks)), d.breaks === 1 ? "break" : "breaks"],
+    ]) + `
+    <div class="day-cols">
+      <section class="card">
+        <h3>Where your time went</h3>
+        <div id="timebar"></div>
+        ${extraDay.map((f) => f(d.day)).join("")}
+      </section>
+      <div class="day-side">
+        <button type="button" class="poster" id="copen" aria-label="Open the day as a comic"><span class="poster-pic" id="comic"></span></button>
+        <p class="poster-cap">Your day as a comic</p>
+        <button type="button" class="btn" id="sopen">${icon("note")} Standup notes</button>
       </div>
-      <div id="timebar"></div>
-      ${extraDay.map((f) => f(d.day)).join("")}
-    </section>
-    <section class="card">
-      <h3>${icon("note")} Standup notes</h3>
-      <textarea id="sup" rows="8" spellcheck="false" aria-label="Standup notes">${esc(standup(d, isToday ? "Today so far" : label === "Yesterday" ? label : "Worked on"))}</textarea>
-      <div class="row-btns"><button class="btn primary" id="scopy">${copySwap()} Copy</button></div>
-    </section>
-    ${privacyCard(A, d.day)}`;
+    </div>
+    ${privacyLine(A, d.day)}`;
 
   const svg = comicSvg(d, { name: S.userName, skin: S.skin, look: S.look, isToday, shift: { start: S.keep.startMin, end: S.keep.endMin } });
+  const [, , w, h] = svg.match(/viewBox="([^"]+)"/)![1].split(" ");
+  $("#copen").style.cssText = `--w:${w};--h:${h}`;
   $("#comic").innerHTML = svg;
-  openDesk();
-  bindModeSwitch();
-  $("#dprev").onclick = () => { dayIdx++; day(); };
-  $("#dnext").onclick = () => { dayIdx--; day(); };
-  $("#csave").onclick = async () => {
-    const btn = $<HTMLButtonElement>("#csave");
-    try {
-      await flashBtn(btn, async () => {
-        const bytes = await comicPng(svg);
-        const path = await invoke<string>("save_png", { name: `deskbud-${d.day}`, bytes: Array.from(bytes) });
-        lastSaved = path;
-      });
-    } catch (e) { console.error(e); toast("Couldn't save the image"); }
-  };
-  $("#copen").onclick = () => invoke("shell_open", { target: lastSaved ? lastSaved.replace(/[\\/][^\\/]+$/, "") : "shell:My Pictures" }).catch(() => toast("Couldn't open the folder"));
-  $("#scopy").onclick = () => copyText($<HTMLTextAreaElement>("#sup").value, "Copied. Paste it in your standup", $("#scopy"));
+  bindDayBar(agents);
+  const move = (by: number, id: string) => { dayIdx += by; void day().then(() => { const b = $<HTMLButtonElement>(id); if (b) (b.disabled ? $<HTMLButtonElement>(id === "#dprev" ? "#dnext" : "#dprev") : b).focus({ preventScroll: true }); }); };
+  $("#dprev").onclick = () => move(1, "#dprev");
+  $("#dnext").onclick = () => move(-1, "#dnext");
+  $("#copen").onclick = () => openPicture({
+    title: isToday ? "Your day so far" : label, svg, png: (x) => comicPng(x),
+    save: (bytes) => invoke<string>("save_png", { name: `deskbud-${d.day}`, bytes: Array.from(bytes) }),
+  });
+  $("#sopen").onclick = () => openNotes("Standup notes", standup(d, isToday ? "Today so far" : label === "Yesterday" ? label : "Worked on"));
   bindPrivacy(d.day);
-  const bar = mountTimeBar($("#timebar"), d, barsHtml);
+  let full = false, now = d;
+  const bar = mountTimeBar($("#timebar"), d, (x) => barsHtml(x, full));
+  $("#timebar").addEventListener("click", (e) => {
+    if (!(e.target as HTMLElement).closest("[data-more]")) return;
+    full = !full;
+    bar.update(now);
+    $("#timebar [data-more]")?.focus({ preventScroll: true });
+  });
   if (isToday) keepLive(d.day, (n) => {
+    now = n;
     const put = (key: string, text: string) => { const el = view.querySelector<HTMLElement>(`[data-live="${key}"]`); if (el) setOdo(el, text); };
     put("active", fmtDur(n.active));
     put("calls", String(n.calls));
-    if (n.callSec) put("callSec", fmtDur(n.callSec));
-    put("focus", `${n.focus} / ${n.breaks}`);
+    if (n.callSec) $('[data-live="callSec"]').textContent = `, ${fmtDur(n.callSec)}`;
+    put("focus", String(n.focus));
+    put("breaks", String(n.breaks));
     bar.update(n);
   });
 }
-let lastSaved = "";
 
 const shortDate = (k: string) => new Date(k + "T12:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
-function week(H: History) {
+/** 6.2h: short enough to stand under a bar */
+const hoursOf = (s: number) => (s < 3600 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(1)}h`);
+
+function week(H: History, agents: boolean) {
   const now = today(), thisMon = weekStart(now);
   const weeks = weeksWithData(H.days, H.weeks, now);
   weekIdx = Math.min(weekIdx, weeks.length - 1);
@@ -1259,59 +1221,51 @@ function week(H: History) {
   const label = mon === thisMon ? "This week" : mon === addDays(thisMon, -7) ? "Last week" : `${shortDate(mon)} – ${shortDate(addDays(mon, 6))}`;
   const keys = weekDays(mon);
   const detailed = keys.some((k) => H.days[k]);
-  const A = S.activity;
 
   // vs the week before (only for finished weeks, and only when there's a real week to compare with)
   const delta = pw.active >= 4 * 3600 && w.active > 0 ? Math.round(((w.active - pw.active) / pw.active) * 100) : null;
-  const deltaEl = delta === null || mon === thisMon ? "" : ` <em title="Compared with the week before">${delta > 0 ? "+" : ""}${delta}%</em>`;
+  const than = delta === null || mon === thisMon ? "" : `, ${delta > 0 ? "+" : ""}${delta}% on the week before`;
   const maxDay = Math.max(3600, ...w.perDay);
   const names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  const things = Object.entries(w.things).filter(([, t]) => t.s >= 10 * 60).sort((a, b) => b[1].s - a[1].s).slice(0, 8);
+  const things = Object.entries(w.things).filter(([, t]) => t.s >= 10 * 60).sort((a, b) => b[1].s - a[1].s).slice(0, 6);
   const maxThing = Math.max(1, ...things.map(([, t]) => t.s));
-  const tasks = Object.entries(w.tasks).sort((a, b) => b[1].s - a[1].s).slice(0, 6);
+  const tasks = Object.entries(w.tasks).sort((a, b) => b[1].s - a[1].s).slice(0, 3);
 
-  view.innerHTML = modeSwitch() + `
-    <div class="day-nav">
-      <button class="mini" id="wprev" ${weekIdx >= weeks.length - 1 ? "disabled" : ""} title="Earlier">${icon("chevL")}</button>
-      <b>${label}</b>
-      <button class="mini" id="wnext" ${weekIdx === 0 ? "disabled" : ""} title="Later">${icon("chevR")}</button>
+  view.innerHTML = dayBar(label, agents, weekIdx < weeks.length - 1, weekIdx > 0)
+    + sumCard(fmtDur(w.active), `at the desk${than}`, [
+      [w.days ? fmtDur(w.active / w.days) : "–", "a workday"],
+      [String(w.calls), `${w.calls === 1 ? "call" : "calls"}${w.callSec ? `, ${fmtDur(w.callSec)}` : ""}`],
+      [String(w.focus), w.focus === 1 ? "focus round" : "focus rounds"],
+    ]) + `
+    <div class="day-cols even">
+      <section class="card">
+        <h3>Each day</h3>
+        <div class="wk-chart" role="group" aria-label="Time at the desk each day">
+          ${keys.map((k, i) => {
+            const s = w.perDay[i], said = `${names[i]} ${shortDate(k)}: ${k > now ? "still to come" : fmtDur(s)}`;
+            return `<button type="button" class="wk-col${k === now ? " today" : ""}" ${H.days[k] ? `data-day="${k}"` : "disabled"} title="${said}" aria-label="${said}">
+              <span class="wk-bar">${s >= 60 ? `<i style="--h:${Math.round((s / maxDay) * 100)}%"></i>` : ""}</span><b>${s >= 180 ? hoursOf(s) : ""}</b><small>${names[i]}</small></button>`;
+          }).join("")}
+        </div>
+      </section>
+      <section class="card">
+        <h3>What you worked on</h3>
+        ${things.length ? `<div class="bars">${things.map(([n, t]) => `
+          <div class="bar"><span class="grow" title="${esc(n)} · ${esc(t.app)}">${esc(n)}</span><i style="--w:${Math.round((t.s / maxThing) * 100)}%"></i><b>${fmtDur(t.s)}</b></div>`).join("")}</div>`
+          : `<p class="muted">No named projects, documents or sites this week.</p>`}
+        ${tasks.length ? `<h4 class="wk-h">Focus rounds</h4><div class="bars">${tasks.map(([t, v]) => `<div class="bar flat"><span class="grow" title="${esc(t)}">${esc(t)}</span><small>${v.n}×</small><b>${fmtDur(v.s)}</b></div>`).join("")}</div>` : ""}
+      </section>
     </div>
-    <section class="card">
-      <h3>${icon("clock")} At a glance</h3>
-      <div class="stats four">
-        <div><b>${fmtDur(w.active)}${deltaEl}</b><small>at the desk</small></div>
-        <div><b>${w.days ? fmtDur(w.active / w.days) : "–"}</b><small>per workday</small></div>
-        <div><b>${w.calls}${w.callSec ? ` <em>${fmtDur(w.callSec)}</em>` : ""}</b><small>calls</small></div>
-        <div><b>${w.focus} / ${w.breaks}</b><small>focus / breaks</small></div>
-      </div>
-      <div class="wk-chart" role="img" aria-label="Time at the desk each day">
-        ${keys.map((k, i) => {
-          const s = w.perDay[i], future = k > now;
-          return `<button class="wk-col${k === now ? " today" : ""}" ${H.days[k] ? `data-day="${k}"` : "disabled"} title="${names[i]} ${shortDate(k)}: ${future ? "still to come" : fmtDur(s)}">
-            <b>${s >= 180 ? fmtDur(s) : ""}</b><span class="wk-bar">${s >= 60 ? `<i style="--h:${Math.round((s / maxDay) * 100)}%"></i>` : ""}</span><small>${names[i]}</small></button>`;
-        }).join("")}
-      </div>
-    </section>
-    <section class="card">
-      <h3>${icon("rocket")} What you worked on</h3>
-      ${things.length ? `<div class="bars">${things.map(([n, t]) => `
-        <div class="bar"><span class="grow">${esc(n)} <small>${esc(t.app)}</small></span><i style="--w:${Math.round((t.s / maxThing) * 100)}%"></i><b>${fmtDur(t.s)}</b></div>`).join("")}</div>`
-        : `<p class="muted">No named projects, documents or sites this week.</p>`}
-      ${tasks.length ? `<h4 class="wk-h">Focus sessions</h4><ul class="wk-tasks">${tasks.map(([t, v]) => `<li><span class="grow">${esc(t)}</span><small>${v.n}× · ${fmtDur(v.s)}</small></li>`).join("")}</ul>` : ""}
-    </section>
-    <section class="card">
-      <h3>${icon("note")} Timesheet</h3>
-      ${detailed ? `<p class="muted">Hours per day for each project, document and site. The rest of your desk time is "Other".</p>
-      <div class="row-btns">
-        <button class="btn primary" id="tcopy">${copySwap()} Copy as table</button>
-        <button class="btn" id="tcsv">${icon("download")} Save CSV</button>
-      </div>` : `<p class="muted">Daily detail is kept for 90 days, so only this week's totals are left.</p>`}
-    </section>
-    ${privacyCard(A)}`;
+    <div class="day-foot">
+      ${detailed ? `<span class="grow">Timesheet: hours a day for each project</span>
+      <button type="button" class="btn" id="tcsv">${icon("download")} Save CSV</button>
+      <button type="button" class="btn" id="tcopy">${copySwap()} Copy as table</button>` : `<span class="grow">Daily detail is kept for 90 days, so only this week's totals are left.</span>`}
+    </div>`;
 
-  bindModeSwitch();
-  $("#wprev").onclick = () => { weekIdx++; day(); };
-  $("#wnext").onclick = () => { weekIdx--; day(); };
+  bindDayBar(agents);
+  const move = (by: number, id: string) => { weekIdx += by; void day().then(() => { const b = $<HTMLButtonElement>(id); if (b) (b.disabled ? $<HTMLButtonElement>(id === "#dprev" ? "#dnext" : "#dprev") : b).focus({ preventScroll: true }); }); };
+  $("#dprev").onclick = () => move(1, "#dprev");
+  $("#dnext").onclick = () => move(-1, "#dnext");
   // a day's column opens that day
   $$(".wk-col[data-day]").forEach((b) => (b.onclick = () => {
     dayIdx = Math.max(0, Object.keys(H.days).sort().reverse().indexOf(b.dataset.day!));
@@ -1330,7 +1284,6 @@ function week(H: History) {
       } catch (e) { console.error(e); toast("Couldn't save the timesheet"); }
     };
   }
-  bindPrivacy();
 }
 
 /** My day's rows: [app, seconds, the line under it (escaped html) or ""] */
@@ -1342,13 +1295,14 @@ function appRows(d: DayLog): [string, number, string][] {
   });
 }
 
-/** My day's privacy line: what the diary is, forget this day, and the rest in Settings → App. */
-function privacyCard(A: Settings["activity"], dayKey?: string) {
+/** My day's last line: where the diary is, and forgetting this day. The rest is in Settings → App. */
+function privacyLine(A: Settings["activity"], dayKey: string) {
   return `
-    <section class="card">
-      <div class="setting"><span class="ico">${icon("eyeOff")}</span><span class="grow">${A.on ? "Your diary stays on this PC" : "The activity diary is off"}<small>${A.on ? "Names and time spent only, never what's in a window." : "Turn it on and he starts sketching your day."}</small></span>
-        <span class="row gap">${A.on ? (dayKey ? `<button class="btn" id="aforget">${icon("trash")} Forget this day</button>` : "") : `<button class="btn primary" id="aturn">Turn on</button>`}<button class="mini" id="aset" title="Privacy settings" aria-label="Privacy settings">${icon("gear")}</button></span></div>
-    </section>`;
+    <div class="day-foot">
+      <span class="grow">${A.on ? "Kept on this PC only. Names and time, never what's in a window." : "The diary is off, so nothing new is added."}</span>
+      ${A.on ? `<button type="button" class="link" id="aforget" data-day="${dayKey}">Forget this day</button>` : `<button type="button" class="btn" id="aturn">Turn on</button>`}
+      <button type="button" class="mini" id="aset" title="Privacy settings" aria-label="Privacy settings">${icon("gear")}</button>
+    </div>`;
 }
 
 /** the buddy window owns the diary: ask it to forget a day (or everything, with null) */
@@ -1368,7 +1322,8 @@ function bindPrivacy(dayKey?: string) {
   if (f && dayKey) bindHold(f as HTMLButtonElement, () => void forgetDiary(dayKey), "Hold to forget this day's diary.");
   const t = document.getElementById("aturn");
   if (t) t.onclick = () => { S.activity.on = true; save(); toast("Diary on"); day(); };
-  $("#aset").onclick = () => show("settings:app");
+  const g = document.getElementById("aset");
+  if (g) g.onclick = () => show("settings:app");
 }
 
 // ------------------------------------------------------------------ News (Hacker News)
@@ -1389,7 +1344,7 @@ function news() {
       <button class="mini" id="nrf" title="Refresh">${icon("refresh")}</button>
     </div>
     <ol class="stories" id="stories" aria-busy="true" aria-label="Hacker News stories">${newsSkeleton()}</ol>
-    <p class="muted go-set"><a href="#" id="nset">${icon("gear")} Stories he shares, and your interests</a></p>`;
+    <p class="muted go-set"><a href="#" id="nset">${icon("gear")}Stories he shares, and your interests</a></p>`;
   const list = $("#stories");
   const load = async (fresh = false) => {
     list.setAttribute("aria-busy", "true");
@@ -1480,7 +1435,8 @@ function launcher() {
     <h3 id="lask" hidden style="margin:0 0 10px"></h3>
     <input id="lq" class="search" placeholder="Tell me what to do, or find an app, tool, folder or site" autocomplete="off">
     <ul class="list launch" id="ll"></ul>
-    <section class="card">
+    <p class="go-set"><button type="button" class="link" id="pshow" aria-expanded="false">Pin something of your own</button></p>
+    <section class="card" id="pform" hidden>
       <h3>Pin something</h3>
       <div class="row gap"><input id="pn" placeholder="Name" style="width:34%"><input id="pt" class="grow" placeholder="Path, app.exe, URL or shell:…"><button class="btn primary" id="padd">Pin</button></div>
     </section>`;
@@ -1594,6 +1550,7 @@ function launcher() {
     if (e.key === "ArrowUp") { sel = (sel - 1 + n) % Math.max(1, n); draw(); e.preventDefault(); }
     if (e.key === "Enter") go(results()[sel]);
   };
+  $("#pshow").onclick = () => { $("#pform").hidden = false; $("#pshow").parentElement!.hidden = true; $("#pn").focus(); };
   $("#padd").onclick = () => {
     const name = $<HTMLInputElement>("#pn").value.trim(), target = $<HTMLInputElement>("#pt").value.trim();
     if (!target) return;
@@ -1608,8 +1565,7 @@ function launcher() {
     draw();
   }).catch(() => {});
   cleanup.push(bindScrollFade($("#ll")));
-  // (walking along the tabs with the arrow keys: the keyboard stays on them)
-  if (!document.activeElement?.matches("#tabs button:focus-visible")) setTimeout(() => q.focus(), 30);
+  setTimeout(() => startIn(q), 30);
 }
 
 function iconFor(t: string) {
@@ -1726,6 +1682,8 @@ async function settings() {
         `<span class="row gap"><input type="time" id="ks" aria-label="Work hours start" value="${tm(K.startMin)}"> – <input type="time" id="kn" aria-label="Work hours end" value="${tm(K.endMin)}"></span>`)}
       ${row("Start with Windows", "", sw("as", auto))}
       ${row("Hide from screen sharing", hint("Calls, recordings and screenshots won't see him. You still will.", "Turn this off to record or screenshot him."), sw("hcap", S.hideFromCapture))}
+      ${row("Colours", hint("For his bubbles, his menu and this window.", "Light matches him and shows up on any wallpaper. Match Windows goes dark when your apps are dark."),
+        `<span class="seg pick-c" role="radiogroup" aria-label="Colours">${([["light", "Light"], ["windows", "Match Windows"]] as const).map(([v, l]) => `<button type="button" class="segb${S.colours === v ? " on" : ""}" data-col-set="${v}" role="radio" aria-checked="${S.colours === v}">${l}</button>`).join("")}</span>`)}
       ${row("Hide during fullscreen & presentations", "", sw("hf", S.hideFullscreen))}
     </section>
     <section class="card" id="mydet">
@@ -1834,6 +1792,13 @@ async function settings() {
 
     ${group("focus", `
     <section class="card">
+      <h3>${icon("clock")} Timer</h3>
+      ${[["fw", "Focus", S.focus.work], ["fs", "Short break", S.focus.short], ["fl", "Long break", S.focus.long]].map(([id, l, v]) => row(`${l}, minutes`, "", `<input type="text" id="${id}" value="${v}" aria-label="${l} length in minutes">`)).join("")}
+      ${row("Rounds before a long break", "", `<input type="number" id="fr" min="2" max="8" value="${S.focus.rounds}" aria-label="Rounds before a long break">`)}
+      ${row("Face", "", `<span class="seg pick-f" role="radiogroup" aria-label="Timer face">${FOCUS_FACES.map((f) => `<button type="button" class="segb${f === normalizeFocusFace(S.focusFace) ? " on" : ""}" data-face="${f}" role="radio" aria-checked="${f === normalizeFocusFace(S.focusFace)}">${FOCUS_FACE_LABEL[f]}</button>`).join("")}</span>`)}
+      ${row("Dial", "", `<span class="seg pick-f" role="radiogroup" aria-label="Dial colour">${[["dark", "Dark"], ["ink", "Paper"]].map(([v, l]) => `<button type="button" class="segb${v === normalizeFocusDialTheme(S.focusDialTheme) ? " on" : ""}" data-dial="${v}" role="radio" aria-checked="${v === normalizeFocusDialTheme(S.focusDialTheme)}">${l}</button>`).join("")}</span>`)}
+    </section>
+    <section class="card">
       <h3>${icon("eye")} Focus guard</h3>
       ${row("Nudge me off distractions", hint("During a focus round, opening one gets a gentle \"hey\". Nothing is blocked.", "With Back to work, 5 more min or End focus."), sw("gon", S.guard.on))}
       ${subs("gsubs", S.guard.on, `
@@ -1845,8 +1810,7 @@ async function settings() {
       ${row("Sound", hint("Made on the fly, so it never loops. Pauses for calls."), `<select id="nsnd">${NOISE_KINDS.map((k) => `<option value="${k.id}" ${S.noise.sound === k.id ? "selected" : ""}>${k.label}</option>`).join("")}</select><button class="mini" id="ntry" title="Play or stop">${icon("play")}</button>`)}
       ${row("Volume", "", `<input type="range" id="nvol" min="0.05" max="1" step="0.05" value="${S.noise.volume}">`)}
       ${row("Play during focus rounds", hint("Starts with each round, stops for the break.", "Right-click your buddy → Background noise plays it any time."), sw("nfoc", S.noise.inFocus))}
-    </section>
-    <p class="muted">Round and break lengths are on the <a href="#" data-go="focus">Focus</a> tab, next to the timer.</p>`)}
+    </section>`)}
 
     ${group("calls", `
     <section class="card">
@@ -2082,6 +2046,11 @@ async function settings() {
     catch { toast("Couldn't change startup setting"); }
   };
   chk("#hcap", (v) => (S.hideFromCapture = v));
+  $$(".pick-c .segb").forEach((b) => (b.onclick = () => {
+    S.colours = b.dataset.colSet === "windows" ? "windows" : "light";
+    $$(".pick-c .segb").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); });
+    save();
+  }));
   chk("#hf", (v) => (S.hideFullscreen = v));
 
   // ---- My details
@@ -2274,6 +2243,30 @@ async function settings() {
   bindWorkday();
 
   // ---- Focus
+  const bindDur = (id: string, key: "work" | "short" | "long", min: number, max: number) => {
+    const i = $<HTMLInputElement>(id);
+    const field = bindPatient(i, (v) => durationInRange(parseDuration(v), min, max) ? null : `${min} to ${max} minutes, like 25, 25m or 1h 30m`);
+    const commit = () => {
+      const mins = parseDuration(i.value);
+      if (!durationInRange(mins, min, max)) { field.show(); shake(i); return; }
+      S.focus[key] = Math.round(mins);
+      i.value = String(S.focus[key]);
+      save();
+    };
+    i.onchange = commit;
+    i.onblur = commit;
+  };
+  bindDur("#fw", "work", 5, 180); bindDur("#fs", "short", 1, 30); bindDur("#fl", "long", 5, 60);
+  $<HTMLInputElement>("#fr").onchange = () => {
+    const i = $<HTMLInputElement>("#fr");
+    S.focus.rounds = Math.max(+i.min, Math.min(+i.max, +i.value || S.focus.rounds));
+    i.value = String(S.focus.rounds); save();
+  };
+  $$(".pick-f .segb").forEach((b) => (b.onclick = () => {
+    if (b.dataset.face) S.focusFace = normalizeFocusFace(b.dataset.face); else S.focusDialTheme = normalizeFocusDialTheme(b.dataset.dial);
+    b.parentElement!.querySelectorAll("button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", String(x === b)); });
+    void save();
+  }));
   chk("#gon", (v) => { S.guard.on = v; reveal("gsubs", v); });
   list("#glist", 40, (v) => (S.guard.list = v), "Distractions saved");
   sel("#nsnd", (v) => (S.noise.sound = v as NoiseKind));
@@ -2759,7 +2752,7 @@ function help() {
   render();
   const q = $<HTMLInputElement>("#hq");
   q.oninput = () => { helpQuery = q.value; render(); };
-  q.focus();
+  startIn(q);
   $("#htour").onclick = () => { void emit("help-try", "tour"); void win.close(); };
 }
 

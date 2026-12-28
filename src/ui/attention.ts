@@ -1,11 +1,13 @@
 // Live attention pill + quick-inbox popover on the taskbar buddy.
-// Same AttentionInbox queue as My day; click-through uses Overlay.hitExtras.
+// Same AttentionInbox queue as My day → Agents; click-through uses Overlay.hitExtras.
+import { icon } from "../shared/icons.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Buddy } from "../buddy/buddy";
 import { CX, FACE, HIP_Y, NECK } from "../buddy/rig";
 import { collapseAway } from "../panel/micro-ui";
 import {
+  wentTo,
   AttentionInbox, agentLabel, clampBox, fmtWait, inboxFrom, pillSummary,
   type AgentEvent, type AttentionRow, type PermHint,
 } from "../services/agents";
@@ -27,7 +29,7 @@ interface InboxItem {
 }
 
 export interface AttentionHudOpts {
-  openDay: () => void;
+  openAgents: () => void;
   preview?: boolean;
   seed?: { events: AgentEvent[]; perms: PermHint[] };
 }
@@ -57,14 +59,15 @@ export class AttentionHud {
     this.pop.className = "attn-pop";
     this.pop.setAttribute("role", "dialog");
     this.pop.setAttribute("aria-label", "Agents that need you");
-    this.pop.addEventListener("pointerdown", (e) => e.stopPropagation());
-    this.pop.innerHTML = `<div class="attn-list"></div><button type="button" class="attn-more">Open My day →</button>`;
+    this.pop.addEventListener("pointerdown", (e) => { e.stopPropagation(); this.holdKeys(); });
+    this.pop.innerHTML = `<div class="attn-head"><b>Your agents</b><button type="button" class="attn-close" aria-label="Close">${icon("x")}</button></div><div class="attn-list"></div><button type="button" class="attn-more">See all agents →</button>`;
     this.list = this.pop.querySelector<HTMLElement>(".attn-list")!;
+    this.pop.querySelector<HTMLElement>(".attn-close")!.addEventListener("click", (e) => { e.stopPropagation(); this.close(); });
     this.pop.querySelector<HTMLElement>(".attn-more")!.onclick = (e) => {
       e.stopPropagation();
-      this.keys = false; // (My day takes the keyboard itself)
+      this.keys = false; // (the panel takes the keyboard itself)
       this.close();
-      this.opts.openDay();
+      this.opts.openAgents();
     };
     host.appendChild(this.pop);
     window.addEventListener("blur", () => { this.keys = false; });
@@ -162,7 +165,9 @@ export class AttentionHud {
     const pz = this.ui.fitZoom(this.pill.offsetWidth || 96);
     this.pill.style.setProperty("--mz", String(pz));
     const pw = (this.pill.offsetWidth || 96) * pz, ph = (this.pill.offsetHeight || 24) * pz;
+    // no room there at the right edge of the screen: the other side of his head, past the quick buttons
     let pillLeft = bx + 92 + 8;
+    if (pillLeft + pw > area.x1 && bx - 100 - this.ui.chipsWide() - pw >= area.x0) pillLeft = bx - 100 - this.ui.chipsWide() - pw;
     let pillTop = headY - 78;
     if (this.ui.bubbleVisible) pillTop = Math.min(pillTop, headY - 108);
     const pillAt = clampBox(pillLeft, pillTop, pw, ph, area);
@@ -172,7 +177,7 @@ export class AttentionHud {
     if (!this.open) return;
     const z = this.ui.fitZoom(268);
     this.pop.style.setProperty("--mz", String(z));
-    const popW = Math.min(268 * z, Math.max(200, area.x1 - area.x0));
+    const popW = Math.min(328 * z, Math.max(200, area.x1 - area.x0));
     this.pop.style.width = `${Math.round(popW / z)}px`;
     const height = (max: number) => {
       this.pop.style.maxHeight = `${Math.round(max / z)}px`;
@@ -205,7 +210,18 @@ export class AttentionHud {
 
   toggle() {
     if (this.open) this.close();
-    else this.show();
+    else { this.show(); this.holdKeys(); }
+  }
+
+  /** A click on it brings his window to the front, and with it the keyboard: note whose it was, so closing
+   *  gives it back and what you type next isn't lost. */
+  private holdKeys() {
+    if (!this.open || this.keys) return;
+    void this.ui.takeKeys().then((ok) => {
+      if (!ok || this.ui.menuOpen) return; // (his menu gives it back itself)
+      if (this.open) this.keys = true;
+      else this.ui.giveKeys();
+    });
   }
 
   show() {
@@ -255,7 +271,7 @@ export class AttentionHud {
   private rowHtml(r: AttentionRow) {
     const pill = r.state === "waiting" ? "Waiting" : r.state === "stuck" ? "Stuck" : "Finished";
     const dismiss = r.state !== "waiting" || !r.permId
-      ? `<button type="button" class="attn-x" data-act="x" data-key="${esc(r.key)}" aria-label="Dismiss">×</button>`
+      ? `<button type="button" class="attn-x" data-act="x" data-key="${esc(r.key)}" >Dismiss</button>`
       : "";
     return `<article class="attn-row" tabindex="-1" data-key="${esc(r.key)}" data-state="${r.state}">
       <div class="attn-top">
@@ -277,11 +293,13 @@ export class AttentionHud {
     this.pop.querySelectorAll<HTMLButtonElement>(".attn-go").forEach((b) => {
       b.onclick = async (e) => {
         e.stopPropagation();
-        await invoke<boolean>("agent_focus", {
-          win: Number(b.dataset.win) || 0,
-          project: b.dataset.project ?? "",
-          agent: b.dataset.agent ?? "claude",
-        }).catch(() => false);
+        const project = b.dataset.project ?? "";
+        const exe = await invoke<string | null>("agent_focus", {
+          win: Number(b.dataset.win) || 0, project, agent: b.dataset.agent ?? "claude",
+        }).catch(() => null);
+        // the list goes and he says where you are: with that window in front already, nothing else would show it worked
+        this.close();
+        this.ui.say(wentTo(exe, project), { ms: 4000 });
       };
     });
     this.pop.querySelectorAll<HTMLButtonElement>(".attn-allow, .attn-deny").forEach((b) => {
@@ -352,9 +370,10 @@ export class AttentionHud {
     // and still stay inside a hugging buddy window.
     const hr = this.host.getBoundingClientRect();
     const k = hr.width / 280 || 1;
-    const x0 = (0 - hr.left) / k + 4;
+    const e = window.innerWidth > hr.width * 1.5 ? 10 : 4; // clear of the screen's edge
+    const x0 = (0 - hr.left) / k + e;
     const y0 = (0 - hr.top) / k + 4;
-    const x1 = (window.innerWidth - hr.left) / k - 4;
+    const x1 = (window.innerWidth - hr.left) / k - e;
     const y1 = (window.innerHeight - hr.top) / k - 4;
     if (x1 - x0 > 80 && y1 - y0 > 80) return { x0, y0, x1, y1 };
     return { x0: 4, y0: 4, x1: 276, y1: 396 };

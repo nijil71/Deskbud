@@ -94,6 +94,14 @@ export function agentId(a?: string): AgentId {
   return a === "codex" || a === "cursor" ? a : "claude";
 }
 
+/** What to say after "Go to it". `exe`: the program that came to the front, null when none was found.
+ *  The Claude app keeps all its sessions in one window, so its name is all that tells them apart. */
+export function wentTo(exe: string | null, project: string): string {
+  if (exe === null) return "I can't find its window. It may be closed.";
+  const name = project ? `“${project}”` : "the session";
+  return /^claude(\.exe)?$/i.test(exe) ? `Here's Claude. It's ${name} in its list.` : `Here it is: ${name}.`;
+}
+
 export function agentLabel(a: AgentId): string {
   return a === "codex" ? "Codex" : a === "cursor" ? "Cursor" : "Claude Code";
 }

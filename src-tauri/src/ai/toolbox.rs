@@ -277,6 +277,35 @@ fn pointed(text: &str) -> Option<(String, bool)> {
     if !sure && (!w.iter().any(|x| is(x, &["this", "these", "those"])) || named(text).is_some()) { return None }
     Some((w.into_iter().filter(|x| !is(x, PICKED)).collect::<Vec<_>>().join(" "), sure))
 }
+/// "How big are these?", with files or a folder selected: Mind isn't told what's selected, and read out how
+/// the PC is doing instead. Nothing selected: Mind's turn, unless "selected" was said.
+fn this_size(text: &str) -> Option<Did> {
+    let (_, sure) = pointed(text)?;
+    let kind = asks_size(text)?;
+    let v = crate::picked::selected(super::screen::front().map(|f| f.hwnd)).unwrap_or_default();
+    if v.is_empty() { return sure.then(|| Did::Cant("Nothing is selected. Select the files in File Explorer or on your desktop, then ask again.".into())) }
+    // ("these photos", with a PDF among them: that isn't what's meant)
+    let fits = |p: &PathBuf| match kind.as_str() {
+        "" => true,
+        "folder" => p.is_dir(),
+        k => filejobs::is_kind(k, &p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()) != Some(false),
+    };
+    v.iter().all(fits).then(|| filejobs::sizes(&v))
+}
+/// Asks how big something is, and nothing else (every word has to be known). The kind of file it names, or "".
+fn asks_size(text: &str) -> Option<String> {
+    let p = super::callname::plain(text);
+    if !["how big", "how large", "how heavy", "what size", "size of", "how much space"].iter().any(|x| p.contains(x)) { return None }
+    const KNOWN: &[&str] = &["how", "big", "large", "heavy", "what", "whats", "s", "size", "sizes", "much", "space", "is", "are", "do", "does", "take", "takes", "up", "the", "of", "total", "together", "all", "in",
+        "this", "these", "those", "selected", "highlighted", "file", "files", "tell", "me", "can", "could", "you", "please", "right", "now", "on", "disk"];
+    let mut kind = String::new();
+    for w in p.split(' ').filter(|w| !w.is_empty() && !KNOWN.contains(w)) {
+        let one = w.trim_end_matches('s');
+        if !kind.is_empty() || (one != "folder" && filejobs::is_kind(one, "exe") != Some(false)) { return None }
+        kind = one.to_string();
+    }
+    Some(kind)
+}
 /// "How much is the total in this?", with a spreadsheet selected.
 fn this_table(text: &str) -> Option<Did> {
     let (text, _) = pointed(text).filter(|p| asks_table(&p.0))?;
@@ -364,7 +393,7 @@ fn step_with(text: &str, these: &[&str], the_words: &[&str]) -> Option<Step> {
 pub fn hear(text: &str, phone: bool) -> Option<Did> {
     if text.len() > 400 { return None }
     let text = text.trim().trim_end_matches(['.', '!', '?']);
-    if let Some(d) = super::forms::hear(text, phone).or_else(|| super::due::hear(text, phone)).or_else(|| chain(text, phone)).or_else(|| file_job(text, phone)).or_else(|| if phone { None } else { this_table(text).or_else(|| with_these(text)) }).or_else(|| table(text)) { return Some(d) }
+    if let Some(d) = super::forms::hear(text, phone).or_else(|| super::due::hear(text, phone)).or_else(|| chain(text, phone)).or_else(|| file_job(text, phone)).or_else(|| if phone { None } else { this_size(text).or_else(|| this_table(text)).or_else(|| with_these(text)) }).or_else(|| table(text)) { return Some(d) }
     // (a Mind that learned it picks the tool and fills it in along with everything else, in one line)
     if !mind::can("tools") && plugs::named(text) { return plugs::hear(text) }
     None
@@ -748,6 +777,21 @@ pub fn table_step(s: &Step) -> Did {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_about_the_size_of_what_is_selected() {
+        for (t, kind) in [("how big are these", ""), ("How big are these files?", ""), ("what size are the selected files", ""), ("what's the size of these", ""), ("how big is this folder", "folder"),
+            ("how large are these photos", "photo"), ("how much space do these pdfs take up", "pdf"), ("can you tell me how big this is", "")] {
+            assert_eq!(asks_size(t).as_deref(), Some(kind), "{t}");
+            assert!(pointed(t).is_some(), "{t} points at them");
+        }
+        for t in ["how big is this town", "how big is the moon", "make these smaller", "how much is this", "how big is this and email it to Anna", "what size shoes are these", ""] {
+            assert_eq!(asks_size(t), None, "{t}");
+        }
+        // about no file in particular
+        for t in ["how big is my downloads folder", "how big is report.pdf"] { assert!(pointed(t).is_none(), "{t}"); }
+        assert!(hear("how big are these", true).is_none(), "nothing is selected on a phone");
+    }
 
     #[test]
     fn which_files_and_whats_left() {

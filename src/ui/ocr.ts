@@ -27,7 +27,7 @@ async function run(b: Buddy, ui: Overlay, read: () => Promise<Reading>, waitMsg:
       const shown = esc(text.length > 120 ? text.slice(0, 119) + "…" : text);
       ui.say(`🔳 QR code${link ? " link" : ""} copied<br><small>${shown}</small>`, {
         html: true, ms: link ? 0 : 6000, prio: PRIO.you, once: true,
-        buttons: link ? [{ label: "Open", primary: true, fn: () => { invoke("shell_open", { target: text }).catch(() => {}); } }, { label: "OK", fn: () => {} }] : undefined,
+        buttons: link ? [{ label: "Open", primary: true, fn: () => { invoke("shell_open", { target: text }).catch(() => {}); } }, { label: "OK" }] : undefined,
       });
       return;
     }

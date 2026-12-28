@@ -153,6 +153,8 @@ export interface Settings {
   smoothMove: boolean;
   /** a thin light edge around his hair, arms and legs, so he stays visible on dark wallpapers */
   outline: boolean;
+  /** the colours of his bubbles, menu and every window: always light like him, or dark when Windows is */
+  colours: "light" | "windows";
 }
 
 /** Things that eat CPU in the background and can wait until the call is over: sync, launchers, builds, encodes.
@@ -244,6 +246,7 @@ export const DEFAULTS: Settings = {
   motion: "windows",
   smoothMove: true,
   outline: true,
+  colours: "light",
 };
 
 let storeP: Promise<Store> | null = null;
@@ -283,6 +286,7 @@ export function migrate(v: Settings, raw: any): Settings {
   v.look = normalizeLook(v.look);
   v.focusFace = normalizeFocusFace(v.focusFace);
   v.focusDialTheme = normalizeFocusDialTheme(v.focusDialTheme);
+  v.colours = v.colours === "windows" ? "windows" : "light";
   v.agentCardTheme = v.agentCardTheme === "paper" ? "paper" : "dark";
   return v;
 }

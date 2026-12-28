@@ -85,13 +85,6 @@ export function chipsForDrop(labels: string[]): BurstChip[] {
   return burstOffsets(uniq.length ? uniq : ["FILE"]);
 }
 
-/** Stagger for folding a stack: bottom card first when tucking, top card first when opening. */
-export function foldDelay(index: number, count: number, tuck: boolean, step = 45): number {
-  const i = Math.max(0, index);
-  const n = Math.max(1, count);
-  return (tuck ? n - 1 - i : i) * step;
-}
-
 export interface ReelMove { to: number; settle: number; jump: boolean }
 
 /** Where a digit's reel (0–9 twice) goes next, from where it is heading now (0–19). It only rolls up,
@@ -111,8 +104,4 @@ export const DUST_VARS = ["--ink", "--muted", "--soft", "--accent"] as const;
 export function dustPalette(read: (name: string) => string): string[] {
   const cols = DUST_VARS.map((v) => read(v).trim()).filter(Boolean);
   return cols.length ? cols : ["currentColor"];
-}
-
-export function tuckLabel(n: number): string {
-  return n === 1 ? "1 item tucked away" : `${n} items tucked away`;
 }

@@ -193,13 +193,16 @@ pub fn list_windows() -> Vec<WinHint> {
         .collect()
 }
 
-/// Bring the session's terminal or editor forward. False if nothing matching is still open.
-pub fn focus_agent(recorded: isize, project: &str, agent: &str) -> bool {
+/// Bring the session's terminal or editor forward. Says which program that was ("claude.exe"), or None
+/// if nothing matching is still open.
+pub fn focus_agent(recorded: isize, project: &str, agent: &str) -> Option<String> {
+    let wins = list_windows();
+    let exe = |id: isize| wins.iter().find(|w| w.id == id).map(|w| w.exe.to_ascii_lowercase()).unwrap_or_default();
     if recorded != 0 && crate::locks::focus_window(recorded) {
-        return true;
+        return Some(exe(recorded));
     }
-    let id = pick_agent_window(&list_windows(), recorded, project, agent);
-    id != 0 && crate::locks::focus_window(id)
+    let id = pick_agent_window(&wins, recorded, project, agent);
+    (id != 0 && crate::locks::focus_window(id)).then(|| exe(id))
 }
 
 /// Permission requests still waiting for Allow / Deny.

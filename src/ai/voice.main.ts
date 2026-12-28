@@ -5,7 +5,7 @@
 //  • If what you asked for is something he does himself (dance, the weather), he does it lit up, and
 //    then he's listening again.
 //  • A sentence typed in the Launcher goes the same way, without the light: nobody is listening.
-//  • Right-click → Listen for "Hey buddy": the microphone's switch.
+//  • Right-click → Start listening: the microphone's switch.
 import { keysOf } from "../shared/hotkeys";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -178,14 +178,14 @@ export function init(ctx: object) {
       case "timer":
         chime();
         if (b.hidden) return;
-        c.ui.say(e.text ?? "Time's up!", { key: `timer ${Date.now()}`, prio: c.PRIO.you, buttons: [{ label: "Got it", primary: true, fn: () => {} }] });
+        c.ui.say(e.text ?? "Time's up!", { key: `timer ${Date.now()}`, prio: c.PRIO.you, buttons: [{ label: "Got it", primary: true }] });
         if (!on) void b.play("celebrate", undefined, { force: !b.dragging && b.world.surface.kind !== "air" });
         return;
       // an automation (auto.rs): what you wanted to be told stays until you've seen it; what it did, a moment
       case "auto":
         if (b.hidden) return;
         chime();
-        return c.ui.say(e.text ?? "", { key: `auto ${Date.now()}`, prio: c.PRIO.you, buttons: [{ label: "Got it", primary: true, fn: () => {} }] });
+        return c.ui.say(e.text ?? "", { key: `auto ${Date.now()}`, prio: c.PRIO.you, buttons: [{ label: "Got it", primary: true }] });
       case "auto_did":
         if (b.hidden || on) return;
         return c.ui.say(e.text ?? "", { key: "auto", prio: c.PRIO.normal, ms: 7000 });
@@ -199,6 +199,6 @@ export function init(ctx: object) {
   void listen<typeof is>("ears:is", (e) => { is = e.payload; c.ui.refreshMenu(); }).then(() => emit("ears:get"));
   c.menu(() => !is.installed ? null : is.on
     ? { label: "Stop listening", icon: "mic", tip: "Turns my ears and the microphone off", fn: () => void emit("ears:set", { on: false }) }
-    : { label: "Listen for “Hey buddy”", icon: "mic", tip: `Say “Hey buddy, open Chrome”, or hold ${keysOf("talk")} and talk. Your voice is understood on this PC and never saved`,
+    : { label: "Start listening", icon: "mic", tip: `Say “Hey buddy, open Chrome”, or hold ${keysOf("talk")} and talk. Your voice is understood on this PC and never saved`,
         fn: () => { void emit("ears:set", { on: true }); say(`I'm all ears. Say “Hey buddy”, or hold ${keysOf("talk")} and talk. I keep nothing I hear.`, { ms: 8000 }); } });
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  AttentionInbox, STUCK_MS, agentLabel, clampBox, fmtWait, inboxFrom, mayAllow, pillSummary, sessionKey, type AgentEvent,
+  AttentionInbox, STUCK_MS, agentLabel, clampBox, fmtWait, inboxFrom, mayAllow, pillSummary, sessionKey, wentTo, type AgentEvent,
 } from "../src/services/agents.ts";
 import { aboutHtml, answerHtml } from "../src/shared/attnrows.ts";
 
@@ -198,4 +198,11 @@ test("a stuck agent whose request nobody answered is marked, until it moves on",
   const again = box.rows(t0 + 40 * 60_000);
   assert.equal(again[0].state, "stuck");
   assert.equal(again[0].asked, undefined);
+});
+
+test("Go to it says where you are, or that the window is gone", () => {
+  assert.match(wentTo("claude.exe", "shop"), /Claude.*“shop”/, "the Claude app: which session to pick");
+  assert.match(wentTo("windowsterminal.exe", "shop"), /Here it is: “shop”/);
+  assert.match(wentTo("", ""), /the session/, "a program we couldn't name");
+  assert.match(wentTo(null, "shop"), /can't find/);
 });

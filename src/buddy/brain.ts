@@ -986,7 +986,7 @@ export class Brain {
           prio: PRIO.low,
           buttons: [
             { label: "Show week", primary: true, fn: () => { this.voice.engaged("friday"); invoke("open_panel", { tab: "week" }); } },
-            { label: "Nice", fn: () => {} },
+            { label: "Nice" },
           ],
         }), 1200);
       }
@@ -1138,7 +1138,7 @@ export class Brain {
       buttons: [
         // a meeting that's on or about to start: Join comes first
         ...(rows.some((r) => r.act === "join") ? [{ label: "Join", primary: true, fn: () => { this.voice.engaged("brief"); act("join"); } }] : []),
-        { label: "Got it", primary: !rows.some((r) => r.act === "join"), fn: () => {} },
+        { label: "Got it", primary: !rows.some((r) => r.act === "join") },
         ...(notes ? [{ label: "Copy standup", fn: () => { this.voice.engaged("brief"); invoke("clip_set", { text: notes }).then(() => this.ui.say("Standup notes copied 📋", { ms: 2000 }), () => this.ui.say("Another app is using the clipboard. They're in My day too", { ms: 4000 })); } }] : []),
       ],
     }), asked ? 0 : 1600);
@@ -1253,7 +1253,7 @@ export class Brain {
         void invoke<boolean>("menu_focus", { take: true }).then(() => { if (!kept) inp.focus(); }).catch(() => {});
       },
       onHide: () => void invoke("menu_focus", { take: false }).catch(() => {}),
-      buttons: [{ label: "Hold it", primary: true, fn: () => keep() }, { label: "Never mind", fn: () => {} }],
+      buttons: [{ label: "Hold it", primary: true, fn: () => keep() }, { label: "Never mind" }],
     });
   }
 
@@ -1286,18 +1286,18 @@ export class Brain {
       fire("5", mins <= 5 && mins > 1.2, () => {
         chime();
         this.b.play("holdSign", { text: "5 min!", dur: 7 }, { force: true });
-        this.ui.say(`📅 <b>${escHtml(m.title)}</b> starts in 5 minutes`, { html: true, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), ...(this.s.place ? [{ label: "Hold my place", fn: () => this.askPlace() }] : []), { label: "OK", fn: () => {} }] });
+        this.ui.say(`📅 <b>${escHtml(m.title)}</b> starts in 5 minutes`, { html: true, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), ...(this.s.place ? [{ label: "Hold my place", fn: () => this.askPlace() }] : []), { label: "OK" }] });
       });
       fire("1", mins <= 1.2 && mins > 0, () => {
         chime();
         this.b.play("holdSign", { text: "1 min!", dur: 6 }, { force: true });
-        this.ui.say(`📅 <b>${escHtml(m.title)}</b> in 1 minute!`, { html: true, ms: m.url ? 0 : 8000, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: m.url ? [this.joinButton(m), { label: "OK", fn: () => {} }] : undefined });
+        this.ui.say(`📅 <b>${escHtml(m.title)}</b> in 1 minute!`, { html: true, ms: m.url ? 0 : 8000, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: m.url ? [this.joinButton(m), { label: "OK" }] : undefined });
       });
       fire("0", mins <= 0 && mins > -2, () => {
         if (this.presence.inCall) return; // already in it
         if (!m.url) { this.b.play("wave", { text: `"${m.title}" is starting now 🎬` }, { force: true }); return; }
         this.b.play("wave", undefined, { force: true });
-        this.ui.say(`🎬 <b>${escHtml(m.title)}</b> is starting now`, { html: true, ms: 60_000, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), { label: "Skip", fn: () => {} }] });
+        this.ui.say(`🎬 <b>${escHtml(m.title)}</b> is starting now`, { html: true, ms: 60_000, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), { label: "Skip" }] });
       });
     }
   }
@@ -1309,7 +1309,7 @@ export class Brain {
     const t = new Date(m.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     const mins = Math.round((m.at - Date.now()) / 60_000);
     const when = mins <= 0 ? "started" : mins < 60 ? `in ${mins} min` : `at ${t}`;
-    this.ui.say(`📅 <b>${escHtml(m.title)}</b><br><small>${t} · ${when}</small>`, { html: true, ms: 0, prio: PRIO.you, once: true, buttons: [this.joinButton(m), { label: "OK", fn: () => {} }] });
+    this.ui.say(`📅 <b>${escHtml(m.title)}</b><br><small>${t} · ${when}</small>`, { html: true, ms: 0, prio: PRIO.you, once: true, buttons: [this.joinButton(m), { label: "OK" }] });
   }
 
   // ------------------------------------------------------------------ focus
@@ -1350,10 +1350,10 @@ export class Brain {
       chime("up");
       this.ui.setRing(false);
       this.voice.say("focus-again", "Break's over. Ready for another round?", {
+        onClose: () => { this.voice.dismissed("focus-again"); },
         prio: PRIO.focus,
         buttons: [
           { label: "Start focus", primary: true, fn: () => { this.voice.engaged("focus-again"); this.focus.cmd("start"); } },
-          { label: "Not now", fn: () => { this.voice.dismissed("focus-again"); } },
         ],
       });
     } else if (next === "idle") {
@@ -1470,7 +1470,7 @@ export class Brain {
         void invoke<boolean>("shell_open", { target: list[+row.dataset.i!].path });
       })),
       buttons: [
-        { label: "Got it", primary: true, fn: () => {} },
+        { label: "Got it", primary: true },
         ...(asked ? [] : [{ label: "Remind me in 30 min", fn: () => { setTimeout(() => void this.checkLoose(true), 30 * 60_000); } }]),
       ],
     });
@@ -1539,7 +1539,7 @@ export class Brain {
       ms: 9000, prio: PRIO.focus, once: true,
       buttons: [
         { label: "+5 min", primary: true, fn: () => { this.focus.cmd("extend", 5); this.headsUpFor = this.focus.s.endsAt; this.ui.say("5 more minutes ⏳", { ms: 1800 }); } },
-        { label: "OK", fn: () => {} },
+        { label: "OK" },
       ],
     });
   }
@@ -1663,7 +1663,7 @@ export class Brain {
       prio: PRIO.low,
       buttons: [
         { label: "Show me", primary: true, fn: () => invoke("open_panel", { tab: "day" }) },
-        { label: "Later", fn: () => {} },
+        { label: "Later" },
       ],
     }), 2600);
   }

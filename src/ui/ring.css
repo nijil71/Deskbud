@@ -6,8 +6,8 @@
 .here-ink { stroke: #e5484d; stroke-width: 4; }
 .here.show path { stroke-dashoffset: 0; }
 .here-sign {
-  position: absolute; max-width: 300px; box-sizing: border-box; padding: 5px 10px; border-radius: 10px;
-  background: var(--ui-bg); color: var(--ui-ink); border: 2.5px solid var(--ui-line);
+  position: absolute; max-width: 300px; box-sizing: border-box; padding: 7px 12px; border-radius: 12px;
+  background: var(--ui-bg); color: var(--ui-ink); border: 1px solid var(--ui-edge); box-shadow: var(--float-shadow);
   font-size: 13px; font-weight: 700; line-height: 1.3; width: max-content;
   opacity: 0; transform: translateY(-4px) scale(.96); transform-origin: 50% 0; transition: opacity .14s ease-out .2s, transform .2s cubic-bezier(.2, .9, .3, 1) .2s;
 }
