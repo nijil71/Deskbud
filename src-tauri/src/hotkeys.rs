@@ -1,5 +1,5 @@
 //! Every hotkey he takes, in one place and one thread: the Launcher, mic mute, keep on top, plain
-//! paste, and the AI helpers' (text actions, fix, typos on/off, hold to talk). Which keys each one uses
+//! paste, go to his bubble, and the AI helpers' (text actions, fix, typos on/off, hold to talk). Which keys each one uses
 //! is yours to change (Settings → Shortcuts, src/shared/hotkeys.ts); the buddy window sends them here
 //! when it starts and whenever they change, and nothing is taken before that.
 //!   • An AI helper's keys are only taken while it's on, so switching it off gives them back at once.
@@ -16,9 +16,9 @@ use tauri::{AppHandle, Emitter, Manager};
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};
 
 /// in this order; a hotkey's id for Windows is BASE + its place here
-const IDS: [&str; 8] = ["launcher", "mic", "pin", "paste", "writing", "fix", "autofix", "talk"];
+const IDS: [&str; 9] = ["launcher", "mic", "pin", "paste", "answer", "writing", "fix", "autofix", "talk"];
 /// the first few are his own; the rest belong to AI helpers
-const OWN: usize = 4;
+const OWN: usize = 5;
 const BASE: i32 = 0x7f01;
 /// only used for a moment, to see whether keys are free
 const PROBE: i32 = 0x7eff;
@@ -261,6 +261,7 @@ fn pressed(app: &AppHandle, id: &str) {
     let a = app.clone();
     match id {
         "launcher" => drop(app.run_on_main_thread(move || crate::open_panel_inner(&a, "launcher"))),
+        "answer" => drop(app.emit_to("main", "answer-key", ())),
         "pin" => drop(app.run_on_main_thread(move || crate::toggle_pin_foreground(&a))),
         "mic" => drop(std::thread::spawn(move || {
             let v = match crate::win::mic_mute(None) {

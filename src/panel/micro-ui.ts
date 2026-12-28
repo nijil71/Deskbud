@@ -207,13 +207,15 @@ export function mountTips(root: ParentNode = document) {
   const visibleOf = (el: HTMLElement) => (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
   const textOf = (el: HTMLElement) =>
     (el.dataset.tip || el.getAttribute("title") || el.getAttribute("aria-label") || "").trim();
+  /** it says no more than the label does; a label that's cut off still needs it */
+  const repeats = (el: HTMLElement, text: string) => tipRestatesLabel(text, visibleOf(el)) && el.scrollWidth <= el.clientWidth + 1;
   const useful = (el: HTMLElement) => {
     const text = textOf(el);
     if (!text) return "";
-    if (tipRestatesLabel(text, visibleOf(el))) {
+    if (repeats(el, text)) {
       // the label is already on the control: drop the native title so the browser tip stays quiet too
-      if (el.getAttribute("title") && tipRestatesLabel(el.getAttribute("title")!, visibleOf(el))) el.removeAttribute("title");
-      if (el.dataset.tip && tipRestatesLabel(el.dataset.tip, visibleOf(el))) delete el.dataset.tip;
+      if (el.getAttribute("title") && repeats(el, el.getAttribute("title")!)) el.removeAttribute("title");
+      if (el.dataset.tip && repeats(el, el.dataset.tip)) delete el.dataset.tip;
       return "";
     }
     return text;
@@ -279,7 +281,7 @@ export function mountTips(root: ParentNode = document) {
   const mo = new MutationObserver(() => {
     root.querySelectorAll<HTMLElement>("[title]").forEach((el) => {
       const title = el.getAttribute("title")!;
-      if (tipRestatesLabel(title, visibleOf(el))) { el.removeAttribute("title"); return; }
+      if (repeats(el, title)) { el.removeAttribute("title"); return; }
       if (!el.dataset.tip) el.dataset.tip = title;
     });
   });

@@ -39,5 +39,5 @@
     0 8px 20px rgba(28, 25, 23, 0.10),
     0 18px 40px rgba(28, 25, 23, 0.08);
 }
-/* Light only: his menu and bubbles sit on your wallpaper and stay paper-white in dark mode, like a
-   sticky note. The panel is a window of its own and switches to dark in panel.css. */
+/* These are the light colours. In dark mode (Settings > Basics > Colours: Match Windows) the panel (panel.css) and his menu and bubbles (style.css)
+   both switch, to the same dark ones. */

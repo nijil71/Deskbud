@@ -57,7 +57,7 @@ async function changeThese(b: Buddy, ui: Overlay, paths: string[]) {
   const name = baseName(paths[0]);
   const d: Dropped = { kind: "file", name, path: paths[0], paths, more: paths.length - 1 };
   const box = jobBox(b, ui, paths, ideas, "", targets.formats.length ? () => offerConvert(b, ui, d, targets.formats) : undefined);
-  ui.say(`<b>${paths.length > 1 ? `${paths.length} files` : esc(short(name, 32))}</b>${box.html}`, { html: true, ms: 0, prio: PRIO.you, once: true, onShow: box.onShow, onHide: box.onHide, buttons: [{ label: "Never mind", fn: () => { void invoke("file_let_go").catch(() => {}); } }] });
+  ui.say(`<b>${paths.length > 1 ? `${paths.length} files` : esc(short(name, 32))}</b>${box.html}`, { html: true, ms: 0, prio: PRIO.you, once: true, onShow: box.onShow, onHide: box.onHide, onClose: () => { void invoke("file_let_go").catch(() => {}); }, buttons: [{ label: "Never mind" }] });
 }
 
 export async function setupDrop(b: Buddy, ui: Overlay, onTouch: () => void, s?: Shelf) {
@@ -220,7 +220,6 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
           b.play("holdNote", { text: short(t.replace(/\s+/g, " "), 40) }, { force: true });
         }, true),
         ...(phone ? [btn("To phone", () => void sendNoteToPhone(b, ui, t))] : []),
-        btn("Nope", () => ui.hideBubble()),
       ]);
       break;
     }
@@ -344,7 +343,7 @@ function again(b: Buddy, ui: Overlay, paths: string[], ideas: Ideas, text: strin
   const box = jobBox(b, ui, paths, ideas, text);
   ui.say(`${esc(why)}<br><small>${ideas.table ? "Try its column names: totals, averages, the most, the least, how many, by month." : "I can join, split, pick pages, turn, cut, resize, convert, and get under a size."}</small>${box.html}`, {
     html: true, ms: 0, prio: PRIO.you, once: true, onShow: box.onShow, onHide: box.onHide,
-    buttons: [{ label: "Never mind", fn: () => { void invoke("file_let_go").catch(() => {}); } }],
+    onClose: () => { void invoke("file_let_go").catch(() => {}); }, buttons: [{ label: "Never mind" }],
   });
 }
 
@@ -367,7 +366,7 @@ function showTable(b: Buddy, ui: Overlay, paths: string[], ideas: Ideas, a: Tabl
     buttons: [
       { label: "Copy", fn: () => { invoke("clip_set", { text }).then(() => ui.say("Copied! 📋", { ms: 2000 }), () => ui.say("Couldn't copy it: another app is using the clipboard", { ms: 3500 })); } },
       ...(many ? [{ label: "Save as CSV", fn: () => { invoke<string>("table_save", { path: paths[0], answer: a }).then((p) => ui.say(`${ic("check")} <b>${esc(short(baseName(p), 40))}</b>`, { html: true, ms: 8000, prio: PRIO.you, buttons: [{ label: "Open", primary: true, fn: () => open(ui, p) }, { label: "Folder", fn: () => { invoke("reveal_file", { path: p }).catch(() => {}); } }] }), (e) => ui.say(`${esc(String(e))}.`, { html: true, ms: 5000 })); } }] : []),
-      { label: "OK", fn: () => {} },
+      { label: "OK" },
     ],
   });
 }
@@ -405,7 +404,7 @@ async function runJob(b: Buddy, ui: Overlay, paths: string[], want: unknown) {
       { label: "Folder", primary: o.files.length > 1, fn: () => { invoke("reveal_file", { path: o.folder ?? last }).catch(() => {}); } },
       // straight from his hands into the upload box
       ...(shelf ? [{ label: "Hold it", fn: () => void shelf!.add(o.folder ? [{ path: o.folder, dir: true }] : o.files.map((path) => ({ path, dir: false }))) }] : []),
-      { label: "OK", fn: () => {} },
+      { label: "OK" },
     ],
   });
 }
@@ -437,7 +436,7 @@ function explainMissing(ui: Overlay, name: string, tool: string) {
     buttons: [
       { label: "Install it", primary: true, fn: () => void installTool(ui, tool) },
       { label: "Copy command", fn: () => { invoke("clip_set", { text: cmd }).then(() => ui.say("Copied! Paste it in a terminal 📋", { ms: 2500 }), () => ui.say(`Couldn't copy it. It's: ${cmd}`, { ms: 0 })); } },
-      { label: "Later", fn: () => {} },
+      { label: "Later" },
     ],
   });
 }
@@ -457,7 +456,7 @@ async function installTool(ui: Overlay, tool: string) {
       prio: PRIO.you, once: true,
       buttons: [
         { label: "Copy command", primary: true, fn: () => { invoke("clip_set", { text: cmd }).then(() => ui.say("Copied! Paste it in a terminal 📋", { ms: 2500 }), () => ui.say(`Couldn't copy it. It's: ${cmd}`, { ms: 0 })); } },
-        { label: "OK", fn: () => {} },
+        { label: "OK" },
       ],
     });
   } finally { installing = false; }
@@ -473,7 +472,7 @@ function offerConvert(b: Buddy, ui: Overlay, d: Dropped, formats: string[]) {
     prio: PRIO.you, once: true,
     buttons: [
       ...formats.map((f, i) => ({ label: f.toUpperCase(), primary: i === 0, fn: () => runConvert(b, ui, batch.length ? batch : [d.path!], f) })),
-      { label: "Cancel", fn: () => {} },
+      { label: "Cancel" },
     ],
   });
 }
@@ -509,7 +508,7 @@ async function runConvert(b: Buddy, ui: Overlay, paths: string[], to: string) {
     buttons: [
       ...(done.length === 1 ? [{ label: "Open", primary: true, fn: () => open(ui, last) }] : []),
       { label: "Show in folder", primary: done.length > 1, fn: () => { invoke("reveal_file", { path: last }).catch(() => {}); } },
-      { label: "OK", fn: () => {} },
+      { label: "OK" },
     ],
   });
 }
@@ -554,7 +553,7 @@ async function download(b: Buddy, ui: Overlay, url: string, audio: boolean) {
       buttons: [
         { label: audio ? "Play" : "Watch", primary: true, fn: () => open(ui, path) },
         { label: "Show in folder", fn: () => { invoke("reveal_file", { path }).catch(() => {}); } },
-        { label: "OK", fn: () => {} },
+        { label: "OK" },
       ],
     });
   } catch (e) {

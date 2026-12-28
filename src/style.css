@@ -4,8 +4,26 @@
   --ink: #161313; --paper: #fff; --hair: #161313; --skin: #fff; --shirt: #fff; --pants: #161313;
   --accent: #5aa9e6; --glass: #161313; --blush: #ff9aa2;
   /* the menu and bubbles, from the shared tokens (src/shared/tokens.css) */
-  --ui-bg: var(--t-paper); --ui-ink: var(--t-ink); --ui-line: var(--t-ink); --ui-muted: var(--t-muted); --ui-accent: var(--t-accent);
+  --ui-bg: var(--t-paper); --ui-ink: var(--t-ink); --ui-muted: var(--t-muted); --ui-accent: var(--t-accent); --ui-red: var(--t-red-ink);
+  --ui-line: color-mix(in srgb, var(--ui-ink) 22%, var(--ui-bg));   /* the edge of a field, a small tag */
+  --ui-edge: var(--ui-line);   /* the outer edge of what floats over other windows */
+  --ui-fill: color-mix(in srgb, var(--ui-ink) 6%, var(--ui-bg));    /* a quiet button, a row under the mouse */
+  --ui-fill-2: color-mix(in srgb, var(--ui-ink) 11%, var(--ui-bg));
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+/* dark, with the panel's own colours, only with Settings > Basics > Colours on Match Windows (lib.rs
+   set_colours: the windows are told to be light otherwise, whatever Windows says).
+   (No color-scheme on the page itself: it would paint his see-through window.) */
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* he stands on top of other windows, often dark ones too: a step lighter than they are, with a clear light edge */
+    --ui-bg: #35343c; --ui-ink: #f5f1ea; --ui-muted: #bbb5ad; --ui-accent: #6aa8f7; --ui-red: #ff8a8e;
+    --ui-line: color-mix(in srgb, var(--ui-ink) 24%, var(--ui-bg));
+    --ui-edge: color-mix(in srgb, var(--ui-ink) 50%, var(--ui-bg));
+    --float-hair: var(--ui-edge);
+    --float-shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.38);
+  }
+  .bubble, .menu, .menu-sub, .attn-pop { color-scheme: dark; }
 }
 html, body {
   margin: 0; padding: 0; overflow: hidden;
@@ -15,18 +33,39 @@ html, body {
 /* ---- speech bubble ---- */
 .bubble {
   --x: 140px; --y: 90px;
-  position: absolute; left: 0; top: 0; max-width: 228px; min-width: 40px;
+  position: absolute; left: 0; top: 0; box-sizing: border-box; width: max-content; max-width: min(var(--w, 272px), var(--room, 272px)); min-width: 44px;
   /* --mz: stays full size when the buddy is made smaller (set from overlay.ts uiZoom) */
   transform: translate(calc(var(--x) - 50%), calc(var(--y) - 100%)) scale(calc(var(--mz, 1) * .9));
   /* grows out of its tail, wherever the tail sits */
   transform-origin: calc(50% + var(--tx, 0px)) 100%;
   opacity: 0; pointer-events: none;
-  background: var(--ui-bg); color: var(--ui-ink);
-  border: 2.5px solid var(--ui-line); border-radius: 16px;
-  padding: 8px 12px; font-size: var(--fs-3); line-height: 1.35; font-weight: 600;
-  box-shadow: 2px 3px 0 rgba(0,0,0,.18);
+  color: var(--ui-ink); border: 1px solid transparent; border-radius: 18px;
+  padding: 14px 40px 14px 16px; font-size: 13px; line-height: 1.45; font-weight: 500;
   transition: opacity .14s ease-out, transform .14s cubic-bezier(.23,1,.32,1);
 }
+/* its surface is its own layer, so it can glide to a new size behind words that are already in place (overlay.ts glide) */
+.bubble-back { position: absolute; z-index: -1; inset: -1px; border-radius: inherit; pointer-events: none; }
+.bubble-face { position: absolute; inset: 0; box-sizing: border-box; border: 1px solid var(--ui-edge); border-radius: inherit; background: var(--ui-bg); box-shadow: var(--float-shadow); }
+/* the ones waiting their turn: their top edges, each a little smaller and further back, and how many */
+.bubble-under {
+  position: absolute; left: 10px; right: 10px; top: 0; height: 36px; box-sizing: border-box; max-height: 100%;
+  border: 1px solid var(--ui-edge); border-radius: 14px; background: color-mix(in srgb, var(--ui-ink) 5%, var(--ui-bg));
+  opacity: 0; transition: transform .22s var(--ease-out), opacity .14s ease-out;
+}
+.bubble-under.two { left: 20px; right: 20px; background: color-mix(in srgb, var(--ui-ink) 10%, var(--ui-bg)); }
+.bubble:is([data-waiting="1"], [data-waiting="2"]) .bubble-under:not(.two) { opacity: 1; transform: translateY(-6px); }
+.bubble[data-waiting="2"] .bubble-under.two { opacity: 1; transform: translateY(-12px); }
+.bubble-more {
+  position: absolute; left: 24px; top: -10px; padding: 0 7px; box-sizing: border-box; height: 18px; line-height: 16px; border-radius: 99px;
+  border: 1px solid var(--ui-edge); background: var(--ui-bg); color: var(--ui-ink); font-size: var(--fs-1); font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap;
+  opacity: 0; visibility: hidden; transition: opacity .14s ease-out, visibility 0s .14s; /* (hidden: not read out either) */
+}
+.bubble:is([data-waiting="1"], [data-waiting="2"]) .bubble-more { opacity: 1; visibility: inherit; transition: opacity .14s ease-out; }
+/* what you just answered, on one line: nothing to click, so clicks go to what's behind it */
+.bubble.fold { padding: 9px 14px; }
+.bubble.fold.show { pointer-events: none; }
+.bubble.fold > .bubble-x { display: none; }
+.bubble.fold .bubble-text { overflow-wrap: anywhere; }
 .bubble.show {
   opacity: 1; pointer-events: auto;
   transform: translate(calc(var(--x) - 50%), calc(var(--y) - 100%)) scale(var(--mz, 1));
@@ -35,31 +74,56 @@ html, body {
 /* while the menu is open: out of the way, and back when it closes */
 .bubble.under-menu { opacity: 0; visibility: hidden; transition: opacity .1s ease-out, visibility 0s .1s; }
 .bubble::after {
-  content: ""; position: absolute; left: calc(50% + var(--tx, 0px)); bottom: -9px; width: 14px; height: 14px;
-  background: var(--ui-bg); border-right: 2.5px solid var(--ui-line); border-bottom: 2.5px solid var(--ui-line);
+  content: ""; position: absolute; left: calc(50% + var(--tx, 0px)); bottom: -7px; width: 12px; height: 12px;
+  background: var(--ui-bg); border-right: 1px solid var(--ui-edge); border-bottom: 1px solid var(--ui-edge);
   transform: translateX(-50%) rotate(45deg); border-bottom-right-radius: 3px;
 }
-.bubble.thought { border-radius: 22px; border-style: dashed; }
-.bubble.thought::after { width: 9px; height: 9px; border: 2.5px solid var(--ui-line); border-radius: 50%; bottom: -16px; transform: translateX(-30%); }
-.bubble code.perm { display: block; margin-top: 4px; padding: 3px 6px; border-radius: 6px; background: rgba(127,127,127,.15); font: 11px/1.35 ui-monospace, "Cascadia Code", Consolas, monospace; white-space: pre-wrap; word-break: break-all; max-height: 10.5em; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; user-select: text; }
-.bubble .choice { display: block; margin-top: 4px; font-size: var(--fs-2); line-height: 1.35; opacity: .8; }
-.bubble code.perm-diff { max-height: 12em; }
-.bubble .perm-cut { display: block; margin-top: 4px; font-size: var(--fs-2); font-weight: 600; opacity: .75; }
-.bubble-btns { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
+.bubble b { font-weight: 650; }
+.bubble small { font-size: 12px; font-weight: 450; color: var(--ui-muted); opacity: 1; }
+.bubble .b-title { display: block; font-size: var(--fs-4); font-weight: 650; line-height: 1.3; margin-bottom: 3px; }
+/* what's under the words uses the whole width, not just the part beside the × */
+.bubble-btns, .bubble .shelf-row, .bubble .upd-pager, .bubble .upd-prog, .bubble code.perm, .bubble .job, .bubble .bri-row { margin-right: -24px; }
+/* a passing remark: just the words, and the × comes to its corner when you point at it */
+.bubble.bare { padding: 9px 14px; }
+.bubble.bare > .bubble-x { top: -9px; right: -9px; opacity: 0; background: var(--ui-bg); box-shadow: 0 0 0 1px var(--ui-edge), 0 2px 6px rgba(0,0,0,.16); }
+.bubble.bare:hover > .bubble-x, .bubble.bare > .bubble-x:focus-visible { opacity: 1; }
+.bubble .bubble-x {
+  position: absolute; top: 9px; right: 9px; width: 24px; min-width: 0; height: 24px; min-height: 0; padding: 0; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: transparent; color: var(--ui-muted); transition: background .12s, color .12s, opacity .12s;
+}
+.bubble .bubble-x:hover { background: var(--ui-fill-2); color: var(--ui-ink); }
+.bubble .bubble-x .i { width: 14px; height: 14px; vertical-align: 0; }
+.bubble.thought { border-radius: 22px; }
+.bubble.thought::after { width: 9px; height: 9px; border: 1px solid var(--ui-edge); border-radius: 50%; bottom: -16px; transform: translateX(-30%); }
+.bubble code.perm, .attn-row code.perm { display: block; margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--ui-fill); font: 11.5px/1.45 ui-monospace, "Cascadia Code", Consolas, monospace; white-space: pre-wrap; word-break: normal; overflow-wrap: anywhere; max-height: 10.5em; overflow-y: auto; overscroll-behavior: contain; user-select: text; }
+/* a slim bar without arrows (Windows' own is wide and square) */
+.bubble code.perm::-webkit-scrollbar, .attn-row code.perm::-webkit-scrollbar, .menu-sub-body::-webkit-scrollbar { width: 10px; }
+.bubble code.perm::-webkit-scrollbar-thumb, .attn-row code.perm::-webkit-scrollbar-thumb, .menu-sub-body::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--ui-ink) 32%, var(--ui-bg)); border: 3px solid transparent; background-clip: padding-box; border-radius: 99px; min-height: 28px; }
+.bubble .choice { display: block; margin-top: 6px; line-height: 1.4; }
+.bubble code.perm-diff, .attn-row code.perm-diff { max-height: 12em; }
+.bubble .perm-cut, .attn-row .perm-cut { display: block; margin-top: 4px; font-size: var(--fs-2); font-weight: 600; opacity: .75; }
+.bubble-btns { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.bubble-text { text-wrap: pretty; }
 .bubble-btns:empty { display: none; }
 .bubble button {
-  min-height: 24px; font: inherit; font-size: var(--fs-2); font-weight: 700; cursor: pointer;
-  border: 2px solid var(--ui-line); background: var(--ui-bg); color: var(--ui-ink);
-  border-radius: 9px; padding: 3px 9px; transition: transform var(--press) var(--ease-out), background .12s var(--ease-out);
+  min-height: 30px; font: inherit; font-size: 12.5px; line-height: 1.2; font-weight: 600; cursor: pointer;
+  border: 0; background: var(--ui-fill-2); color: var(--ui-ink);
+  border-radius: 9px; padding: 5px 13px; transition: transform var(--press) var(--ease-out), background .12s var(--ease-out);
 }
-.bubble button:hover { background: color-mix(in srgb, var(--ui-ink) 7%, var(--ui-bg)); }
+/* the number that picks it, only while the bubble has the keyboard */
+.bubble kbd { display: none; margin-right: 7px; font: inherit; font-weight: 500; color: var(--ui-muted); font-variant-numeric: tabular-nums; }
+.bubble.keys kbd { display: inline; }
+.bubble button:hover { background: color-mix(in srgb, var(--ui-ink) 17%, var(--ui-bg)); }
 .bubble button:active:not(:disabled) { transform: scale(.97); }
 .bubble button.primary { background: var(--ui-ink); color: var(--ui-bg); }
+.bubble button.primary:hover { background: color-mix(in srgb, var(--ui-ink) 86%, var(--ui-bg)); }
+.bubble button.quiet { background: transparent; color: var(--ui-muted); padding: 5px 8px; }
+.bubble button.quiet:hover { background: var(--ui-fill-2); color: var(--ui-ink); }
 /* every button in a bubble (rows' Update, ×, Stop too) shows where the keyboard is */
 .bubble button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 
 /* first steps (ui/quests.ts): a little checklist in his bubble */
-.fs-list { list-style: none; margin: 7px 0 0; padding: 0; display: grid; gap: 6px; text-align: left; }
+.fs-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; text-align: left; }
 .fs-row { display: grid; grid-template-columns: 17px 1fr; gap: 8px; align-items: start; }
 .fs-row b { display: block; font-weight: 700; }
 .fs-row small { display: block; font-size: var(--fs-2); color: var(--ui-muted); line-height: 1.3; }
@@ -74,10 +138,10 @@ html, body {
   --m-hover: color-mix(in srgb, var(--ui-ink) 9%, var(--ui-bg));
   --m-line: color-mix(in srgb, var(--ui-ink) 12%, transparent);
   --m-on: var(--t-green);
-  position: absolute; width: 268px; box-sizing: border-box; padding: 8px;
-  display: flex; flex-direction: column; gap: 6px; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain;
+  position: absolute; width: 296px; box-sizing: border-box; padding: 12px;
+  display: flex; flex-direction: column; gap: 10px; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain;
   background: var(--ui-bg); color: var(--ui-ink);
-  border: 1px solid var(--float-hair); border-radius: 16px;
+  border: 1px solid var(--float-hair); border-radius: 20px;
   box-shadow: var(--float-shadow);
   opacity: 0; transform: scale(.96); pointer-events: none;
   transition: opacity .12s var(--ease-out), transform .16s var(--ease-out);
@@ -86,7 +150,7 @@ html, body {
 .menu.show { opacity: 1; transform: scale(var(--mz, 1)); pointer-events: auto; transition: opacity .12s var(--ease-out), transform .16s var(--ease-out); }
 .menu button {
   font: inherit; color: inherit; cursor: pointer; border: 0; background: transparent; margin: 0;
-  display: flex; align-items: center; gap: 7px; min-width: 0; text-align: left;
+  display: flex; align-items: center; gap: 9px; min-width: 0; text-align: left;
   transition: background .12s var(--ease-out), transform var(--press) var(--ease-out);
 }
 .menu button:hover, .menu button:focus-visible { background: var(--m-hover); }
@@ -103,9 +167,9 @@ html, body {
 .menu .mh-a .i { width: 13px; height: 13px; }
 
 /* tiles */
-.mt { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+.mt { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
 .menu .mt-b {
-  flex-direction: column; justify-content: center; gap: 3px; padding: 9px 2px 8px;
+  flex-direction: column; justify-content: center; gap: 4px; padding: 12px 2px 11px;
   border-radius: 12px; background: var(--m-soft); font-size: var(--fs-3); font-weight: 600; text-align: center;
 }
 .menu .mt-b:hover { background: var(--m-hover); }
@@ -117,17 +181,17 @@ html, body {
 .menu .mt-b.accent:hover { background: color-mix(in srgb, var(--ui-ink) 85%, var(--ui-bg)); }
 
 /* focus length chips under the tiles: minutes, then "Custom" (which turns into a field) */
-.mc { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
+.mc { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
 .mc:has(.mc-c, .mc-f) { grid-template-columns: repeat(5, minmax(0, 1fr)) auto; }
 .menu .mc-b {
-  justify-content: center; padding: 5px 0; min-height: 28px; border-radius: 8px;
+  justify-content: center; padding: 5px 0; min-height: 30px; border-radius: 8px;
   background: var(--m-soft); font-size: var(--fs-2); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .menu .mc-b:hover { background: var(--m-hover); }
 .menu .mc-b.on { box-shadow: inset 0 0 0 1.5px var(--ui-ink); }
 .menu .mc-c { padding: 5px 8px; gap: 4px; }
 .menu .mc-c .i { width: 12px; height: 12px; }
-.mc-f { display: flex; align-items: center; gap: 3px; height: 28px; padding: 0 2px 0 6px; border-radius: 8px;
+.mc-f { display: flex; align-items: center; gap: 3px; height: 30px; padding: 0 3px 0 6px; border-radius: 8px;
   background: var(--ui-bg); box-shadow: inset 0 0 0 1.5px var(--ui-ink); font-size: var(--fs-2); font-weight: 600; color: var(--ui-muted); }
 .mc-f input { width: 38px; border: 0; background: transparent; font: inherit; font-size: var(--fs-3); color: var(--ui-ink); text-align: right;
   font-variant-numeric: tabular-nums; outline: none; padding: 0; -moz-appearance: textfield; appearance: textfield; }
@@ -140,12 +204,12 @@ html, body {
 .menu .mc-f button:hover { background: color-mix(in srgb, var(--ui-ink) 85%, var(--ui-bg)); }
 
 /* things that want you right now: full-width rows, tinted, above the list */
-.menu .ma { display: flex; flex-direction: column; gap: 1px; padding: 3px; border-radius: 10px; background: color-mix(in srgb, var(--ui-accent) 10%, var(--ui-bg)); }
-.menu .ma-b { padding: 6px 7px; border-radius: 8px; font-size: var(--fs-3); font-weight: 600; min-height: 28px; }
+.menu .ma { display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 12px; background: color-mix(in srgb, var(--ui-accent) 10%, var(--ui-bg)); }
+.menu .ma-b { padding: 6px 8px; border-radius: 8px; font-size: var(--fs-3); font-weight: 600; min-height: 32px; }
 .menu .ma-b .i { color: var(--ui-ink); }
 .menu .ma-b span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.menu .ma-more, .menu .ma-more .i { color: var(--ui-muted); }
+.menu .ma-more, .menu .ma-more .i, .menu .ml-less, .menu .ml-less .i { color: var(--ui-muted); }
 
 /* More flyout: sits beside the menu so a diagonal mouse path can reach it */
 .menu-sub {
@@ -158,11 +222,11 @@ html, body {
   max-height: min(320px, 70vh); overflow: hidden;
 }
 .menu-sub.show { display: flex; }
-.menu-sub-body { display: flex; flex-direction: column; gap: 1px; max-height: inherit; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.menu-sub-body { display: flex; flex-direction: column; gap: 1px; max-height: inherit; overflow-y: auto; overscroll-behavior: contain; }
 .menu-sub button {
   font: inherit; color: inherit; cursor: pointer; border: 0; background: transparent; margin: 0;
   display: flex; align-items: center; gap: 7px; min-width: 0; text-align: left;
-  padding: 6px 7px; border-radius: 8px; font-size: var(--fs-3); font-weight: 500; min-height: 28px;
+  padding: 6px 9px; border-radius: 8px; font-size: var(--fs-3); font-weight: 500; min-height: 32px;
   transition: background .12s var(--ease-out), transform var(--press) var(--ease-out);
 }
 .menu-sub button:hover, .menu-sub button:focus-visible { background: color-mix(in srgb, var(--ui-ink) 9%, var(--ui-bg)); }
@@ -171,10 +235,9 @@ html, body {
 .menu-sub .i { width: 15px; height: 15px; flex: none; color: var(--ui-muted); }
 .menu-sub span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* compact list, grouped with a little air between related actions */
-.menu .ml { display: flex; flex-direction: column; gap: 8px; }
-.menu .ml-g { display: grid; grid-template-columns: 1fr 1fr; gap: 1px 4px; }
-.menu .ml-b { padding: 6px 7px; border-radius: 8px; font-size: var(--fs-3); font-weight: 500; min-height: 28px; }
+/* compact list, two to a row */
+.menu .ml { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 4px; }
+.menu .ml-b { padding: 6px; border-radius: 8px; font-size: var(--fs-3); font-weight: 500; min-height: 32px; }
 .menu .ml-b span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* hover text for the compact list (lives next to the menu, so the menu's scrolling can't clip it) */
 /* max-content: it's placed inside his box, and past the box's edge (menu on his right) it would
@@ -193,10 +256,10 @@ html, body {
 .menu .msep { height: 1px; background: var(--m-line); margin: 1px 2px; flex: none; }
 
 /* mode segmented control */
-.menu .mseg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; border-radius: 10px; background: var(--m-soft); }
-.menu .mseg-b { justify-content: center; gap: 5px; padding: 6px 0; border-radius: 8px; font-size: var(--fs-3); font-weight: 600; color: var(--ui-muted); min-height: 26px; }
+.menu .mseg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; border-radius: 11px; background: var(--m-soft); }
+.menu .mseg-b { justify-content: center; gap: 5px; padding: 6px 0; border-radius: 8px; font-size: var(--fs-3); font-weight: 600; color: var(--ui-muted); min-height: 30px; }
 .menu .mseg-b .i { width: 13px; height: 13px; }
-.menu .mseg-b.on { background: var(--ui-bg); color: var(--ui-ink); box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 0 0 1px var(--m-line); cursor: default; }
+.menu .mseg-b.on { background: var(--m-seg, var(--ui-bg)); color: var(--ui-ink); box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 0 0 1px var(--m-line); cursor: default; }
 .menu .mseg-b.on .i { color: var(--ui-ink); }
 
 /* how long Quiet lasts */
@@ -204,8 +267,8 @@ html, body {
 
 /* switch rows */
 /* switches: quick toggle tiles, two to a row (like Windows' Quick Settings); what each does is in its hint */
-.menu .msw { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-.menu .mq { gap: 5px; padding: 0 7px; min-height: 34px; border-radius: 10px; background: var(--m-soft); font-size: var(--fs-2); font-weight: 600; }
+.menu .msw { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.menu .mq { gap: 7px; padding: 0 10px; min-height: 38px; border-radius: 10px; background: var(--m-soft); font-size: var(--fs-2); font-weight: 600; }
 .menu .mq:hover { background: var(--m-hover); }
 .menu .mq-l { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu .mq-d { flex: none; width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ui-ink) 35%, transparent); transition: background .16s ease, box-shadow .16s ease; }
@@ -216,7 +279,7 @@ html, body {
 
 /* footer: Settings… on the left, Hide buddy set apart on the right */
 .menu .mf { display: flex; justify-content: space-between; gap: 6px; }
-.menu .mf-b { white-space: nowrap; padding: 6px 8px; border-radius: 8px; font-size: var(--fs-3); font-weight: 500; color: var(--ui-muted); min-height: 28px; }
+.menu .mf-b { white-space: nowrap; padding: 6px 8px; border-radius: 8px; font-size: var(--fs-3); font-weight: 500; color: var(--ui-muted); min-height: 32px; }
 .menu .mf-b:hover, .menu .mf-b:focus-visible { color: var(--ui-ink); }
 
 /* ---- focus ring ---- */
@@ -225,7 +288,7 @@ html, body {
 .ring.show:hover { filter: brightness(1.05); }
 .ring svg { width: 44px; height: 44px; transform: rotate(-90deg); }
 .ring circle { fill: var(--ui-bg); stroke-width: 4; }
-.ring .ring-bg { stroke: #d9d3c8; }
+.ring .ring-bg { stroke: var(--ui-fill-2); }
 .ring .ring-fg { fill: none; stroke: var(--t-red); stroke-linecap: round; transition: stroke-dashoffset .9s linear; }
 .ring.break .ring-fg { stroke: var(--t-green); }
 .ring-text { position: absolute; inset: 0; display: grid; place-items: center; font-size: var(--fs-1); font-weight: 800; color: var(--ui-ink); }
@@ -246,13 +309,14 @@ html, body {
 
 /* ---- quick toggles beside his head (sing along while a song plays, mute in a call…) ----
    32 px on screen whatever his size (overlay.ts scales the stack back up), solid so they read
-   on any wallpaper: off = white with an ink ring, on = filled ink, alert = red. */
+   on any wallpaper: off = the bubble's colours, on = filled, alert = red. */
 .chips { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; transform-origin: 0 0; transition: opacity .12s ease-out; }
+.chips.flip { align-items: flex-start; }
 /* while the menu is open (it has the same switches): out of the way, and not clickable */
 .chips.under-menu { opacity: 0; visibility: hidden; transition: opacity .1s ease-out, visibility 0s .1s; }
 .chip {
   position: relative; width: 32px; height: 32px; padding: 0; border-radius: 50%; display: none; place-items: center; cursor: pointer;
-  background: #fff; color: #1b1b1b; border: 2.5px solid #1b1b1b; box-shadow: 0 2px 6px rgba(0,0,0,.28);
+  background: var(--ui-bg); color: var(--ui-ink); border: 1px solid var(--ui-edge); box-shadow: 0 1px 2px rgba(0,0,0,.14), 0 4px 12px rgba(0,0,0,.18);
   transition: transform .18s cubic-bezier(.34,1.56,.64,1), background .15s, color .15s; pointer-events: auto;
 }
 .chip.show { display: grid; animation: chip-in .22s cubic-bezier(.3,1.35,.55,1); }
@@ -260,14 +324,14 @@ html, body {
 .chip:focus-visible { transform: scale(1.06); }
 .chip:active { transform: scale(.94); }
 .chip:focus-visible { outline: 2px solid var(--t-accent); outline-offset: 2px; }
-.chip.on { background: #1b1b1b; color: #fff; }
+.chip.on { background: var(--ui-ink); color: var(--ui-bg); }
 .chip.alert { background: var(--t-red); border-color: #b4232a; color: #fff; }
 .chip svg { width: 18px; height: 18px; }
 @keyframes chip-in { from { transform: scale(.85); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .chip.show { animation: none; } .chip, .chip:hover { transition: none; transform: none; } }
 .chip-n {
-  position: absolute; right: -8px; top: -7px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 9px;
-  background: #e5484d; color: #fff; border: 2px solid #fff; font-size: var(--fs-1); font-weight: 800; line-height: 14px; text-align: center;
+  position: absolute; right: -8px; top: -7px; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 99px;
+  background: var(--t-red); color: #fff; border: 2px solid var(--ui-bg); font-size: var(--fs-1); font-weight: 800; line-height: 14px; text-align: center;
 }
 /* an update's progress: a ring round the button that fills, or turns while there's no number */
 .chip-ring { position: absolute; inset: -7px; width: calc(100% + 14px) !important; height: calc(100% + 14px) !important; transform: rotate(-90deg); pointer-events: none; }
@@ -279,12 +343,14 @@ html, body {
    border, like his bubbles, so it reads on dark windows as well as light ones. */
 .chip-tip {
   position: absolute; right: calc(100% + 8px); top: 50%; transform: translate(4px, -50%); white-space: nowrap;
-  padding: 4px 9px; border-radius: 9px; background: var(--ui-bg); color: var(--ui-ink); border: 2px solid var(--ui-line);
-  font-size: var(--fs-3); font-weight: 700; line-height: 1.25; box-shadow: 0 2px 8px rgba(0,0,0,.3); opacity: 0; pointer-events: none; transition: opacity .12s, transform .15s ease-out;
+  padding: 6px 11px; border-radius: 10px; background: var(--ui-bg); color: var(--ui-ink); border: 1px solid var(--ui-edge);
+  font-size: var(--fs-3); font-weight: 600; line-height: 1.25; box-shadow: var(--float-shadow); opacity: 0; pointer-events: none; transition: opacity .12s, transform .15s ease-out;
 }
 .chip.tip-right .chip-tip { right: auto; left: calc(100% + 8px); transform: translate(-4px, -50%); }
 .chip:hover .chip-tip, .chip:focus-visible .chip-tip { opacity: 1; transform: translate(0, -50%); transition-delay: .25s; }
-.chip.on .chip-n { background: #fff; color: #1b1b1b; border-color: #1b1b1b; }
+.chip.on .chip-n { border-color: var(--ui-ink); }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 
 /* ---- camera flash ---- */
 #flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; border-radius: 40px; }
@@ -292,7 +358,7 @@ html, body {
 @keyframes flash { 0% { opacity: .9; } 100% { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .bubble, .menu, .menu button, .menu-sub button, .mq-d { transition: opacity .1s; }
+  .bubble, .bubble-under, .menu, .menu button, .menu-sub button, .mq-d { transition: opacity .1s; }
   .menu button:active:not(:disabled), .menu-sub button:active:not(:disabled), .bubble button:active { transform: none; }
 }
 
@@ -323,35 +389,38 @@ html, body {
 .bubble:has(.nw-t) { min-width: 210px; }
 
 /* ---- the shelf: files he's holding, dragged out of his bubble ---- */
-.shelf { display: flex; flex-direction: column; gap: 3px; min-width: 170px; }
-.shelf > small { font-weight: 500; opacity: .7; margin-bottom: 2px; }
+.shelf { display: flex; flex-direction: column; gap: 4px; min-width: 190px; }
+.shelf > small { margin-bottom: 6px; }
+.shelf > .b-title { margin-bottom: 0; }
+.bubble .shelf-row { margin-left: -8px; } /* its words line up with the title, its hover reaches past them */
 .shelf-row {
-  display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 8px;
-  border: 1.5px dashed transparent; cursor: grab; user-select: none; font-weight: 600;
+  display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: 10px;
+  border: 0; cursor: grab; user-select: none; font-weight: 550;
 }
-.shelf-row:hover { border-color: var(--ui-line); background: rgba(127,127,127,.1); }
+.shelf-row:hover { background: var(--ui-fill); }
 .shelf-row.lifted { opacity: .45; cursor: grabbing; }
 .shelf-row span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .shelf-row .ie { flex: none; }
 .shelf-x { flex: none; width: 16px; text-align: center; border-radius: 50%; opacity: .45; cursor: pointer; font-weight: 700; }
 .shelf-x:hover { opacity: 1; background: rgba(127,127,127,.2); }
-.shelf-all { font-weight: 700; border-style: solid; border-color: rgba(127,127,127,.35); }
-.shelf-row em { display: block; font-style: normal; font-weight: 500; font-size: var(--fs-1); opacity: .65; }
+.shelf-all { background: var(--ui-fill); }
+.shelf-row em { display: block; font-style: normal; font-weight: 450; font-size: 12px; color: var(--ui-muted); overflow: hidden; text-overflow: ellipsis; }
 .shelf-row.fresh { background: rgba(90,169,230,.12); }
-.shelf-row .port-stop { flex: none; padding: 1px 7px; font-size: var(--fs-1); border-radius: 7px; }
-.shelf-row .port-stop { min-height: 24px; }
-/* app updates: rows aren't dragged; × skips that version (a real button, 24 px to hit) */
-.bubble:has(.upd), .bubble:has(.bri) { max-width: 270px; }
-.shelf-row.upd { cursor: default; }
+.shelf-row button { flex: none; min-height: 28px; padding: 4px 11px; }
+/* app updates: rows aren't dragged */
+.bubble:has(.upd) { --w: 340px; }
+.bubble:has(.bri) { --w: 300px; }
+.shelf-row.upd { cursor: default; gap: 4px; min-width: 260px; padding-top: 4px; padding-bottom: 4px; }
+.shelf-row.upd:hover { background: none; }
 /* the start-of-day brief: rows that open something, and rows that only say something; notes may wrap */
-.bubble:has(.brief) { max-width: 290px; }
+.bubble:has(.brief) { --w: 320px; }
 .brief .shelf-row { cursor: pointer; }
 .brief .shelf-row.still { cursor: default; }
-.brief .shelf-row.still:hover { border-color: transparent; background: none; }
+.brief .shelf-row.still:hover { background: none; }
 .brief .shelf-row span { white-space: normal; }
 /* he holds your place: the last steps down a thread, in order, ending at a bookmark */
-.bubble:has(.place) { max-width: 280px; }
-.bubble:has(.job) { max-width: 320px; }
+.bubble:has(.place) { --w: 310px; }
+.bubble:has(.job) { --w: 340px; }
 .place { min-width: 216px; }
 .place > small { display: block; font-size: var(--fs-2); font-weight: 500; color: var(--ui-muted); }
 .place ol { list-style: none; margin: 6px 0 0; padding: 0; }
@@ -370,14 +439,14 @@ html, body {
 .place .pl-news { margin: 7px 0 0; font-size: var(--fs-2); font-weight: 500; }
 .bubble .place .ie { margin-right: 5px; }
 /* drop it, say it (ui/drop.ts): how the files should end up, and the usual results as buttons */
-.job { display: block; margin-top: 8px; }
+.job { display: block; margin-top: 12px; }
 .job label { display: block; font-weight: 700; }
-.job-line { display: flex; gap: 5px; margin-top: 5px; }
-.job input { flex: 1; min-width: 0; width: 232px; box-sizing: border-box; padding: 5px 8px; font: inherit; font-weight: 500; color: var(--ui-ink); background: var(--ui-bg); border: 2px solid var(--ui-line); border-radius: 9px; user-select: text; }
+.job-line { display: flex; gap: 8px; margin-top: 8px; }
+.job input { flex: 1; min-width: 0; width: 232px; box-sizing: border-box; padding: 7px 10px; font: inherit; font-weight: 500; color: var(--ui-ink); background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 9px; user-select: text; }
 .job input::placeholder { color: var(--ui-muted); }
 .job input:focus { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
-.job button { font: inherit; font-weight: 600; color: var(--ui-ink); background: color-mix(in srgb, var(--ui-accent) 13%, var(--ui-bg)); border: 0; border-radius: 9px; min-height: 26px; padding: 3px 10px; cursor: pointer; }
-.job button:hover { background: color-mix(in srgb, var(--ui-accent) 26%, var(--ui-bg)); }
+.job button { font: inherit; font-weight: 600; color: var(--ui-ink); background: var(--ui-fill-2); border: 0; border-radius: 9px; min-height: 30px; padding: 5px 12px; cursor: pointer; }
+.job button:hover { background: color-mix(in srgb, var(--ui-ink) 17%, var(--ui-bg)); }
 .job button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 .ans-top { font-size: 1.15em; }
 .ans { width: 100%; margin-top: 7px; border-collapse: separate; border-spacing: 0 2px; font-size: .92em; line-height: 1.3; }
@@ -388,30 +457,30 @@ html, body {
 .ans.bars tbody tr { background: linear-gradient(color-mix(in srgb, var(--ui-accent) 22%, transparent) 0 0) left / var(--w) 100% no-repeat; }
 .job-line button { flex: none; padding: 0 8px; }
 .job-line button .i { width: 14px; height: 14px; display: block; }
-.job-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.job-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .place-ask label { display: block; }
-.place-ask input { box-sizing: border-box; width: 204px; margin-top: 6px; padding: 5px 8px; font: inherit; font-weight: 500; color: var(--ui-ink); background: var(--ui-bg); border: 2px solid var(--ui-line); border-radius: 9px; user-select: text; }
+.place-ask input { box-sizing: border-box; width: 204px; margin-top: 6px; padding: 7px 10px; font: inherit; font-weight: 500; color: var(--ui-ink); background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 9px; user-select: text; }
 .place-ask input::placeholder { color: var(--ui-muted); }
 .place-ask input:focus { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 /* smart clipboard: an icon (or a colour swatch), then what it is */
-.ins { display: flex; align-items: center; gap: 8px; max-width: 250px; }
+.ins { display: flex; align-items: center; gap: 11px; }
 .ins > span { min-width: 0; display: flex; flex-direction: column; }
-.ins small { opacity: .7; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ins small { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .ins .i { flex: none; }
 .ins-sw { flex: none; width: 26px; height: 26px; border-radius: 7px; border: 1.5px solid var(--ui-line); background-image: none; }
 .brief .brief-go { opacity: .4; }
 .brief .shelf-row:hover .brief-go { opacity: .8; }
 /* the progress of an app update: a bar that fills, or slides while there's no number */
-.upd-prog { position: relative; height: 6px; margin: 6px 0 3px; border-radius: 3px; background: rgba(127,127,127,.22); overflow: hidden; }
+.upd-prog { position: relative; height: 6px; margin: 10px 0 8px; border-radius: 3px; background: var(--ui-fill-2); overflow: hidden; }
 .upd-prog i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: var(--ui-ink); transform-origin: 0 50%; transition: transform .3s linear; }
 .upd-prog.busy i { width: 35%; border-radius: 3px; animation: upd-slide 1.3s ease-in-out infinite; }
 @keyframes upd-slide { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
 @media (prefers-reduced-motion: reduce) { .upd-prog.busy i { animation: none; width: 100%; transform: none; opacity: .35; } }
-.upd-stage { opacity: .7; }
-.upd-pager { display: flex; align-items: center; gap: 6px; padding: 2px 6px 0; }
-.upd-pager small { flex: 1; font-weight: 500; opacity: .7; }
-.upd-pager .port-stop { flex: none; padding: 1px 9px; font-size: var(--fs-1); border-radius: 7px; min-height: 24px; }
-button.shelf-x { width: 24px; height: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; }
+.bubble:has(.upd-prog) { min-width: 230px; }
+.upd-pager { display: flex; align-items: center; gap: 6px; padding: 4px 8px 0 0; }
+.upd-pager small { flex: 1; }
+.upd-pager .port-stop { flex: none; min-height: 28px; padding: 4px 11px; }
+button.shelf-x { width: 24px; min-height: 24px; height: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; }
 button.shelf-x:focus-visible { outline: 2px solid var(--ui-ink); outline-offset: 1px; opacity: 1; }
 
 /* brightness: a slider per screen */
@@ -423,19 +492,18 @@ button.shelf-x:focus-visible { outline: 2px solid var(--ui-ink); outline-offset:
 .bri > small:not(:first-child) { font-size: var(--fs-1); opacity: .65; }
 
 /* Claude plan usage bubble */
-.usage { min-width: 180px; display: flex; flex-direction: column; gap: 2px; }
-.usage-row { display: flex; justify-content: space-between; margin-top: 4px; }
-.usage-bar { height: 6px; border-radius: 3px; background: rgba(127,127,127,.18); overflow: hidden; }
+.usage { min-width: 200px; display: flex; flex-direction: column; gap: 5px; }
+.usage-row { display: flex; justify-content: space-between; margin-top: 8px; }
+.usage-bar { height: 6px; border-radius: 3px; background: var(--ui-fill-2); overflow: hidden; }
 .usage-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent, #5aa9e6); }
 .usage-bar i.high { background: var(--t-amber); }
 .usage-bar i.full { background: var(--t-red); }
-.usage small { font-weight: 500; opacity: .7; }
 
 /* the box at his feet while the shelf has something: drag it onto any app, or click it */
 .shelf-tag {
   position: absolute; left: 70px; top: 318px; width: 30px; height: 28px; border-radius: 9px;
-  display: grid; place-items: center; background: var(--ui-bg); color: var(--ui-ink); border: 2px solid var(--ui-line);
-  box-shadow: 1px 2px 0 rgba(0,0,0,.18); cursor: grab; user-select: none;
+  display: grid; place-items: center; background: var(--ui-bg); color: var(--ui-ink); border: 1px solid var(--ui-edge);
+  box-shadow: 0 2px 8px rgba(0,0,0,.2); cursor: grab; user-select: none;
   opacity: 0; transform: scale(.85); pointer-events: none; transition: opacity .2s ease-out, transform .22s cubic-bezier(.3,1.35,.55,1);
 }
 .shelf-tag.show { opacity: 1; transform: scale(1); pointer-events: auto; }
@@ -466,14 +534,14 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
 .hb-eye { fill: var(--ink); }
 .h-ic {
   position: absolute; left: 50%; top: -14px; width: 20px; height: 20px; margin-left: -10px; border-radius: 50%;
-  display: grid; place-items: center; background: var(--ui-bg); color: var(--ui-ink); border: 1.8px solid var(--ui-line);
+  display: grid; place-items: center; background: var(--ui-bg); color: var(--ui-ink); border: 1.8px solid var(--ui-edge);
   font: 800 9px/1 "Segoe UI", system-ui, sans-serif;
 }
 .h-ic svg { width: 12px; height: 12px; }
 .h-ic.pop { animation: hpop .4s cubic-bezier(.34,1.56,.64,1); }
 .h-tag {
   position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); padding: 1px 6px; border-radius: 7px; white-space: nowrap;
-  background: var(--ui-bg); color: var(--ui-ink); border: 1.5px solid var(--ui-line); font: 700 10px/14px "Segoe UI", system-ui, sans-serif;
+  background: var(--ui-bg); color: var(--ui-ink); border: 1.5px solid var(--ui-edge); font: 700 10px/14px "Segoe UI", system-ui, sans-serif;
   opacity: 0; transition: opacity .15s; pointer-events: none;
 }
 .helper:hover .h-tag { opacity: 1; }
@@ -496,13 +564,15 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
 }
 
 /* ---- attention pill + quick inbox on the taskbar buddy ---- */
+/* --mz: full size when he's made smaller, like the menu (attention.ts place) */
 .attn-pill {
   position: absolute; left: 0; top: 0; z-index: 6;
+  transform: scale(var(--mz, 1)); transform-origin: 0 0;
   display: none; align-items: center; justify-content: center; gap: 6px;
-  width: max-content; max-width: none; padding: 4px 10px; border-radius: 999px;
-  border: 1.5px solid var(--ui-line); background: var(--ui-bg); color: var(--ui-ink);
-  font: 700 11px/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  white-space: nowrap; box-shadow: 1px 2px 0 rgba(0,0,0,.14); cursor: pointer; pointer-events: auto;
+  width: max-content; max-width: none; padding: 6px 12px; border-radius: 999px;
+  border: 1px solid var(--ui-edge); background: var(--ui-bg); color: var(--ui-ink);
+  font: 600 12px/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  white-space: nowrap; box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 4px 12px rgba(0,0,0,.16); cursor: pointer; pointer-events: auto;
   font-variant-numeric: tabular-nums;
 }
 .attn-pill.show { display: inline-flex; }
@@ -510,45 +580,67 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
 .attn-pill .attn-dot { width: 7px; height: 7px; border-radius: 50%; background: #ff4500; flex: none; }
 .attn-pill[data-state="stuck"] .attn-dot { background: #d97706; }
 .attn-pill[data-state="finished"] .attn-dot { background: var(--t-green); }
-.attn-pill:hover { transform: translateY(-1px); }
+.attn-pill:hover { transform: translateY(-1px) scale(var(--mz, 1)); }
 .attn-pill:focus-visible { outline: 2px solid var(--t-accent); outline-offset: 2px; }
 
 .attn-pop {
   position: absolute; left: 0; top: 0; z-index: 7;
-  display: none; width: 268px; max-height: 440px; overflow: auto;
-  padding: 8px; border-radius: 16px;
-  border: 2px solid var(--ui-line); background: var(--ui-bg); color: var(--ui-ink);
-  box-shadow: 2px 3px 0 rgba(0,0,0,.16); pointer-events: auto;
+  transform: scale(var(--mz, 1)); transform-origin: 0 0;
+  display: none; width: 328px; max-height: 440px; overflow: auto; scrollbar-width: none;
+  padding: 12px; border-radius: 20px;
+  border: 1px solid var(--float-hair); background: var(--ui-bg); color: var(--ui-ink);
+  box-shadow: var(--float-shadow); pointer-events: auto;
 }
 .attn-pop.show { display: block; box-sizing: border-box; }
-.attn-list { display: grid; gap: 6px; }
+.attn-head { display: flex; align-items: center; justify-content: space-between; margin: -2px -2px 8px 4px; font-size: 13px; }
+.attn-head b { font-weight: 650; }
+.attn-close { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ui-muted); cursor: pointer; }
+.attn-close:hover { background: var(--ui-fill-2); color: var(--ui-ink); }
+.attn-close .i { width: 14px; height: 14px; }
+.attn-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .attn-row {
-  padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--ui-ink) 14%, transparent);
-  border-radius: 12px; background: color-mix(in srgb, var(--ui-bg) 88%, var(--t-soft));
+  padding: 10px 12px; border: 0;
+  border-radius: 12px; background: var(--ui-fill);
 }
-.attn-top { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; }
-.attn-tag { font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px; background: var(--t-soft); }
-.attn-top b { font-size: 12px; font-weight: 800; max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attn-top { display: flex; flex-wrap: nowrap; align-items: center; gap: 5px 6px; }
+.attn-tag, .attn-st, .attn-wait { flex: none; white-space: nowrap; }
+.attn-tag { font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px; background: var(--ui-fill-2); }
+.attn-top b { font-size: 12px; font-weight: 800; min-width: 0; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attn-st { font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--ui-ink) 18%, transparent); }
 .attn-st.waiting { color: #9a3412; background: color-mix(in srgb, #ff4500 14%, var(--ui-bg)); }
 .attn-st.stuck { color: #854d0e; background: color-mix(in srgb, #eab308 16%, var(--ui-bg)); }
 .attn-st.finished { color: var(--t-green); background: color-mix(in srgb, var(--t-green) 14%, var(--ui-bg)); }
 .attn-wait { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 800; font-size: 11px; color: var(--ui-muted); }
 .attn-row p { margin: 3px 0 0; font-size: 11px; font-weight: 600; color: var(--ui-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.attn-acts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.attn-row .ask { margin-top: 8px; font-size: 11px; font-weight: 600; }
+.attn-row:focus-visible, .attn-row code.perm:focus-visible, .attn-pop button:focus-visible, .bubble code.perm:focus-visible, .bubble:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
+.attn-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .attn-acts button {
-  font: inherit; font-size: 11px; font-weight: 700; cursor: pointer;
-  border: 1.5px solid var(--ui-line); background: var(--ui-bg); color: var(--ui-ink);
-  border-radius: 8px; padding: 2px 7px;
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; min-height: 28px;
+  border: 0; background: var(--ui-fill-2); color: var(--ui-ink);
+  border-radius: 8px; padding: 4px 11px;
 }
-.attn-allow { background: var(--ui-ink) !important; color: var(--ui-bg) !important; }
-.attn-x { width: 22px; padding: 0 !important; }
+.attn-acts button:hover { background: color-mix(in srgb, var(--ui-ink) 17%, var(--ui-bg)); }
+.attn-acts .attn-x { background: transparent; color: var(--ui-muted); padding: 4px 8px; }
 .attn-more {
-  display: block; width: 100%; margin-top: 8px; padding: 4px 0 0;
+  display: block; width: 100%; margin-top: 10px; padding: 2px 4px;
   border: 0; background: transparent; color: var(--ui-muted);
-  font: 700 11px/1.3 inherit; cursor: pointer; text-align: left;
+  font: inherit; font-size: 12px; font-weight: 600; line-height: 1.3; cursor: pointer; text-align: left;
 }
 .attn-more:hover { color: var(--ui-ink); }
 @media (prefers-reduced-motion: reduce) {
-  .attn-pill, .attn-pill:hover { transform: none; }
+  .attn-pill, .attn-pill:hover { transform: scale(var(--mz, 1)); }
+}
+@media (prefers-color-scheme: dark) {
+  .menu { --m-seg: #4b4954; }
+  .attn-st.waiting { color: #ffa27a; } .attn-st.stuck { color: #f0c14b; } .attn-st.finished { color: #6fd394; }
+  .menu .mq.on > .i { color: #5fca88; }
+}
+/* a small laptop's screen: the whole menu still fits */
+@media (max-height: 820px) {
+  .menu { padding: 10px; gap: 8px; }
+  .menu .ml-b, .menu .ma-b, .menu .mf-b { min-height: 28px; padding-top: 4px; padding-bottom: 4px; }
+  .menu .mt-b { padding: 9px 2px 8px; }
+  .menu .mc-b, .menu .mseg-b { min-height: 28px; }
+  .menu .mq { min-height: 32px; }
 }

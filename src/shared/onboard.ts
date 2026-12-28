@@ -17,16 +17,25 @@ export interface Goal {
 }
 
 export const GOALS: Goal[] = [
-  { id: "green", icon: "dot", title: "Keep me Available", text: "Teams stays green when you step away.", act: { name: "holdSign", args: { text: "● Available", dur: 60 } } },
+  { id: "green", icon: "dot", title: "Keep me Available", text: "I nudge the mouse when you step away, so Teams stays green.", act: { name: "holdSign", args: { text: "● Available", dur: 60 } } },
   { id: "care", icon: "droplet", title: "Look after me", text: "Water, eye and stretch breaks, at a pause.", act: { name: "drink" } },
   { id: "focus", icon: "headphones", title: "Help me focus", text: "Focus rounds, and a nudge off YouTube.", act: { name: "focus", args: { dur: 60 } } },
-  { id: "calls", icon: "calendar", title: "Calls and meetings", text: "Meeting heads-ups; music pauses for calls.", act: { name: "shh" } },
+  { id: "calls", icon: "calendar", title: "Calls and meetings", text: "Heads-ups from your Outlook calendar; music pauses for calls.", act: { name: "shh" } },
   { id: "claude", icon: "laptop", title: "Claude Code", text: "Know when Claude is done or needs you.", act: { name: "claudeWork", args: { act: "edit" } } },
   { id: "dev", icon: "plug", title: "GitHub and code", text: "PR alerts, and work you forgot to push.", act: { name: "holdSign", args: { text: "PR ✓", dur: 60 } } },
 ];
 
+/** A new install, before you've chosen anything: nothing that nudges your mouse, reads your calendar,
+ *  interrupts you or starts with Windows is on until you pick it in the welcome. Skipping it keeps this. */
+export function untouched(s: Settings): Settings {
+  applyGoals(s, new Set());
+  s.autostart = false;
+  return s;
+}
+
 /** Which goals today's settings already amount to: the cards start picked this way, so pressing
- *  Continue without touching anything changes nothing (and "set me up again" shows what you have). */
+ *  Continue without touching anything changes nothing (and "set me up again" shows what you have).
+ *  On a new install that's none of them (`untouched`). */
 export function goalsFrom(s: Settings, found: { claude: boolean; gh: boolean }): Set<GoalId> {
   const g = new Set<GoalId>();
   if (s.keep.enabled) g.add("green");

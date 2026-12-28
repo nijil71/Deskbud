@@ -9,6 +9,7 @@ import { isCastId } from "./cast";
 import { Fx } from "./fx";
 import { World } from "./world";
 import { Mood } from "./mood";
+import { still } from "../shared/stillness";
 import { basePose, blendPose, copyPose, easeInOut, rand, Spring, clamp, Inertializer, INERT_KEYS as INERT_CHANNELS, type Pose } from "./pose";
 
 export type Fps = "high" | "mid" | "idle" | "low";
@@ -18,7 +19,12 @@ export interface SayOpts {
   over?: boolean;
   ms?: number;                     // auto-hide after; 0 = stay until dismissed
   thought?: boolean;               // cloud-style thought bubble
-  buttons?: { label: string; fn: () => void; primary?: boolean }[];
+  /** One without `fn` only closes the bubble. The × does that already, so it's drawn only when it is the
+   *  one thing to press ("Got it", primary).
+   *  `num`: 1–9 picks it while the bubble has the keyboard. For choices only, never for allowing something. */
+  buttons?: { label: string; fn?: () => void; primary?: boolean; num?: number }[];
+  /** You closed it with the × without choosing: what that means here (never the risky answer). */
+  onClose?: () => void;
   html?: boolean;
   key?: string;                    // which suggestion this is (for dismiss tracking)
   /** How much it matters, for bubbles with buttons (see PRIO in ui/overlay.ts). A bubble with buttons
@@ -31,6 +37,8 @@ export interface SayOpts {
   onHide?: () => void;
   /** Don't bring it back if something more important takes its place (a list you opened yourself). */
   once?: boolean;
+  /** The bubble you just answered folds into this one line for a second (ui.fold), and lets clicks through. */
+  fold?: boolean;
 }
 
 export interface Action {
@@ -109,6 +117,8 @@ export class Buddy {
    *  Unlike `held` he still reacts, gets dragged and falls; he just doesn't go places. */
   private stayPutOn = false;
   private static readonly MOVES = new Set(["walk", "jumpTo", "peek", "pounce", "nudge", "rocket", "dvd", "zoomies", "ninja"]);
+  /** showing off: with less motion, only when you ask for it yourself (forced) */
+  private static readonly SHOWY = new Set(["dance", "rocket", "dvd", "zoomies", "ninja", "headspin", "fireworks"]);
   get stayingPut() { return this.stayPutOn; }
   stayPut(on: boolean) {
     this.stayPutOn = on;
@@ -177,6 +187,7 @@ export class Buddy {
     if (!f) return Promise.resolve(false);
     if (this.held && name !== "menuHold") return Promise.resolve(false);
     if (this.stayPutOn && Buddy.MOVES.has(name)) return Promise.resolve(false);
+    if (!opts.force && Buddy.SHOWY.has(name) && still()) return Promise.resolve(false);
     const a = f(args);
     a.name ||= name;
     const pr = a.priority ?? 1;
@@ -387,7 +398,7 @@ export class Buddy {
     const calmAction = !a || (a.priority ?? 1) <= 1;
     if (calmAction && a?.name !== "sleep") {
       this.mood.apply(p, this.time);
-      if (this.musicOn && a?.name !== "music" && a?.name !== "walk" && a?.name !== "dance") {
+      if (this.musicOn && !still() && a?.name !== "music" && a?.name !== "walk" && a?.name !== "dance") {
         const beat = this.time * Math.PI * 2 * 1.9;
         p.head += Math.sin(beat) * 3.2;
         p.headY += Math.abs(Math.sin(beat)) * 1.2;

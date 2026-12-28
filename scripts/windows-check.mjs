@@ -59,6 +59,7 @@ function bridge(T) {
   const tg = { linked: T.data !== "empty", bot: names[0] ?? "", low: true, unplug: true, full: false, claude: true, inbox: true, approvals: true, handoff: true, status: true, reply: true, error: T.data === "bad" ? H : "", levels: [20, 10, 6], hasBattery: true };
   const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0)).buffer;
   const reply = {
+    auto_list: () => ({ autos: [], edit: "" }), auto_draft: () => ({ say: "I did not get that one.", cards: [] }),
     plugs_list: () => names.map((x, i) => ({ id: "p" + i, name: x, on: i % 2 === 0, how: x, tools: names.map((y) => ({ name: y, about: y, looks: true })) })),
     plugs_found: () => names.map((x) => ({ name: x, command: x, args: [], env: {} })),
     my_details: () => (T.data === "empty" ? [] : [["Full name", names[0]], ["Email", "asha@example.com"], ["Date of birth", "1990-04-23"], ["Member number", names[1]]]),
@@ -159,7 +160,7 @@ try {
   const errs = () => js("window.__errs.splice(0)");
 
   // ---- every tab and section: does it draw, fit, and have names
-  const tabs = ["focus", "notes", "news", "day", "week", "clipboard", "phone", "launcher", "help", "lab"];
+  const tabs = ["focus", "automations", "notes", "news", "day", "week", "agents", "clipboard", "phone", "launcher", "help", "lab"];
   await open("panel.html#settings", { data: "full" }, 760, 620, "!!document.querySelector('.sjump')");
   const secs = await js("[...document.querySelectorAll('.sj')].map((b) => 'settings:' + b.dataset.j)");
   const routes = [...tabs, ...secs];
@@ -171,6 +172,22 @@ try {
       if (!(await js("document.getElementById('view').innerText.trim().length"))) p.push("nothing is shown");
       check(`${r} · ${data} · ${w} wide`, p); await shot(`${r}-${data}-${w}`);
     }
+  }
+
+  // ---- a page is one screen at the size the window opens at, and stands in line: the same edges for every
+  // block, one height for controls next to each other
+  for (const r of ["focus", "day", "week", "agents", "notes", "clipboard", "launcher", "automations", "phone"]) {
+    await open("panel.html#" + r, { data: "full" }, 820, 700, "document.getElementById('view').children.length > 0"); await wait(200);
+    check(`${r}: one screen, in line`, await js(`(() => {
+      const v = document.getElementById("view"), p = [], R = (e) => e.getBoundingClientRect(), seen = (e) => R(e).width > 0 && R(e).height > 0;
+      if (v.scrollHeight > v.clientHeight + 1) p.push("scrolls: " + v.scrollHeight + " in " + v.clientHeight);
+      const own = [...v.children].filter((e) => seen(e) && !e.matches(".notes")); // (the notes' box is wider than the notes)
+      for (const side of ["left", "right"]) { const at = [...new Set(own.map((e) => Math.round(R(e)[side])))]; if (at.length > 1) p.push(side + " edges: " + at.join(", ")); }
+      for (const box of v.querySelectorAll("*")) {
+        const c = [...box.children].filter((e) => seen(e) && e.matches(".btn, .seg, select, input:not([type=checkbox])"));
+        for (let i = 1; i < c.length; i++) { const a = R(c[i - 1]), b = R(c[i]); if (a.bottom > b.top + 4 && b.bottom > a.top + 4 && (Math.abs(a.height - b.height) > 1 || Math.abs(a.top - b.top) > 1)) p.push("not in line: " + c[i - 1].textContent.trim().slice(0, 16) + " / " + c[i].textContent.trim().slice(0, 16)); }
+      }
+      return p; })()`));
   }
 
   // ---- press everything, working and with every call failing

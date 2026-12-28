@@ -8,8 +8,8 @@ export interface AppUpdate { name: string; id: string; version: string; availabl
 export const EVERY = 6 * 3600_000;
 /** The first look waits until you've settled in. */
 export const FIRST = 3 * 60_000;
-/** Say "apps have updates" at most this often. */
-export const NUDGE_GAP = 20 * 3600_000;
+/** Point at new updates at most this often: some app always has one. */
+export const NUDGE_GAP = 72 * 3600_000;
 
 const key = (u: AppUpdate) => `${u.id}@${u.available}`;
 
@@ -92,7 +92,7 @@ export class AppUpdateWatch {
     this.nudge(now);
   }
 
-  /** New updates since the last time, at a good moment, at most once every 20 hours. */
+  /** New updates since the last time, at a good moment, at most once every 3 days. */
   private nudge(now: number) {
     const st = this.c.load();
     const pending = this.pending;

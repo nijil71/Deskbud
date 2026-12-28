@@ -874,10 +874,23 @@ fn mistake(h: &Heard) {
 
 fn answer(h: &Heard) -> End {
     MIND_KNEW.set(false);
-    // "merge these", with files just dropped on him (filedo.rs): theirs, unless he's waiting for an answer
-    if (h.named || h.near) && WAITING.lock().unwrap().is_none() {
+    // "merge these", with files just dropped on him (filedo.rs): theirs, unless it answers what he asked
+    let open = WAITING.lock().unwrap().as_ref().map(|(t, w)| (*t, may_answer(w, *t, &h.text)));
+    if (h.named || h.near) && !open.is_some_and(|o| o.1) {
+        // (a new request it is: his question is off the table)
+        let instead = || {
+            let mut w = WAITING.lock().unwrap();
+            if open.is_some() && w.as_ref().map(|x| x.0) == open.map(|o| o.0) {
+                *w = None;
+                drop(w);
+                *UNCLEAR.lock().unwrap() = None;
+                *REST.lock().unwrap() = None;
+                refuse();
+            }
+        };
         // "merge these and email it to Anna": before the first half is taken for all of it
         if let Some(d) = super::toolbox::chain(&bare(&h.text), false) {
+            instead();
             show(json!({ "ev": "heard", "text": h.text }));
             return settle(d);
         }
@@ -887,6 +900,7 @@ fn answer(h: &Heard) -> End {
             x => x,
         };
         if let Some((paths, want)) = these {
+            instead();
             if let Some(app) = APP.get().cloned() {
                 std::thread::spawn(move || {
                     // (after his "On it", or that would cover the result of a quick one)
@@ -898,6 +912,7 @@ fn answer(h: &Heard) -> End {
         }
         // files by name, a spreadsheet question, a plugged-in tool (toolbox.rs)
         if let Some(d) = super::toolbox::hear(&bare(&h.text), false) {
+            instead();
             show(json!({ "ev": "heard", "text": h.text }));
             return settle(d);
         }
@@ -1525,6 +1540,15 @@ fn join(v: &[String]) -> String {
     v.iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" ")
 }
 
+/// Could this be the answer to his open question? His buttons know theirs; what he asked in his own words
+/// takes any. (One you left for a minute has none any more.)
+fn may_answer(w: &Wait, asked: Instant, text: &str) -> bool {
+    asked.elapsed() < Duration::from_secs(60)
+        && match w {
+            Wait::Pick(v) => choice(&v.iter().map(|x| plain(&x.0)).collect::<Vec<_>>(), text).is_some(),
+            _ => true,
+        }
+}
 /// The answer to his question; None: it wasn't one.
 fn reply(w: Wait, text: &str) -> Option<End> {
     match w {
@@ -1577,6 +1601,14 @@ fn choice(labels: &[String], text: &str) -> Option<usize> {
     let t = plain(text);
     let w: Vec<&str> = t.split(' ').collect();
     if labels == ["yes", "no"] {
+        // ("do not", and "please compress cv.pdf": a no, and an order of its own)
+        if t.starts_with("do not") {
+            return Some(1);
+        }
+        let soft = w.len() == 1 || ["ahead", "on", "do", "go", "so", "yes"].contains(&w[1]) || w.len() <= 5 && w.iter().any(|x| ["it", "that", "them", "this", "both", "all"].contains(x));
+        if ["go", "do", "please"].contains(&w[0]) && !soft {
+            return None;
+        }
         return if ["yes", "yeah", "yep", "yup", "sure", "ok", "okay", "go", "do", "please", "confirm", "allow", "right", "correct", "definitely"].contains(&w[0]) {
             Some(0)
         } else if ["no", "nope", "nah", "dont", "stop", "cancel", "never", "deny", "leave"].contains(&w[0]) {
@@ -2646,6 +2678,18 @@ mod tests {
         assert_eq!(choice(&yn, "Yes, please."), Some(0));
         assert_eq!(choice(&yn, "No."), Some(1));
         assert_eq!(choice(&yn, "open Chrome"), None);
+        assert_eq!(choice(&yn, "please do"), Some(0));
+        assert_eq!(choice(&yn, "do not do it"), Some(1));
+        assert_eq!((choice(&yn, "please delete it"), choice(&yn, "go ahead")), (Some(0), Some(0)));
+        for t in ["please compress cv.pdf", "please convert the last two photos to pdf", "go to settings"] {
+            assert_eq!(choice(&yn, t), None, "{t}");
+        }
+        // a new request isn't the answer to "Shall I remind you?", and a question left for a minute has none
+        let pick = Wait::Pick(vec![("Yes".into(), Box::new(String::new) as Do), ("No".into(), Box::new(String::new) as Do)]);
+        let now = Instant::now();
+        assert!(may_answer(&pick, now, "yes please") && !may_answer(&pick, now, "how much is food in budget.xlsx") && !may_answer(&pick, now, "merge a.pdf and b.pdf"));
+        assert!(may_answer(&Wait::When("call mum".into()), now, "at five"));
+        assert!(now.checked_sub(Duration::from_secs(61)).is_none_or(|t| !may_answer(&pick, t, "yes")));
         let files = l(&["invoice march pdf", "invoice april pdf"]);
         assert_eq!(choice(&files, "the second one"), Some(1));
         assert_eq!(choice(&files, "one"), Some(0));

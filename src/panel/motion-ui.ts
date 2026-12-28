@@ -1,57 +1,11 @@
-// DOM wiring for tuck away, the time bar, the odometer and dust delete. Pure logic lives in shared/motion.ts.
+// DOM wiring for the time bar, the odometer and dust delete. Pure logic lives in shared/motion.ts.
 import {
-  DUST_MS, ODO_MS, canFilter, catApps, daySlices, dustPalette, foldDelay, odoDigits, reelMove, tuckLabel, type CatId,
+  DUST_MS, ODO_MS, canFilter, catApps, daySlices, dustPalette, odoDigits, reelMove, type CatId,
 } from "../shared/motion";
 import { fmtDur, type DayLog } from "../services/activity";
-import { icon } from "../shared/icons";
 import { reducedMotion } from "./micro-ui";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-
-// ------------------------------------------------------------------ tuck away
-
-const TUCK_KEY = "deskbud.inboxTuck";
-const tuckOn = () => localStorage.getItem(TUCK_KEY) === "1";
-
-/** The part of the inbox that can be tucked into a pill. The pill opens it again. */
-export const tuckHtml = (list: string) => (list ? `<div class="ag-fold">
-    <div class="ag-fold-in">${list}</div>
-    <div class="ag-tucked"><button type="button" class="ag-tucked-lab" title="Show them again">${icon("leaf")}<span></span></button></div>
-  </div>` : "");
-
-/** Fold or open the stack to match the switch. Safe to call on every paint. */
-export function applyTuck(card: HTMLElement) {
-  const on = tuckOn();
-  const sw = card.querySelector<HTMLInputElement>("#agTuck");
-  if (sw) sw.checked = on;
-  const fold = card.querySelector<HTMLElement>(".ag-fold");
-  if (!fold) return;
-  const rows = [...fold.querySelectorAll<HTMLElement>(".ag-row")], n = rows.length;
-  const tucked = on && n > 0;
-  rows.forEach((row, i) => {
-    row.style.setProperty("--d-in", `${foldDelay(i, n, true)}ms`);
-    row.style.setProperty("--d-out", `${foldDelay(i, n, false)}ms`);
-    row.style.setProperty("--ty", `${18 + (n - 1 - i) * 6}px`);
-    row.style.setProperty("--sc", String(1 - (n - 1 - i) * 0.03));
-  });
-  fold.classList.toggle("is-tucked", tucked);
-  fold.querySelector<HTMLElement>(".ag-fold-in")!.inert = tucked;
-  const pill = fold.querySelector<HTMLElement>(".ag-tucked")!;
-  pill.inert = !tucked;
-  pill.querySelector("span")!.textContent = tuckLabel(n);
-}
-
-export function bindTuck(card: HTMLElement) {
-  const sw = card.querySelector<HTMLInputElement>("#agTuck");
-  if (!sw) return;
-  const set = (on: boolean) => { localStorage.setItem(TUCK_KEY, on ? "1" : "0"); applyTuck(card); };
-  sw.onchange = () => set(sw.checked);
-  card.addEventListener("click", (e) => {
-    if (!(e.target as HTMLElement).closest(".ag-tucked-lab")) return;
-    set(false);
-    sw.focus({ preventScroll: true }); // the pill you pressed is gone
-  });
-}
 
 // ------------------------------------------------------------------ time bar
 

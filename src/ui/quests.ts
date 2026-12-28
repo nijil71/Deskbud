@@ -44,7 +44,7 @@ export class Quests {
     const head = intro ? "Here I am! Three quick things to try:" : "Things to try with me:";
     this.ui.say(`${head}<ol class="fs-list">${rows}</ol>`, {
       html: true, ms: 0, key: "!steps", prio: intro ? PRIO.you : PRIO.normal, once: true,
-      buttons: [{ label: "Got it", primary: true, fn: () => {} }, { label: "Hide these", fn: () => this.hide() }],
+      buttons: [{ label: "Got it", primary: true }, { label: "Hide these", fn: () => this.hide() }],
     });
   }
 

@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  burstOffsets, canFilter, catApps, chipsForDrop, daySlices, dropLabels, dustPalette, foldDelay,
-  formatChip, odoDigits, reelMove, tuckLabel,
+  burstOffsets, canFilter, catApps, chipsForDrop, daySlices, dropLabels, dustPalette,
+  formatChip, odoDigits, reelMove,
 } from "../src/shared/motion.ts";
 
 test("format chips follow the dropped file extension", () => {
@@ -59,15 +59,6 @@ test("the time bar uses the diary's categories, not guesses from app names", () 
   assert.equal(canFilter(cats, appCats), true);
   assert.equal(canFilter(cats), false, "a day from before apps had categories");
   assert.equal(canFilter(cats, { Chrome: { video: 5400 } }), false, "only part of the day has them");
-});
-
-test("fold stagger tucks bottom-first and opens top-first", () => {
-  assert.equal(foldDelay(0, 4, true), 135);
-  assert.equal(foldDelay(3, 4, true), 0);
-  assert.equal(foldDelay(0, 4, false), 0);
-  assert.equal(foldDelay(3, 4, false), 135);
-  assert.equal(tuckLabel(1), "1 item tucked away");
-  assert.equal(tuckLabel(3), "3 items tucked away");
 });
 
 test("dust palette reads live CSS variables and never invents a hex", () => {

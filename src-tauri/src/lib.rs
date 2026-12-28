@@ -1029,6 +1029,13 @@ fn focus_me(window: tauri::WebviewWindow) {
     win::focus_ours(&window);
 }
 
+/// Light or dark, for every window at once (his bubbles and menu, the panel, the ones opened later):
+/// always light like him, or whatever Windows is set to. One switch, so no two windows ever differ.
+#[tauri::command]
+fn set_colours(app: AppHandle, windows: bool) {
+    app.set_theme(if windows { None } else { Some(tauri::Theme::Light) });
+}
+
 /// Bring a window back to the front by its handle (focus guard: "Back to work").
 #[tauri::command]
 fn window_focus(id: isize) -> bool {
@@ -1055,7 +1062,7 @@ fn inbox_pending() -> Vec<serde_json::Value> {
 
 /// Focus the terminal or editor for a Claude / Codex / Cursor session.
 #[tauri::command]
-fn agent_focus(win: isize, project: String, agent: String) -> bool {
+fn agent_focus(win: isize, project: String, agent: String) -> Option<String> {
     agentdesk::focus_agent(win, &project, &agent)
 }
 
@@ -1381,7 +1388,7 @@ fn open_panel_inner(app: &AppHandle, tab: &str) {
         let res = WebviewWindowBuilder::new(&app, "panel", WebviewUrl::App(url.into()))
             .title("Deskbud")
             // room for Settings' section list beside the section itself; narrower, the list moves on top
-            .inner_size(760.0, 620.0)
+            .inner_size(820.0, 700.0)
             .min_inner_size(360.0, 420.0)
             .decorations(false)
             .shadow(true)
@@ -1774,6 +1781,11 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if ai::organize::on_args(app, &_args) { return; }
+            // opened again while he's hidden: you want him back
+            let st = app.state::<Arc<Shared>>();
+            if !st.visible.load(Ordering::Relaxed) {
+                apply_visibility(app, &st, true);
+            }
             let _ = app.emit_to("main", "tray", "summon");
         }))
         .plugin(tauri_plugin_store::Builder::default().build())
@@ -1782,6 +1794,7 @@ pub fn run() {
         .manage(pin::Pins::default())
         .invoke_handler(tauri::generate_handler![
             focus_me,
+            set_colours,
             installed_apps,
             work_out,
             typed_order,
@@ -1954,6 +1967,9 @@ pub fn run() {
                     win::make_frameless(h.0 as isize);
                 }
             }
+
+            // until his settings are read (main.ts → set_colours)
+            handle.set_theme(Some(tauri::Theme::Light));
 
             hotkeys::start(handle.clone());
 

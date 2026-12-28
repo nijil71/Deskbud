@@ -157,9 +157,9 @@ export function init(ctx: object) {
     const err = act === "explain";
     c.ui.say(err ? "Copied an error. Want me to explain it?" : "That's a long one. Want the short version?", {
       key: "fx-offer", ms: 9000, prio: c.PRIO.normal,
+      onClose: () => { nope[act] = (nope[act] ?? 0) + 1; localStorage.setItem("fx-nope", JSON.stringify(nope)); },
       buttons: [
         { label: err ? "Explain" : "Summarise", primary: true, fn: () => void emit("fx:open-text", { text: t, act }) },
-        { label: "Not now", fn: () => { nope[act] = (nope[act] ?? 0) + 1; localStorage.setItem("fx-nope", JSON.stringify(nope)); } },
       ],
     });
   });
@@ -171,9 +171,9 @@ export function init(ctx: object) {
     if (c.voice.mode === "quiet" || c.voice.inCall || c.buddy.hidden || c.ui.bubbleVisible) return;
     c.ui.say("Lots to read here. Want a summary of this page?", {
       key: "fx-page", ms: 8000, prio: c.PRIO.normal,
+      onClose: () => { nope.page = (nope.page ?? 0) + 1; localStorage.setItem("fx-nope", JSON.stringify(nope)); },
       buttons: [
         { label: "Summarise", primary: true, fn: () => { nope.page = 0; localStorage.setItem("fx-nope", JSON.stringify(nope)); void emit("fx:summarize-page", { hwnd: e.payload.hwnd }); } },
-        { label: "Not now", fn: () => { nope.page = (nope.page ?? 0) + 1; localStorage.setItem("fx-nope", JSON.stringify(nope)); } },
       ],
     });
   });
@@ -190,7 +190,7 @@ export function init(ctx: object) {
     c.ui.say(`<div class="shelf wh"></div>`, {
       html: true, ms: 60_000, key: "!writing", prio: c.PRIO.you, once: true,
       onShow: (el: HTMLElement) => { panel = el.querySelector(".wh"); if (panel) render(panel); },
-      buttons: [{ label: "Done", fn: () => { panel = null; } }],
+      buttons: [{ label: "Done" }], onHide: () => { panel = null; },
     });
   }
 

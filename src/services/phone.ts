@@ -84,7 +84,7 @@ export async function setupPhone(d: PhoneDeps) {
   const open = (target: string) => invoke<boolean>("shell_open", { target }).catch(() => false)
     .then((ok) => { if (!ok) ui.say("Couldn't open that 😕", { ms: 2500 }); });
   const copy = (text: string) => invoke("clip_set", { text }).then(() => ui.say("Copied 📋", { ms: 1800 }), () => ui.say("Another app is using the clipboard. Try again?", { ms: 3000 }));
-  const say = (html: string, buttons: { label: string; fn: () => void; primary?: boolean }[]) =>
+  const say = (html: string, buttons: { label: string; fn?: () => void; primary?: boolean }[]) =>
     ui.say(html, { html: true, ms: 0, prio: PRIO.you, once: true, buttons });
 
   function showFiles(files: PhoneIn[]) {
@@ -95,12 +95,12 @@ export async function setupPhone(d: PhoneDeps) {
       const f = files[0];
       const cap = f.caption ? `<br>“${esc(short(f.caption.replace(/\s+/g, " "), 80))}”` : "";
       say(`📱 From your phone: <b>${esc(short(f.name ?? niceName(last), 34))}</b> · ${fmtBytes(f.size ?? 0)}${cap}<br><small>In Downloads, and on my shelf</small>`,
-        [{ label: "Open", primary: true, fn: () => void open(last) }, reveal, { label: "OK", fn: () => {} }]);
+        [{ label: "Open", primary: true, fn: () => void open(last) }, reveal, { label: "OK" }]);
       return;
     }
     const photos = files.every((f) => f.image);
     say(`📱 ${files.length} ${photos ? "photos" : "files"} from your phone<br><small>In Downloads, and on my shelf</small>`,
-      [{ ...reveal, primary: true }, { label: "OK", fn: () => {} }]);
+      [{ ...reveal, primary: true }, { label: "OK" }]);
   }
 
   function showText(t: string) {
@@ -122,7 +122,7 @@ export async function setupPhone(d: PhoneDeps) {
         await saveNotes([{ id: uid(), text: short(t, 2000), color: "#fff4a8", ts: Date.now() }, ...(await loadNotes())]);
         b.play("holdNote", { text: short(t.replace(/\s+/g, " "), 40) }, { force: true });
       } },
-      { label: "OK", fn: () => {} },
+      { label: "OK" },
     ]);
   }
 

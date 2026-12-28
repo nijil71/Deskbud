@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseUsage, current, usageNudge, looseText, untilText, liveEstimate, type Usage } from "../src/services/devtools.ts";
+import { parseUsage, current, standing, usageNudge, looseText, untilText, liveEstimate, type Usage } from "../src/services/devtools.ts";
 
 const H = 3600_000;
 
@@ -16,8 +16,16 @@ test("plan usage: reads the host file, ignores junk", () => {
   assert.equal(meters.five, null);
 });
 
-test("plan usage: a window past its reset time counts as fresh", () => {
-  assert.deepEqual(current({ pct: 90, resetsAt: 10 }, 11), { pct: 0, resetsAt: 0 });
+test("plan usage: what's too old to be true any more isn't shown", () => {
+  const u: Usage = { at: H, five: { pct: 45, resetsAt: 3 * H }, week: { pct: 7, resetsAt: 100 * H }, cost: 1.5, context: 18 };
+  assert.deepEqual(standing(u, 2 * H), { five: u.five, week: u.week, cost: 1.5, context: 18 });
+  assert.deepEqual(standing(u, 4 * H), { five: null, week: u.week, cost: 1.5, context: 18 }, "reset, not 0% used");
+  assert.deepEqual(standing(u, 90 * H), { five: null, week: null, cost: null, context: null }, "days later");
+  assert.deepEqual(standing(null, H), { five: null, week: null, cost: null, context: null });
+});
+
+test("plan usage: a window past its reset time is unknown", () => {
+  assert.equal(current({ pct: 90, resetsAt: 10 }, 11), null);
   assert.deepEqual(current({ pct: 90, resetsAt: 10 }, 9), { pct: 90, resetsAt: 10 });
   assert.equal(current(null, 1), null);
 });

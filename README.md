@@ -40,7 +40,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 
 **Requirements:** Windows 10 or 11, 64-bit. Nothing else. The installer adds Microsoft WebView2 if your PC is missing it.
 
-**Updating:** it's automatic. When a new version is out, your buddy downloads it, checks it against the release's checksums, and installs it the next time you lock your PC or step away (or right away with **Update now**). Your settings and notes are kept. Prefer to do it yourself? Switch off Settings → App → Install updates automatically and he shows a **Download** button instead.
+**Updating:** it's automatic. When a new version is out, your buddy downloads it, checks it against the release's checksums, and installs it the next time you lock your PC or step away (or right away with right-click → **Update Deskbud**). Your settings and notes are kept. Prefer to do it yourself? Switch off Settings → App → Install updates automatically and he tells you about a new version once, with a **Download** button.
 
 ## Getting started
 

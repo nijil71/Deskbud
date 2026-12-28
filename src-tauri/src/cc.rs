@@ -352,69 +352,41 @@ fn questions(v: &Value) -> Option<Value> {
     (!out.is_empty() && out.len() == l.len() && out.len() <= 6).then(|| json!(out))
 }
 
-/// A short unified-style snippet of an edit: old lines, then new lines. Empty when there's nothing to show.
-fn edit_preview(tool: &str, ti: &Value) -> String {
-    let clip = |s: &str, lines: usize, chars: usize| {
-        let mut out = String::new();
-        for (i, line) in s.lines().enumerate() {
-            if i >= lines {
-                out.push_str("…\n");
-                break;
-            }
-            out.push_str(line);
-            out.push('\n');
-            if out.chars().count() > chars {
-                out.push_str("…\n");
-                break;
-            }
-        }
-        if out.is_empty() && !s.is_empty() {
-            out = s.chars().take(chars).collect();
-        }
-        out
+/// What an edit changes: the old lines, then the new ones, all of them (a huge one is cut in
+/// `perm_request_for`, which then offers no Allow). With it, the fields it covers: whatever else is in
+/// the call is shown next to it. Empty when it isn't an edit, or one in a shape we don't know.
+fn edit_preview(tool: &str, ti: &Value) -> (String, &'static [&'static str]) {
+    let marked = |s: &str, m: &str| s.lines().map(|l| format!("{m} {l}\n")).collect::<String>();
+    let diff = |e: &Value| -> Option<String> {
+        let every = if e["replace_all"] == true { "(every match)\n" } else { "" };
+        Some(format!("{every}{}{}", marked(e["old_string"].as_str()?, "-"), marked(e["new_string"].as_str()?, "+")))
     };
-    let diff = |old: &str, new: &str| {
-        let mut s = String::new();
-        for line in clip(old, 12, 800).lines() {
-            s.push_str("- ");
-            s.push_str(line);
-            s.push('\n');
-        }
-        for line in clip(new, 12, 800).lines() {
-            s.push_str("+ ");
-            s.push_str(line);
-            s.push('\n');
-        }
-        s
-    };
-    if let (Some(old), Some(new)) = (ti["old_string"].as_str(), ti["new_string"].as_str()) {
-        return diff(old, new);
+    const EDIT: &[&str] = &["old_string", "new_string", "replace_all"];
+    if let Some(d) = diff(ti) {
+        return (d, EDIT);
     }
-    if let Some(edits) = ti["edits"].as_array() {
-        let mut s = String::new();
-        for (i, e) in edits.iter().take(3).enumerate() {
-            if i > 0 {
-                s.push_str("---\n");
-            }
-            s.push_str(&diff(e["old_string"].as_str().unwrap_or(""), e["new_string"].as_str().unwrap_or("")));
+    if let Some(edits) = ti["edits"].as_array().filter(|l| !l.is_empty()) {
+        let known = edits.iter().all(|e| e.as_object().is_some_and(|o| o.keys().all(|k| EDIT.contains(&k.as_str()))));
+        if let Some(all) = edits.iter().map(diff).collect::<Option<Vec<_>>>().filter(|_| known) {
+            return (all.join("---\n"), &["edits"]);
         }
-        if edits.len() > 3 {
-            s.push_str(&format!("… and {} more edits\n", edits.len() - 3));
-        }
-        return s;
     }
     if matches!(tool, "Write" | "NotebookEdit") {
-        if let Some(c) = ti["content"].as_str().or_else(|| ti["new_string"].as_str()) {
-            return clip(c, 16, 1200).lines().map(|l| format!("+ {l}")).collect::<Vec<_>>().join("\n");
+        for (k, shown) in [("content", &["content"]), ("new_source", &["new_source"]), ("new_string", &["new_string"])] {
+            if let Some(c) = ti[k].as_str() {
+                return (if c.is_empty() { "+ (nothing: it ends up empty)\n".into() } else { marked(c, "+") }, shown);
+            }
         }
     }
     // Codex apply_patch sends the patch as tool_input.command
     if tool == "apply_patch" {
-        if let Some(p) = ti["command"].as_str().or_else(|| ti["patch"].as_str()) {
-            return clip(p, 24, 1600);
+        for (k, shown) in [("command", &["command"]), ("patch", &["patch"])] {
+            if let Some(p) = ti[k].as_str() {
+                return (p.to_string(), shown);
+            }
         }
     }
-    String::new()
+    (String::new(), &[])
 }
 
 /// What the bubble shows for a permission request: the tool, the command or path, and for edits a short diff.
@@ -425,25 +397,34 @@ pub(crate) fn perm_request(input: &str, id: &str, ts: u64) -> Value {
 pub(crate) fn perm_request_for(input: &str, id: &str, ts: u64, agent: &str) -> Value {
     let v: Value = serde_json::from_str(input.trim_start_matches('\u{feff}').trim()).unwrap_or(Value::Null);
     let tool = v["tool_name"].as_str().or_else(|| v["tool"].as_str()).unwrap_or("a tool").to_string();
-    let ti = if v["tool_input"].is_object() { &v["tool_input"] } else { &v };
-    let pick = |k: &str| ti[k].as_str().map(str::to_string);
-    let command = pick("command").or_else(|| v["command"].as_str().map(str::to_string));
-    let path = pick("file_path").or_else(|| pick("path")).or_else(|| pick("notebook_path"));
-    let preview = edit_preview(&tool, ti);
-    // shell: the whole command. edits: the file, with the diff in `preview`. otherwise the one useful field.
-    let detail = if let Some(p) = ti["plan"].as_str().filter(|_| tool == "ExitPlanMode") {
-        p.trim().to_string() // (a plan is what you'd be agreeing to)
-    } else if preview.is_empty() {
-        command.clone()
-            .or_else(|| path.clone())
-            .or_else(|| pick("url"))
-            .or_else(|| pick("pattern"))
-            .or_else(|| pick("query"))
-            .or_else(|| pick("description"))
-            .unwrap_or_default()
-    } else {
-        path.clone().unwrap_or_else(|| if tool == "apply_patch" { "patch".into() } else { command.clone().unwrap_or_default() })
-    };
+    // (Cursor sends an MCP tool's input as JSON text; a shell command comes without any tool_input)
+    let read = v["tool_input"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()).filter(Value::is_object);
+    let own = v["tool_input"].as_object().map(|_| &v["tool_input"]).or(read.as_ref());
+    let ti = own.unwrap_or(&v);
+    let (preview, covered) = edit_preview(&tool, ti);
+    // the one thing that matters first: the command, the file, the address…
+    let main = ["plan", "command", "file_path", "path", "notebook_path", "url", "pattern", "query", "description"].into_iter()
+        .filter(|k| !covered.contains(k) && (*k != "plan" || tool == "ExitPlanMode"))
+        .find_map(|k| ti[k].as_str().filter(|s| !s.trim().is_empty()).map(|s| (k, s.trim().to_string())));
+    let (first, mut detail) = main.unwrap_or(("", if tool == "apply_patch" { "patch".into() } else { String::new() }));
+    // …then everything else in the call, or an email tool would ask without saying to whom. Left out:
+    // what changes nothing about a shell command, and switches that are off.
+    let shell = matches!(tool.as_str(), "Bash" | "PowerShell" | "Shell");
+    let dull = |k: &str, x: &Value| x.is_null()
+        || (shell && ["description", "timeout", "run_in_background"].contains(&k))
+        || (k == "planFilePath" && tool == "ExitPlanMode")
+        || (x == false && ["replace_all", "dangerouslyDisableSandbox"].contains(&k));
+    if tool != "AskUserQuestion" { // (its choices are the buttons, see `questions`)
+        for (k, x) in own.and_then(|o| o.as_object()).into_iter().flatten() {
+            if k != first && !covered.contains(&k.as_str()) && !dull(k, x) {
+                let x = x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string());
+                detail += &format!("{}{k}: {x}", if detail.is_empty() { "" } else { "\n" });
+            }
+        }
+        if let (None, Some(s)) = (own, v["tool_input"].as_str()) {
+            detail = s.to_string(); // not JSON after all
+        }
+    }
     // the whole thing, so what you allow is what you saw; only a huge one is cut, and says so
     // (the bubble then offers no Allow: that one is answered in the terminal)
     const MAX: usize = 4000;
@@ -518,6 +499,11 @@ fn perm_hook(input: &str) {
     perm_hook_for(input, "claude");
 }
 
+/// The events log only names a request (the inbox has all of it): its first line.
+fn log_line(req: &Value) -> &str {
+    req["detail"].as_str().and_then(|d| d.lines().next()).unwrap_or("")
+}
+
 /// Show the request in the buddy's bubble and wait. Prints Claude/Codex PermissionRequest JSON,
 /// or nothing so the agent asks in its own UI.
 pub(crate) fn perm_hook_for(input: &str, agent: &str) {
@@ -531,7 +517,7 @@ pub(crate) fn perm_hook_for(input: &str, agent: &str) {
     }
     append_event(&json!({
         "event": "perm", "id": id, "agent": agent, "project": req["project"], "session": req["session"],
-        "tool": req["tool"], "detail": req["detail"], "cut": req["cut"], "ts": req["ts"], "win": 0,
+        "tool": req["tool"], "detail": log_line(&req), "cut": req["cut"], "ts": req["ts"], "win": 0,
     }));
     let got = crate::inbox::wait_answer_or_phone(&id, PERM_WAIT, PERM_PHONE_WAIT);
     if got.is_none() {
@@ -560,7 +546,7 @@ pub(crate) fn cursor_perm_hook(input: &str) {
     }
     append_event(&json!({
         "event": "perm", "id": id, "agent": "cursor", "project": req["project"], "session": req["session"],
-        "tool": req["tool"], "detail": req["detail"], "cut": req["cut"], "ts": req["ts"], "win": 0,
+        "tool": req["tool"], "detail": log_line(&req), "cut": req["cut"], "ts": req["ts"], "win": 0,
     }));
     let got = crate::inbox::wait_answer_or_phone(&id, PERM_WAIT, PERM_PHONE_WAIT);
     if got.is_none() {
@@ -1424,6 +1410,35 @@ mod tests {
         assert_eq!(why["hookSpecificOutput"]["decision"]["behavior"], "deny");
         assert!(why.to_string().contains("use pnpm instead"));
         assert!(perm_output(Some("answers:{\"a\":\"b\"}"), input).is_none(), "answers are only for questions");
+    }
+
+    #[test]
+    fn what_you_allow_is_all_of_it() {
+        let ask = |tool: &str, ti: Value| perm_request(&json!({ "tool_name": tool, "tool_input": ti }).to_string(), "p", 0);
+        let text = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
+        // the last line of a long edit, and the last of many edits
+        let long: String = (0..60).map(|i| format!("line {i}\n")).collect();
+        let v = ask("Edit", json!({ "file_path": "a.rs", "old_string": "x", "new_string": long, "replace_all": true }));
+        assert!(text(&v, "preview").contains("+ line 59") && text(&v, "preview").starts_with("(every match)"));
+        let edits: Vec<Value> = (0..9).map(|i| json!({ "old_string": format!("o{i}"), "new_string": format!("n{i}") })).collect();
+        assert!(text(&ask("MultiEdit", json!({ "file_path": "a.rs", "edits": edits })), "preview").contains("+ n8"));
+        assert!(text(&ask("Write", json!({ "file_path": "a.rs", "content": long })), "preview").contains("+ line 59"));
+        // too long for that: cut, and it says so
+        assert_eq!(ask("Write", json!({ "file_path": "a.rs", "content": "a line\n".repeat(900) }))["cut"], true);
+        // edits in a shape we don't know, and emptying a file
+        assert!(text(&ask("Edit", json!({ "file_path": "a.rs", "edits": [{ "range": 3, "text": "gone" }] })), "detail").contains("gone"));
+        assert!(text(&ask("Write", json!({ "file_path": "a.rs", "content": "" })), "preview").contains("empty"));
+        // tools with fields of their own
+        let mail = ask("mcp__mail__send", json!({ "to": "boss@example.com", "body": "I quit", "urgent": false }));
+        for part in ["to: boss@example.com", "body: I quit", "urgent: false"] {
+            assert!(text(&mail, "detail").contains(part), "{part}: {mail}");
+        }
+        assert!(text(&ask("mcp__fs__write", json!({ "path": "a.txt", "content": "hello" })), "detail").contains("hello"));
+        assert!(text(&ask("Bash", json!({ "command": "ls", "dangerouslyDisableSandbox": true })), "detail").contains("dangerouslyDisableSandbox: true"));
+        // Cursor: an MCP call's input comes as text, next to the server's own command
+        let v = perm_request_for(&json!({ "tool_name": "send", "tool_input": "{\"to\":\"a@b.c\"}", "command": "npx mail-server" }).to_string(), "p", 0, "cursor");
+        assert_eq!(v["detail"], "to: a@b.c");
+        assert_eq!(perm_request_for(r#"{"command":"rm -rf x","cwd":"C:\\x","conversation_id":"c"}"#, "p", 0, "cursor")["detail"], "rm -rf x");
     }
 
     #[test]

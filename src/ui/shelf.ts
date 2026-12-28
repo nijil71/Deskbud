@@ -189,10 +189,10 @@ export class Shelf {
       `<div class="shelf-row ${e.kind !== "held" ? "fresh" : ""}" data-i="${i}" title="${esc(e.path)}">${ic(e.dir ? "folder" : e.kind === "screenshot" ? "camera" : e.kind === "download" ? "download" : "note")}<span>${esc(short(baseName(e.path), 26))}${label(e)}</span><b class="shelf-x" title="Take off the shelf">×</b></div>`).join("");
     const more = list.length > 8 ? `<small>and ${list.length - 8} more (drag “All” to take everything)</small>` : "";
     const all = list.length > 1 ? `<div class="shelf-row shelf-all" data-i="all">${ic("box")}<span>All ${list.length}</span></div>` : "";
-    this.ui.say(`<div class="shelf"><small>Drag out to drop anywhere · click to open</small>${rows}${more}${all}</div>`, {
+    this.ui.say(`<div class="shelf"><small>Drag one out, or click to open it</small>${rows}${more}${all}</div>`, {
       html: true, ms: 0, key: "shelf", prio: PRIO.you, once: true, onShow: (el) => this.wireRows(el, list),
       buttons: [
-        { label: "Done", primary: true, fn: () => {} },
+        { label: "Done", primary: true },
         { label: "Clear", fn: () => { void this.done(this.list().map((e) => e.path), true).then(() => this.ui.say("Shelf cleared 🧹", { ms: 1800 })); } },
       ],
     });

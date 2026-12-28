@@ -2,7 +2,7 @@
 // Missing states fall back to idle. Paths stay inside the pack; SVG is sanitised.
 
 import { isSkinId, sanitizeSvg } from "./skins.ts";
-import { BUILTIN_CAST_IDS, DEFAULT_THUMB, builtinCast, findBuiltinCast } from "./builtin-chars.ts";
+import { BUILTIN_CAST_IDS, builtinCast, findBuiltinCast } from "./builtin-chars.ts";
 
 export const BUILTIN_CHARACTER = "builtin";
 export const CHAR_STATES = ["idle", "walk", "working", "happy", "sleep", "alert"] as const;
@@ -181,9 +181,10 @@ export function stateForAction(action: string, opts: { sleeping?: boolean; walki
 let custom: CharacterPack[] = [];
 
 export function customCharacters(): CharacterPack[] { return custom; }
+/** `thumb`: none for the default one, whose picture is drawn from the live rig (daycard.ts defaultFigure). */
 export function allCharacters(): { id: string; name: string; thumb?: string }[] {
   return [
-    { id: BUILTIN_CHARACTER, name: "Default", thumb: DEFAULT_THUMB },
+    { id: BUILTIN_CHARACTER, name: "Default" },
     ...builtinCast().map((c) => ({ id: c.id, name: c.name, thumb: c.states.idle?.src })),
     ...custom.map((c) => ({ id: c.id, name: c.name, thumb: c.states.idle?.src })),
   ];
