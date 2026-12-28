@@ -198,10 +198,19 @@ fn read_boxes(path: &str, more: f64) -> Result<Vec<OcrLine>, String> {
     Ok(lines)
 }
 
+/// Which wait for a snip is the newest. One you cancelled goes on waiting (Windows doesn't say you did), so the next
+/// snip ends it: otherwise both would take that one, and keep it twice.
+static SNIP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn begin_wait() -> impl Fn() -> bool {
+    let mine = SNIP.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    move || SNIP.load(std::sync::atomic::Ordering::SeqCst) == mine
+}
+
 /// Open the snipping overlay and wait (up to 90 s) until the snip is on the clipboard.
 /// The Snipping Tool also auto-saves every snip as a file. `keep_file`: leave it (you took a screenshot);
 /// otherwise it goes, we only wanted the clipboard copy.
 pub fn wait_for_snip(keep_file: bool) -> Result<(), String> {
+    let newest = begin_wait();
     crate::capture::remember_source();
     let seq = crate::win::clipboard_seq();
     let began = std::time::SystemTime::now();
@@ -211,6 +220,7 @@ pub fn wait_for_snip(keep_file: bool) -> Result<(), String> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(90) {
         std::thread::sleep(Duration::from_millis(250));
+        if !newest() { break; }
         // (text you copy meanwhile isn't the snip, and mustn't cost you a screenshot)
         if crate::win::clipboard_seq() != seq && crate::win::clipboard_has_image() {
             if !keep_file { std::thread::spawn(move || remove_saved_snip(&crate::win::screenshots_dir(), began, Duration::from_secs(6))); }
@@ -248,6 +258,14 @@ fn remove_saved_snip(dir: &Path, since: std::time::SystemTime, wait: Duration) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_snip_ends_the_wait_for_a_cancelled_one() {
+        let first = begin_wait();
+        assert!(first());
+        let second = begin_wait();
+        assert!(!first() && second());
+    }
 
     /// Renders "Hello Deskbud 42" with GDI+ via PowerShell, then reads it back.
     #[test]
