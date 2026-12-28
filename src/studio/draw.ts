@@ -1,5 +1,6 @@
 // Paint a capture onto a canvas: background, optional window bar, rounded shot, shadow, redactions.
 import { type Aspect, type Box, type Pad, type Radius, type Shadow, denormBox, layoutShot, radiusPx, shadowsFor } from "../services/capture.ts";
+import { type Mark, paintMarks, unit } from "./marks.ts";
 import { type BackdropId, type Rgb, type Trim, css, fieldOf, fillFor, luma } from "./backdrops.ts";
 
 export type RedactStyle = "ink" | "pixel";
@@ -22,6 +23,11 @@ export interface DrawOpts {
   /** the picture behind it: your wallpaper, or one you chose */
   behind: HTMLImageElement | null;
   trim: Trim | null;
+  /** arrows, words and the rest; `skip` is the one being typed */
+  marks: Mark[];
+  /** the picture is cut to a part of it: nothing may stick out */
+  cropped: boolean;
+  skip?: string;
   scale?: number;
 }
 
@@ -97,6 +103,18 @@ function pixelate(ctx: CanvasRenderingContext2D, x: number, y: number, w: number
   ctx.imageSmoothingEnabled = true;
 }
 
+/** The marks, over a painted picture. On their own, so that dragging one doesn't paint everything again. */
+export function drawMarks(ctx: CanvasRenderingContext2D, lay: ReturnType<typeof layoutShot>, opts: DrawOpts) {
+  if (!opts.marks.length) return;
+  const k = opts.scale ?? 1, { cardX: x, cardY: y, cardW: w, cardH: h, imgX, imgY } = lay;
+  const card = (c: CanvasRenderingContext2D) => roundRect(c, x - imgX, y - imgY, w, h, radiusPx(opts.radius, w, h));
+  ctx.save();
+  ctx.setTransform(k, 0, 0, k, imgX * k, imgY * k);
+  if (opts.cropped) { card(ctx); ctx.clip(); }
+  paintMarks(ctx, opts.marks, { u: unit(lay.imgW, lay.imgH), dark: (opts.look?.light ?? 1) < 0.4, k, card, area: { x: x - imgX, y: y - imgY, w, h }, skip: opts.skip });
+  ctx.restore();
+}
+
 export function drawStudio(canvas: HTMLCanvasElement, img: CanvasImageSource, imgW: number, imgH: number, opts: DrawOpts) {
   const scale = opts.scale ?? 1;
   const lay = layoutShot(imgW, imgH, opts.pad, opts.aspect, opts.frame, opts.trim);
@@ -169,6 +187,7 @@ export function drawStudio(canvas: HTMLCanvasElement, img: CanvasImageSource, im
     ctx.stroke();
     ctx.restore();
   }
+  drawMarks(ctx, lay, opts);
 
   return lay;
 }

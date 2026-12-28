@@ -72,7 +72,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **A shelf for files.** Drop files on him to hold them, then drag them back out onto any folder, email or chat when you need them.
 - **Convert files.** Images, audio, video and documents. The original is never overwritten.
 - **Copy text from anything.** Select an area of the screen and its text goes to your clipboard. Works offline.
-- **Capture Studio.** Your last snips on a nice background, with passwords, keys and emails covered before you share them. All on this PC.
+- **Capture Studio.** Mark up your last snips with arrows, text and numbered steps, crop them, put them on a nice background, and cover passwords, keys and emails before you share them. All on this PC.
 - **Save videos.** Copy a YouTube, Vimeo, X, Instagram, TikTok or Reddit link and he offers to save the video or an MP3.
 - **Smart clipboard.** Copy a login token and he tells you when it expires; a timestamp, and you see it in your time; a colour code, and you get a swatch; minified JSON, and one click prettifies it.
 - **Sticky notes, clipboard history and a quick launcher.**

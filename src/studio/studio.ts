@@ -5,13 +5,18 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { icon } from "../shared/icons";
 import {
-  coversForLine, dragToNorm, exportScale, findSecretsInLines, inflateBox, joinCovers, layoutShot, smartName,
+  clampBox, coversForLine, exportScale, findSecretsInLines, inflateBox, joinCovers, layoutShot, smartName,
   type Aspect, type Box, type CaptureMeta, type OcrWord, type Pad, type Radius, type Shadow,
 } from "../services/capture";
 import { BACKDROPS, evenTrim, huesOf, luma, type BackdropId, type Trim } from "./backdrops";
-import { drawStudio, paintBackdrop, type DrawOpts, type RedactStyle } from "./draw";
+import { drawMarks, drawStudio, paintBackdrop, type DrawOpts, type RedactStyle } from "./draw";
+import { boundsOf, COLORS, fitText, FONT, fontOf, gripsOf, hit, inkOn, moved, pulled, straight, unit, visibleText, type Grip, type Mark, type MarkTool, type Size } from "./marks";
 
 interface OcrLine { text: string; words: OcrWord[] }
+type Tool = MarkTool | "cover" | "crop";
+interface Rect { x: number; y: number; w: number; h: number }
+/** everything you did to a picture */
+interface Work { redacts: Redact[]; marks: Mark[]; crop: Rect | null }
 interface Redact { id: string; box: Box; on: boolean; label: string; manual?: boolean }
 
 const preview = new URLSearchParams(location.search).get("preview") === "1";
@@ -30,9 +35,14 @@ let thumbs = new Map<string, string>();
 /** what was read in the picture, once for each reading */
 let reads: OcrLine[][] = [];
 let redacts: Redact[] = [];
-let undo: Redact[][] = [];
+let marks: Mark[] = [];
+/** the part of the picture that's kept, in its pixels; null: all of it */
+let crop: Rect | null = null;
+let undo: Work[] = [];
+let redo: Work[] = [];
+/** what you did to the other pictures, for as long as the window is open */
+const work = new Map<string, Work & { undo: Work[]; redo: Work[] }>();
 let imgView = { x: 0, y: 0, w: 0, h: 0 };
-let drag: { x: number; y: number } | null = null;
 /** what the last Auto-redact, Copy or Save came to */
 let told = { redact: "", out: "" };
 /** which opening of a picture this is: whatever comes back for an earlier one is dropped */
@@ -49,7 +59,7 @@ function say(where: "redact" | "out", text: string) {
 
 const opts: DrawOpts = {
   backdrop: "glow", color: "#f4b183", pad: "m", radius: 16, shadow: "soft", aspect: "auto", frame: false,
-  redacts: [], redactStyle: "ink", look: null, behind: null, trim: null, scale: 1,
+  redacts: [], redactStyle: "ink", look: null, behind: null, trim: null, marks: [], cropped: false, scale: 1,
 };
 /** "Even edges" is on, and what it would do to this picture (null: nothing) */
 let even = true;
@@ -58,11 +68,19 @@ let canEven: Trim | null = null;
 let wallpaper: HTMLImageElement | null = null;
 let chosen: HTMLImageElement | null = null;
 
+/** the tool in your hand, its colours (a highlighter has its own) and size */
+let tool: Tool = "arrow";
+let inks = { mark: COLORS[0].id, hi: COLORS[1].id };
+let size: Size = 2;
+/** the mark you picked up, and the part to keep while you choose it */
+let sel = "";
+let cropping: Rect | null = null;
+
 // The look you left is the look the next picture gets.
 const LOOK = "deskbud.studio.look";
 function keepLook() {
   const { backdrop, color, pad, radius, shadow, aspect, frame } = opts;
-  try { localStorage.setItem(LOOK, JSON.stringify({ backdrop, color, pad, radius, shadow, aspect, frame, even })); } catch { /* (then it's the usual one next time) */ }
+  try { localStorage.setItem(LOOK, JSON.stringify({ backdrop, color, pad, radius, shadow, aspect, frame, even, inks, size })); } catch { /* (then it's the usual one next time) */ }
 }
 function recallLook() {
   try {
@@ -77,6 +95,9 @@ function recallLook() {
     opts.aspect = one<Aspect>(l.aspect, ["auto", "16:9", "4:3", "1:1", "4:5"], "auto");
     opts.frame = l.frame === true;
     even = l.even !== false;
+    const ids = COLORS.map((c) => c.id);
+    inks = { mark: one(l.inks?.mark, ids, inks.mark), hi: one(l.inks?.hi, ids, inks.hi) };
+    size = one<Size>(l.size, [1, 2, 3], 2);
   } catch { /* the usual look */ }
 }
 
@@ -146,14 +167,14 @@ function renderSide() {
   side.innerHTML = `<div class="side-scroll">
     <section class="group"><h2>Hide private info</h2>
       <button class="btn wide" id="auto" ${has ? "" : "disabled"}>${icon("eyeOff")} Find and cover it</button>
-      <p class="hint">Finds passwords, keys, emails and phone numbers. Or drag on the picture to cover anything yourself.</p>
+      <p class="hint">Finds passwords, keys, emails and phone numbers. Or take <b>Cover</b> above the picture and drag over anything.</p>
       <p class="hint say" id="say-redact" role="status" ${told.redact ? "" : "hidden"}>${esc(told.redact)}</p>
       ${redacts.length ? `<div class="hits" role="group" aria-label="Covered">${redacts.map((r) =>
         `<label class="hit"><input type="checkbox" data-rid="${r.id}" ${r.on ? "checked" : ""}><span title="${esc(r.label)}">${esc(r.label)}</span></label>`).join("")}</div>
       <div class="set"><span id="l-rs">Cover with</span><div class="pills" role="group" aria-labelledby="l-rs">
         <button type="button" class="pill${opts.redactStyle === "ink" ? " on" : ""}" data-rs="ink" aria-pressed="${opts.redactStyle === "ink"}">Solid</button>
         <button type="button" class="pill${opts.redactStyle === "pixel" ? " on" : ""}" data-rs="pixel" aria-pressed="${opts.redactStyle === "pixel"}" title="Solid hides better">Pixels</button></div></div>` : ""}
-      ${redacts.length || undo.length ? `<div class="links"><button id="undo" ${undo.length ? "" : "disabled"}>Undo</button><button id="clear" ${redacts.length ? "" : "disabled"}>Uncover all</button></div>` : ""}
+      ${redacts.length ? `<div class="links"><button id="clear">Uncover all</button></div>` : ""}
     </section>
     <section class="group"><h2>Background</h2>
       ${BACKDROPS.map((g) => `<h3>${g.group}</h3><div class="swatches" role="group" aria-label="${g.group}">${g.items.filter((b) => b.id !== "wallpaper" || wallpaper).map((b) =>
@@ -173,6 +194,8 @@ function renderSide() {
     <div class="side-out">
       <button class="btn primary" id="copy" ${has ? "" : "disabled"}>${copySwap()} Copy</button>
       <button class="btn" id="save" ${has ? "" : "disabled"}>${icon("download")} Save</button>
+      <button class="btn quiet" id="words" ${has ? "" : "disabled"}>${icon("letterT")} Copy text</button>
+      <button class="btn quiet" id="out" ${has ? "" : "disabled"} title="Hold it and drag the picture into a chat, an email or a folder">${icon("external")} Drag out</button>
       <p class="hint say" id="say-out" role="status" ${told.out ? "" : "hidden"}>${esc(told.out)}</p>
     </div>`;
 
@@ -197,35 +220,51 @@ function renderSide() {
   $<HTMLDetailsElement>("#more").ontoggle = (e) => { more = (e.target as HTMLDetailsElement).open; };
   side.querySelectorAll<HTMLButtonElement>("[data-rs]").forEach((b) => b.onclick = () => { opts.redactStyle = b.dataset.rs as RedactStyle; paint(); renderSide(); });
   $("#auto").onclick = () => void autoRedact();
-  const back = $("#undo"), clear = $("#clear");
-  if (back) back.onclick = () => { const prev = undo.pop(); if (prev) { redacts = prev; paint(); renderSide(); } };
+  const clear = $("#clear");
   if (clear) clear.onclick = () => { pushUndo(); redacts = []; told.redact = ""; paint(); renderSide(); };
   $("#copy").onclick = () => void copyPng($("#copy"));
   $("#save").onclick = () => void savePng();
+  $("#words").onclick = () => void copyWords();
+  wireOut($("#out"));
   side.querySelectorAll<HTMLInputElement>("[data-rid]").forEach((c) => c.onchange = () => {
     const r = redacts.find((x) => x.id === c.dataset.rid);
-    if (r) { r.on = c.checked; paint(); renderSide(); }
+    if (r) { pushUndo(); r.on = c.checked; paint(); renderSide(); }
   });
 }
 
-function pushUndo() { undo.push(redacts.map((r) => ({ ...r, box: { ...r.box } }))); }
+const now = (): Work => structuredClone({ redacts, marks, crop });
+function pushUndo() { undo.push(now()); if (undo.length > 100) undo.shift(); redo = []; renderTools(); }
+function step(from: Work[], to: Work[]) {
+  const w = from.pop();
+  if (!w) return;
+  to.push(now());
+  ({ redacts, marks, crop } = w);
+  sel = ""; cropping = null;
+  if (tool === "crop") tool = "arrow";
+  paint(); renderSide();
+}
 
 function paint() {
   if (!image || !current) {
     canvas.hidden = true;
     empty.hidden = false;
+    renderTools(); renderOver();
     return;
   }
   empty.hidden = true;
   canvas.hidden = false;
   opts.redacts = redacts;
-  opts.trim = even ? canEven : null;
+  // (what's cut away is cut like uneven space is, with nothing put back)
+  opts.cropped = !!crop && !cropping;
+  opts.trim = cropping ? null : crop ? { l: crop.x, t: crop.y, r: current.w - crop.x - crop.w, b: current.h - crop.y - crop.h, m: 0, color: opts.look?.top ?? [240, 238, 234] } : even ? canEven : null;
+  opts.marks = marks;
   opts.behind = opts.backdrop === "wallpaper" ? wallpaper : opts.backdrop === "picture" ? chosen : null;
   const lay = drawStudio(canvas, image, current.w, current.h, { ...opts, scale: 1 });
   const rect = canvas.getBoundingClientRect();
   const sx = rect.width / lay.canvasW;
   const sy = rect.height / lay.canvasH;
   imgView = { x: rect.left + lay.imgX * sx, y: rect.top + lay.imgY * sy, w: lay.imgW * sx, h: lay.imgH * sy };
+  renderTools(); renderOver();
 }
 
 function renderTray() {
@@ -250,7 +289,7 @@ function renderTray() {
       if (!b.dataset.sure) { b.dataset.sure = "1"; b.textContent = `Delete all ${captures.length}?`; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = "Delete all"; } }, 3000); return; }
       if (!preview) await invoke("capture_clear").catch(() => {});
       captures = []; thumbs.forEach((u) => URL.revokeObjectURL(u)); thumbs.clear();
-      turn++; current = null; image = null; opts.look = null; canEven = null; redacts = []; undo = []; told = { redact: "", out: "" };
+      turn++; current = null; image = null; opts.look = null; canEven = null; work.clear(); redacts = []; marks = []; crop = null; undo = []; redo = []; told = { redact: "", out: "" };
       renderTray(); renderSide(); paint();
     };
   }
@@ -284,7 +323,10 @@ async function trayAct(id: string, act: string, el: HTMLElement) {
     }
     if (!preview) await invoke("capture_delete", { id }).catch(() => {});
     captures = captures.filter((c) => c.id !== id);
+    if (current?.id === id) image = null; // (nothing of it to remember)
+    work.delete(id);
     thumbs.delete(id);
+    if (current?.id === id) { redacts = []; marks = []; crop = null; undo = []; redo = []; }
     if (current?.id === id) { current = captures[0] ?? null; if (current) await openCapture(current.id); else { image = null; paint(); } }
     renderTray();
   }
@@ -309,11 +351,13 @@ async function openCapture(id: string) {
     img = await load(await loadBytes(id));
   } catch (e) { if (my === turn) say("out", why(e)); return; }
   if (my !== turn) return; // another one was opened meanwhile
+  if (current && image) work.set(current.id, { redacts, marks, crop, undo, redo });
   image = img;
   readShot(img);
   current = { ...meta, w: img.naturalWidth, h: img.naturalHeight };
-  redacts = [];
-  undo = [];
+  ({ redacts, marks, crop, undo, redo } = work.get(id) ?? { redacts: [], marks: [], crop: null, undo: [], redo: [] });
+  sel = ""; cropping = null;
+  if (tool === "crop") tool = "arrow";
   told = { redact: "", out: "" };
   if (!preview) reads = [];
   renderTray();
@@ -354,19 +398,25 @@ async function addBlob(blob: Blob, app = "dropped") {
   await refresh(meta.id);
 }
 
+/** Read the picture, once. False when another one was opened meanwhile. */
+async function read(): Promise<boolean> {
+  const my = turn;
+  if (preview || reads.length || !current) return true;
+  const got = await invoke<OcrLine[][]>("ocr_boxes", { id: current.id });
+  if (my !== turn) return false;
+  reads = got;
+  return true;
+}
+
 async function autoRedact() {
   if (!current) return;
   const my = turn;
-  if (!preview) {
-    say("redact", "Reading the picture…");
-    try {
-      const got = await invoke<OcrLine[][]>("ocr_boxes", { id: current.id });
-      if (my !== turn) return; // that was for the picture you had open before
-      reads = got;
-    } catch (e) {
-      if (my === turn) say("redact", `${why(e)}. Nothing new is covered.`);
-      return;
-    }
+  if (!preview) say("redact", "Reading the picture…");
+  try {
+    if (!await read()) return; // that was for the picture you had open before
+  } catch (e) {
+    if (my === turn) say("redact", `${why(e)}. Nothing new is covered.`);
+    return;
   }
   const found: Redact[] = joinCovers(reads.flatMap((lines) => {
     const secrets = findSecretsInLines(lines.map((l) => l.text));
@@ -384,6 +434,7 @@ async function autoRedact() {
 
 async function exportPng(): Promise<{ blob: Blob; bytes: Uint8Array }> {
   if (!image || !current) throw new Error("nothing to export");
+  settle();
   const out = document.createElement("canvas");
   const scale = exportScale(layoutShot(current.w, current.h, opts.pad, opts.aspect, opts.frame, opts.trim));
   drawStudio(out, image, current.w, current.h, { ...opts, redacts, scale });
@@ -402,6 +453,48 @@ async function copyPng(btn: HTMLElement) {
     flashCopied(btn);
     say("out", "Copied");
   } catch (e) { say("out", `Couldn't copy it. ${why(e)}.`); }
+}
+
+/** The words in it, without the ones you covered or cut away. */
+async function copyWords() {
+  if (!current) return;
+  const my = turn, cw = current.w, ch = current.h;
+  settle();
+  say("out", "Reading the picture…");
+  try {
+    if (!await read()) return;
+    const best = reads.reduce<OcrLine[]>((a, b) => (b.map((l) => l.text).join("").length > a.map((l) => l.text).join("").length ? b : a), []);
+    const text = visibleText(best, redacts.filter((r) => r.on).map((r) => r.box), crop && { x: crop.x / cw, y: crop.y / ch, w: crop.w / cw, h: crop.h / ch });
+    if (!text) { say("out", "I couldn't read any text in this picture."); return; }
+    if (preview) await navigator.clipboard.writeText(text); else await invoke("clip_set", { text });
+    if (my === turn) say("out", "Copied the text");
+  } catch (e) { if (my === turn) say("out", `Couldn't copy the text. ${why(e)}.`); }
+}
+
+/** The finished picture is on its way into another app: dropping it back here does nothing. */
+let goingOut = false;
+/** Hold the button and drag: the picture is made as you press, and Windows takes over once you move. */
+function wireOut(btn: HTMLElement) {
+  btn.onpointerdown = (e) => {
+    if (e.button || !current || goingOut) return;
+    const name = current.name.replace(/\.png$/i, "") + "-studio.png", made = exportPng(), x = e.clientX, y = e.clientY;
+    made.catch(() => {});
+    btn.setPointerCapture(e.pointerId);
+    let held = true, going = false;
+    btn.onpointerup = btn.onpointercancel = () => { held = false; btn.onpointermove = null; if (!going) say("out", "Hold it and drag the picture into a chat, an email or a folder."); };
+    btn.onpointermove = async (m) => {
+      if (going || Math.hypot(m.clientX - x, m.clientY - y) < 5) return;
+      going = true;
+      try {
+        const { bytes } = await made;
+        if (!held) { say("out", "Hold it a moment longer, then drag."); return; }
+        if (preview) return;
+        goingOut = true;
+        if (await invoke<boolean>("studio_drag", bytes, { headers: { name } })) say("out", "Dropped it there");
+      } catch (err) { say("out", `Couldn't drag it. ${why(err)}.`); }
+      finally { btn.onpointermove = null; setTimeout(() => { goingOut = false; }, 200); }
+    };
+  };
 }
 
 async function savePng() {
@@ -434,7 +527,7 @@ function wireDrop() {
     const file = [...(files ?? [])].find((f) => f.type.startsWith("image/"));
     if (file) await addBlob(file).catch((e) => say("out", why(e)));
   };
-  document.addEventListener("drop", (e) => { e.preventDefault(); void take(e.dataTransfer?.files ?? null); });
+  document.addEventListener("drop", (e) => { e.preventDefault(); if (!goingOut) void take(e.dataTransfer?.files ?? null); });
   document.addEventListener("paste", (e) => {
     const item = [...(e.clipboardData?.items ?? [])].find((i) => i.type.startsWith("image/"));
     const file = item?.getAsFile();
@@ -442,35 +535,303 @@ function wireDrop() {
   });
 }
 
-function wireCanvas() {
-  canvas.addEventListener("pointerdown", (e) => {
-    if (!current) return;
-    canvas.setPointerCapture(e.pointerId);
-    drag = { x: e.clientX, y: e.clientY };
+const TOOLS: { id: Tool; name: string; key: string; icon: string; how: string }[] = [
+  { id: "arrow", name: "Arrow", key: "A", icon: "arrow", how: "Drag to point at something" },
+  { id: "box", name: "Box", key: "R", icon: "square", how: "Drag around something" },
+  { id: "pen", name: "Pen", key: "P", icon: "scribble", how: "Draw anything" },
+  { id: "hi", name: "Highlight", key: "H", icon: "highlighter", how: "Drag over words" },
+  { id: "text", name: "Text", key: "T", icon: "letterT", how: "Click where it goes" },
+  { id: "num", name: "Numbers", key: "N", icon: "one", how: "Click each step" },
+  { id: "spot", name: "Spotlight", key: "S", icon: "spot", how: "Drag over what matters, the rest gets dark" },
+  { id: "cover", name: "Cover", key: "B", icon: "eyeOff", how: "Drag over what nobody should see" },
+  { id: "crop", name: "Crop", key: "C", icon: "crop", how: "Drag over the part to keep" },
+];
+const toolsEl = $("#tools");
+const board = $("#board");
+const over = $("#over");
+/** the words being typed: an existing text, or a new one */
+let typing: { m: Mark; fresh: boolean } | null = null;
+
+/** Marks and covers alike, as things to pick up. */
+const things = (): Mark[] => {
+  if (!current) return [];
+  const { w, h } = current;
+  return [...redacts.filter((r) => r.on).map((r): Mark => ({ id: r.id, t: "cover", x: r.box.x * w, y: r.box.y * h, w: r.box.w * w, h: r.box.h * h, color: "", size: 1 })), ...marks];
+};
+const picked = () => things().find((m) => m.id === sel);
+function put(m: Mark) {
+  if (m.t !== "cover") { marks = marks.map((x) => (x.id === m.id ? m : x)); return; }
+  const { w, h } = current!;
+  redacts = redacts.map((r) => (r.id === m.id ? { ...r, box: clampBox({ x: m.x / w, y: m.y / h, w: m.w / w, h: m.h / h }) } : r));
+}
+const U = () => (current ? unit(current.w, current.h) : 1);
+const fit = (m: Mark) => fitText(canvas.getContext("2d")!, m, U());
+let count = 0;
+const newId = () => `k${Date.now()}-${count++}`;
+
+const colored = (t: Tool | Mark["t"]) => t !== "spot" && t !== "cover" && t !== "crop";
+const sized = (t: Tool | Mark["t"]) => colored(t) && t !== "hi";
+
+function renderTools() {
+  const at = document.activeElement as HTMLElement | null, d = toolsEl.contains(at) ? at!.dataset : {};
+  const key = d.tool ? `[data-tool="${d.tool}"]` : d.ink ? `[data-ink="${d.ink}"]` : d.size ? `[data-size="${d.size}"]` : d.do ? `[data-do="${d.do}"]` : "";
+  const m = picked(), kind = m?.t ?? tool, def = TOOLS.find((t) => t.id === tool)!, off = image ? "" : "disabled";
+  const ink = m?.color || inks[kind === "hi" ? "hi" : "mark"], sz = m?.size ?? size;
+  toolsEl.innerHTML = `<div class="bar main" role="toolbar" aria-label="Mark up the picture">${TOOLS.map((t) =>
+    `${t.id === "cover" ? `<span class="gap"></span>` : ""}<button type="button" class="tool${tool === t.id ? " on" : ""}" data-tool="${t.id}" title="${t.name} (${t.key})" aria-label="${t.name}" aria-pressed="${tool === t.id}" ${off}>${icon(t.icon)}</button>`).join("")}
+    <span class="gap"></span>
+    <button type="button" class="tool" data-do="undo" title="Undo (Ctrl+Z)" aria-label="Undo" ${undo.length ? "" : "disabled"}>${icon("undo")}</button>
+    <button type="button" class="tool" data-do="redo" title="Redo (Ctrl+Y)" aria-label="Redo" ${redo.length ? "" : "disabled"}>${icon("redo")}</button></div>
+  <div class="bar how">${!image ? "" : `${m ? "" : `<span>${def.how}</span>`}
+    ${colored(kind) ? `<span class="set-of" role="group" aria-label="Colour">${COLORS.map((c) => `<button type="button" class="ink${c.id === ink ? " on" : ""}" data-ink="${c.id}" title="${c.name}" aria-label="${c.name}" aria-pressed="${c.id === ink}"><i style="background:${c.id}"></i></button>`).join("")}</span>` : ""}
+    ${sized(kind) ? `<span class="set-of" role="group" aria-label="Size">${([1, 2, 3] as Size[]).map((s) => `<button type="button" class="size${s === sz ? " on" : ""}" data-size="${s}" title="${["Small", "Medium", "Large"][s - 1]}" aria-label="${["Small", "Medium", "Large"][s - 1]}" aria-pressed="${s === sz}"><i style="width:${3 + s * 3}px;height:${3 + s * 3}px"></i></button>`).join("")}</span>` : ""}
+    ${m ? `<button type="button" class="plain" data-do="del">${icon("trash")} Delete</button>` : ""}
+    ${cropping ? `<button type="button" class="plain" data-do="whole">Whole picture</button><button type="button" class="plain go" data-do="crop">Done</button>` : ""}`}</div>`;
+  if (key) toolsEl.querySelector<HTMLElement>(key)?.focus();
+}
+
+/** What you picked up, with grips to pull, or the part to keep: over the picture, never in it. */
+function renderOver(draft?: Mark) {
+  over.querySelectorAll(".sel, .grip, .keep").forEach((e) => e.remove());
+  if (!current || !image || typing) return;
+  const b = board.getBoundingClientRect(), k = imgView.w / current.w;
+  const px = (x: number, y: number) => [imgView.x - b.left + x * k, imgView.y - b.top + y * k];
+  const add = (cls: string, x: number, y: number, w?: number, h?: number) => {
+    const e = document.createElement("div"), [l, t] = px(x, y);
+    e.className = cls; e.style.left = `${l}px`; e.style.top = `${t}px`;
+    if (w !== undefined) { e.style.width = `${w * k}px`; e.style.height = `${h! * k}px`; }
+    over.append(e);
+  };
+  const m: Mark | undefined = cropping ? asMark(cropping) : draft ?? picked();
+  if (!m) return;
+  const r = boundsOf(m, U());
+  if (cropping) add("keep", r.x, r.y, r.w, r.h);
+  else if (m.t !== "arrow") { const p = 4 / k; add("sel", r.x - p, r.y - p, r.w + 2 * p, r.h + 2 * p); }
+  if (!draft) for (const g of gripsOf(m, U())) add("grip", g.x, g.y);
+}
+const asMark = (r: Rect): Mark => ({ ...r, id: "crop", t: "box", color: "", size: 1 });
+
+function take(t: Tool) {
+  settle();
+  if (!image || !current) return;
+  sel = "";
+  tool = t;
+  if (t === "crop") cropping = crop ? { ...crop } : { x: 0, y: 0, w: current.w, h: current.h };
+  paint();
+}
+
+/** Finish what's half done: the words you're typing, the part you're choosing. */
+function settle() {
+  typed();
+  if (!cropping || !current) return;
+  const c = cropping, all = c.x <= 0 && c.y <= 0 && c.w >= current.w && c.h >= current.h, next = all ? null : c;
+  if (JSON.stringify(next) !== JSON.stringify(crop)) { pushUndo(); crop = next; }
+  cropping = null;
+  tool = "arrow";
+  paint();
+}
+
+function drop() {
+  if (!sel) return;
+  pushUndo();
+  marks = marks.filter((m) => m.id !== sel); redacts = redacts.filter((r) => r.id !== sel);
+  sel = "";
+  paint(); renderSide();
+}
+
+function restyle(change: { color?: string; size?: Size }) {
+  const m = picked();
+  if (typing) { typing.m = fit({ ...typing.m, ...change }); layType(); }
+  else if (m && m.t !== "cover") { pushUndo(); const next = { ...m, ...change }; put(m.t === "text" ? fit(next) : next); }
+  if (change.color) inks[(typing?.m ?? m)?.t === "hi" || !m && !typing && tool === "hi" ? "hi" : "mark"] = change.color;
+  if (change.size) size = change.size;
+  keepLook(); paint();
+}
+
+function layType() {
+  const el = document.querySelector<HTMLTextAreaElement>("#type");
+  if (!typing || !el || !current) return;
+  const b = board.getBoundingClientRect(), k = imgView.w / current.w, m = typing.m, f = fontOf(m, U()) * k, edge = inkOn(m.color);
+  Object.assign(el.style, {
+    left: `${imgView.x - b.left + m.x * k}px`, top: `${imgView.y - b.top + m.y * k}px`, width: `${Math.max(m.w * k + f * 0.4, f * 1.5)}px`, height: `${m.h * k}px`,
+    font: `700 ${f}px/1.25 ${FONT}`, color: m.color, caretColor: m.color, webkitTextStroke: "", textShadow: `0 0 ${f * 0.12}px ${edge}, 0 0 ${f * 0.12}px ${edge}, 0 0 ${f * 0.06}px ${edge}`,
   });
-  // what you're about to cover, while you drag
-  const mark = document.createElement("div");
-  mark.className = "mark"; mark.hidden = true;
-  $("#stage").appendChild(mark);
-  canvas.addEventListener("pointermove", (e) => {
-    if (!drag) return;
-    const s = $("#stage").getBoundingClientRect(), v = imgView;
-    const cx = (x: number) => Math.min(v.x + v.w, Math.max(v.x, x)), cy = (y: number) => Math.min(v.y + v.h, Math.max(v.y, y));
-    const x0 = cx(Math.min(drag.x, e.clientX)), x1 = cx(Math.max(drag.x, e.clientX)), y0 = cy(Math.min(drag.y, e.clientY)), y1 = cy(Math.max(drag.y, e.clientY));
-    Object.assign(mark.style, { left: `${x0 - s.left}px`, top: `${y0 - s.top}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
-    mark.hidden = false;
-  });
-  canvas.addEventListener("pointercancel", () => { drag = null; mark.hidden = true; });
-  canvas.addEventListener("pointerup", (e) => {
-    mark.hidden = true;
-    if (!drag || !current) { drag = null; return; }
-    const box = dragToNorm(drag.x, drag.y, e.clientX, e.clientY, imgView);
-    drag = null;
-    if (!box) return;
+}
+
+function type(m: Mark, fresh: boolean) {
+  typing = { m: fit(m), fresh };
+  opts.skip = m.id;
+  sel = "";
+  paint();
+  const el = document.createElement("textarea");
+  el.id = "type"; el.value = m.text ?? ""; el.rows = 1; el.spellcheck = false; el.setAttribute("aria-label", "Text on the picture");
+  el.oninput = () => { if (typing) { typing.m = fit({ ...typing.m, text: el.value }); layType(); } };
+  el.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.isComposing) return;
+    if (e.key === "Enter" && !e.shiftKey || e.key === "Escape") { e.preventDefault(); typed(); }
+  };
+  over.append(el);
+  layType();
+  el.focus();
+}
+
+/** The words are in. Empty ones are gone. */
+function typed() {
+  if (!typing) return;
+  const { m, fresh } = typing, text = (m.text ?? "").replace(/\s+$/, ""), was = marks.find((x) => x.id === m.id);
+  typing = null;
+  opts.skip = undefined;
+  document.querySelector("#type")?.remove();
+  if (text && (fresh || JSON.stringify(was) !== JSON.stringify(m))) {
     pushUndo();
-    redacts.push({ id: `m${Date.now()}`, box, on: true, label: "Covered by hand", manual: true });
+    if (fresh) marks = [...marks, fit({ ...m, text })]; else put(fit({ ...m, text }));
+    sel = m.id; // (still in your hand: move it, or give it another colour)
+  } else if (!text && !fresh) { pushUndo(); marks = marks.filter((x) => x.id !== m.id); }
+  paint();
+}
+
+function wireCanvas() {
+  toolsEl.addEventListener("pointerdown", (e) => { if (typing) e.preventDefault(); }); // (the words keep the keyboard while you pick their colour)
+  toolsEl.onclick = (e) => {
+    const d = (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset;
+    if (!d) return;
+    if (d.tool) take(d.tool as Tool);
+    else if (d.ink) restyle({ color: d.ink });
+    else if (d.size) restyle({ size: Number(d.size) as Size });
+    else if (d.do === "undo") { typed(); step(undo, redo); }
+    else if (d.do === "redo") { typed(); step(redo, undo); }
+    else if (d.do === "del") drop();
+    else if (d.do === "crop") settle();
+    else if (d.do === "whole" && current) { cropping = { x: 0, y: 0, w: current.w, h: current.h }; settle(); }
+  };
+
+  type Act = { kind: "draw" | "move" | "pull" | "crop-draw" | "crop-move" | "crop-pull"; from: Mark; x: number; y: number; grip?: Grip; began: boolean };
+  let act: Act | null = null, frame = 0;
+  /** the picture without its marks, while you drag one */
+  let base: { c: HTMLCanvasElement; lay: ReturnType<typeof layoutShot> } | null = null;
+  const pic = (e: MouseEvent) => ({ x: (e.clientX - imgView.x) / imgView.w * current!.w, y: (e.clientY - imgView.y) / imgView.h * current!.h });
+  const near = (css: number) => css * current!.w / imgView.w;
+
+  const live = (draft?: Mark) => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      if (!image || !current) return;
+      if (draft?.t === "cover" || picked()?.t === "cover") { if (!draft) paint(); renderOver(draft); return; }
+      if (!base) { const c = document.createElement("canvas"); base = { c, lay: drawStudio(c, image, current.w, current.h, { ...opts, marks: [], scale: 1 }) }; }
+      const ctx = canvas.getContext("2d")!;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(base.c, 0, 0);
+      drawMarks(ctx, base.lay, { ...opts, marks: draft ? [...marks, draft] : marks });
+      if (draft) renderOver({ ...draft, id: "" }); else renderOver();
+    });
+  };
+
+  board.addEventListener("pointerdown", (e) => {
+    if (!current || !image || e.button || (e.target as HTMLElement).id === "type") return;
+    if (typing) { e.preventDefault(); typed(); return; }
+    const p = pic(e), u = U(), grab = (m: Mark) => gripsOf(m, u).find((g) => Math.hypot(g.x - p.x, g.y - p.y) <= near(10))?.g;
+    const start = (kind: Act["kind"], from: Mark, grip?: Grip) => { act = { kind, from, x: p.x, y: p.y, grip, began: false }; board.setPointerCapture(e.pointerId); };
+    if (cropping) {
+      const m = asMark(cropping), g = grab(m), whole = m.w >= current.w && m.h >= current.h;
+      if (g) start("crop-pull", m, g);
+      else if (!whole && hit(m, p.x, p.y, u, 0, true)) start("crop-move", m);
+      else start("crop-draw", { ...m, x: p.x, y: p.y, w: 0, h: 0 });
+      return;
+    }
+    const cur = picked(), g = cur && grab(cur);
+    if (cur && g) { start("pull", cur, g); return; }
+    const found = [...things()].reverse().find((m) => hit(m, p.x, p.y, u, near(5), m.id === sel));
+    if (found) { sel = found.id; start("move", found); paint(); return; }
+    const m: Mark = { id: newId(), t: tool as Mark["t"], x: p.x, y: p.y, w: 0, h: 0, color: inks[tool === "hi" ? "hi" : "mark"], size };
+    if (tool === "text") { e.preventDefault(); const f = fontOf(m, u); type({ ...m, y: p.y - f * 0.62, text: "" }, true); return; }
+    if (tool === "num") { pushUndo(); marks = [...marks, m]; sel = m.id; start("move", m); act!.began = true; paint(); return; }
+    if (tool === "pen") m.pts = [p.x, p.y];
+    start("draw", m);
+  });
+
+  /** what the drag has come to so far */
+  let draft: Mark | null = null;
+  board.addEventListener("pointermove", (e) => {
+    if (!act || !current) return;
+    const p = pic(e), dx = p.x - act.x, dy = p.y - act.y, { w: W, h: H } = current;
+    if (!act.began && Math.hypot(dx, dy) < near(4)) return;
+    if (!act.began) { act.began = true; if (act.kind === "move" || act.kind === "pull") pushUndo(); }
+    if (act.kind.startsWith("crop")) {
+      const cx = Math.max(0, Math.min(W, p.x)), cy = Math.max(0, Math.min(H, p.y));
+      let r: Rect = act.from;
+      if (act.kind === "crop-move") r = { ...r, x: Math.max(0, Math.min(W - r.w, r.x + dx)), y: Math.max(0, Math.min(H - r.h, r.y + dy)) };
+      else if (act.kind === "crop-pull") r = pulled(act.from, act.grip!, cx, cy);
+      else { const ax = Math.max(0, Math.min(W, act.x)), ay = Math.max(0, Math.min(H, act.y)); r = { x: Math.min(ax, cx), y: Math.min(ay, cy), w: Math.abs(cx - ax), h: Math.abs(cy - ay) }; }
+      const x = Math.round(r.x), y = Math.round(r.y);
+      cropping = { x, y, w: Math.max(8, Math.min(W - x, Math.round(r.w))), h: Math.max(8, Math.min(H - y, Math.round(r.h))) };
+      cropping.x = Math.min(cropping.x, W - cropping.w); cropping.y = Math.min(cropping.y, H - cropping.h);
+      renderOver();
+      return;
+    }
+    if (act.kind === "move") { put(moved(act.from, dx, dy)); live(); return; }
+    if (act.kind === "pull") { put(pulled(act.from, act.grip!, p.x, p.y)); live(); return; }
+    const m = act.from;
+    if (m.t === "pen") {
+      const pts = m.pts!, n = pts.length;
+      if (Math.hypot(p.x - pts[n - 2], p.y - pts[n - 1]) >= near(2)) pts.push(p.x, p.y);
+      const xs = pts.filter((_, i) => !(i % 2)), ys = pts.filter((_, i) => i % 2), x = xs.reduce((a, b) => Math.min(a, b)), y = ys.reduce((a, b) => Math.min(a, b));
+      draft = { ...m, x, y, w: xs.reduce((a, b) => Math.max(a, b)) - x, h: ys.reduce((a, b) => Math.max(a, b)) - y };
+    } else {
+      const s = e.shiftKey ? straight(m.t, dx, dy) : { w: dx, h: dy };
+      draft = m.t === "arrow" ? { ...m, ...s } : { ...m, x: Math.min(act.x, act.x + s.w), y: Math.min(act.y, act.y + s.h), w: Math.abs(s.w), h: Math.abs(s.h) };
+    }
+    live(draft);
+  });
+
+  const end = (keep: boolean) => (e: PointerEvent) => {
+    if (!act || !current) return;
+    const a = act, d = draft;
+    act = null; draft = null; base = null;
+    cancelAnimationFrame(frame);
+    if (a.kind === "draw" && keep) {
+      if (!d) { const p = pic(e); sel = [...things()].reverse().find((m) => hit(m, p.x, p.y, U(), near(5), true))?.id ?? ""; } // just a click: pick up what's there
+      else if (d.t === "cover") {
+        const box = clampBox({ x: d.x / current.w, y: d.y / current.h, w: d.w / current.w, h: d.h / current.h });
+        if (box.w > 0 && box.h > 0) { pushUndo(); redacts = [...redacts, { id: d.id, box, on: true, label: "Covered by hand", manual: true }]; sel = d.id; }
+      } else { pushUndo(); marks = [...marks, d]; sel = d.id; }
+    }
     paint();
-    renderSide();
+    if (d?.t === "cover" || picked()?.t === "cover") renderSide();
+  };
+  board.addEventListener("pointerup", end(true));
+  board.addEventListener("pointercancel", end(false));
+  board.addEventListener("dblclick", (e) => {
+    if (!current || cropping || typing) return;
+    const p = pic(e), m = [...marks].reverse().find((x) => x.t === "text" && hit(x, p.x, p.y, U(), near(5), true));
+    if (m) type(m, false);
+  });
+}
+
+function wireKeys() {
+  document.addEventListener("keydown", (e) => {
+    const el = e.target as HTMLElement;
+    if (!image || el.id === "type" || el.matches("input:not([type=checkbox])")) return;
+    // (a keyboard for another alphabet: the key in that place)
+    const k = /^[a-z]$/i.test(e.key) || e.key.length > 1 ? e.key.toLowerCase() : e.code.startsWith("Key") ? e.code.slice(3).toLowerCase() : e.key;
+    if (e.ctrlKey && !e.altKey) {
+      if (k === "z") { if (e.shiftKey) step(redo, undo); else step(undo, redo); }
+      else if (k === "y") step(redo, undo);
+      else if (k === "c") void copyPng($("#copy"));
+      else if (k === "s") void savePng();
+      else return;
+      e.preventDefault();
+      return;
+    }
+    if (e.altKey || e.metaKey) return;
+    const m = picked(), way = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] }[k];
+    if ((k === "delete" || k === "backspace") && m) drop();
+    else if (k === "escape") { if (cropping) { cropping = null; tool = "arrow"; } sel = ""; paint(); }
+    else if (k === "enter" && cropping && !el.closest("button")) settle();
+    else if (way && m) { if (!e.repeat) pushUndo(); const n = e.shiftKey ? 10 : 1; put(moved(m, way[0] * n, way[1] * n)); paint(); }
+    else { const t = TOOLS.find((x) => x.key.toLowerCase() === k); if (!t) return; take(t.id); }
+    e.preventDefault();
   });
 }
 
@@ -501,10 +862,12 @@ async function bootPreview() {
 
 $("#close").onclick = () => win?.close();
 $("#min").onclick = () => win?.minimize();
-window.addEventListener("resize", () => paint());
+window.addEventListener("resize", () => { settle(); paint(); });
 wireDrop();
 wireCanvas();
+wireKeys();
 if (!preview) recallLook();
+renderTools();
 renderSide();
 // (no wallpaper, just a colour: then there's no such choice)
 if (!preview) void invoke<ArrayBuffer>("studio_wallpaper").then((b) => load(new Blob([b]))).then((img) => { wallpaper = img; paint(); renderSide(); }, () => {
