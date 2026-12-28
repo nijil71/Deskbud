@@ -58,74 +58,70 @@ function flashCopied(btn: HTMLElement) {
   window.setTimeout(() => btn.classList.remove("copied"), 1200);
 }
 
-function pills<T extends string | number>(items: { id: T; label: string }[], cur: T, set: (v: T) => void) {
-  return `<div class="pills">${items.map((it) =>
-    `<button type="button" class="pill${it.id === cur ? " on" : ""}" data-v="${it.id}">${it.label}</button>`).join("")}</div>`;
+/** "More options" is open */
+let more = false;
+function set<T extends string | number>(key: string, label: string, items: { id: T; label: string }[], cur: T) {
+  return `<div class="set"><span id="l-${key}">${label}</span><div class="pills" role="group" aria-labelledby="l-${key}">${items.map((it) =>
+    `<button type="button" class="pill${it.id === cur ? " on" : ""}" data-set="${key}" data-v="${it.id}" aria-pressed="${it.id === cur}">${it.label}</button>`).join("")}</div></div>`;
 }
 
+/** "vscode" → "Vscode", and when it was taken, as this PC writes dates */
+const appName = (c: CaptureMeta) => c.app.charAt(0).toUpperCase() + c.app.slice(1).replace(/-/g, " ");
+const taken = (c: CaptureMeta) => {
+  const d = new Date(c.at), today = d.toDateString() === new Date().toDateString();
+  return `${today ? "Today" : d.toLocaleDateString([], { day: "numeric", month: "short" })}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+};
+
 function renderSide() {
-  const n = redacts.filter((r) => r.on).length;
+  const at = document.activeElement as HTMLElement | null, d = at?.dataset ?? {};
+  const key = !at || !side.contains(at) ? "" : at.id ? `#${at.id}` : d.set ? `[data-set="${d.set}"][data-v="${d.v}"]` : d.bd ? `[data-bd="${d.bd}"]` : d.rs ? `[data-rs="${d.rs}"]` : d.rid ? `[data-rid="${d.rid}"]` : "";
   const was = side.querySelector(".side-scroll")?.scrollTop ?? 0; // (it stays where you scrolled it)
+  const has = !!image;
   side.innerHTML = `<div class="side-scroll">
-    <div class="group"><div class="lbl">Backdrop</div>
-      <div class="pills">${BACKDROPS.map((b) =>
-        `<button type="button" class="pill${opts.backdrop === b.id ? " on" : ""}" data-bd="${b.id}">${b.label}</button>`).join("")}</div>
-    </div>
-    <div class="group"><div class="lbl">Padding</div>${pills(
-      [{ id: "none", label: "None" }, { id: "s", label: "S" }, { id: "m", label: "M" }, { id: "l", label: "L" }], opts.pad, () => {})}</div>
-    <div class="group"><div class="lbl">Corners</div>${pills(
-      [{ id: 0, label: "0" }, { id: 10, label: "10" }, { id: 16, label: "16" }, { id: 24, label: "24" }], opts.radius, () => {})}</div>
-    <div class="group"><div class="lbl">Shadow</div>${pills(
-      [{ id: "none", label: "None" }, { id: "soft", label: "Soft" }, { id: "deep", label: "Deep" }], opts.shadow, () => {})}</div>
-    <div class="group"><div class="lbl">Aspect</div>${pills(
-      [{ id: "auto", label: "Auto" }, { id: "16:9", label: "16:9" }, { id: "4:3", label: "4:3" }, { id: "1:1", label: "1:1" }], opts.aspect, () => {})}</div>
-    <div class="group"><div class="lbl">Window frame</div>
-      <div class="pills">
-        <button type="button" class="pill${!opts.frame ? " on" : ""}" data-fr="0">Borderless</button>
-        <button type="button" class="pill${opts.frame ? " on" : ""}" data-fr="1">Clean chrome</button>
-      </div>
-    </div>
-    <div class="group"><div class="lbl">Redact ${n ? `<span class="chip">${n} redacted</span>` : ""}</div>
-      <div class="row">
-        <button class="btn" id="auto">${icon("eye")} Auto-redact secrets</button>
-      </div>
-      <div class="pills" style="margin-top:6px">
-        <button type="button" class="pill${opts.redactStyle === "ink" ? " on" : ""}" data-rs="ink">Solid ink</button>
-        <button type="button" class="pill${opts.redactStyle === "pixel" ? " on" : ""}" data-rs="pixel">Pixelate</button>
-      </div>
-      <div class="hits">${redacts.map((r) =>
-        `<label class="hit"><input type="checkbox" data-rid="${r.id}" ${r.on ? "checked" : ""}><span title="${esc(r.label)}">${esc(r.label)}</span></label>`).join("")}</div>
+    <section class="group"><h2>Hide private info</h2>
+      <button class="btn wide" id="auto" ${has ? "" : "disabled"}>${icon("eyeOff")} Find and cover it</button>
+      <p class="hint">Finds passwords, keys, emails and phone numbers. Or drag on the picture to cover anything yourself.</p>
       <p class="hint say" id="say-redact" role="status" ${told.redact ? "" : "hidden"}>${esc(told.redact)}</p>
-      <div class="row" style="margin-top:8px">
-        <button class="btn" id="undo">Undo</button>
-        <button class="btn" id="clear">Clear</button>
-      </div>
-      <p class="hint">Drag on the picture to cover more. Solid ink hides better than Pixelate.</p>
-    </div>
+      ${redacts.length ? `<div class="hits" role="group" aria-label="Covered">${redacts.map((r) =>
+        `<label class="hit"><input type="checkbox" data-rid="${r.id}" ${r.on ? "checked" : ""}><span title="${esc(r.label)}">${esc(r.label)}</span></label>`).join("")}</div>
+      <div class="set"><span id="l-rs">Cover with</span><div class="pills" role="group" aria-labelledby="l-rs">
+        <button type="button" class="pill${opts.redactStyle === "ink" ? " on" : ""}" data-rs="ink" aria-pressed="${opts.redactStyle === "ink"}">Solid</button>
+        <button type="button" class="pill${opts.redactStyle === "pixel" ? " on" : ""}" data-rs="pixel" aria-pressed="${opts.redactStyle === "pixel"}" title="Solid hides better">Pixels</button></div></div>` : ""}
+      ${redacts.length || undo.length ? `<div class="links"><button id="undo" ${undo.length ? "" : "disabled"}>Undo</button><button id="clear" ${redacts.length ? "" : "disabled"}>Uncover all</button></div>` : ""}
+    </section>
+    <section class="group"><h2>Background</h2>
+      <div class="swatches" role="group" aria-label="Background">${BACKDROPS.map((b) =>
+        `<button type="button" class="swatch sw-${b.id}${opts.backdrop === b.id ? " on" : ""}" data-bd="${b.id}" aria-pressed="${opts.backdrop === b.id}"><i aria-hidden="true"></i>${b.label}</button>`).join("")}</div>
+    </section>
+    <details class="group" id="more" ${more ? "open" : ""}><summary>More options${icon("chevR")}</summary>
+      ${set("pad", "Space around", [{ id: "none", label: "None" }, { id: "s", label: "S" }, { id: "m", label: "M" }, { id: "l", label: "L" }], opts.pad)}
+      ${set("radius", "Corners", [{ id: 0, label: "Square" }, { id: 10, label: "S" }, { id: 16, label: "M" }, { id: 24, label: "L" }], opts.radius)}
+      ${set("shadow", "Shadow", [{ id: "none", label: "None" }, { id: "soft", label: "Soft" }, { id: "deep", label: "Deep" }], opts.shadow)}
+      ${set("aspect", "Shape", [{ id: "auto", label: "Auto" }, { id: "16:9", label: "16:9" }, { id: "4:3", label: "4:3" }, { id: "1:1", label: "1:1" }], opts.aspect)}
+      ${set("frame", "Window bar", [{ id: 0, label: "Off" }, { id: 1, label: "On" }], opts.frame ? 1 : 0)}
+    </details>
     </div>
     <div class="side-out">
-      <button class="btn primary" id="copy">${copySwap()} Copy PNG</button>
-      <button class="btn" id="save">${icon("download")} Save PNG</button>
+      <button class="btn primary" id="copy" ${has ? "" : "disabled"}>${copySwap()} Copy</button>
+      <button class="btn" id="save" ${has ? "" : "disabled"}>${icon("download")} Save</button>
       <p class="hint say" id="say-out" role="status" ${told.out ? "" : "hidden"}>${esc(told.out)}</p>
     </div>`;
 
   side.querySelector(".side-scroll")!.scrollTop = was;
+  if (key) side.querySelector<HTMLElement>(key)?.focus(); // the keyboard stays on the button you pressed
 
   side.querySelectorAll<HTMLButtonElement>("[data-bd]").forEach((b) => b.onclick = () => { opts.backdrop = b.dataset.bd as BackdropId; paint(); renderSide(); });
-  const bind = (sel: string, apply: (v: string) => void) => {
-    const groups = [...side.querySelectorAll(".group")];
-    const g = groups.find((el) => el.querySelector(".lbl")?.textContent?.startsWith(sel));
-    g?.querySelectorAll<HTMLButtonElement>(".pill[data-v]").forEach((b) => b.onclick = () => { apply(b.dataset.v!); paint(); renderSide(); });
+  const apply: Record<string, (v: string) => void> = {
+    pad: (v) => { opts.pad = v as Pad; }, radius: (v) => { opts.radius = Number(v) as Radius; }, shadow: (v) => { opts.shadow = v as Shadow; },
+    aspect: (v) => { opts.aspect = v as Aspect; }, frame: (v) => { opts.frame = v === "1"; },
   };
-  bind("Padding", (v) => { opts.pad = v as Pad; });
-  bind("Corners", (v) => { opts.radius = Number(v) as Radius; });
-  bind("Shadow", (v) => { opts.shadow = v as Shadow; });
-  bind("Aspect", (v) => { opts.aspect = v as Aspect; });
-  side.querySelectorAll<HTMLButtonElement>("[data-fr]").forEach((b) => b.onclick = () => { opts.frame = b.dataset.fr === "1"; paint(); renderSide(); });
+  side.querySelectorAll<HTMLButtonElement>(".pill[data-set]").forEach((b) => b.onclick = () => { apply[b.dataset.set!](b.dataset.v!); paint(); renderSide(); });
+  $<HTMLDetailsElement>("#more").ontoggle = (e) => { more = (e.target as HTMLDetailsElement).open; };
   side.querySelectorAll<HTMLButtonElement>("[data-rs]").forEach((b) => b.onclick = () => { opts.redactStyle = b.dataset.rs as RedactStyle; paint(); renderSide(); });
   $("#auto").onclick = () => void autoRedact();
-  $("#undo").onclick = () => { const prev = undo.pop(); if (prev) { redacts = prev; paint(); renderSide(); } };
-  $("#clear").onclick = () => { pushUndo(); redacts = []; told.redact = ""; paint(); renderSide(); };
+  const back = $("#undo"), clear = $("#clear");
+  if (back) back.onclick = () => { const prev = undo.pop(); if (prev) { redacts = prev; paint(); renderSide(); } };
+  if (clear) clear.onclick = () => { pushUndo(); redacts = []; told.redact = ""; paint(); renderSide(); };
   $("#copy").onclick = () => void copyPng($("#copy"));
   $("#save").onclick = () => void savePng();
   side.querySelectorAll<HTMLInputElement>("[data-rid]").forEach((c) => c.onchange = () => {
@@ -154,19 +150,19 @@ function paint() {
 
 function renderTray() {
   listEl.innerHTML = captures.map((c) => `
-    <div class="shot${current?.id === c.id ? " on" : ""}" data-id="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(c.name)}">
+    <div class="shot${current?.id === c.id ? " on" : ""}" data-id="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(`${appName(c)}, ${taken(c)}`)}" title="${esc(c.name)}">
       <img alt="" src="${thumbs.get(c.id) ?? ""}">
       <div class="meta">
-        <div class="name" title="${esc(c.name)}">${esc(c.name).replace(/-/g, "-<wbr>")}</div>
-        <div class="dim">${c.w} × ${c.h}</div>
+        <div class="name">${esc(appName(c))}</div>
+        <div class="dim">${esc(taken(c))}</div>
         <div class="acts">
           <button class="mini copy" data-act="copy" title="Copy">${copySwap()}</button>
-          <button class="mini" data-act="pin" title="Pin">${icon("monitor")}</button>
+          <button class="mini" data-act="pin" title="Keep it on top of other windows">${icon("monitor")}</button>
           <button class="mini" data-act="reveal" title="Save the original to Downloads">${icon("folder")}</button>
           <button class="mini" data-act="del" title="Delete">${icon("trash")}</button>
         </div>
       </div>
-    </div>`).join("") || `<p class="hint">No captures yet.</p>`;
+    </div>`).join("") || `<p class="hint">Snips you take from his menu show up here.</p>`;
   if (captures.length > 1) {
     listEl.insertAdjacentHTML("beforeend", `<button class="btn all" id="all">Delete all</button>`);
     const b = $<HTMLButtonElement>("#all");
@@ -371,13 +367,27 @@ function wireCanvas() {
     canvas.setPointerCapture(e.pointerId);
     drag = { x: e.clientX, y: e.clientY };
   });
+  // what you're about to cover, while you drag
+  const mark = document.createElement("div");
+  mark.className = "mark"; mark.hidden = true;
+  $("#stage").appendChild(mark);
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const s = $("#stage").getBoundingClientRect(), v = imgView;
+    const cx = (x: number) => Math.min(v.x + v.w, Math.max(v.x, x)), cy = (y: number) => Math.min(v.y + v.h, Math.max(v.y, y));
+    const x0 = cx(Math.min(drag.x, e.clientX)), x1 = cx(Math.max(drag.x, e.clientX)), y0 = cy(Math.min(drag.y, e.clientY)), y1 = cy(Math.max(drag.y, e.clientY));
+    Object.assign(mark.style, { left: `${x0 - s.left}px`, top: `${y0 - s.top}px`, width: `${x1 - x0}px`, height: `${y1 - y0}px` });
+    mark.hidden = false;
+  });
+  canvas.addEventListener("pointercancel", () => { drag = null; mark.hidden = true; });
   canvas.addEventListener("pointerup", (e) => {
+    mark.hidden = true;
     if (!drag || !current) { drag = null; return; }
     const box = dragToNorm(drag.x, drag.y, e.clientX, e.clientY, imgView);
     drag = null;
     if (!box) return;
     pushUndo();
-    redacts.push({ id: `m${Date.now()}`, box, on: true, label: "Manual box", manual: true });
+    redacts.push({ id: `m${Date.now()}`, box, on: true, label: "Covered by hand", manual: true });
     paint();
     renderSide();
   });

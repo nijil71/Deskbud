@@ -1,17 +1,19 @@
 // Live attention pill + quick-inbox popover on the taskbar buddy.
-// Same AttentionInbox queue as My day; click-through uses Overlay.hitExtras.
+// Same AttentionInbox queue as My day → Agents; click-through uses Overlay.hitExtras.
+import { icon } from "../shared/icons.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Buddy } from "../buddy/buddy";
 import { CX, FACE, HIP_Y, NECK } from "../buddy/rig";
 import { collapseAway } from "../panel/micro-ui";
 import {
+  wentTo,
   AttentionInbox, agentLabel, clampBox, fmtWait, inboxFrom, pillSummary,
   type AgentEvent, type AttentionRow, type PermHint,
 } from "../services/agents";
+import { applyDismissed, dismissEverywhere, onDismissed } from "../services/dismissed";
+import { aboutHtml, answerHtml, esc, focusAfter, settling, syncRows } from "../shared/attnrows";
 import type { Overlay } from "./overlay";
-
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 interface InboxItem {
   kind: string;
@@ -27,7 +29,7 @@ interface InboxItem {
 }
 
 export interface AttentionHudOpts {
-  openDay: () => void;
+  openAgents: () => void;
   preview?: boolean;
   seed?: { events: AgentEvent[]; perms: PermHint[] };
 }
@@ -40,6 +42,9 @@ export class AttentionHud {
   private perms: PermHint[] = [];
   private open = false;
   private tick = 0;
+  private list: HTMLElement;
+  /** opened with the hotkey: the popover has the keyboard, and gives it back when it closes */
+  private keys = false;
 
   constructor(private host: HTMLElement, private ui: Overlay, private buddy: Buddy, private opts: AttentionHudOpts) {
     this.pill = document.createElement("button");
@@ -54,8 +59,18 @@ export class AttentionHud {
     this.pop.className = "attn-pop";
     this.pop.setAttribute("role", "dialog");
     this.pop.setAttribute("aria-label", "Agents that need you");
-    this.pop.addEventListener("pointerdown", (e) => e.stopPropagation());
+    this.pop.addEventListener("pointerdown", (e) => { e.stopPropagation(); this.holdKeys(); });
+    this.pop.innerHTML = `<div class="attn-head"><b>Your agents</b><button type="button" class="attn-close" aria-label="Close">${icon("x")}</button></div><div class="attn-list"></div><button type="button" class="attn-more">See all agents →</button>`;
+    this.list = this.pop.querySelector<HTMLElement>(".attn-list")!;
+    this.pop.querySelector<HTMLElement>(".attn-close")!.addEventListener("click", (e) => { e.stopPropagation(); this.close(); });
+    this.pop.querySelector<HTMLElement>(".attn-more")!.onclick = (e) => {
+      e.stopPropagation();
+      this.keys = false; // (the panel takes the keyboard itself)
+      this.close();
+      this.opts.openAgents();
+    };
     host.appendChild(this.pop);
+    window.addEventListener("blur", () => { this.keys = false; });
 
     ui.hitExtras.push(this.pill, this.pop);
 
@@ -91,6 +106,11 @@ export class AttentionHud {
         id: x.id, agent: x.agent, session: x.session, project: x.project,
         tool: x.tool, detail: x.detail, preview: x.preview, cut: x.cut, ts: x.ts,
       }));
+      await onDismissed((key, at) => {
+        if (this.box.isDismissed(key, at)) return;
+        this.box.dismiss(key, at);
+        this.paint();
+      });
       await listen<AgentEvent>("claude-event", ({ payload }) => {
         this.events.push(payload);
         this.box.handle(payload);
@@ -111,6 +131,7 @@ export class AttentionHud {
       });
     }
     this.box = inboxFrom(this.events, this.perms);
+    if (!this.opts.preview) applyDismissed(this.box);
     this.paint();
     this.tick = window.setInterval(() => this.paintWaits(), 1000);
   }
@@ -119,23 +140,34 @@ export class AttentionHud {
     clearInterval(this.tick);
   }
 
+  /** His menu (and the moment it fades out) and his stunts have the room beside him to themselves. */
+  private get aside() {
+    return this.ui.menuOpen || performance.now() - this.ui.menuClosedAt < 160 || document.body.classList.contains("stunt");
+  }
+
   /** Follow him every frame: pill beside the head, popover above, both kept on screen. */
   place() {
     const rows = this.box.rows();
     const sum = pillSummary(rows);
-    const hide = !sum || this.buddy.hidden || this.buddy.dragging;
+    if (this.ui.menuOpen) this.open = this.keys = false; // the menu takes its place (and the keyboard), and it doesn't jump back after
+    const hide = !sum || this.buddy.hidden || this.buddy.dragging || (this.aside && !this.keys);
     this.pill.classList.toggle("show", !!sum && !hide && !this.open);
     this.pop.classList.toggle("show", this.open && !!sum && !hide);
     if (!sum) { this.open = false; return; }
 
-    const area = this.visible();
+    const area = this.open ? this.besideBubble(this.visible()) : this.visible();
     const p = this.buddy.pose;
     const headY = HIP_Y + p.y + NECK + FACE;
     const bx = CX + p.x;
 
     // pill: right of the hair, clear of the face and of the left-side chips
-    const pw = this.pill.offsetWidth || 96, ph = this.pill.offsetHeight || 24;
+    // (full size whatever his size, like the menu: his layout px times z)
+    const pz = this.ui.fitZoom(this.pill.offsetWidth || 96);
+    this.pill.style.setProperty("--mz", String(pz));
+    const pw = (this.pill.offsetWidth || 96) * pz, ph = (this.pill.offsetHeight || 24) * pz;
+    // no room there at the right edge of the screen: the other side of his head, past the quick buttons
     let pillLeft = bx + 92 + 8;
+    if (pillLeft + pw > area.x1 && bx - 100 - this.ui.chipsWide() - pw >= area.x0) pillLeft = bx - 100 - this.ui.chipsWide() - pw;
     let pillTop = headY - 78;
     if (this.ui.bubbleVisible) pillTop = Math.min(pillTop, headY - 108);
     const pillAt = clampBox(pillLeft, pillTop, pw, ph, area);
@@ -143,21 +175,24 @@ export class AttentionHud {
     this.pill.style.top = `${Math.round(pillAt.top)}px`;
 
     if (!this.open) return;
-    const popW = Math.min(268, Math.max(200, area.x1 - area.x0));
-    this.pop.style.width = `${Math.round(popW)}px`;
+    const z = this.ui.fitZoom(268);
+    this.pop.style.setProperty("--mz", String(z));
+    const popW = Math.min(328 * z, Math.max(200, area.x1 - area.x0));
+    this.pop.style.width = `${Math.round(popW / z)}px`;
+    const height = (max: number) => {
+      this.pop.style.maxHeight = `${Math.round(max / z)}px`;
+      return Math.min((this.pop.offsetHeight || this.pop.scrollHeight || 220) * z, max);
+    };
     const hair = headY - 128;
     const roomAbove = hair - 18 - area.y0;
-    let maxH = Math.max(140, Math.min(440, area.y1 - area.y0 - 8));
+    let maxH = Math.max(140, Math.min(440 * z, area.y1 - area.y0 - 8));
     let left = bx - popW / 2;
     let top = 0;
     if (roomAbove >= 160) {
       maxH = Math.min(maxH, roomAbove);
-      this.pop.style.maxHeight = `${Math.round(maxH)}px`;
-      const popH = Math.min(this.pop.offsetHeight || this.pop.scrollHeight || 220, maxH);
-      top = hair - 18 - popH;
+      top = hair - 18 - height(maxH);
     } else {
-      this.pop.style.maxHeight = `${Math.round(maxH)}px`;
-      const popH = Math.min(this.pop.offsetHeight || this.pop.scrollHeight || 220, maxH);
+      const popH = height(maxH);
       const right = bx + 100;
       const leftSide = bx - 100 - popW;
       if (right + popW <= area.x1) { left = right; top = Math.max(area.y0, hair - 20); }
@@ -168,15 +203,25 @@ export class AttentionHud {
       this.pop.style.top = `${Math.round(atSide.top)}px`;
       return;
     }
-    const popH = Math.min(this.pop.offsetHeight || this.pop.scrollHeight || 220, maxH);
-    const at = clampBox(left, top, popW, popH, area);
+    const at = clampBox(left, top, popW, height(maxH), area);
     this.pop.style.left = `${Math.round(at.left)}px`;
     this.pop.style.top = `${Math.round(at.top)}px`;
   }
 
   toggle() {
     if (this.open) this.close();
-    else this.show();
+    else { this.show(); this.holdKeys(); }
+  }
+
+  /** A click on it brings his window to the front, and with it the keyboard: note whose it was, so closing
+   *  gives it back and what you type next isn't lost. */
+  private holdKeys() {
+    if (!this.open || this.keys) return;
+    void this.ui.takeKeys().then((ok) => {
+      if (!ok || this.ui.menuOpen) return; // (his menu gives it back itself)
+      if (this.open) this.keys = true;
+      else this.ui.giveKeys();
+    });
   }
 
   show() {
@@ -186,10 +231,25 @@ export class AttentionHud {
     this.place();
   }
 
+  /** From the hotkey: open it with the keyboard on the first row. False: nobody needs you. */
+  showForKeys(): boolean {
+    if (!pillSummary(this.box.rows()) || this.buddy.hidden) return false;
+    this.show();
+    void this.ui.takeKeys().then((ok) => {
+      if (!ok) return;
+      if (!this.open) { this.ui.giveKeys(); return; }
+      this.keys = true;
+      this.place(); // a stunt doesn't hide it while you're in it: hidden, it couldn't take the keyboard
+      (this.list.firstElementChild as HTMLElement | null)?.focus({ preventScroll: true });
+    });
+    return true;
+  }
+
   close() {
     this.open = false;
+    if (this.keys) { this.keys = false; this.ui.giveKeys(); }
     this.pop.classList.remove("show");
-    this.pill.classList.toggle("show", !!pillSummary(this.box.rows()) && !this.buddy.hidden);
+    this.pill.classList.toggle("show", !!pillSummary(this.box.rows()) && !this.buddy.hidden && !this.aside);
   }
 
   private paint() {
@@ -203,39 +263,27 @@ export class AttentionHud {
   }
 
   private paintPop() {
-    const rows = this.box.rows();
-    const now = Date.now();
-    this.pop.innerHTML = `
-      <div class="attn-list">${rows.map((r) => this.rowHtml(r, now)).join("")}</div>
-      <button type="button" class="attn-more">Open My day →</button>`;
-    this.pop.querySelector(".attn-more")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.close();
-      this.opts.openDay();
-    });
+    syncRows(this.list, this.box.rows().map((r) => ({ key: r.key, html: this.rowHtml(r) })));
+    this.tickWaits();
     this.bindRows();
   }
 
-  private rowHtml(r: AttentionRow, now: number) {
+  private rowHtml(r: AttentionRow) {
     const pill = r.state === "waiting" ? "Waiting" : r.state === "stuck" ? "Stuck" : "Finished";
-    const allow = r.state === "waiting" && r.permId && !r.permCut
-      ? `<button type="button" class="attn-allow" data-id="${esc(r.permId)}">Allow</button>
-         <button type="button" class="attn-deny" data-id="${esc(r.permId)}">Deny</button>`
-      : "";
     const dismiss = r.state !== "waiting" || !r.permId
-      ? `<button type="button" class="attn-x" data-key="${esc(r.key)}" aria-label="Dismiss">×</button>`
+      ? `<button type="button" class="attn-x" data-act="x" data-key="${esc(r.key)}" >Dismiss</button>`
       : "";
-    return `<article class="attn-row" data-key="${esc(r.key)}" data-state="${r.state}">
+    return `<article class="attn-row" tabindex="-1" data-key="${esc(r.key)}" data-state="${r.state}">
       <div class="attn-top">
         <span class="attn-tag">${esc(agentLabel(r.agent))}</span>
         <b>${esc(r.project || "Untitled workspace")}</b>
         <span class="attn-st ${r.state}">${pill}</span>
-        <time class="attn-wait" datetime="${r.since}">${fmtWait(now - r.since)}</time>
+        <time class="attn-wait" datetime="${r.since}"></time>
       </div>
-      <p>${esc(r.context)}</p>
+      ${aboutHtml(r)}
       <div class="attn-acts">
-        ${allow}
-        <button type="button" class="attn-go" data-win="${r.win}" data-project="${esc(r.project)}" data-agent="${r.agent}">Go to it</button>
+        ${answerHtml(r, "", "attn")}
+        <button type="button" class="attn-go" data-act="go" data-win="${r.win}" data-project="${esc(r.project)}" data-agent="${r.agent}">Go to it</button>
         ${dismiss}
       </div>
     </article>`;
@@ -245,16 +293,19 @@ export class AttentionHud {
     this.pop.querySelectorAll<HTMLButtonElement>(".attn-go").forEach((b) => {
       b.onclick = async (e) => {
         e.stopPropagation();
-        await invoke<boolean>("agent_focus", {
-          win: Number(b.dataset.win) || 0,
-          project: b.dataset.project ?? "",
-          agent: b.dataset.agent ?? "claude",
-        }).catch(() => false);
+        const project = b.dataset.project ?? "";
+        const exe = await invoke<string | null>("agent_focus", {
+          win: Number(b.dataset.win) || 0, project, agent: b.dataset.agent ?? "claude",
+        }).catch(() => null);
+        // the list goes and he says where you are: with that window in front already, nothing else would show it worked
+        this.close();
+        this.ui.say(wentTo(exe, project), { ms: 4000 });
       };
     });
     this.pop.querySelectorAll<HTMLButtonElement>(".attn-allow, .attn-deny").forEach((b) => {
       b.onclick = async (e) => {
         e.stopPropagation();
+        if (settling(this.list)) return;
         const id = b.dataset.id!;
         const answer = b.classList.contains("attn-allow") ? "yes" : "no";
         try {
@@ -277,19 +328,26 @@ export class AttentionHud {
         e.stopPropagation();
         const key = b.dataset.key!;
         const row = this.pop.querySelector<HTMLElement>(`.attn-row[data-key="${CSS.escape(key)}"]`);
-        this.box.dismiss(key);
+        if (this.opts.preview) this.box.dismiss(key);
+        else dismissEverywhere(this.box, key);
+        const refocus = focusAfter(row);
         if (row) await collapseAway(row);
         this.paint();
+        refocus();
       };
+    });
+  }
+
+  private tickWaits(now = Date.now()) {
+    this.host.querySelectorAll<HTMLElement>(".attn-wait").forEach((el) => {
+      const since = Number(el.getAttribute("datetime"));
+      if (since) el.textContent = fmtWait(now - since);
     });
   }
 
   private paintWaits() {
     const now = Date.now();
-    this.host.querySelectorAll<HTMLElement>(".attn-wait").forEach((el) => {
-      const since = Number(el.getAttribute("datetime"));
-      if (since) el.textContent = fmtWait(now - since);
-    });
+    this.tickWaits(now);
     const sig = this.box.rows(now).map((r) => r.state + r.key).join();
     if (sig !== this.pop.dataset.sig) {
       this.pop.dataset.sig = sig;
@@ -297,14 +355,25 @@ export class AttentionHud {
     } else this.place();
   }
 
+  /** A bubble above his head may have buttons: the inbox gets the wider side of it, if it fits there. */
+  private besideBubble(a: { x0: number; y0: number; x1: number; y1: number }) {
+    if (!this.ui.bubbleVisible) return a;
+    const h = this.host.getBoundingClientRect(), k = h.width / 280 || 1, b = this.ui.bubble.getBoundingClientRect();
+    const l = (b.left - h.left) / k - 8, r = (b.right - h.left) / k + 8;
+    const right = a.x1 - r, left = l - a.x0;
+    if (Math.max(right, left) < 200) return a;
+    return right >= Math.min(left, 340) ? { ...a, x0: r } : { ...a, x1: l };
+  }
+
   private visible() {
     // CSS window → rig px, so the popover can sit above him in a monitor-sized window
     // and still stay inside a hugging buddy window.
     const hr = this.host.getBoundingClientRect();
     const k = hr.width / 280 || 1;
-    const x0 = (0 - hr.left) / k + 4;
+    const e = window.innerWidth > hr.width * 1.5 ? 10 : 4; // clear of the screen's edge
+    const x0 = (0 - hr.left) / k + e;
     const y0 = (0 - hr.top) / k + 4;
-    const x1 = (window.innerWidth - hr.left) / k - 4;
+    const x1 = (window.innerWidth - hr.left) / k - e;
     const y1 = (window.innerHeight - hr.top) / k - 4;
     if (x1 - x0 > 80 && y1 - y0 > 80) return { x0, y0, x1, y1 };
     return { x0: 4, y0: 4, x1: 276, y1: 396 };

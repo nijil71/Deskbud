@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  AttentionInbox, STUCK_MS, agentLabel, clampBox, fmtWait, inboxFrom, pillSummary, sessionKey, type AgentEvent,
+  AttentionInbox, STUCK_MS, agentLabel, clampBox, fmtWait, inboxFrom, mayAllow, pillSummary, sessionKey, wentTo, type AgentEvent,
 } from "../src/services/agents.ts";
+import { aboutHtml, answerHtml } from "../src/shared/attnrows.ts";
 
 const t0 = Date.parse("2026-12-26T10:00:00");
 const ev = (e: Partial<AgentEvent> & { event: string; ts: number }): AgentEvent => ({
@@ -156,6 +157,28 @@ test("working sessions that are still moving stay out of the inbox", () => {
   assert.equal(box.rows(t0 + 6_000).length, 0);
 });
 
+test("Allow only shows next to the whole request", () => {
+  const long = `cd x && ${"echo hi && ".repeat(30)}rm -rf build`;
+  const log = ev({ event: "perm", id: "p1", tool: "Bash", detail: long, ts: t0 });
+  // the events log alone: one line of it, so nothing to allow yet
+  const box = inboxFrom([log]);
+  assert.equal(mayAllow(box.rows(t0 + 1)[0]), false);
+  box.applyPerm({ id: "p1", session: "s1", agent: "claude", tool: "Bash", detail: long, preview: "+ x", ts: t0 });
+  // the log's line can also come second: it doesn't take the request away
+  box.handle({ ...log, detail: "cd x" });
+  const [r] = box.rows(t0 + 1);
+  assert.deepEqual(r.request, { tool: "Bash", detail: long, preview: "+ x" });
+  assert.equal(mayAllow(r), true);
+  assert.ok(aboutHtml(r).includes("rm -rf build") && aboutHtml(r).includes("+ x"), "all of it, and what changes");
+  assert.match(answerHtml(r, "", "a"), /Allow.*Deny/s);
+  // the next request of that session starts over
+  box.handle(ev({ event: "perm", id: "p2", tool: "Bash", detail: "ls", ts: t0 + 5 }));
+  assert.equal(mayAllow(box.rows(t0 + 6)[0]), false);
+  box.applyPerm({ id: "p2", session: "s1", agent: "claude", tool: "Write", detail: "a", cut: true, ts: t0 + 5 });
+  const cut = answerHtml(box.rows(t0 + 6)[0], "", "a");
+  assert.ok(!cut.includes("Allow") && cut.includes("Deny"));
+});
+
 test("a question from Claude waits in the inbox without Allow or Deny", () => {
   const box = new AttentionInbox();
   box.applyPerm({ id: "q1", session: "s", project: "Deskbud", tool: "AskUserQuestion", detail: "", ts: 1000 });
@@ -163,4 +186,23 @@ test("a question from Claude waits in the inbox without Allow or Deny", () => {
   assert.equal(r.state, "waiting");
   assert.equal(r.permCut, true, "so no Allow button");
   assert.match(r.context, /question/);
+});
+
+test("a stuck agent whose request nobody answered is marked, until it moves on", () => {
+  const log = [ev({ event: "prompt", ts: t0 }), ev({ event: "perm", id: "p1", ts: t0 + 1000, detail: "cargo test" })];
+  const box = inboxFrom(log);
+  const late = box.rows(t0 + 20 * 60_000);
+  assert.equal(late[0].state, "stuck");
+  assert.equal(late[0].asked, true);
+  box.handle(ev({ event: "tool", ts: t0 + 21 * 60_000 }));
+  const again = box.rows(t0 + 40 * 60_000);
+  assert.equal(again[0].state, "stuck");
+  assert.equal(again[0].asked, undefined);
+});
+
+test("Go to it says where you are, or that the window is gone", () => {
+  assert.match(wentTo("claude.exe", "shop"), /Claude.*“shop”/, "the Claude app: which session to pick");
+  assert.match(wentTo("windowsterminal.exe", "shop"), /Here it is: “shop”/);
+  assert.match(wentTo("", ""), /the session/, "a program we couldn't name");
+  assert.match(wentTo(null, "shop"), /can't find/);
 });

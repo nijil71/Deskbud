@@ -44,6 +44,17 @@ export interface AttentionRow {
   context: string;
   permId?: string;
   permCut?: boolean;
+  /** what's being asked, all of it; missing when only the events log mentions it (that has one line) */
+  request?: PermRequest;
+  /** you never answered its request here, so its terminal is still asking */
+  asked?: boolean;
+}
+
+export interface PermRequest { tool: string; detail: string; preview: string }
+
+/** The one rule for every Allow button: only next to the whole request. */
+export function mayAllow(r: AttentionRow): boolean {
+  return r.state === "waiting" && !!r.permId && !!r.request && !r.permCut;
 }
 
 interface Session {
@@ -63,6 +74,8 @@ interface Session {
   permId?: string;
   permCut?: boolean;
   permDetail?: string;
+  request?: PermRequest;
+  asked?: boolean;
 }
 
 /** No tool / prompt / stop for this long while a task is open → Stuck. */
@@ -79,6 +92,14 @@ const RANK: Record<Attention, number> = { waiting: 0, stuck: 1, finished: 2 };
 
 export function agentId(a?: string): AgentId {
   return a === "codex" || a === "cursor" ? a : "claude";
+}
+
+/** What to say after "Go to it". `exe`: the program that came to the front, null when none was found.
+ *  The Claude app keeps all its sessions in one window, so its name is all that tells them apart. */
+export function wentTo(exe: string | null, project: string): string {
+  if (exe === null) return "I can't find its window. It may be closed.";
+  const name = project ? `“${project}”` : "the session";
+  return /^claude(\.exe)?$/i.test(exe) ? `Here's Claude. It's ${name} in its list.` : `Here it is: ${name}.`;
 }
 
 export function agentLabel(a: AgentId): string {
@@ -164,6 +185,7 @@ export class AttentionInbox {
         s.permCut = undefined;
         s.permDetail = undefined;
         if (s.phase === "waiting") { s.phase = "working"; s.since = e.ts; }
+        s.asked = false;
         s.progressAt = e.ts;
         s.seen = e.ts;
       }
@@ -177,6 +199,9 @@ export class AttentionInbox {
     if (e.event === "perm") {
       this.touch(key, agent, e);
       const s = this.live.get(key)!;
+      // the log's line about a request we already have in full
+      if (s.request && s.permId && s.permId === e.id) return;
+      s.request = undefined;
       s.phase = "waiting";
       s.since = e.ts;
       s.permId = e.id;
@@ -199,6 +224,7 @@ export class AttentionInbox {
     s.seen = e.ts;
     if (e.act) s.act = e.act;
     if (e.message) s.message = e.message;
+    if (e.event !== "notify") s.asked = false; // it moved on, so it was answered
 
     if (e.event === "prompt") {
       s.phase = "working";
@@ -256,6 +282,9 @@ export class AttentionInbox {
       detail: p.detail || p.tool,
       cut: p.cut,
     });
+    const s = this.live.get(sessionKey(p));
+    if (s?.permId === p.id && p.tool !== "AskUserQuestion")
+      s.request = { tool: p.tool || "a tool", detail: p.detail ?? "", preview: p.preview ?? "" };
   }
 
   dropPerm(id: string) {
@@ -266,6 +295,7 @@ export class AttentionInbox {
         s.permDetail = undefined;
         // timed out or taken back: the terminal asks, so this is no longer waiting on the inbox
         if (s.phase === "waiting") {
+          s.asked = true;
           s.phase = "working";
           s.since = s.seen;
           s.progressAt = s.seen;
@@ -276,6 +306,10 @@ export class AttentionInbox {
 
   dismiss(key: string, at = Date.now()) {
     this.dismissed.set(key, at);
+  }
+
+  isDismissed(key: string, at: number) {
+    return (this.dismissed.get(key) ?? 0) >= at;
   }
 
   rows(now = Date.now()): AttentionRow[] {
@@ -298,6 +332,8 @@ export class AttentionInbox {
         context: contextOf(s, state),
         permId: state === "waiting" ? s.permId : undefined,
         permCut: state === "waiting" ? s.permCut : undefined,
+        request: state === "waiting" && s.permId ? s.request : undefined,
+        asked: state === "stuck" && s.asked ? true : undefined,
       });
     }
     return out.sort((a, b) => {

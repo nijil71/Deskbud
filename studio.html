@@ -13,19 +13,19 @@
           <small data-tauri-drag-region>Deskbud</small>
         </div>
         <div class="win-btns">
-          <button id="min" title="Minimize">–</button>
-          <button id="close" title="Close">✕</button>
+          <button id="min" title="Minimize" aria-label="Minimize">–</button>
+          <button id="close" title="Close" aria-label="Close">✕</button>
         </div>
       </header>
       <div class="work">
         <aside class="tray">
-          <h2>Recent captures</h2>
-          <div class="drop" id="drop">Drop or paste an image</div>
+          <h2>Recent snips</h2>
+          <div class="drop" id="drop">Drop or paste a picture</div>
           <div id="list"></div>
         </aside>
         <main class="stage" id="stage">
           <canvas id="view" hidden></canvas>
-          <div class="empty" id="empty">Snip something, or drop a picture here.<br>Then pick a backdrop, or auto-redact secrets.</div>
+          <div class="empty" id="empty">Take a snip from his menu, or drop a picture here.</div>
         </main>
         <aside class="side" id="side"></aside>
       </div>

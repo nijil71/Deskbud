@@ -1,9 +1,7 @@
 // Built-in manga characters. Live drawing is the articulated rig; these packs
 // only feed the picker, catalog tests, and a still fallback drawing.
 import type { CharacterPack, CharAsset, CharState } from "./characters.ts";
-import { CAST, CAST_IDS, DEFAULT_THUMB, type CastId } from "../buddy/cast.ts";
-
-export { DEFAULT_THUMB };
+import { CAST, CAST_IDS, type CastId } from "../buddy/cast.ts";
 
 function asset(markup: string): CharAsset {
   return { kind: "svg", mime: "image/svg+xml", src: markup };

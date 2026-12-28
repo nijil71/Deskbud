@@ -58,6 +58,7 @@ w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
   if (cmd === "plugin:store|get") {
     if (args?.key === "notes") return [notes, true];
     if (args?.key === "settings") return [previewSettings, true];
+    if (args?.key === "activity") return [previewActivity(), true];
     return real(cmd, args);
   }
   if (cmd === "plugin:store|set") {
@@ -98,6 +99,11 @@ w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
     } else fire(args.event, args.payload);
     return null;
   }
+  if (cmd === "tg_status") return { linked: true, bot: "deskbud_preview", low: false, unplug: false, full: false, claude: false, inbox: false, approvals: false, handoff: true, status: false, reply: false, error: "", levels: [20, 10], hasBattery: false };
+  if (cmd === "file_infos") {
+    return (args?.paths ?? []).map((path: string) => ({ path, name: String(path).split(/[\\/]/).pop(), size: 240_000, dir: false, exists: true }));
+  }
+  if (cmd === "phone_log" || cmd === "tg_log") return [];
   if (cmd === "clip_history") return clips;
   if (cmd === "clip_pins") return [];
   if (cmd === "clip_remove") {
@@ -129,11 +135,31 @@ w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
     return previewAgentSeed().perms.map((p) => ({ kind: "perm", ...p }));
   }
   if (cmd === "claude_usage") return q.get("empty") === "1" ? null : { cost_usd: 1.84 };
-  if (cmd === "agent_focus" || cmd === "clip_set_png") return true;
+  if (cmd === "agent_focus") return "claude.exe";
+  if (cmd === "clip_set_png") return true;
   if (cmd === "save_day_png") return "Downloads\\\\deskbud-agents.png";
   if (cmd === "inbox_answer") return null;
   return real(cmd, args);
 };
+
+function previewActivity() {
+  const d = new Date();
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return {
+    [day]: {
+      day, first: 9 * 60 + 12, last: 17 * 60 + 40, active: 6 * 3600 + 42 * 60 + (w.previewExtra ?? 0),
+      apps: { "VS Code": 8280, Terminal: 3840, Brave: 3720, Chrome: 2040, Notion: 2400, Word: 1440, Teams: 1680, Zoom: 720, Outlook: 900 },
+      things: { Deskbud: { s: 5400, app: "VS Code", kind: "project" }, "panel.ts": { s: 2100, app: "VS Code", kind: "doc" } },
+      cats: { code: 9180, terminal: 3840, browser: 3660, office: 1440, mail: 900, teams: 1680, video: 1200, other: 3120 },
+      appCats: {
+        "VS Code": { code: 8280 }, Terminal: { terminal: 3840 }, Brave: { browser: 2820, code: 900 }, Chrome: { browser: 840, video: 1200 },
+        Notion: { other: 2400 }, Word: { office: 1440 }, Teams: { teams: 1680 }, Zoom: { other: 720 }, Outlook: { mail: 900 },
+      },
+      calls: 3, callSec: 2400, focus: 2, breaks: 1, nudges: 4, pets: 2, news: 1, lunch: 12 * 60 + 30, songs: {},
+      tasks: { "panel polish": { n: 2, s: 3000 } },
+    },
+  };
+}
 
 await import("../panel/panel.ts");
 w.previewReady = true;

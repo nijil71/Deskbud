@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GOALS, goalsFrom, applyGoals, daysLabel, hhmm, shiftHours, summary, markStep, stepsActive, FIRST_STEPS, type GoalId } from "../src/shared/onboard.ts";
+import { GOALS, goalsFrom, applyGoals, daysLabel, hhmm, shiftHours, summary, untouched, markStep, stepsActive, FIRST_STEPS, type GoalId } from "../src/shared/onboard.ts";
 
 /** The parts of Settings the welcome touches, as the defaults have them (shared/settings.ts). */
 const fresh = (): any => ({
@@ -15,6 +15,16 @@ test("the cards start picked the way the settings already are", () => {
   assert.deepEqual([...goalsFrom(fresh(), { claude: false, gh: false })].sort(), ["calls", "care", "focus", "green"]);
   assert.ok(goalsFrom(fresh(), { claude: true, gh: false }).has("claude"));
   assert.ok(goalsFrom(fresh(), { claude: false, gh: true }).has("dev"));
+});
+
+test("a new install has nothing on until you pick it, and skipping keeps it so", () => {
+  const s = untouched(fresh());
+  assert.deepEqual([...goalsFrom(s, { claude: false, gh: false })], []);
+  assert.ok(!s.keep.enabled && !s.autostart && !s.calendar.outlook && !s.guard.on && !s.callPause && !s.hush.on);
+  assert.ok(!s.reminders.water.on && !s.reminders.stretch.on && !s.reminders.eyes.on);
+  // one card picked: that one, and nothing else
+  applyGoals(s, new Set<GoalId>(["care"]), new Set());
+  assert.ok(s.reminders.water.on && !s.keep.enabled && !s.calendar.outlook);
 });
 
 test("Continue without touching the cards changes nothing", () => {

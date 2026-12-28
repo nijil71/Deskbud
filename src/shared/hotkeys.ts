@@ -7,6 +7,7 @@ export const HOTKEYS = [
   { id: "mic", keys: "Ctrl+Alt+M", label: "Mute my microphone", hint: "In every app. A red tag shows next to your buddy while it's muted." },
   { id: "pin", keys: "Ctrl+Alt+T", label: "Keep a window on top", hint: "Handy for a call, a calculator or notes. Press again to let go." },
   { id: "paste", keys: "Ctrl+Alt+V", label: "Paste as plain text", hint: "Without fonts, colours or links." },
+  { id: "answer", keys: "Ctrl+Alt+J", label: "Go to what he's saying", hint: "A question, a permission request or his last message. Tab moves, Esc goes back." },
   { id: "writing", keys: "Ctrl+Alt+R", label: "Text actions", hint: "On the text you've selected.", ai: true },
   { id: "fix", keys: "Ctrl+Alt+F", label: "Fix where I'm typing", hint: "Spelling and grammar in the box you're in.", ai: true },
   { id: "autofix", keys: "Ctrl+Alt+Shift+F", label: "Typo fixing on or off", hint: "Switches Fix typos as I type.", ai: true },

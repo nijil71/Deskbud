@@ -44,7 +44,7 @@ export class Tips {
     if (this.voice.mode === "quiet" || this.voice.muted("tips")) return;
     this.voice.auto("tips", `💡 ${text}`, {
       html: true, ms: button ? 0 : 9000, prio: PRIO.low, once: true,
-      buttons: button ? [{ label: button.label, primary: true, fn: button.fn }, { label: "Got it", fn: () => {} }] : undefined,
+      buttons: button ? [{ label: button.label, primary: true, fn: button.fn }, { label: "Got it" }] : undefined,
     }, () => { this.mem.once(`tip:${id}`, "ever"); this.mem.once("tip-day"); }); // only once you've really seen it
   }
 

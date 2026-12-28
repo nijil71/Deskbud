@@ -102,7 +102,7 @@ export async function wireDesk(c: Ctx) {
       html: true, ms: 45_000, key: `due ${path}`, prio: PRIO.normal,
       buttons: [...d.times.map(([label, at], i) => ({ label, primary: i === 0, fn: () => {
         invoke("due_remind", { what: d.what, at }).then(() => ui.say(`OK, I'll remind you at 9: ${label.toLowerCase()}.`, { ms: 4000, key: "due-ok", prio: PRIO.you }), (e) => ui.say(esc(String(e)), { ms: 5000, key: "due-ok" }));
-      } })), { label: "No thanks", fn: () => {} }],
+      } })), { label: "No thanks" }],
     });
   }
   shelf.onFresh = (r: Recent) => {

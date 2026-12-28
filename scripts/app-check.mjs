@@ -118,6 +118,7 @@ try {
     const R = A.settings.reminders;
     for (const k of Object.keys(R)) { R[k].on = true; R[k].every = 60; }
     A.settings.mode = "work"; A.settings.chatter = "quiet";
+    A.settings.calendar.outlook = true; // (off on a new install until you pick it; the calendar check below reads it)
     B.setSettings(A.settings);
     // start the schedule fresh, as at launch
     for (const k of Object.keys(R)) B.remindAt[k] = Date.now() + 60 * 60_000;
@@ -205,6 +206,45 @@ try {
     return asked;
   })()`);
   check("tour: opens the welcome window", tr.length === 1, tr.join());
+  // ---- More… opens the rest of the menu in place, and Less puts it away again
+  const less = await js(`(async () => {
+    const A = window.__app, ui = A.ui, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const rows = () => document.querySelectorAll(".menu .ml-b").length, el = (q) => document.querySelector(".menu " + q);
+    ui.openMenu(A.menuModel); await sleep(200);
+    const n = [rows()]; el(".ml-more")?.click(); await sleep(100); n.push(rows());
+    const last = [...document.querySelectorAll(".menu .ml-b")].at(-1)?.dataset.label, more = !!el(".ml-more");
+    el(".ml-less")?.focus(); el(".ml-less")?.click(); await sleep(100); n.push(rows());
+    const r = { n, last, more, open: ui.menuOpen, back: !!el(".ml-more"), focus: document.activeElement?.classList.contains("ml-more") };
+    ui.closeMenu(); return r;
+  })()`);
+  check("menu: Less takes you back to the short list, menu still open", less.n[1] > less.n[0] && less.n[2] === less.n[0] && less.last === "Less" && !less.more && less.back && less.open && less.focus, JSON.stringify(less));
+  // ---- at the edges of the screen everything around him stays on it (his window used to shrink to his box there)
+  const edges = await js(`(async () => {
+    const A = window.__app, b = A.buddy, w = b.world, ui = A.ui, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const was = { fx: w.fx, stage: w.stageMode, size: w.size }, off = [];
+    let seen = 0;
+    ui.setChip("edge", { icon: "music", label: "Edge", on: true, fn() {} });
+    w.stageMode = true;
+    for (const size of [1, 0.8]) for (const side of [0, 1]) {
+      w.size = size; w.surface = { kind: "floor" }; b.stayPut(true); w.fx = w.range()[side]; w.applyPosition(true); await sleep(250);
+      for (const [what, open] of [
+        ["bubble", () => ui.say("Two hours without a break. Water?", { ms: 0 })],
+        ["question", () => ui.say("Claude wants to use Bash in a project with a long name", { ms: 0, buttons: [{ label: "Allow", fn() {} }, { label: "Deny", fn() {} }, { label: "In terminal", fn() {} }] })],
+        ["menu", () => ui.openMenu(A.menuModel)],
+      ]) {
+        ui.closeMenu(); ui.queue = []; ui.hideBubble(); await sleep(120); open(); await sleep(400);
+        for (const e of document.querySelectorAll(".bubble.show, .menu.show, .attn-pill.show, .chip.show")) {
+          const r = e.getBoundingClientRect(); if (!r.width) continue;
+          seen++;
+          if (r.left < 0 || r.top < 0 || r.right > 1920 || r.bottom > 1080) off.push([what, side ? "right" : "left", size, e.className, Math.round(r.left), Math.round(r.right)].join(" "));
+        }
+      }
+    }
+    ui.closeMenu(); ui.queue = []; ui.hideBubble(); ui.setChip("edge", null); b.stayPut(false);
+    w.size = was.size; w.stageMode = was.stage; w.fx = was.fx; w.applyPosition(true);
+    return { seen, off };
+  })()`);
+  check("screen edges: bubbles, menu and buttons all stay on the screen", edges.seen >= 12 && !edges.off.length, edges.off.join("; ") || `${edges.seen} measured`);
   // ---- Claude waiting sounds: they start, keep playing, and stop cleanly (muted Edge)
   const snd = await js(`(async () => {
     const m = await import(location.origin + "/src/services/waitsound.ts");
@@ -226,7 +266,8 @@ try {
     const A = window.__app, B = A.brain, b = A.buddy, L = B.life, ui = A.ui;
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const errs = []; const onErr = (e) => errs.push(String(e.message ?? e)); window.addEventListener("error", onErr);
-    ui.hideBubble();
+    // (reminders left from above come back one by one; while one with buttons is up he goes nowhere)
+    for (let i = 0; i < 12; i++) { ui.hideBubble(); await sleep(400); if (!ui.bubbleVisible) break; }
     A.settings.life = true; A.settings.roam = true; A.settings.mode = "chill"; A.settings.dnd = false; A.settings.shhUntil = 0;
     B.setSettings(A.settings);
     const ran = (window.__lifeRan = []);

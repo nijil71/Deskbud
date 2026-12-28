@@ -8,6 +8,7 @@ import type { Buddy } from "./buddy";
 import type { Brain } from "./brain";
 import { ClickSpam, CursorPlay, Typing, touchZone, type Zone } from "./play";
 import { pick } from "./pose";
+import { still } from "../shared/stillness";
 
 /** actions that are fine to interrupt for play */
 const CALM = new Set(["", "idle", "sit", "lookAround", "think", "turn", "stretch", "yawn"]);
@@ -34,7 +35,7 @@ export class Playtime {
   /** He's free to play: visible, on the ground, not busy, and you haven't asked for calm. */
   free(allowBusy = false) {
     const b = this.b, br = this.brain;
-    if (b.hidden || b.dragging || b.world.surface.kind === "air") return false;
+    if (still() || b.hidden || b.dragging || b.world.surface.kind === "air") return false;
     if (br.isAway || br.focus.working || br.presence.inCall || br.presence.fullscreen || !br.mayPlay) return false;
     return allowBusy || CALM.has(b.actionName);
   }

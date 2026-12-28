@@ -43,13 +43,13 @@ export type BackdropId = "paper" | "studio" | "slate" | "sunset" | "fog" | "mesh
 export const PAD_PX: Record<Pad, number> = { none: 0, s: 28, m: 52, l: 84 };
 
 export const BACKDROPS: { id: BackdropId; label: string }[] = [
-  { id: "paper", label: "Warm Paper" },
-  { id: "studio", label: "Soft Studio Dark" },
-  { id: "slate", label: "Ink Slate" },
-  { id: "sunset", label: "Subtle Warm Sunset" },
-  { id: "fog", label: "Soft Fog" },
-  { id: "mesh", label: "Clean Mesh" },
-  { id: "clear", label: "Transparent" },
+  { id: "paper", label: "Paper" },
+  { id: "studio", label: "Dark" },
+  { id: "slate", label: "Slate" },
+  { id: "sunset", label: "Sunset" },
+  { id: "fog", label: "Fog" },
+  { id: "mesh", label: "Mesh" },
+  { id: "clear", label: "None" },
 ];
 
 /** App or window title → a short filename slug. Empty / junk falls back to "screen". */

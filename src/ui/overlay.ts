@@ -3,10 +3,13 @@ import { PRIO } from "./prio.ts";
 import { invoke } from "@tauri-apps/api/core";
 import type { Buddy, SayOpts } from "../buddy/buddy";
 import { icon, iconize } from "../shared/icons";
+import { keysOf } from "../shared/hotkeys";
 import { CX, HIP_Y, NECK, FACE, W, H } from "../buddy/rig";
 import { HAND_PROPS } from "../buddy/props";
 import { inSafeTriangle, pointInBox, type Box, type Pt, type SubSide } from "../shared/micro";
 import { durationInRange, parseDuration, scrollFade } from "../shared/polish";
+import { answerDigit, FOLD_MS, GLIDE_MS, glideInset, moreLabel, type Rect } from "../shared/bubble";
+import { still } from "../shared/stillness";
 
 const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -26,6 +29,10 @@ export class Overlay {
   bubble: HTMLDivElement;
   private bubbleText: HTMLDivElement;
   private bubbleBtns: HTMLDivElement;
+  private bubbleX: HTMLButtonElement;
+  /** its surface, apart from the words: it can glide to a new size while they're already in place */
+  private bubbleBack: HTMLDivElement;
+  private bubbleMore: HTMLDivElement;
   menu: HTMLDivElement;
   ring: HTMLDivElement;
   private ringArc: SVGCircleElement;
@@ -37,7 +44,12 @@ export class Overlay {
   private hideAt = 0;
   private hovering = false;
   /** where his head was when a bubble with buttons opened: it stays there while he dances or hops */
-  private hold = { x: 0, y: 0 };
+  private hold = { x: 0, y: 0, lift: 0 };
+  /** how far above his head it has to be, for what he's holding up */
+  private liftNow() {
+    const p = this.b.pose;
+    return Math.max(HAND_PROPS[p.propR]?.lift ?? 0, HAND_PROPS[p.propL]?.lift ?? 0);
+  }
   private queue: Queued[] = [];
   private sticky = false;
   private pos = { x: -1, y: -1, tx: 0 };
@@ -57,14 +69,44 @@ export class Overlay {
 
   constructor(private host: HTMLElement, private b: Buddy) {
     this.bubble = div("bubble");
+    this.bubbleBack = div("bubble-back", this.bubble);
+    // behind it: the edges of the ones waiting their turn, and how many
+    div("bubble-under two", this.bubbleBack);
+    div("bubble-under", this.bubbleBack);
+    div("bubble-face", this.bubbleBack);
+    this.bubbleMore = div("bubble-more", this.bubbleBack);
     this.bubbleText = div("bubble-text", this.bubble);
     this.bubbleBtns = div("bubble-btns", this.bubble);
+    this.bubbleText.id = "bubble-text";
+    // the way out, on every bubble. Small remarks show it when you point at them.
+    this.bubbleX = document.createElement("button");
+    this.bubbleX.className = "bubble-x";
+    this.bubbleX.type = "button";
+    this.bubbleX.setAttribute("aria-label", "Close");
+    this.bubbleX.innerHTML = icon("x");
+    this.bubbleX.addEventListener("click", (e) => { e.stopPropagation(); this.closeBubble(); });
+    this.bubble.appendChild(this.bubbleX);
+    this.bubble.tabIndex = -1;
+    this.bubble.setAttribute("role", "dialog");
+    this.bubble.setAttribute("aria-label", "Deskbud says");
+    this.bubble.setAttribute("aria-describedby", "bubble-text");
     host.appendChild(this.bubble);
+    // what he says, for screen readers; the hotkey (keysOf("answer")) brings the keyboard to it
+    this.live = div("sr-only", document.body);
+    this.live.setAttribute("role", "status");
+    this.bubble.addEventListener("keydown", (e) => this.bubbleKey(e));
+    window.addEventListener("blur", () => this.bubbleLeft());
     // a timed bubble doesn't close while you're on it (reading the updates list, dragging a slider)
-    this.bubble.addEventListener("pointerenter", () => { this.hovering = true; clearTimeout(this.hideTimer); });
+    this.bubble.addEventListener("pointerenter", () => {
+      // and it doesn't move from under the mouse on its way to the ×
+      if (!this.sticky) { this.hold = { x: this.b.pose.x, y: this.b.pose.y, lift: this.liftNow() }; this.b.stayPut(true); }
+      this.hovering = true;
+      clearTimeout(this.hideTimer);
+    });
     this.bubble.addEventListener("pointerleave", () => {
       this.hovering = false;
-      if (this.hideAt && this.bubbleVisible) this.hideTimer = window.setTimeout(() => this.hideBubble(), Math.max(4000, this.hideAt - Date.now()));
+      if (!this.sticky) this.b.stayPut(false);
+      this.resumeHide();
     });
 
     this.menu = div("menu");
@@ -138,7 +180,7 @@ export class Overlay {
       // on his far side, or toward him when that side has no room
       const tipSide = () => {
         const tip = el!.querySelector<HTMLElement>(".chip-tip");
-        if (tip) el!.classList.toggle("tip-right", el!.getBoundingClientRect().left < tip.getBoundingClientRect().width + 12);
+        if (tip) el!.classList.toggle("tip-right", !!this.chipBox?.classList.contains("flip") || el!.getBoundingClientRect().left < tip.getBoundingClientRect().width + 12);
       };
       el.addEventListener("pointerenter", tipSide);
       el.addEventListener("focus", tipSide);
@@ -170,12 +212,18 @@ export class Overlay {
   /** The buttons hold still where he stands (his box), not on his animated head: he bobs and jumps
    *  to music, and a button that moves with him is one you can't hit. Full size whatever his size
    *  (like the menu), right edge just clear of his hair. */
-  private placeChips() {
+  private placeChips(bubbleY = 0) {
     if (!this.chipBox) return;
-    const z = this.uiZoom(), right = Math.max(CX - Overlay.BODY_HALF - 6, 2 + Overlay.CHIP * z);
-    const top = HIP_Y + NECK + FACE - 128 + 30; // his resting head height
-    const at = `translate(${Math.round(right)}px, ${Math.round(top)}px) scale(${z}) translateX(-100%)`;
-    if (at !== this.chipAt) { this.chipAt = at; this.chipBox.style.transform = at; }
+    const z = this.uiZoom();
+    let top = HIP_Y + NECK + FACE - 128 + 30; // his resting head height
+    // left of his head; at the left edge of the screen, where they'd be off it, on his other side
+    const flip = CX - Overlay.BODY_HALF - 6 - Overlay.CHIP * z < this.visibleArea().x0 && this.winWide();
+    const right = Math.max(CX - Overlay.BODY_HALF - 6, 2 + Overlay.CHIP * z);
+    if (flip) top += 60; // under the focus ring and the agents pill
+    if (this.bubbleVisible) top = Math.max(top, bubbleY + 14); // and under a bubble that reaches over them
+    const at = flip ? `translate(${CX + Overlay.BODY_HALF + 8}px, ${Math.round(top)}px) scale(${z})`
+      : `translate(${Math.round(right)}px, ${Math.round(top)}px) scale(${z}) translateX(-100%)`;
+    if (at !== this.chipAt) { this.chipAt = at; this.chipBox.style.transform = at; this.chipBox.classList.toggle("flip", flip); }
   }
 
   /** Clicks on the focus ring (it takes clicks while it shows). */
@@ -185,6 +233,79 @@ export class Overlay {
   private vis = { x0: 4, y0: 4, x1: W - 4, y1: H - 4 };
   private bw = 0;
   private bz = 1;
+
+  // ------------------------------------------------------------------ his bubble, from the keyboard
+
+  private live: HTMLDivElement;
+  private liveTimer = 0;
+  /** the bubble has the keyboard (it gives it back when it closes, or on Esc) */
+  private hasKeys = false;
+  private get bubbleKeys() { return this.hasKeys; }
+  private set bubbleKeys(on: boolean) {
+    if (on === this.hasKeys) return;
+    this.hasKeys = on;
+    // the numbers on the choices show only while they work
+    const from = on && this.bubbleVisible && this.bubbleBtns.querySelector("[data-num]") ? this.backRect() : null;
+    this.bubble.classList.toggle("keys", on);
+    if (from) { this.measure(); this.place(); this.glide(from, false); }
+  }
+  private lastSaid: Queued | null = null;
+
+  /** Take the keyboard from the app you're in, like the menu does; false if Windows says no. */
+  takeKeys = () => invoke<boolean>("menu_focus", { take: true }).then((ok) => !!ok, () => false);
+  giveKeys = () => { (document.activeElement as HTMLElement | null)?.blur?.(); void invoke("menu_focus", { take: false }).catch(() => {}); };
+
+  private announce(opts: SayOpts) {
+    clearTimeout(this.liveTimer);
+    if (opts.key === "♪") return; // a song's words, line after line
+    const labels = [...this.bubbleBtns.querySelectorAll("button")].map((b) => b.textContent?.trim()).filter(Boolean);
+    const said = this.bubbleText.innerText.trim();
+    const more = this.waiting ? ` ${this.waiting} more waiting.` : "";
+    const text = `${said}${labels.length ? `${/[.!?…]$/.test(said) ? "" : "."} ${labels.join(", ")}. ${keysOf("answer")} to answer.` : ""}${more}`;
+    this.live.textContent = "";
+    this.liveTimer = window.setTimeout(() => { this.live.textContent = text; }, 60); // the same words twice are read twice
+  }
+
+  /** The hotkey: the keyboard goes to the bubble on screen, or to the last thing he said (shown again). */
+  async readBubble() {
+    if (!this.bubbleVisible) {
+      const last = this.lastSaid;
+      if (last && Date.now() - last.at < 10 * 60_000) this.show({ ...last, opts: { ...last.opts, ms: 15_000 } });
+      else this.say("Nothing needs you right now 👋", { ms: 6000 });
+    }
+    const ok = await this.takeKeys();
+    if (!ok) return;
+    if (!this.bubbleVisible) { this.giveKeys(); return; }
+    this.bubbleKeys = true;
+    clearTimeout(this.hideTimer); // no clock while you're reading
+    this.bubble.focus({ preventScroll: true });
+  }
+
+  /** The window lost the keyboard: a bubble without buttons goes a little later, as after a hover. */
+  private bubbleLeft() {
+    if (!this.bubbleKeys) return;
+    this.bubbleKeys = false;
+    if (this.hideAt && this.bubbleVisible) this.hideTimer = window.setTimeout(() => this.hideBubble(), 4000);
+  }
+
+  private bubbleKey(e: KeyboardEvent) {
+    if (!this.bubbleKeys) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (!this.sticky) { this.closeBubble(); return; } // (a question stays up: Esc isn't an answer)
+      this.bubbleKeys = false;
+      this.giveKeys();
+    } else if (answerDigit(e) && !(e.target as HTMLElement).closest("input, textarea, select")) {
+      const pick = this.bubbleBtns.querySelector<HTMLButtonElement>(`[data-num="${answerDigit(e)}"]`);
+      if (pick) { e.preventDefault(); pick.click(); }
+    } else if (e.key === "Tab") {
+      const all = [...this.bubble.querySelectorAll<HTMLElement>("button, input, select, a[href], [tabindex='0']")].filter((x) => x.offsetParent);
+      if (!all.length) { e.preventDefault(); return; }
+      const i = all.indexOf(document.activeElement as HTMLElement);
+      e.preventDefault();
+      all[e.shiftKey ? (i <= 0 ? all.length - 1 : i - 1) : (i + 1) % all.length].focus();
+    }
+  }
 
   /** counts bubbles shown, so a caller can tell whether its bubble was replaced */
   sayCount = 0;
@@ -217,63 +338,174 @@ export class Overlay {
     if (i < 0) i = this.queue.length;
     this.queue.splice(i, 0, q);
     if (this.queue.length > 8) this.queue.length = 8;
+    this.showWaiting();
   }
+
+  /** requests that wait elsewhere for this screen (the inbox says one at a time) */
+  moreWaiting: () => number = () => 0;
+  private waiting = 0;
+
+  /** Behind a bubble with buttons: the edges of the others that want an answer, and how many. */
+  showWaiting() {
+    if (!this.bubbleVisible) return; // it leaves as it was
+    const now = Date.now();
+    const n = this.sticky ? this.queue.filter((q) => q.opts.buttons?.length && now - q.at < STALE).length + Math.max(0, this.moreWaiting()) : 0;
+    if (n === this.waiting) return;
+    this.waiting = n;
+    this.bubble.dataset.waiting = String(Math.min(2, n));
+    if (n) this.bubbleMore.textContent = moreLabel(n); // (the number stays while it fades out)
+  }
+
+  // ---- from one size to the next. The words are in place at once; only the surface behind them travels.
+
+  private backRect(): Rect { return this.bubbleBack.getBoundingClientRect(); }
+
+  /** its size on screen, for keeping it there */
+  private measure() {
+    this.vis = this.visibleArea();
+    this.bubble.style.setProperty("--room", `${Math.floor(this.vis.x1 - this.vis.x0 - 8)}px`);
+    const z = this.fitZoom(this.bubble.offsetWidth, this.bubble.offsetHeight, this.vis);
+    this.bubble.style.setProperty("--mz", String(z));
+    this.bh = this.bubble.offsetHeight * z;
+    this.bw = this.bubble.offsetWidth * z;
+    this.bz = z;
+    this.pos = { x: -1, y: -1, tx: 0 };
+  }
+
+  private glide(from: Rect, words: boolean) {
+    this.stopGlide();
+    if (still() || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const to = this.backRect(), scale = (to.right - to.left) / Math.max(1, this.bubbleBack.offsetWidth);
+    if (Math.abs(from.left - to.left) + Math.abs(from.right - to.right) + Math.abs(from.top - to.top) < 2) return;
+    const o = { duration: GLIDE_MS, easing: "cubic-bezier(.22,1,.36,1)" };
+    this.glides = [this.bubbleBack.animate([{ inset: glideInset(from, to, scale) }, { inset: "-1px" }], o)];
+    // new words come in once the surface has nearly reached them (a percentage ticking up just changes)
+    if (words || Math.abs((from.bottom - from.top) - (to.bottom - to.top)) > 8 * scale)
+      for (const el of [this.bubbleText, this.bubbleBtns, this.bubbleX])
+        this.glides.push(el.animate([{ opacity: 0 }, { opacity: 0, offset: .25 }, {}], { duration: 200, easing: "linear" }));
+  }
+  private glides: Animation[] = [];
+  private stopGlide() { for (const a of this.glides) a.cancel(); this.glides = []; }
+
+  /** where the bubble you just answered was, for what takes its place at once */
+  private left: { key: string; rect: Rect; at: number } | null = null;
+
+  /** The bubble you just answered folds into one line that says what you did, then goes. */
+  fold(sign: "check" | "x", text: string) {
+    if (this.bubbleVisible || this.menuOpen) return; // something newer is up
+    clearTimeout(this.nextTimer); // what's waiting comes after it
+    this.show({ text: `${icon(sign, "i ie")} ${esc(text)}`, opts: { ms: FOLD_MS, fold: true, html: true }, at: Date.now() });
+  }
+  private nextTimer = 0;
 
   /** Take a bubble back, wherever it is: on screen (hidden) or waiting in line (removed). */
   drop(key: string) {
     this.queue = this.queue.filter((q) => q.opts.key !== key);
     if (this.bubbleVisible && this.currentKey === key) this.hideBubble();
+    else this.showWaiting();
   }
 
   private show({ text, opts, at }: Queued) {
     const before = this.bubbleVisible ? this.current : null;
+    // the same bubble with something new in it (a download's percentage, the next question, your answer)
+    // glides to its new size; a different one pops up as itself
+    const was = this.left, same = !!opts.key && opts.key !== "♪";
+    const from = this.menuOpen ? null
+      : before ? (same && before.opts.key === opts.key ? this.backRect() : null)
+      : was && Date.now() - was.at < (opts.fold ? 400 : 60) && (opts.fold || same && was.key === opts.key) ? was.rect : null;
+    this.left = null;
+    this.stopGlide();
     this.current = { text, opts, at };
     before?.opts.onHide?.();
     this.sayCount++;
+    this.shownAt = Date.now();
     clearTimeout(this.hideTimer);
     this.currentKey = opts.key ?? "";
     this.bubble.classList.toggle("thought", !!opts.thought);
+    this.bubble.classList.toggle("fold", !!opts.fold);
     if (opts.html) this.bubbleText.innerHTML = text; else this.bubbleText.innerHTML = iconize(text).replace(/\n/g, "<br>");
     this.bubbleBtns.innerHTML = "";
     this.sticky = !!opts.buttons?.length;
+    // a passing remark (or a song's words) stays bare until you point at it
+    this.bubble.classList.toggle("bare", !this.sticky && (!!opts.thought || opts.key === "♪" || (opts.ms ?? 0) > 0 && opts.ms! < 5000 || opts.ms === undefined && text.length < 60));
+    const acts = (opts.buttons ?? []).filter((x) => x.fn || (x.primary && opts.buttons!.length === 1));
     // buttons to click: he stays where he is so they don't walk off (at most a minute: one left
     // unanswered for hours shouldn't keep him rooted to the spot)
     clearTimeout(this.stayTimer);
     this.b.stayPut(this.sticky);
     if (this.sticky) this.stayTimer = window.setTimeout(() => this.b.stayPut(false), 60_000);
     // the buttons hold still where his head is now (not mid-hop), not on his swaying, bobbing head
-    this.hold = { x: this.b.pose.x, y: Math.max(0, this.b.pose.y) };
-    for (const btn of opts.buttons ?? []) {
+    this.hold = { x: this.b.pose.x, y: Math.max(0, this.b.pose.y), lift: this.liftNow() };
+    for (const btn of acts) {
       const e = document.createElement("button");
       e.innerHTML = iconize(btn.label);
       if (btn.primary) e.className = "primary";
-      e.onclick = (ev) => { ev.stopPropagation(); this.hideBubble(); btn.fn(); };
+      if (btn.num) {
+        e.dataset.num = String(btn.num);
+        e.setAttribute("aria-keyshortcuts", String(btn.num));
+        e.insertAdjacentHTML("afterbegin", `<kbd>${btn.num}</kbd>`);
+      }
+      e.onclick = (ev) => {
+        ev.stopPropagation();
+        // a double click's second half isn't an answer to what just came up under it
+        if (ev.detail > 1 && Date.now() - this.shownAt < 500) return;
+        const keys = this.bubbleKeys;
+        this.bubbleKeys = false;
+        this.hideBubble();
+        btn.fn?.();
+        if (!keys) return;
+        // his next question is up already: stay with it
+        if (this.bubbleVisible && this.sticky) { this.bubbleKeys = true; this.bubble.focus({ preventScroll: true }); }
+        else this.giveKeys();
+      };
       this.bubbleBtns.appendChild(e);
     }
     // full size whatever his size, like the menu (buttons stay ≥ 24 px, text stays readable), as long
     // as it still fits on screen above him (a tall list in a window that's only his own box)
-    this.vis = this.visibleArea();
-    const z = this.fitZoom(this.bubble.offsetWidth, this.bubble.offsetHeight, this.vis);
-    this.bubble.style.setProperty("--mz", String(z));
-    this.bubble.classList.remove("show");
-    void this.bubble.offsetWidth; // restart pop animation
+    if (!from) {
+      this.bubble.classList.remove("show");
+      void this.bubble.offsetWidth; // restart pop animation
+    }
     this.bubble.classList.add("show");
-    this.bh = this.bubble.offsetHeight * z;
-    this.bw = this.bubble.offsetWidth * z;
-    this.bz = z;
-    if (!opts.thought) this.b.talk?.(text);
+    this.measure();
+    this.showWaiting();
+    if (!opts.thought && !opts.fold) this.b.talk?.(text);
     opts.onShow?.(this.bubble);
     this.pos = { x: -1, y: -1, tx: 0 };
     this.place();
+    if (from) this.glide(from, !before);
     const ms = opts.ms ?? (opts.buttons ? 0 : Math.min(7000, 1800 + text.length * 55));
     this.hideAt = ms > 0 ? Date.now() + ms : 0;
-    if (ms > 0 && !this.hovering) this.hideTimer = window.setTimeout(() => this.hideBubble(), ms);
+    this.announce(opts);
+    if (!this.sticky && opts.key !== "♪" && !opts.fold) this.lastSaid = { text, opts, at };
+    // another bubble took the place of the one you were in
+    if (this.bubbleKeys) this.bubble.focus({ preventScroll: true });
+    if (ms > 0 && !this.hovering && !this.bubbleKeys && !this.menuOpen) this.hideTimer = window.setTimeout(() => this.hideBubble(), ms);
   };
+
+  /** Count a timed bubble down again after a pause (hovered, read from the keyboard, or behind the menu), with time left to read it. */
+  private resumeHide() {
+    clearTimeout(this.hideTimer);
+    if (this.hideAt && this.bubbleVisible && !this.menuOpen && !this.bubbleKeys) this.hideTimer = window.setTimeout(() => this.hideBubble(), Math.max(4000, this.hideAt - Date.now()));
+  }
+
+  /** You closed it (×, or Esc on one without a question): not an answer, so what it means is up to the bubble. */
+  closeBubble() {
+    const was = this.current?.opts, seen = this.current ? Date.now() - this.shownAt : 0;
+    if (!this.bubbleVisible || !was) return;
+    if (was.onClose) { this.hideBubble(); was.onClose(); return; }
+    if (this.onDismiss) this.onDismiss(seen); else this.hideBubble();
+  }
+  /** main.ts: a suggestion waved off at once counts towards not making it again */
+  onDismiss: ((seenMs: number) => void) | null = null;
+  private shownAt = 0;
 
   hideBubble() {
     const was = this.bubbleVisible;
+    if (was) this.left = { key: this.currentKey, rect: this.backRect(), at: Date.now() };
     clearTimeout(this.hideTimer);
     this.hideAt = 0;
+    if (this.bubbleKeys) { this.bubbleKeys = false; this.giveKeys(); }
     this.hovering = false;
     this.b.talkUntil = 0;
     this.bubble.classList.remove("show");
@@ -284,30 +516,43 @@ export class Overlay {
     clearTimeout(this.stayTimer);
     this.b.stayPut(false);
     if (!was) return; // already hidden: the next one, if any, is on its way
-    const now = Date.now();
-    this.queue = this.queue.filter((q) => now - q.at < STALE);
-    const next = this.queue.shift();
-    if (next) setTimeout(() => { if (this.bubbleVisible && this.sticky) this.enqueue(next, true); else this.show(next); }, 350);
+    // it stays in line until then, so it can still be taken back (and counts as waiting)
+    clearTimeout(this.nextTimer);
+    this.nextTimer = window.setTimeout(() => {
+      if (this.bubbleVisible && this.sticky) return; // it comes when that one is answered
+      const now = Date.now();
+      this.queue = this.queue.filter((q) => now - q.at < STALE);
+      const next = this.queue.shift();
+      if (next) this.show(next);
+    }, 350);
   }
 
+  /** the bubble up has something to answer */
+  get asks() { return this.bubbleVisible && this.sticky; }
   get bubbleVisible() { return this.bubble.classList.contains("show"); }
 
   /** Keep bubble/ring anchored above the head. Called each frame; touches DOM only on change. */
   place() {
     const p = this.b.pose;
-    const a = this.sticky && this.bubbleVisible ? this.hold : p; // buttons up: don't bob with him
+    const still = this.bubbleVisible && (this.sticky || this.hovering); // buttons up: don't bob with him
+    const a = still ? this.hold : p;
+    // it makes room for his sign, but doesn't drop when he lowers it: you'd miss the button you were about to click
+    const lift = still ? (this.hold.lift = Math.max(this.hold.lift, this.liftNow())) : this.liftNow();
     // above whatever he holds up over his head (an umbrella), not drawn over it
-    const headTop = HIP_Y + a.y + NECK + FACE - 128 - Math.max(HAND_PROPS[p.propR]?.lift ?? 0, HAND_PROPS[p.propL]?.lift ?? 0);
+    const headTop = HIP_Y + a.y + NECK + FACE - 128 - lift;
     // its whole width on screen, not just its middle (the tail stays over him as far as it can)
     const half = this.bubbleVisible ? this.bw / 2 + 2 : 12;
-    const x0 = this.bubbleVisible ? Math.min(12, this.vis.x0) : 12, x1 = this.bubbleVisible ? Math.max(W - 12, this.vis.x1) : W - 12;
+    if (this.bubbleVisible) this.vis = this.visibleArea(); // he may have walked on since it opened
+    const x0 = this.bubbleVisible ? this.vis.x0 : 12, x1 = this.bubbleVisible ? this.vis.x1 : W - 12;
     const x = Math.round(Math.min(x1 - half, Math.max(x0 + half, CX + a.x)));
     // the tail points at him even when the bubble had to move aside (bubble px: it's scaled by z)
-    const tx = this.bubbleVisible ? Math.round(Math.max(-(this.bw / 2 - 20), Math.min(this.bw / 2 - 20, CX + a.x - x)) / this.bz) : 0;
+    const reach = Math.max(0, this.bw / 2 - 30 * this.bz); // clear of its round corners
+    const tx = this.bubbleVisible ? Math.round(Math.max(-reach, Math.min(reach, CX + a.x - x)) / this.bz) : 0;
     // a bubble may reach above his box when the window is bigger (it's the whole screen when moving smoothly)
     const top = this.bubbleVisible ? Math.min(4, this.vis.y0) : 4;
-    const y = Math.round(Math.max(top + (this.bubbleVisible ? this.bh + 4 : 0), headTop));
-    this.placeChips();
+    // (with room over it for the edges of the ones behind it)
+    const y = Math.round(Math.max(top + (this.bubbleVisible ? this.bh + 4 + (this.waiting ? 14 * this.bz : 0) : 0), headTop));
+    this.placeChips(y);
     if (x === this.pos.x && y === this.pos.y && tx === this.pos.tx) return;
     this.pos = { x, y, tx };
     this.bubble.style.setProperty("--x", `${x}px`);
@@ -360,6 +605,7 @@ export class Overlay {
   /** Open the menu at `at` (rig px, usually the click point). `build` is re-run by refreshMenu(). */
   openMenu(build: () => MenuModel, at?: { x: number; y: number }) {
     this.build = build;
+    this.bubbleKeys = false; // the menu has the keyboard now
     const p = this.b.pose;
     this.anchor = at ?? { x: CX + p.x, y: HIP_Y + p.y + NECK + FACE };
     if (!this.sticky) this.hideBubble();
@@ -371,6 +617,9 @@ export class Overlay {
     // the quick buttons beside his head step back while the menu is open: the menu has the same
     // switches, and when it opens on his left they'd sit on top of it
     this.chipBox?.classList.add("under-menu");
+    // a bubble with buttons steps back too, and its time to answer doesn't run out behind the menu
+    this.bubble.classList.add("under-menu");
+    clearTimeout(this.hideTimer);
     this.b.held = false;
     void this.b.play("menuHold", undefined, { force: true }); // stay put while the menu is open…
     this.b.held = true; // …whatever else asks for his attention meanwhile
@@ -395,7 +644,9 @@ export class Overlay {
     const focused = document.activeElement as HTMLElement | null;
     const key = focused && this.menu.contains(focused) ? focused.dataset.key : undefined;
     this.render();
-    if (key) this.focusItem(this.menu.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? undefined);
+    // (after Less its own row is gone: More… is where you came from)
+    if (key) this.focusItem(this.menu.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
+      ?? this.menu.querySelector<HTMLElement>(key.startsWith("alert") ? ".ma-more" : ".ml-more") ?? undefined);
   }
 
   /** When the menu last closed — lets a second right-click close it instead of re-opening. */
@@ -404,13 +655,16 @@ export class Overlay {
   /** `restore`: give the keyboard back to the window you were in (not when you clicked another app: it has it). */
   closeMenu(restore = true) {
     clearInterval(this.menuTick);
-    if (this.menuOpen) this.menuClosedAt = performance.now();
+    const wasOpen = this.menuOpen;
+    if (wasOpen) this.menuClosedAt = performance.now();
     this.menu.classList.remove("show");
     this.closeSub();
     this.hideTip();
     const hadFocus = this.menuFocused;
     this.menuOpen = false;
     this.chipBox?.classList.remove("under-menu");
+    this.bubble.classList.remove("under-menu");
+    if (wasOpen) this.resumeHide();
     this.menuFocused = false;
     this.build = null;
     if (hadFocus && restore) invoke("menu_focus", { take: false }).catch(() => {});
@@ -487,15 +741,21 @@ export class Overlay {
   }
 
   /** Part of the window that's actually on screen and not under the taskbar (rig px). */
+  /** his window is the whole screen (Smooth movement), not just his own box */
+  private winWide() { return this.b.world.winRect.w > W * this.b.world.scale * 1.5; }
+  /** how many quick buttons are up, and the space they take beside him (rig px) */
+  chipsWide() { return [...this.chipEls.values()].some((c) => c.classList.contains("show")) && !this.chipBox?.classList.contains("flip") ? Overlay.CHIP * this.uiZoom() + 8 : 0; }
+
   private visibleArea() {
     const w = this.b.world, s = w.scale, o = w.windowOrigin();
     const k = w.monitorAt(w.fx).work;
     const bottom = Math.min(k.y + k.h, w.floorY());
     // the window: just the buddy's box, or (smooth movement) the whole monitor
     const r = Number.isFinite(w.winRect.x) ? w.winRect : { x: o.x, y: o.y, w: W * s, h: H * s };
+    const e = this.winWide() ? 10 : 4; // clear of the screen's edge
     const v = {
-      x0: (Math.max(r.x, k.x) - o.x) / s + 4, y0: (Math.max(r.y, k.y) - o.y) / s + 4,
-      x1: (Math.min(r.x + r.w, k.x + k.w) - o.x) / s - 4, y1: (Math.min(r.y + r.h, bottom) - o.y) / s - 4,
+      x0: (Math.max(r.x, k.x) - o.x) / s + e, y0: (Math.max(r.y, k.y) - o.y) / s + 4,
+      x1: (Math.min(r.x + r.w, k.x + k.w) - o.x) / s - e, y1: (Math.min(r.y + r.h, bottom) - o.y) / s - 4,
     };
     // monitors not known yet / weird geometry: fall back to the whole window
     if (!(v.x1 - v.x0 > 120 && v.y1 - v.y0 > 120)) return { x0: 4, y0: 4, x1: W - 4, y1: H - 4 };
@@ -662,28 +922,20 @@ export class Overlay {
       const g = group("ma", "Needs you");
       M.alerts.forEach((it, k) => {
         // (meeting titles, questions and repo names: text, never markup)
-        const e = item(`ma-b${it.expands ? " ma-more" : ""}`, g, `${icon(it.icon)}<span>${esc(it.label)}</span>`, it.label, `alert${k}`);
+        const e = item(`ma-b${it.expands ? " ma-more" : it.collapses ? " ma-more ma-less" : ""}`, g, `${icon(it.icon)}<span>${esc(it.label)}</span>`, it.label, `alert${k}`);
         if (it.tip) { e.dataset.tip = it.tip; e.setAttribute("aria-description", it.tip); }
         if (it.expands) { e.setAttribute("aria-expanded", "false"); e.setAttribute("aria-haspopup", "menu"); e.onclick = (ev) => { ev.stopPropagation(); it.fn(); }; this.hookMore(e, it); }
-        else e.onclick = act(it);
+        else e.onclick = it.collapses ? (ev) => { ev.stopPropagation(); it.fn(); } : act(it);
       });
     }
 
-    // everything else, compact, with a little air between related groups
+    // everything else, compact: one list, two to a row (groups of an odd size left holes in the middle)
     const list = group("ml", "More");
-    let band = "";
-    let cell: HTMLElement | null = null;
     M.items.forEach((it, k) => {
-      const next = it.band ?? "";
-      if (!cell || next !== band) {
-        band = next;
-        cell = div("ml-g", list);
-        if (next) cell.setAttribute("aria-label", next);
-      }
-      const e = item(`ml-b${it.expands ? " ml-more" : ""}`, cell, `${icon(it.icon)}<span>${it.label}</span>`, it.label, `item${k}`);
+      const e = item(`ml-b${it.expands ? " ml-more" : it.collapses ? " ml-less" : ""}`, list, `${icon(it.icon)}<span>${it.label}</span>`, it.label, `item${k}`);
       if (it.tip) { e.dataset.tip = it.tip; e.setAttribute("aria-description", it.tip); }
       if (it.expands) { e.setAttribute("aria-expanded", "false"); e.setAttribute("aria-haspopup", "menu"); e.onclick = (ev) => { ev.stopPropagation(); it.fn(); }; this.hookMore(e, it); }
-      else e.onclick = act(it);
+      else e.onclick = it.collapses ? (ev) => { ev.stopPropagation(); it.fn(); } : act(it);
     });
 
     div("msep", m);
@@ -815,7 +1067,7 @@ export class Overlay {
   /** uiZoom, but no bigger than fits the screen space around him (layout px w × h; h 0 = don't care).
    *  When the window is only his own box (at a screen edge, no smooth movement), a full-size menu
    *  would be wider than the box and run off its side. Never below the plain size. */
-  private fitZoom(w: number, h = 0, v = this.visibleArea()) {
+  fitZoom(w: number, h = 0, v = this.visibleArea()) {
     const room = Math.min((v.x1 - v.x0 - 8) / Math.max(1, w), h ? (v.y1 - v.y0) * 0.8 / Math.max(1, h) : Infinity);
     return Math.min(this.uiZoom(), Math.max(1, room));
   }
@@ -901,7 +1153,11 @@ export class Overlay {
     const rs: DOMRect[] = [];
     if (this.menuOpen) rs.push(this.menu.getBoundingClientRect());
     if (this.sub.classList.contains("show")) rs.push(this.sub.getBoundingClientRect());
-    if (this.bubbleVisible && this.sticky) rs.push(this.bubble.getBoundingClientRect());
+    // every bubble takes the mouse (to stop its clock, and to close it), but a song's words change by the line
+    if (this.bubbleVisible && this.currentKey !== "♪" && !this.current?.opts.fold && !this.menuOpen) {
+      const r = this.bubble.getBoundingClientRect();
+      rs.push(new DOMRect(r.x - 8, r.y - 8, r.width + 16, r.height + 16)); // the × of a small one sits on its corner
+    }
     // (quick buttons hidden under the open menu don't take clicks: the screen behind them does)
     for (const el of this.hitExtras) if (el.classList.contains("show") && !el.closest(".under-menu")) rs.push(el.getBoundingClientRect());
     if (!rs.length) return null;
@@ -916,10 +1172,10 @@ export class Overlay {
 export interface MenuAct { label: string; icon: string; fn: () => void; hint?: string; accent?: boolean; /** hover text for the compact list */ tip?: string;
   /** opens more of the menu in place ("More…"): the menu stays open */
   expands?: boolean;
+  /** "Less": puts what More… opened away again, and the menu stays open */
+  collapses?: boolean;
   /** hover flyout for a More trigger: the items that wait behind it */
-  more?: MenuAct[];
-  /** related actions share a band, with a little air between bands */
-  band?: string; }
+  more?: MenuAct[]; }
 export interface MenuModel {
   title: string;
   status: string;

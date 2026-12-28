@@ -9,18 +9,21 @@ import { Overlay } from "../ui/overlay";
 import { AttentionHud } from "../ui/attention";
 import { CX, GROUND } from "../buddy/rig";
 import { previewAgentSeed } from "../panel/agentdesk";
+import { playDropFx } from "../ui/dropfx";
+import { dropLabels } from "../shared/motion";
 
 const w = window as any;
 const real = w.__TAURI_INTERNALS__.invoke;
 w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
-  if (cmd === "agent_focus" || cmd === "inbox_answer" || cmd === "open_panel") return true;
+  if (cmd === "agent_focus") return "claude.exe";
+  if (cmd === "inbox_answer" || cmd === "open_panel") return true;
   if (cmd === "agent_events") return previewAgentSeed().events;
   if (cmd === "inbox_pending") return previewAgentSeed().perms.map((p) => ({ kind: "perm", ...p }));
   return real(cmd, args);
 };
 
 const stage = document.getElementById("stage")!;
-const SCENE_H = 720, BAR = 44, X = 460;
+const SCENE_H = 720, BAR = 44, X = Number(new URLSearchParams(location.search).get("x") ?? 460); // x: try the screen edges
 stage.style.left = `${X - CX}px`;
 stage.style.top = `${SCENE_H - BAR - GROUND}px`;
 
@@ -39,7 +42,7 @@ const seed = previewAgentSeed();
 const hud = new AttentionHud(stage, ui, buddy, {
   preview: true,
   seed,
-  openDay: () => {},
+  openAgents: () => {},
 });
 buddy.start();
 buddy.play("idle", { dur: 0.1 });
@@ -55,4 +58,6 @@ fitScene();
 if (new URLSearchParams(location.search).get("open") === "1") hud.show();
 const loop = () => { fitScene(); ui.place(); hud.place(); requestAnimationFrame(loop); };
 loop();
+w.previewDrop = (names: string[] = ["holiday-photos.zip", "notes.pdf", "shot.png", "clip.mp4"], kind = "file") => playDropFx(stage, dropLabels(kind, names), stage);
+w.__p = { ui, hud, buddy, stage }; // for checking what covers what
 w.previewReady = true;

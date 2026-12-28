@@ -40,7 +40,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 
 **Requirements:** Windows 10 or 11, 64-bit. Nothing else. The installer adds Microsoft WebView2 if your PC is missing it.
 
-**Updating:** it's automatic. When a new version is out, your buddy downloads it, checks it against the release's checksums, and installs it the next time you lock your PC or step away (or right away with **Update now**). Your settings and notes are kept. Prefer to do it yourself? Switch off Settings → App → Install updates automatically and he shows a **Download** button instead.
+**Updating:** it's automatic. When a new version is out, your buddy downloads it, checks it against the release's checksums, and installs it the next time you lock your PC or step away (or right away with right-click → **Update Deskbud**). Your settings and notes are kept. Prefer to do it yourself? Switch off Settings → App → Install updates automatically and he tells you about a new version once, with a **Download** button.
 
 ## Getting started
 
@@ -72,7 +72,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **A shelf for files.** Drop files on him to hold them, then drag them back out onto any folder, email or chat when you need them.
 - **Convert files.** Images, audio, video and documents. The original is never overwritten.
 - **Copy text from anything.** Select an area of the screen and its text goes to your clipboard. Works offline.
-- **Capture Studio.** Recent snips, quiet backdrops and shadows, and local OCR redaction of keys and emails.
+- **Capture Studio.** Your last snips on a nice background, with passwords, keys and emails covered before you share them. All on this PC.
 - **Save videos.** Copy a YouTube, Vimeo, X, Instagram, TikTok or Reddit link and he offers to save the video or an MP3.
 - **Smart clipboard.** Copy a login token and he tells you when it expires; a timestamp, and you see it in your time; a colour code, and you get a swatch; minified JSON, and one click prettifies it.
 - **Sticky notes, clipboard history and a quick launcher.**

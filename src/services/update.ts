@@ -4,9 +4,11 @@
 //  2. GitHub Releases (everyone else): about twice a day the buddy asks GitHub for the latest release.
 //     With "Install updates automatically" (Settings → App, on by default) the new installer is
 //     downloaded in the background and checked against the release's SHA256SUMS.txt; it runs the
-//     next time you step away (or when you click "Update now"), and he's back a few seconds later.
-//     Copies that can't update themselves (MSI installs) and people who switched it off get a
-//     "Download" button that opens the release page instead. Turn checks off in Settings → App.
+//     next time you step away, and he's back a few seconds later. He doesn't mention it: a row in the
+//     right-click menu ("Update Deskbud · v2.1") does it at once if you want it sooner.
+//     Copies that can't update themselves (MSI installs) and people who switched it off hear about a
+//     version once, in a bubble that goes by itself; after that it's the same row in the menu, which
+//     opens the release page. Turn checks off in Settings → App.
 import { PRIO } from "../ui/prio.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
@@ -26,12 +28,12 @@ interface Ready { version: string; current: string; path: string; url: string }
 export type When = () => { away: boolean; busy: boolean };
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-const LATER_MS = 4 * 3600_000;
 const GITHUB_EVERY_MS = 12 * 3600_000;
 const FETCH_RETRY_MS = 3600_000;
 
-let offered = "";                            // version currently shown in a bubble
-const snoozed: Record<string, number> = {};  // version → don't ask again until
+/** the version he has told you about: once each, also after a restart */
+const TOLD_KEY = "deskbud.updateTold";
+let waiting: { local: LocalUpdate | null; remote: RemoteUpdate | null } | null = null; // for the menu's row
 let ghChecked = 0;                           // last GitHub request (epoch ms)
 let ghFound: RemoteUpdate | null = null;     // its answer, reused between requests
 let ready: Ready | null = null;              // downloaded and checked, waiting for a good moment
@@ -89,50 +91,46 @@ export async function checkForUpdate(b: Buddy, ui: Overlay, manual = false) {
   const settings = await loadSettings();
   const remote = local ? null : (manual || settings.updates.check) ? await githubUpdate(manual) : null;
   const u = local ?? remote;
+  waiting = u ? { local, remote } : null;
   if (!u) { if (manual) ui.say("I'm the newest version ✓", { ms: 2500 }); return; }
 
-  // from GitHub, installing by itself: fetch it quietly, then tell you once it's ready
+  // from GitHub, installing by itself: fetch it quietly; it goes in when you step away
   if (remote && settings.updates.auto && await canSelfUpdate()) {
     if (manual) ui.say(`Getting v${esc(remote.version)}…`, { ms: 4000 });
     const r = await prepare(remote, manual);
-    if (r) {
-      if (manual || offered !== r.version) announceReady(b, ui, r);
-      return;
-    }
-    if (!manual && fetchFailed?.version !== remote.version) return; // still downloading
+    if (r && manual) sayReady(b, ui, r);
+    if (r || (!manual && fetchFailed?.version !== remote.version)) return; // ready, or still downloading
     // the download failed: fall back to the release page below
   }
 
-  if (!manual && ((snoozed[u.version] ?? 0) > Date.now() || offered === u.version)) return;
-  if (!manual && b.priority >= 3) return; // busy with something important; next check will offer
-
-  offered = u.version;
-  const later = { label: "Later", fn: () => { snoozed[u.version] = Date.now() + LATER_MS; offered = ""; } };
-  b.play("holdSign", { text: `v${u.version}!`, dur: 4 }, { force: true });
-  if (local) {
-    ui.say(`🎁 <b>Update available: v${esc(local.version)}</b><br><small>You're on v${esc(local.current)}. Takes a few seconds, then I'll be right back.</small>`, {
-      html: true, ms: 0, key: "!update", prio: PRIO.low,
-      buttons: [{ label: "Update", primary: true, fn: () => void install(b, ui, local) }, later],
-    });
-  } else if (remote) {
-    const why = fetchFailed?.version === remote.version ? `I couldn't download it myself (${esc(fetchFailed.error).slice(0, 90)}). ` : "";
-    ui.say(`🎁 <b>New version: v${esc(remote.version)}</b><br><small>You're on v${esc(remote.current)}. ${why}Download the installer and run it; your settings and notes are kept.</small>`, {
-      html: true, ms: 0, key: "!update", prio: PRIO.low,
-      buttons: [{ label: "Download", primary: true, fn: () => { offered = ""; void invoke("shell_open", { target: remote.url }); } }, later],
-    });
+  if (!manual) {
+    if (localStorage.getItem(TOLD_KEY) === u.version) return;
+    if (ui.bubbleVisible || b.priority >= 2) return; // not over something else; the next check is soon
+    localStorage.setItem(TOLD_KEY, u.version);
   }
+  const why = remote && fetchFailed?.version === remote.version ? `I couldn't download it myself (${esc(fetchFailed.error).slice(0, 90)}). ` : "";
+  ui.say(`<b class="b-title">Deskbud v${esc(u.version)} is out</b><small>${local ? "It takes a few seconds." : `${why}Your settings and notes are kept.`}${manual ? "" : " It's in my right-click menu too."}</small>`, {
+    html: true, ms: manual ? 0 : 12_000, key: "!update", prio: manual ? PRIO.you : PRIO.low, once: true,
+    buttons: [{ label: local ? "Update" : "Download", primary: true, fn: () => updateWaiting(b, ui)?.fn() }],
+  });
 }
 
-function announceReady(b: Buddy, ui: Overlay, r: Ready) {
-  if (b.priority >= 3) return; // next check
-  offered = r.version;
-  b.play("holdSign", { text: `v${r.version}!`, dur: 4 }, { force: true });
-  ui.say(`🎁 <b>v${esc(r.version)} is ready</b><br><small>I'll install it next time you step away. It takes a few seconds and I'll be right back, with your settings and notes.</small>`, {
-    html: true, ms: 0, key: "!update", prio: PRIO.low,
+/** The version that's waiting, for the right-click menu: what a click does, and what the hint says. */
+export function updateWaiting(b: Buddy, ui: Overlay): { version: string; fn: () => void; tip: string } | null {
+  if (ready) return { version: ready.version, fn: () => void installReady(b, ui, true), tip: "It's downloaded. Click to restart into it now, or I'll do it when you step away" };
+  const { local, remote } = waiting ?? {};
+  if (local) return { version: local.version, fn: () => void install(b, ui, local), tip: "Click to update. It takes a few seconds" };
+  if (!remote || fetching) return null;
+  return { version: remote.version, fn: () => void invoke("shell_open", { target: remote.url }), tip: "Opens the download page. Your settings and notes are kept" };
+}
+
+/** You asked, and it's downloaded. */
+function sayReady(b: Buddy, ui: Overlay, r: Ready) {
+  ui.say(`<b class="b-title">Deskbud v${esc(r.version)} is ready</b><small>It takes a few seconds. Or I'll do it when you step away.</small>`, {
+    html: true, ms: 0, key: "!update", prio: PRIO.you, once: true,
     buttons: [
       { label: "Update now", primary: true, fn: () => void installReady(b, ui, true) },
       { label: "What's new", fn: () => void invoke("shell_open", { target: r.url }) },
-      { label: "OK", fn: () => {} },
     ],
   });
 }
@@ -146,7 +144,7 @@ async function installReady(b: Buddy, ui: Overlay, manual: boolean) {
   try { await invoke("update_install", { path: r.path, version: r.version }); }
   catch (e) {
     installing = false;
-    ready = null; offered = "";
+    ready = null;
     if (manual) ui.say(`Update failed 😕<br><small>${esc(String(e)).slice(0, 140)}</small>`, { html: true, ms: 6000 });
   }
 }
@@ -156,7 +154,6 @@ async function install(b: Buddy, ui: Overlay, u: LocalUpdate) {
   await flushBeforeQuit(); // save short-term memory before the installer closes us
   try { await invoke("install_local_update", { path: u.path }); }
   catch (e) {
-    offered = "";
     ui.say(`Update failed 😕<br><small>${esc(String(e)).slice(0, 140)}</small>`, { html: true, ms: 6000 });
   }
 }
@@ -171,10 +168,9 @@ async function afterUpdate(b: Buddy, ui: Overlay) {
   await st.save();
   if (!before || !isNewer(now, before) || /-test\./.test(now)) return; // first run, a downgrade, or a local test build
   setTimeout(() => {
-    b.play("celebrate", undefined, { force: true });
-    ui.say(`✨ <b>I updated myself to v${esc(now)}</b>`, {
-      html: true, ms: 12_000, prio: PRIO.low, once: true,
-      buttons: [{ label: "What's new", primary: true, fn: () => void invoke("shell_open", { target: `https://github.com/${REPO}/releases/tag/v${now}` }) }, { label: "OK", fn: () => {} }],
+    ui.say(`Updated to v${esc(now)} ✨`, {
+      html: true, ms: 8000, prio: PRIO.low, once: true,
+      buttons: [{ label: "What's new", fn: () => void invoke("shell_open", { target: `https://github.com/${REPO}/releases/tag/v${now}` }) }, { label: "OK" }],
     });
   }, 6000);
 }

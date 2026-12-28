@@ -106,7 +106,7 @@ export function init(c: Ctx) {
       void b.play("catchDrop", { prop: PIC.test(top.path) ? "pic" : "paper" }, { force: true });
       const rows = r.hits.map((h, i) => `<div class="shelf-row ix-hit" data-i="${i}" title="Open ${esc(h.path)}"><span><b>${esc(base(h.path))}</b><em>${esc(ago(h.at))} · ${esc(short(h.text, 140))}</em></span><button class="ix-dir" data-show="${i}" title="Show in folder" aria-label="Show ${esc(base(h.path))} in its folder">${icon("folder")}</button></div>`).join("");
       ui.say(`<div class="shelf ix-list"><small>${top.sure ? "Found it" : "The closest I have"} · click one to open it</small>${rows}</div>`, {
-        html: true, ms: 30_000, key: "ix-find", prio: 9, buttons: [{ label: "Done", fn: () => {} }],
+        html: true, ms: 30_000, key: "ix-find", prio: 9, buttons: [{ label: "Done" }],
         onShow: (el: HTMLElement) => el.querySelectorAll<HTMLElement>(".ix-hit").forEach((row) => row.addEventListener("click", (e) => {
           const h = r.hits[+row.dataset.i!];
           const show = (e.target as HTMLElement).closest("[data-show]");

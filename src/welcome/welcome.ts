@@ -7,6 +7,7 @@
 // main.ts hears "welcome-done" and, on the first run, starts the first steps on the taskbar.
 import "./welcome.css";
 import { invoke } from "@tauri-apps/api/core";
+import { still } from "../shared/stillness";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { enable as autoOn, disable as autoOff, isEnabled as autoIs } from "@tauri-apps/plugin-autostart";
@@ -77,6 +78,7 @@ let actKey = "";
 const claudeAt = Date.now();
 /** Play what he acts out now, unless he's already doing it. */
 function act(n: string, args?: unknown, key = n + JSON.stringify(args ?? "")) {
+  if (still()) return rest(); // less motion: he just stands with you
   if (key === actKey && b.actionName) return;
   actKey = key;
   const a = n === "claudeWork" ? { get: () => (actKey === key ? { key: "w", state: "working" as const, act: (args as any)?.act ?? "edit", actAt: claudeAt } : null) } : args;
@@ -111,7 +113,7 @@ const HELLO: Step = {
       <input id="nm" class="text" maxlength="30" autocomplete="given-name" spellcheck="false" placeholder="Your first name" value="${esc(name)}">
     </div>
     <p class="small">Optional. I use it when I say hello.</p>
-    <p class="small" style="margin-top:22px"><button class="link" id="skip">Skip setup and use the usual settings</button></p>`,
+    <p class="small" style="margin-top:22px"><button class="link" id="skip">${first ? "Skip setup, with all of that off" : "Close and keep my settings"}</button></p>`,
   bind: (el) => {
     const i = $<HTMLInputElement>("#nm", el);
     // he types along while you type your name
@@ -126,7 +128,7 @@ const HELLO: Step = {
 const GOALS_STEP: Step = {
   id: "goals", kicker: "What I'll do",
   title: () => (nm() ? `What should I help with, <mark>${nm()}</mark>?` : `What should I <mark>help with</mark>?`),
-  sub: () => `Pick as many as you like. Each one is a switch you can flip later in Settings.`,
+  sub: () => `${first ? "Nothing is on until you pick it. " : ""}Pick as many as you like. Each one is a switch you can flip later in Settings.`,
   body: () => `<div class="goals" role="group" aria-label="What should I help with?">${GOALS.map((g) => `
     <button class="goal" data-id="${g.id}" aria-pressed="${goals.has(g.id)}">
       <span class="gi">${icon(g.icon)}<span class="tick">${CHECK}</span></span>
@@ -401,11 +403,8 @@ function render(dir: 1 | -1 | 0) {
   s.bind?.(stepEl);
   s.enter?.();
   footer();
-  // keyboard users land on the step's first control; the heading is announced (aria-live)
-  if (s.id !== "hello" && dir !== 0) {
-    const first = stepEl.querySelector<HTMLElement>(".body button:not([tabindex='-1']), .body input");
-    (first ?? $("h1", stepEl)).focus({ preventScroll: true });
-  }
+  // the keyboard lands on the heading: Tab goes to the first control, and Enter is Continue, as it says
+  if (s.id !== "hello" && dir !== 0) $("h1", stepEl).focus({ preventScroll: true });
 }
 
 async function go(dir: 1 | -1) {
@@ -428,8 +427,10 @@ $("#close").onclick = () => void skip();
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || e.repeat || e.isComposing) return;
   const t = e.target as HTMLElement;
-  // Enter on a button presses that button; anywhere else (the page, a text or time field) it's Continue
-  if (t.tagName === "BUTTON") return;
+  // Enter on a button presses that button; anywhere else (the page, a text or time field) it's Continue.
+  // On something you switch or pick (a card, a mode, a switch) too: Space does that, and Enter right
+  // after clicking a card used to unpick it.
+  if (t.tagName === "BUTTON" && !t.matches("[aria-pressed], [aria-checked]")) return;
   e.preventDefault();
   void go(1);
 });
@@ -464,7 +465,7 @@ async function done(skipped: boolean) {
       if (first) s.firstSteps = { done: [], off: false, since: Date.now() };
     });
     if (!skipped) for (const s of EXTRA_STEPS) await s.save?.().catch(() => {});
-    // the usual setting is "start with Windows", and nothing turned it on before now
+    // (skipped on a new install: it stays off, see untouched() in shared/onboard.ts)
     await setAutostart(skipped ? (first ? S.autostart : await autoIs().catch(() => S.autostart)) : conn.autostart);
     await emit("welcome-done", { first, skipped });
   } finally {
@@ -499,15 +500,16 @@ void win.onCloseRequested(async (e) => { if (!closing) { e.preventDefault(); awa
   found.claude = present || hooks;
   conn.claude = hooks;
   conn.autostart = auto;
-  goalsFrom(S, { claude: found.claude, gh: false }).forEach((g) => goals.add(g));
+  goalsFrom(S, { claude: found.claude && !first, gh: false }).forEach((g) => goals.add(g));
   goalsAtStart = new Set(goals);
 
-  // GitHub is slower to ask (it runs gh): if you're signed in, the card is picked for you, but only
+  // GitHub is slower to ask (it runs gh): if you're signed in, the card says so. When you set him up
+  // again it's picked for you too, but only
   // before you've seen the cards or while they're open and untouched; never behind your back later
   void checkGh().then(() => {
     if (!gh?.login) return void onConnectChange?.();
     const onCards = steps()[at].id === "goals";
-    if (at === 0 || (onCards && !goalsTouched)) goals.add("dev");
+    if (!first && (at === 0 || (onCards && !goalsTouched))) goals.add("dev");
     if (onCards) {
       const c = document.querySelector<HTMLElement>('.goal[data-id="dev"]');
       if (c && !c.querySelector(".found")) c.querySelector("b")!.insertAdjacentHTML("beforeend", `<em class="found">Signed in</em>`);

@@ -119,7 +119,7 @@ export class World {
   }
 
   /** Put the buddy's feet at (fx, fy) on screen.
-   *  - Stage mode, buddy fully on one monitor: the window covers that monitor and stays put; the
+   *  - Stage mode, his body on one monitor: the window covers that monitor and stays put; the
    *    buddy moves inside it (fractional CSS px, drawn in the same frame as his pose). Smooth.
    *  - Otherwise (stage mode off, or straddling two monitors while crossing): the window hugs the
    *    buddy and moves with him in whole pixels, as it always did.
@@ -127,7 +127,7 @@ export class World {
   applyPosition(force = false) {
     const s = this.scale, dpr = window.devicePixelRatio || 1;
     const bx = this.fx - CX * s, by = this.fy - GROUND * s, bw = W * s, bh = H * s;
-    const m = this.pin ?? (this.stageMode ? this.stageMonitor(bx, bw) : null);
+    const m = this.pin ?? (this.stageMode ? this.stageMonitor() : null);
     // 1 px short of the full monitor height: Windows mustn't mistake us for a fullscreen app
     const rect = m
       ? { x: m.bounds.x, y: m.bounds.y, w: m.bounds.w, h: m.bounds.h - 1 }
@@ -158,12 +158,19 @@ export class World {
     return moved;
   }
 
-  /** The monitor that holds the buddy's whole box side to side (null while he straddles two).
+  /** The monitor his body is on (null while it straddles two). Not his whole box: that has empty margins,
+   *  which hang off the screen whenever he stands at its edge, and in a window cut down to the box his
+   *  bubbles, the agent list and the menu had no room there. Past an outer edge there's nothing to straddle.
    *  Above/below doesn't matter: the box has empty room under his feet that may hang past the
    *  bottom edge, and nothing of his is visible above the top edge anyway. */
-  private stageMonitor(bx: number, bw: number): Monitor | null {
-    return this.monitors.find((m) => bx >= m.bounds.x && bx + bw <= m.bounds.x + m.bounds.w
-      && this.fy >= m.bounds.y && this.fy <= m.bounds.y + m.bounds.h + 4) ?? null;
+  private stageMonitor(): Monitor | null {
+    const inside = (x: number, m: Monitor) => x >= m.bounds.x && x <= m.bounds.x + m.bounds.w
+      && this.fy >= m.bounds.y && this.fy <= m.bounds.y + m.bounds.h + 4;
+    const m = this.monitors.find((k) => inside(this.fx, k));
+    if (!m) return null;
+    const half = BODY_HALF * this.scale;
+    const over = [this.fx - half, this.fx + half].filter((x) => x < m.bounds.x || x > m.bounds.x + m.bounds.w);
+    return over.some((x) => this.monitors.some((k) => k !== m && inside(x, k))) ? null : m;
   }
 
   windowOrigin() {

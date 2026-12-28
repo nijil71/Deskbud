@@ -13,6 +13,8 @@ export interface DayLog {
   apps: Record<string, number>;         // friendly app name -> seconds
   things: Record<string, Thing>;        // project / doc / site -> seconds
   cats: Record<string, number>;         // code / office / browser / teams / … -> seconds
+  /** app -> category -> seconds, so My day can show the apps behind a category (missing in older logs) */
+  appCats?: Record<string, Record<string, number>>;
   calls: number; callSec: number;
   focus: number; breaks: number; nudges: number; pets: number; news: number;
   lunch: number | null;                 // minutes after midnight
@@ -300,6 +302,8 @@ export class ActivityLog {
     if (s) {
       d.apps[s.app] = (d.apps[s.app] ?? 0) + dt;
       d.cats[s.cat] = (d.cats[s.cat] ?? 0) + dt;
+      const ac = ((d.appCats ??= {})[s.app] ??= {});
+      ac[s.cat] = (ac[s.cat] ?? 0) + dt;
       if (s.thing) {
         const t = (d.things[s.thing.name] ??= { s: 0, app: s.app, kind: s.thing.kind });
         t.s += dt;
