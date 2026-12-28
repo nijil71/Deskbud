@@ -283,6 +283,20 @@ export function coversForLine(line: string, words: OcrWord[], hits = findSecrets
 }
 
 /** Combine overlapping redaction boxes so one secret isn't painted twice. */
+/** The same secret found in two readings of a picture is one cover: big enough for both. */
+export function joinCovers<T extends { box: Box; label: string }>(covers: T[]): T[] {
+  const out: T[] = [];
+  for (const c of covers) {
+    const i = out.findIndex(({ box: o }) => {
+      const w = Math.min(o.x + o.w, c.box.x + c.box.w) - Math.max(o.x, c.box.x), h = Math.min(o.y + o.h, c.box.y + c.box.h) - Math.max(o.y, c.box.y);
+      return w > 0 && h > 0 && w * h > 0.4 * Math.min(o.w * o.h, c.box.w * c.box.h);
+    });
+    if (i < 0) out.push(c);
+    else out[i] = { ...out[i], box: unionBox(out[i].box, c.box) };
+  }
+  return out;
+}
+
 export function mergeBoxes(boxes: Box[]): Box[] {
   const out: Box[] = [];
   for (const b of boxes) {

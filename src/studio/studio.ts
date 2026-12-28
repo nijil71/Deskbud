@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { icon } from "../shared/icons";
 import {
-  BACKDROPS, coversForLine, dragToNorm, exportScale, findSecretsInLines, inflateBox, layoutShot, smartName,
+  BACKDROPS, coversForLine, dragToNorm, exportScale, findSecretsInLines, inflateBox, joinCovers, layoutShot, smartName,
   type Aspect, type BackdropId, type Box, type CaptureMeta, type OcrWord, type Pad, type Radius, type Shadow,
 } from "../services/capture";
 import { drawStudio, type DrawOpts, type RedactStyle } from "./draw";
@@ -26,7 +26,8 @@ let captures: CaptureMeta[] = [];
 let current: CaptureMeta | null = null;
 let image: HTMLImageElement | null = null;
 let thumbs = new Map<string, string>();
-let ocrLines: OcrLine[] = [];
+/** what was read in the picture, once for each reading */
+let reads: OcrLine[][] = [];
 let redacts: Redact[] = [];
 let undo: Redact[][] = [];
 let imgView = { x: 0, y: 0, w: 0, h: 0 };
@@ -235,7 +236,7 @@ async function openCapture(id: string) {
   redacts = [];
   undo = [];
   told = { redact: "", out: "" };
-  if (!preview) ocrLines = [];
+  if (!preview) reads = [];
   renderTray();
   renderSide();
   paint();
@@ -280,22 +281,23 @@ async function autoRedact() {
   if (!preview) {
     say("redact", "Reading the picture…");
     try {
-      const lines = await invoke<OcrLine[]>("ocr_boxes", { id: current.id });
+      const got = await invoke<OcrLine[][]>("ocr_boxes", { id: current.id });
       if (my !== turn) return; // that was for the picture you had open before
-      ocrLines = lines;
+      reads = got;
     } catch (e) {
       if (my === turn) say("redact", `${why(e)}. Nothing new is covered.`);
       return;
     }
   }
-  const secrets = findSecretsInLines(ocrLines.map((l) => l.text));
-  const found: Redact[] = ocrLines
-    .flatMap((line, i) => coversForLine(line.text, line.words, secrets[i]))
+  const found: Redact[] = joinCovers(reads.flatMap((lines) => {
+    const secrets = findSecretsInLines(lines.map((l) => l.text));
+    return lines.flatMap((line, i) => coversForLine(line.text, line.words, secrets[i]));
+  }))
     .map(({ box, label }, i) => ({ id: `a${i}`, box: inflateBox(box, 0.006), on: true, label }));
   pushUndo();
   redacts = [...redacts.filter((r) => r.manual), ...found];
   told.redact = found.length ? "Look it over before you share it: I can miss one, above all long numbers."
-    : ocrLines.length ? "Nothing here looks like a secret to me. Look it over yourself, too: I can miss one, above all long numbers."
+    : reads.some((l) => l.length) ? "Nothing here looks like a secret to me. Look it over yourself, too: I can miss one, above all long numbers."
     : "I couldn't read any text in this picture. Cover secrets by hand.";
   paint();
   renderSide();
@@ -398,7 +400,7 @@ async function bootPreview() {
   const demo = await demoCaptures();
   captures = demo.list;
   thumbs = demo.thumbs;
-  ocrLines = demoOcr(new URLSearchParams(location.search).get("view") ?? "backdrop");
+  reads = [demoOcr(new URLSearchParams(location.search).get("view") ?? "backdrop")];
   renderTray();
   const view = new URLSearchParams(location.search).get("view") ?? "backdrop";
   const pick = view === "tray" ? captures[0]?.id : view === "redact" ? captures.find((c) => c.app === "terminal")?.id ?? captures[0]?.id : captures[0]?.id;

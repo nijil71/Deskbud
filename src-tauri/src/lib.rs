@@ -1310,7 +1310,7 @@ async fn open_studio(app: AppHandle, id: Option<String>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn ocr_boxes(id: String) -> Result<Vec<ocr::OcrLine>, String> {
+async fn ocr_boxes(id: String) -> Result<Vec<Vec<ocr::OcrLine>>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path = pin::temp_png(&capture::read(&id)?)?;
         let lines = ocr::ocr_boxes(&path.to_string_lossy());
