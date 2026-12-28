@@ -1,6 +1,7 @@
 // Buddy window entry: builds the character, wires Rust events and mouse interactions.
 import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
+import { still } from "./shared/motion";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Buddy } from "./buddy/buddy";
@@ -272,7 +273,7 @@ const mmss = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); ret
  *  only while each helper is on, which Rust knows. */
 let hotkeysSent = "";
 function pushHotkeys(s: Settings) {
-  const on: Record<string, boolean> = { launcher: s.launcherHotkey, mic: s.micHotkey, pin: s.pinHotkey, paste: s.plainPaste };
+  const on: Record<string, boolean> = { launcher: s.launcherHotkey, mic: s.micHotkey, pin: s.pinHotkey, paste: s.plainPaste, answer: s.answerHotkey };
   const keys = Object.fromEntries(HOTKEYS.map((h) => [h.id, (on[h.id] ?? true) ? s.hotkeys[h.id] : ""]));
   const sent = JSON.stringify(keys);
   if (sent === hotkeysSent) return;
@@ -928,7 +929,7 @@ function tellHearing(w: Warn) {
 /** GitHub news, when the moment is right (ghwatch.ts decides when). */
 function tellGitHub(a: GhAlert) {
   const t = alertText(a);
-  if (a.kind === "merged") buddy.play("headspin", undefined, { force: true }); // merged: a breakdance, on the spot
+  if (a.kind === "merged" && !still()) buddy.play("headspin", undefined, { force: true }); // merged: a breakdance, on the spot
   else if (t.good) buddy.play("celebrate", undefined, { force: true });
   else buddy.play("holdSign", { text: t.sign, dur: 3.5 }, { force: true });
   const open = a.url.startsWith("https://github.com/") ? [{ label: "Open", primary: true, fn: () => void invoke("shell_open", { target: a.url }) }] : [];
@@ -1183,6 +1184,15 @@ async function boot() {
   await brain.calendar.start();
   // Microphone: its hotkey (Rust) or the menu switch toggles it; a poll catches changes made elsewhere.
   await listen<{ on?: boolean; title?: string; error?: string }>("pin-window", (e) => onPinWindow(e.payload));
+  // the hotkey to his bubble: what's on screen, then what's waiting, then the last thing he said
+  await listen("answer-key", () => {
+    if (ui.menuOpen) return;
+    if (!ui.bubbleVisible) {
+      if (inbox?.pending()) inbox.reshow();
+      else if (attention.showForKeys()) return;
+    }
+    void ui.readBubble();
+  });
   await listen<{ muted?: boolean; error?: string }>("mic-mute", (e) => {
     if (e.payload.error) { ui.say(`Couldn't mute: ${e.payload.error} 😕`, { ms: 3000 }); return; }
     showMic(!!e.payload.muted, true);

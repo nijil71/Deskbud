@@ -6,12 +6,12 @@ import { collapseAway, copySwap, flashCopied, mountPill } from "./micro-ui";
 import {
   AttentionInbox, agentLabel, fmtWait, inboxFrom, type AgentEvent, type AttentionRow, type PermHint,
 } from "../services/agents";
+import { applyDismissed, dismissEverywhere, onDismissed } from "../services/dismissed";
+import { aboutHtml, answerHtml, esc, focusAfter, settling, syncRows } from "../shared/attnrows";
 import { dayKey, statsForDay, type AgentDayStats } from "../services/agentday";
 import { dayCardPng, dayCardSvg, normalizeDayCardTheme, type DayCardTheme } from "../comic/daycard";
 import type { Settings } from "../shared/settings";
 import { refreshCustomCharacters } from "../shared/characters";
-
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 export interface AgentDeskOpts {
   settings: Settings;
@@ -51,7 +51,7 @@ export function previewAgentSeed(now = demoNow()): { events: AgentEvent[]; perms
     events: [
       { event: "prompt", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 18 * min, win: 11 },
       { event: "pre", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 16 * min, act: "edit" },
-      { event: "notify", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 14 * min - 8000, message: "Allow edit to panel.ts?", win: 11 },
+      { event: "notify", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 4 * min - 8000, message: "Allow edit to panel.ts?", win: 11 },
       { event: "prompt", agent: "codex", project: "atlas-api", session: "cx-stuck", ts: now - 22 * min, win: 12 },
       { event: "pre", agent: "codex", project: "atlas-api", session: "cx-stuck", ts: now - 19 * min, act: "test" },
       { event: "prompt", agent: "cursor", project: "notes-app", session: "cu-fin", ts: now - 9 * min, win: 13 },
@@ -67,7 +67,7 @@ export function previewAgentSeed(now = demoNow()): { events: AgentEvent[]; perms
     ],
     perms: [{
       id: "p-demo", agent: "claude", session: "cl-wait", project: "Deskbud",
-      tool: "Edit", detail: "src/panel/panel.ts", ts: now - 14 * min - 8000,
+      tool: "Edit", detail: "src/panel/panel.ts", preview: "- const wait = 900;\n+ const wait = 400;\n+ const calm = reducedMotion();\n", ts: now - 4 * min - 8000,
     }],
   };
 }
@@ -97,48 +97,41 @@ async function loadPerms(preview?: boolean): Promise<PermHint[]> {
   }));
 }
 
-function rebuild() {
+function rebuild(preview?: boolean) {
   box = inboxFrom(events, perms);
+  if (!preview) applyDismissed(box);
 }
 
-function rowHtml(r: AttentionRow, now: number) {
-  const wait = fmtWait(now - r.since);
+function rowHtml(r: AttentionRow) {
   const pill = r.state === "waiting" ? "Waiting" : r.state === "stuck" ? "Stuck" : "Finished";
-  const allow = r.state === "waiting" && r.permId && !r.permCut
-    ? `<button class="btn primary ag-allow" data-id="${esc(r.permId)}">Allow</button>
-       <button class="btn ag-deny" data-id="${esc(r.permId)}">Deny</button>`
-    : "";
   const dismiss = r.state !== "waiting" || !r.permId
-    ? `<button class="mini ag-dismiss" data-key="${esc(r.key)}" title="Dismiss">${icon("x")}</button>`
+    ? `<button class="mini ag-dismiss" data-act="x" data-key="${esc(r.key)}" title="Dismiss" aria-label="Dismiss">${icon("x")}</button>`
     : "";
-  return `<article class="ag-row" data-key="${esc(r.key)}" data-state="${r.state}">
+  return `<article class="ag-row${r.request ? " asks" : ""}" tabindex="-1" data-key="${esc(r.key)}" data-state="${r.state}">
     <div class="ag-main">
       <div class="ag-top">
         <span class="ag-tag">${esc(agentLabel(r.agent))}</span>
         <b class="ag-proj">${esc(r.project || "Untitled workspace")}</b>
         <span class="ag-pill ${r.state}">${pill}</span>
-        <time class="ag-wait" datetime="${r.since}">${wait}</time>
+        <time class="ag-wait" datetime="${r.since}"></time>
       </div>
-      <p class="ag-ctx">${esc(r.context)}</p>
+      ${aboutHtml(r, "ag-ctx")}
     </div>
     <div class="ag-acts">
-      ${allow}
-      <button class="btn ag-go" data-win="${r.win}" data-project="${esc(r.project)}" data-agent="${r.agent}">Go to it</button>
+      ${answerHtml(r, "btn", "ag")}
+      <button class="btn ag-go" data-act="go" data-win="${r.win}" data-project="${esc(r.project)}" data-agent="${r.agent}">Go to it</button>
       ${dismiss}
     </div>
   </article>`;
 }
 
-function inboxHtml(rows: AttentionRow[], now: number, hooked: boolean) {
-  if (!rows.length) {
-    const setup = hooked ? "" : `<button class="btn" id="agDev">Open Settings → Developers</button>`;
-    return `<div class="ag-empty">
+function emptyHtml(hooked: boolean) {
+  const setup = hooked ? "" : `<button class="btn" id="agDev">Open Settings → Developers</button>`;
+  return `<div class="ag-empty">
       <b>No agents need you</b>
       <p class="muted">${hooked ? "When Claude Code, Codex or Cursor waits, stalls or finishes, it shows up here." : "Connect an agent and Deskbud will queue anything that needs your attention."}</p>
       ${setup}
     </div>`;
-  }
-  return `<div class="ag-list">${rows.map((r) => rowHtml(r, now)).join("")}</div>`;
 }
 
 function cardChrome(theme: DayCardTheme) {
@@ -160,8 +153,9 @@ async function currentStats(preview?: boolean): Promise<AgentDayStats> {
   let cost: number | undefined;
   if (preview) cost = previewAgentSeed().cost;
   else {
-    const u = await invoke<{ cost_usd?: number } | null>("claude_usage").catch(() => null);
-    if (u && typeof u.cost_usd === "number") cost = u.cost_usd;
+    const u = await invoke<{ cost_usd?: number; at?: number } | null>("claude_usage").catch(() => null);
+    // (what a session cost days ago isn't today's)
+    if (u && typeof u.cost_usd === "number" && dayKey(new Date(Number(u.at) || 0)) === day) cost = u.cost_usd;
   }
   const raw = preview ? previewAgentSeed().events : await invoke<AgentEvent[]>("agent_day_events").catch(() => events);
   const log = Array.isArray(raw) ? raw : [];
@@ -209,7 +203,7 @@ export async function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): Promi
   hooksOn = o.preview ? true : await loadHooks();
   events = await loadEvents(o.preview);
   perms = await loadPerms(o.preview);
-  rebuild();
+  rebuild(o.preview);
 
   const body = view.querySelector("#agBody") as HTMLElement | null;
   const frame = view.querySelector("#adcFrame") as HTMLElement | null;
@@ -217,8 +211,19 @@ export async function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): Promi
 
   const paintInbox = () => {
     const rows = box.rows();
-    body.innerHTML = inboxHtml(rows, Date.now(), hooksOn);
-    body.querySelector("#agDev")?.addEventListener("click", () => o.openDev());
+    if (!rows.length) {
+      if (body.querySelector(".ag-empty")) return;
+      body.innerHTML = emptyHtml(hooksOn);
+      body.querySelector("#agDev")?.addEventListener("click", () => o.openDev());
+      return;
+    }
+    let list = body.querySelector<HTMLElement>(".ag-list");
+    if (!list) {
+      body.innerHTML = `<div class="ag-list"></div>`;
+      list = body.querySelector<HTMLElement>(".ag-list")!;
+    }
+    syncRows(list, rows.map((r) => ({ key: r.key, html: rowHtml(r) })));
+    tickWaits(body);
     bindRows(body, o, paintInbox);
   };
 
@@ -232,6 +237,11 @@ export async function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): Promi
   };
   const unsubs: Array<() => void> = [];
   if (!o.preview) {
+    unsubs.push(await onDismissed((key, at) => {
+      if (box.isDismissed(key, at)) return;
+      box.dismiss(key, at);
+      paintInbox();
+    }));
     unsubs.push(await listen<AgentEvent>("claude-event", ({ payload }) => onEvent(payload)));
     unsubs.push(await listen<InboxItem>("inbox", ({ payload }) => {
       if (payload.kind === "perm") {
@@ -330,6 +340,7 @@ function bindRows(body: HTMLElement, o: AgentDeskOpts, repaint: () => void) {
   });
   body.querySelectorAll<HTMLButtonElement>(".ag-allow, .ag-deny").forEach((b) => {
     b.onclick = async () => {
+      if (settling(body.querySelector(".ag-list"))) return;
       const id = b.dataset.id!;
       const answer = b.classList.contains("ag-allow") ? "yes" : "no";
       try {
@@ -343,7 +354,7 @@ function bindRows(body: HTMLElement, o: AgentDeskOpts, repaint: () => void) {
         events.push(line);
         box.handle(line);
         box.dropPerm(id);
-        rebuild();
+        rebuild(o.preview);
         repaint();
       } catch {
         o.toast("Couldn't send that answer");
@@ -354,8 +365,11 @@ function bindRows(body: HTMLElement, o: AgentDeskOpts, repaint: () => void) {
     b.onclick = async () => {
       const key = b.dataset.key!;
       const row = body.querySelector<HTMLElement>(`.ag-row[data-key="${CSS.escape(key)}"]`);
-      box.dismiss(key);
+      if (o.preview) box.dismiss(key);
+      else dismissEverywhere(box, key);
+      const refocus = focusAfter(row);
       if (row) await collapseAway(row);
+      refocus();
       if (!box.rows().length) repaint();
     };
   });

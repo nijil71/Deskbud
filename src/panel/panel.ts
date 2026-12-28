@@ -43,6 +43,7 @@ import { durationInRange, normalizeHex, parseDuration, slideDir, undoPush, undoR
 import { mountFocusDial } from "./focusdial";
 import { FOCUS_FACES, FOCUS_FACE_LABEL, normalizeFocusDialTheme, normalizeFocusFace } from "../shared/focusdial";
 import { agentDeskHtml, mountAgentDesk } from "./agentdesk";
+import { defaultFigure } from "../comic/daycard";
 
 /** " This week: 23% of the safe amount." (what the buddy has counted, same storage as his window) */
 function hearWeek(): string {
@@ -146,9 +147,18 @@ function toast(msg: string) {
 
 function renderTabs() {
   // Lab and Help only show as a tab while you're on them (Help opens from the header's button)
-  tabsEl.innerHTML = TABS.filter(([id]) => (id !== "lab" && id !== "help") || current === id).map(([id, ic, label]) =>
-    `<button data-tab="${id}" class="${id === current ? "on" : ""}"><span>${icon(ic)}</span><em>${label}</em></button>`).join("");
-  tabsEl.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = () => show(b.dataset.tab as Tab)));
+  const tabs = TABS.filter(([id]) => (id !== "lab" && id !== "help") || current === id);
+  const now = [...tabsEl.querySelectorAll<HTMLButtonElement>("button")];
+  if (now.map((b) => b.dataset.tab).join() === tabs.map(([id]) => id).join()) {
+    // the same tabs: only the open one changes, so the one with the keyboard keeps it
+    now.forEach((b) => b.classList.toggle("on", b.dataset.tab === current));
+  } else {
+    const had = tabsEl.contains(document.activeElement);
+    tabsEl.innerHTML = tabs.map(([id, ic, label]) =>
+      `<button data-tab="${id}" class="${id === current ? "on" : ""}"><span>${icon(ic)}</span><em>${label}</em></button>`).join("");
+    tabsEl.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = () => show(b.dataset.tab as Tab)));
+    if (had) tabsEl.querySelector<HTMLElement>(".on")?.focus({ preventScroll: true });
+  }
   // a narrow window scrolls the tabs: keep the open one in sight
   tabsEl.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   tabPill.place();
@@ -267,20 +277,30 @@ async function focus() {
     markFace();
     save();
   }));
+  let drawnBtns = "";
   const render = (st: FocusState) => {
     dial.render(st, S.focus.work);
     // naming happens before you start; while a session runs the box shows its task
     const ti = $<HTMLInputElement>("#ftask");
     const running = st.phase !== "idle";
+    const typing = document.activeElement === ti;
     ti.disabled = running;
     if (running) ti.value = st.task ?? "";
     $("#frecent")?.classList.toggle("dim", running);
     const btn = (a: string, l: string, cls = "") => `<button class="btn ${cls}" data-a="${a}">${l}</button>`;
+    // it's told every second, but the buttons only change with the round: redrawing them each time took
+    // the keyboard off Pause
+    const state = !running ? "idle" : st.paused ? "paused" : "running";
+    if (state === drawnBtns) return;
+    const act = document.activeElement as HTMLElement | null;
+    const had = $("#fbtns").contains(act) ? act?.dataset.a : typing && running ? "pause" : undefined;
+    drawnBtns = state;
     $("#fbtns").classList.toggle("run", st.phase !== "idle");
     $("#fbtns").innerHTML = st.phase === "idle"
       ? btn("start", `${icon("play")} Start focus`, "primary") + btn("break", `${icon("coffee")} Take a break`)
       : (st.paused ? btn("resume", `${icon("play")} Resume`, "primary") : btn("pause", `${icon("pause")} Pause`, "primary")) + btn("skip", `${icon("skip")} Skip`) + btn("stop", `${icon("stop")} Stop`);
     $$("#fbtns button").forEach((b) => (b.onclick = () => emit("focus-cmd", { action: b.dataset.a, ...(b.dataset.a === "start" ? { task: ti.value } : {}) })));
+    if (had) ($$("#fbtns button").find((b) => b.dataset.a === had) ?? $$("#fbtns button")[0])?.focus({ preventScroll: true });
   };
   render({ phase: "idle", endsAt: 0, remaining: S.focus.work * 60000, total: 1, round: 1, rounds: 4, paused: false });
   listen<FocusState>("focus-state", (e) => render(e.payload)).then((u) => cleanup.push(u));
@@ -1548,7 +1568,8 @@ function launcher() {
     draw();
   }).catch(() => {});
   cleanup.push(bindScrollFade($("#ll")));
-  setTimeout(() => q.focus(), 30);
+  // (walking along the tabs with the arrow keys: the keyboard stays on them)
+  if (!document.activeElement?.matches("#tabs button:focus-visible")) setTimeout(() => q.focus(), 30);
 }
 
 function iconFor(t: string) {
@@ -1681,7 +1702,7 @@ async function settings() {
         <h3>${icon("palette")} Appearance</h3>
         <h4 class="look-subhead">Character</h4>
         <div class="looks" id="chars">
-          ${allCharacters().map((c) => `<button class="look ${S.character === c.id ? "on" : ""}" data-char="${esc(c.id)}" aria-pressed="${S.character === c.id}">${c.thumb ? `<img class="char-thumb" alt="" src="${charThumbSrc(c.thumb)}">` : ""}<span>${esc(c.name)}</span></button>`).join("")}
+          ${allCharacters().map((c) => (c.id === BUILTIN_CHARACTER ? { ...c, thumb: defaultFigure() } : c)).map((c) => `<button class="look ${S.character === c.id ? "on" : ""}" data-char="${esc(c.id)}" aria-pressed="${S.character === c.id}">${c.thumb ? `<img class="char-thumb" alt="" src="${charThumbSrc(c.thumb)}">` : ""}<span>${esc(c.name)}</span></button>`).join("")}
         </div>
         <div class="pack-drop" id="ch-drop">
           <span>${icon("upload")} Drop a folder, .zip, or skin .json</span>
@@ -1740,6 +1761,7 @@ async function settings() {
     <section class="card">
       <h3>${icon("hand")} Behavior</h3>
       ${row("Roam around & climb windows", "", sw("ro", S.roam))}
+      ${row("How much he moves", hint("Less: he sits still. No roaming, dancing or games.", "“Same as Windows” follows Windows' Animation effects. He still reacts briefly when something needs you, and does what you pick from his menu."), `<select id="motion" aria-label="How much he moves">${([["windows", "Same as Windows"], ["less", "Less"], ["full", "Everything"]] as const).map(([v, l]) => `<option value="${v}" ${S.motion === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
       ${row("Smooth movement", hint("Turn off if walking or climbing looks odd.", "He moves inside a see-through window that covers his screen, instead of the window moving with him."), sw("smv", S.smoothMove))}
       ${row("React to my desktop", hint("He grabs files you copy, catches downloads and screenshots, holds up a USB stick when you plug it in.", "Plus: sweeps up when you empty the Recycle Bin, warns when your drive is nearly full or the internet drops, and points out Caps Lock. Each comes with buttons: zip what you copied, eject the drive, open the download."), sw("desk", S.deskReact))}
       ${row("Catch due dates", hint("A bill, contract or ticket lands in Downloads: he offers to remind you before its date.", "He reads new PDFs and Word files there, on this PC only. You can also select or drop one and ask “when is this due?”"), sw("due", S.dueDates))}
@@ -2172,6 +2194,7 @@ async function settings() {
   chk("#outl", (v) => { S.outline = v; lookNow(); });
   chk("#smv", (v) => (S.smoothMove = v));
   chk("#ro", (v) => (S.roam = v));
+  $<HTMLSelectElement>("#motion").onchange = (e) => { S.motion = (e.target as HTMLSelectElement).value as Settings["motion"]; void save(); };
   chk("#one", (v) => (S.oneScreen = v));
   chk("#desk", (v) => (S.deskReact = v));
   chk("#due", (v) => (S.dueDates = v));
@@ -2305,7 +2328,7 @@ async function settings() {
 }
 
 /** the switch each of his own hotkeys has (the AI helpers' come and go with the helper) */
-const HK_ON: Partial<Record<HotkeyId, "launcherHotkey" | "micHotkey" | "pinHotkey" | "plainPaste">> = { launcher: "launcherHotkey", mic: "micHotkey", pin: "pinHotkey", paste: "plainPaste" };
+const HK_ON: Partial<Record<HotkeyId, "launcherHotkey" | "micHotkey" | "pinHotkey" | "plainPaste" | "answerHotkey">> = { answer: "answerHotkey", launcher: "launcherHotkey", mic: "micHotkey", pin: "pinHotkey", paste: "plainPaste" };
 
 function hotkeyRow(h: (typeof HOTKEYS)[number]) {
   const on = HK_ON[h.id];

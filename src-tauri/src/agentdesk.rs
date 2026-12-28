@@ -62,14 +62,16 @@ pub fn read_events() -> Vec<Value> {
 
 /// Compact day log (prompt / stop / perm / allow / deny) plus the same kinds from the live file.
 pub fn read_day_events() -> Vec<Value> {
-    let mut v = read_day_logs(&data_dir(), crate::cc::now_ms());
-    for e in read_events() {
-        let kind = e["event"].as_str().unwrap_or("");
-        if matches!(kind, "prompt" | "stop" | "notify" | "end" | "perm" | "allow" | "deny") {
-            v.push(e);
-        }
-    }
-    v
+    joined(read_day_logs(&data_dir(), crate::cc::now_ms()), read_events())
+}
+
+/// Every event is written to both files: each counts once.
+fn joined(mut day: Vec<Value>, live: Vec<Value>) -> Vec<Value> {
+    let key = |e: &Value| ["ts", "event", "agent", "session", "project", "id"].map(|k| e[k].to_string()).join("|");
+    let mut seen = std::collections::HashSet::new();
+    day.extend(live.into_iter().filter(|e| day_worthy(e["event"].as_str().unwrap_or(""))));
+    day.retain(|e| seen.insert(key(e)));
+    day
 }
 
 fn day_worthy(event: &str) -> bool {
@@ -245,6 +247,16 @@ mod tests {
 
     fn w(id: isize, title: &str, exe: &str) -> WinHint {
         WinHint { id, title: title.into(), exe: exe.into() }
+    }
+
+    #[test]
+    fn an_event_in_both_files_counts_once() {
+        let e = |ts: u64, event: &str, session: &str| serde_json::json!({ "ts": ts, "event": event, "agent": "claude", "session": session, "detail": "x" });
+        let live = vec![e(1, "prompt", "a"), e(2, "pre", "a"), e(3, "stop", "a"), e(3, "stop", "b"), e(9, "stop", "a")];
+        // (the day log keeps no detail, and may hold what the live file has dropped)
+        let day = vec![day_line(&e(0, "stop", "a")), day_line(&live[0]), day_line(&live[2]), day_line(&live[3])];
+        let v = joined(day, live);
+        assert_eq!(v.iter().map(|e| e["ts"].as_u64().unwrap()).collect::<Vec<_>>(), [0, 1, 3, 3, 9]);
     }
 
     #[test]

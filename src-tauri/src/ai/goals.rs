@@ -663,17 +663,35 @@ fn note(s: &Step) -> Did {
         let s = s.clone();
         return Did::Fill("What should I note down?".into(), Box::new(move |a| { let mut s = s; s.slots = vec![("text".into(), a)]; note(&s) }));
     }
-    let f = crate::win::documents_dir().join("Notes.txt");
-    let lt = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    let line = format!("{:04}-{:02}-{:02} {:02}:{:02}  {}\r\n", lt.wYear, lt.wMonth, lt.wDay, lt.wHour, lt.wMinute, cap(&t));
-    use std::io::Write;
-    match std::fs::OpenOptions::new().create(true).append(true).open(&f).and_then(|mut w| w.write_all(line.as_bytes())) {
-        Ok(()) => {
-            filejobs::note(&f);
-            Did::Done("Noted, in Notes.txt in your documents.".into())
-        }
+    match to_notes(&t) {
+        Ok(()) => Did::Done("Noted. It's in your Notes tab.".into()),
         Err(e) => Did::Cant(format!("I couldn't write it down: {e}")),
     }
+}
+/// On top of the notes in the Notes tab (settings.ts Note: the same store, the same event).
+fn to_notes(t: &str) -> Result<(), String> {
+    use tauri::Emitter;
+    use tauri_plugin_store::StoreExt;
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let app = super::voice::app().ok_or("I'm not ready yet")?;
+    let store = app.get_store("deskbud.json").map_or_else(|| app.store("deskbud.json"), Ok).map_err(|e| e.to_string())?;
+    let notes = with_note(store.get("notes"), t, crate::cc::now_ms());
+    store.set("notes", notes.clone());
+    store.save().map_err(|e| e.to_string())?;
+    let _ = app.emit("notes-changed", notes);
+    Ok(())
+}
+fn with_note(old: Option<serde_json::Value>, t: &str, now: u64) -> serde_json::Value {
+    let text: String = if is_address(t) { t.to_string() } else { cap(t) }.chars().take(2000).collect();
+    let mut v = vec![serde_json::json!({ "id": format!("n{now:x}"), "text": text, "color": "#fff4a8", "ts": now })];
+    if let Some(serde_json::Value::Array(old)) = old { v.extend(old) }
+    v.into()
+}
+/// Starts with a link, a mail address or a file's name: those keep their own spelling.
+fn is_address(t: &str) -> bool {
+    let w = t.split_whitespace().next().unwrap_or_default().trim_end_matches(|c: char| c.is_ascii_punctuation() && c != '/');
+    w.contains("://") || w.contains('@') || w.contains('.') || w.contains('\\')
 }
 
 const LANGS: &[(&str, &str)] = &[("french", "fr"), ("german", "de"), ("spanish", "es"), ("italian", "it"), ("portuguese", "pt"), ("dutch", "nl"), ("polish", "pl"), ("russian", "ru"), ("ukrainian", "uk"), ("turkish", "tr"), ("arabic", "ar"), ("hebrew", "iw"), ("hindi", "hi"), ("malayalam", "ml"), ("tamil", "ta"), ("telugu", "te"), ("kannada", "kn"), ("bengali", "bn"), ("marathi", "mr"), ("gujarati", "gu"), ("punjabi", "pa"), ("urdu", "ur"), ("japanese", "ja"), ("korean", "ko"), ("chinese", "zh-CN"), ("mandarin", "zh-CN"), ("cantonese", "yue"), ("vietnamese", "vi"), ("thai", "th"), ("indonesian", "id"), ("malay", "ms"), ("swedish", "sv"), ("norwegian", "no"), ("danish", "da"), ("finnish", "fi"), ("greek", "el"), ("czech", "cs"), ("slovak", "sk"), ("hungarian", "hu"), ("romanian", "ro"), ("bulgarian", "bg"), ("croatian", "hr"), ("serbian", "sr"), ("swahili", "sw"), ("english", "en"), ("latin", "la"), ("irish", "ga"), ("welsh", "cy"), ("persian", "fa"), ("farsi", "fa"), ("filipino", "tl"), ("tagalog", "tl"), ("nepali", "ne"), ("sinhala", "si")];
@@ -1128,6 +1146,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_new_note_goes_on_top() {
+        let old = serde_json::json!([{ "id": "a", "text": "old", "color": "#fff", "ts": 1 }]);
+        let v = with_note(Some(old.clone()), "buy milk", 5);
+        assert_eq!((v[0]["text"].as_str(), v[0]["ts"].as_u64(), &v[1]), (Some("Buy milk"), Some(5), &old[0]));
+        for t in ["https://example.com/A?b=1", "www.example.com", "anna@example.com is hers", "report.pdf is done"] {
+            assert_eq!(with_note(None, t, 5)[0]["text"], t);
+        }
+    }
     #[test]
     fn a_sum_only_goes_so_deep() {
         assert_eq!(sum(&format!("{}2{}", "(".repeat(20), ")".repeat(20))), Some(2.0));

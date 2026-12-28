@@ -16,8 +16,9 @@ import { fetchNews, pickStory, randomStory, matches, hnThread, ago, type Story }
 import { icon } from "../shared/icons";
 import { ActivityLog, appName, standup, thingOf } from "../services/activity";
 import { Guard, distraction } from "../services/guard";
+import { onMotionChange, still } from "../shared/motion";
 import { rhythm } from "../services/rhythm";
-import { parseUsage, current, usageNudge, clock, untilText, looseText, liveEstimate, type Usage, type Repo, type UsageNudge, type Estimate } from "../services/devtools";
+import { parseUsage, standing, usageNudge, clock, untilText, looseText, liveEstimate, type Usage, type Repo, type UsageNudge, type Estimate } from "../services/devtools";
 import { summarizeWeek, weekRecap, weekStart, addDays, lastWorkday } from "../services/report";
 import { WorkStateTracker, isHelp, remindMoment, type StateOut } from "./state";
 import { PlaceKeeper, goneText, type Back } from "./place";
@@ -251,6 +252,15 @@ export class Brain {
     // leaving quiet mode: let the idle loop pick something livelier straight away
     if (wasQuiet && this.voice.mode !== "quiet" && this.b.actionName === "quiet") this.b.stop();
     if (!wasQuiet && this.voice.mode === "quiet" && this.b.priority < 1) this.b.stop();
+    this.syncMotion();
+  }
+
+  /** Less motion was switched on or off (here or in Windows): settle down, or carry on, straight away. */
+  private wasStill = still();
+  syncMotion() {
+    if (still() === this.wasStill) return;
+    this.wasStill = still();
+    if (this.b.priority < 2) this.b.stop();
   }
 
   private get calm() {
@@ -278,6 +288,7 @@ export class Brain {
   // ------------------------------------------------------------------ idle loop
 
   async run() {
+    onMotionChange(() => this.syncMotion());
     while (!this.stopped) {
       const b = this.b;
       if (b.hidden || b.dragging || b.world.surface.kind === "air") { await sleep(400); continue; }
@@ -313,7 +324,7 @@ export class Brain {
    *  (the same things that come before it in override()). */
   claudeShown = (): ClaudeNow | null => {
     const b = this.b;
-    if (!this.s.claudeShow || this.away || this.focus.working || this.presence.inCall || this.voice.mode === "quiet"
+    if (still() || !this.s.claudeShow || this.away || this.focus.working || this.presence.inCall || this.voice.mode === "quiet"
       || this.mayDance || this.play.typingNow || b.hidden) return null;
     const s = this.claudeNow();
     if (!s) return null;
@@ -375,6 +386,7 @@ export class Brain {
 
     if (this.away) return ["sleep", { sitting: true, cap: late }];
     if (this.focus.working) return ["focus"];
+    if (still()) return ["quiet"]; // less motion: he sits, and still tells you things
     if (this.presence.inCall || this.voice.mode === "quiet") return ["quiet"];
     if (this.mayDance) return ["dance"];
     // you're typing: he types along on his little laptop (silently)
@@ -509,7 +521,7 @@ export class Brain {
   /** You've been working on the other screen for a while: go where you are. */
   private maybeFollowYou() {
     const b = this.b, w = b.world, a = this.attn, now = Date.now();
-    if (!this.roamScreens || !a.mon || this.away || this.hiddenByFullscreen || this.voice.mode === "quiet" || this.focus.working) return;
+    if (still() || !this.roamScreens || !a.mon || this.away || this.hiddenByFullscreen || this.voice.mode === "quiet" || this.focus.working) return;
     if (now - a.since < 90_000 || now - (this.last.screen ?? 0) < 10 * 60_000) return;
     if (sameMon(w.monitorAt(w.fx), a.mon) || b.actionName === "sleep") return;
     void this.visitScreen(a.mon);
@@ -847,7 +859,7 @@ export class Brain {
     const now = Date.now(), prev = this.lastCur;
     this.lastCur = { x, y, t: now };
     const b = this.b, w = b.world;
-    if (!prev || !this.calm || b.priority >= 2 || b.actionName === "run" || b.actionName === "pounce") return;
+    if (!prev || still() || !this.calm || b.priority >= 2 || b.actionName === "run" || b.actionName === "pounce") return;
     const o = w.windowOrigin(), s = w.scale, h = b.headPos();
     if (!isFlick(prev, this.lastCur, { x: o.x + h.x * s, y: o.y + h.y * s }, s)) return;
     if (!this.voice.mayReact("flick") || !this.cooldown("flick", 8_000)) return;
@@ -1370,8 +1382,8 @@ export class Brain {
     if (this.s.looseEnds.on && this.presence.inHours && now - this.looseAt > 30 * 60_000) void this.checkLoose(false);
   }
 
-  /** The 5-hour window as it stands now (a window past its reset time counts as fresh). */
-  get usageNow() { const n = Date.now(); return { five: current(this.usage?.five ?? null, n), week: current(this.usage?.week ?? null, n) }; }
+  /** Plan usage as it stands now: what's too old to be true any more is left out. */
+  get usageNow() { return standing(this.usage, Date.now()); }
 
   private sayUsage(n: NonNullable<UsageNudge>) {
     const now = Date.now();
@@ -1385,10 +1397,9 @@ export class Brain {
 
   /** Plan usage in a bubble (right-click → Claude plan). */
   showUsage() {
-    const { five, week } = this.usageNow, now = Date.now();
-    if (!five && !week && this.usage?.cost == null && this.usage?.context == null) {
-      const est = liveEstimate(this.usageEst, now);
-      if (est) { this.showEstimate(est, now); return; }
+    const { five, week, cost, context } = this.usageNow, now = Date.now();
+    const est = five ? null : liveEstimate(this.usageEst, now);
+    if (!five && !week && cost == null && context == null && !est) {
       void this.explainNoUsage();
       return;
     }
@@ -1396,25 +1407,26 @@ export class Brain {
       `<div class="usage-row"><span>${label}</span><b>${Math.round(w.pct)}%</b></div><div class="usage-bar"><i style="width:${Math.min(100, w.pct)}%" class="${w.pct >= 95 ? "full" : w.pct >= 80 ? "high" : ""}"></i></div>` +
       (w.resetsAt ? `<small>resets ${w.resetsAt - now < 20 * 3600_000 ? `at ${clock(w.resetsAt)}, in ${untilText(w.resetsAt, now)}` : new Date(w.resetsAt).toLocaleDateString([], { weekday: "long" })}</small>` : "<small>fresh window</small>");
     const extra = [
-      this.usage?.cost != null ? `<div class="usage-row"><span>This session</span><b>$${this.usage.cost < 0.01 ? this.usage.cost.toFixed(3) : this.usage.cost.toFixed(2)}</b></div>` : "",
-      this.usage?.context != null ? `<div class="usage-row"><span>Context window</span><b>${Math.round(this.usage.context)}%</b></div><div class="usage-bar"><i style="width:${Math.min(100, this.usage.context)}%" class="${this.usage.context >= 95 ? "full" : this.usage.context >= 80 ? "high" : ""}"></i></div>` : "",
+      cost != null ? `<div class="usage-row"><span>This session</span><b>$${cost < 0.01 ? cost.toFixed(3) : cost.toFixed(2)}</b></div>` : "",
+      context != null ? `<div class="usage-row"><span>Context window</span><b>${Math.round(context)}%</b></div><div class="usage-bar"><i style="width:${Math.min(100, context)}%" class="${context >= 95 ? "full" : context >= 80 ? "high" : ""}"></i></div>` : "",
     ].join("");
+    if (est) { this.showEstimate(est, now, line("This week", week) + extra); return; }
     this.ui.say(`<div class="usage">${line("5-hour window", five)}${line("This week", week)}${extra}</div>`, { html: true, ms: 9000 });
   }
 
   /** The fallback in a bubble: when the window resets for sure, how busy it is compared with your own past. */
-  private showEstimate(e: Estimate, now: number) {
+  private showEstimate(e: Estimate, now: number, known: string) {
     const bar = e.pct == null ? "" :
       `<div class="usage-row"><span>vs your busiest window this week</span><b>${Math.round(e.pct)}%</b></div><div class="usage-bar"><i style="width:${Math.min(100, e.pct)}%" class="${e.pct >= 95 ? "full" : e.pct >= 80 ? "high" : ""}"></i></div>`;
-    this.ui.say(`<div class="usage"><div class="usage-row"><span>5-hour window</span><b>resets ${clock(e.resets_at)}</b></div><small>started ${clock(e.started_at)} · ${untilText(e.resets_at, now)} to go</small>${bar}<small>Estimated from your Claude Code history: your plan's exact limit is only shared with Claude Code in a terminal.</small></div>`, { html: true, ms: 10_000 });
+    this.ui.say(`<div class="usage"><div class="usage-row"><span>5-hour window</span><b>resets ${clock(e.resets_at)}</b></div><small>started ${clock(e.started_at)} · ${untilText(e.resets_at, now)} to go</small>${bar}<small>Estimated from your Claude Code history: your plan's exact limit is only shared with Claude Code in a terminal.</small>${known}</div>`, { html: true, ms: 10_000 });
   }
 
   /** The window in the menu: real numbers, or the estimate. */
   get usageLabel(): string | null {
-    const five = this.usageNow.five;
+    const { five, cost, context } = this.usageNow;
     if (five) return `Claude plan · ${Math.round(five.pct)}% used`;
-    if (this.usage?.context != null) return `Claude context · ${Math.round(this.usage.context)}%`;
-    if (this.usage?.cost != null) return `Claude session · $${this.usage.cost < 0.01 ? this.usage.cost.toFixed(3) : this.usage.cost.toFixed(2)}`;
+    if (context != null) return `Claude context · ${Math.round(context)}%`;
+    if (cost != null) return `Claude session · $${cost < 0.01 ? cost.toFixed(3) : cost.toFixed(2)}`;
     const est = liveEstimate(this.usageEst, Date.now());
     if (est) return `Claude window · resets ${clock(est.resets_at)}`;
     return this.usageOn ? "Claude plan…" : null;
@@ -1427,7 +1439,7 @@ export class Brain {
     if (!d?.installed) return say("Plan usage is off. Turn it on in Settings → Claude Code.");
     if (!d.seen) return say("No plan usage yet: Claude Code hasn't shown its status line.<br><small>The status line (where plan usage comes from) shows in Claude Code in a terminal. The VS Code panel doesn't seem to run it.</small>");
     if (!d.seen.limits) return say("Claude Code ran the status line but sent no plan limits.<br><small>It only sends them on Pro, Max and Ultra plans, after the first reply in a session.</small>");
-    return say("Plan usage will show after your next message to Claude.");
+    return say("No recent plan usage. It shows after your next message to Claude Code in a terminal.");
   }
 
   /** Repos with uncommitted or unpushed work. `show`: tell you about them (wrap-up, or you asked). */
@@ -1468,7 +1480,7 @@ export class Brain {
 
   /** Dancing is on, music is playing, and nothing more important is going on. */
   private get canDance() {
-    return this.s.dance && this.b.musicOn && !this.presence.inCall && !this.presence.locked && !this.away
+    return this.s.dance && !still() && this.b.musicOn && !this.presence.inCall && !this.presence.locked && !this.away
       && !this.focus.working && this.voice.mode !== "quiet" && this.userVisible && !this.hiddenByFullscreen;
   }
   /** ...and there's a beat to dance to. */

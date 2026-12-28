@@ -1774,6 +1774,11 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if ai::organize::on_args(app, &_args) { return; }
+            // opened again while he's hidden: you want him back
+            let st = app.state::<Arc<Shared>>();
+            if !st.visible.load(Ordering::Relaxed) {
+                apply_visibility(app, &st, true);
+            }
             let _ = app.emit_to("main", "tray", "summon");
         }))
         .plugin(tauri_plugin_store::Builder::default().build())

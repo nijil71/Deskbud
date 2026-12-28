@@ -118,6 +118,7 @@ try {
     const R = A.settings.reminders;
     for (const k of Object.keys(R)) { R[k].on = true; R[k].every = 60; }
     A.settings.mode = "work"; A.settings.chatter = "quiet";
+    A.settings.calendar.outlook = true; // (off on a new install until you pick it; the calendar check below reads it)
     B.setSettings(A.settings);
     // start the schedule fresh, as at launch
     for (const k of Object.keys(R)) B.remindAt[k] = Date.now() + 60 * 60_000;
@@ -226,7 +227,8 @@ try {
     const A = window.__app, B = A.brain, b = A.buddy, L = B.life, ui = A.ui;
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const errs = []; const onErr = (e) => errs.push(String(e.message ?? e)); window.addEventListener("error", onErr);
-    ui.hideBubble();
+    // (reminders left from above come back one by one; while one with buttons is up he goes nowhere)
+    for (let i = 0; i < 12; i++) { ui.hideBubble(); await sleep(400); if (!ui.bubbleVisible) break; }
     A.settings.life = true; A.settings.roam = true; A.settings.mode = "chill"; A.settings.dnd = false; A.settings.shhUntil = 0;
     B.setSettings(A.settings);
     const ran = (window.__lifeRan = []);

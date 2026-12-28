@@ -3,6 +3,7 @@ import { PRIO } from "./prio.ts";
 import { invoke } from "@tauri-apps/api/core";
 import type { Buddy, SayOpts } from "../buddy/buddy";
 import { icon, iconize } from "../shared/icons";
+import { keysOf } from "../shared/hotkeys";
 import { CX, HIP_Y, NECK, FACE, W, H } from "../buddy/rig";
 import { HAND_PROPS } from "../buddy/props";
 import { inSafeTriangle, pointInBox, type Box, type Pt, type SubSide } from "../shared/micro";
@@ -59,12 +60,22 @@ export class Overlay {
     this.bubble = div("bubble");
     this.bubbleText = div("bubble-text", this.bubble);
     this.bubbleBtns = div("bubble-btns", this.bubble);
+    this.bubbleText.id = "bubble-text";
+    this.bubble.tabIndex = -1;
+    this.bubble.setAttribute("role", "dialog");
+    this.bubble.setAttribute("aria-label", "Deskbud says");
+    this.bubble.setAttribute("aria-describedby", "bubble-text");
     host.appendChild(this.bubble);
+    // what he says, for screen readers; the hotkey (keysOf("answer")) brings the keyboard to it
+    this.live = div("sr-only", document.body);
+    this.live.setAttribute("role", "status");
+    this.bubble.addEventListener("keydown", (e) => this.bubbleKey(e));
+    window.addEventListener("blur", () => this.bubbleLeft());
     // a timed bubble doesn't close while you're on it (reading the updates list, dragging a slider)
     this.bubble.addEventListener("pointerenter", () => { this.hovering = true; clearTimeout(this.hideTimer); });
     this.bubble.addEventListener("pointerleave", () => {
       this.hovering = false;
-      if (this.hideAt && this.bubbleVisible) this.hideTimer = window.setTimeout(() => this.hideBubble(), Math.max(4000, this.hideAt - Date.now()));
+      if (this.hideAt && this.bubbleVisible && !this.bubbleKeys) this.hideTimer = window.setTimeout(() => this.hideBubble(), Math.max(4000, this.hideAt - Date.now()));
     });
 
     this.menu = div("menu");
@@ -186,6 +197,66 @@ export class Overlay {
   private bw = 0;
   private bz = 1;
 
+  // ------------------------------------------------------------------ his bubble, from the keyboard
+
+  private live: HTMLDivElement;
+  private liveTimer = 0;
+  /** the bubble has the keyboard (it gives it back when it closes, or on Esc) */
+  private bubbleKeys = false;
+  private lastSaid: Queued | null = null;
+
+  /** Take the keyboard from the app you're in, like the menu does; false if Windows says no. */
+  takeKeys = () => invoke<boolean>("menu_focus", { take: true }).then((ok) => !!ok, () => false);
+  giveKeys = () => { (document.activeElement as HTMLElement | null)?.blur?.(); void invoke("menu_focus", { take: false }).catch(() => {}); };
+
+  private announce(opts: SayOpts) {
+    clearTimeout(this.liveTimer);
+    if (opts.key === "♪") return; // a song's words, line after line
+    const labels = [...this.bubbleBtns.querySelectorAll("button")].map((b) => b.textContent?.trim()).filter(Boolean);
+    const said = this.bubbleText.innerText.trim();
+    const text = `${said}${labels.length ? `${/[.!?…]$/.test(said) ? "" : "."} ${labels.join(", ")}. ${keysOf("answer")} to answer.` : ""}`;
+    this.live.textContent = "";
+    this.liveTimer = window.setTimeout(() => { this.live.textContent = text; }, 60); // the same words twice are read twice
+  }
+
+  /** The hotkey: the keyboard goes to the bubble on screen, or to the last thing he said (shown again). */
+  async readBubble() {
+    if (!this.bubbleVisible) {
+      const last = this.lastSaid;
+      if (last && Date.now() - last.at < 10 * 60_000) this.show({ ...last, opts: { ...last.opts, ms: 15_000 } });
+      else this.say("Nothing needs you right now 👋", { ms: 6000 });
+    }
+    const ok = await this.takeKeys();
+    if (!ok) return;
+    if (!this.bubbleVisible) { this.giveKeys(); return; }
+    this.bubbleKeys = true;
+    clearTimeout(this.hideTimer); // no clock while you're reading
+    this.bubble.focus({ preventScroll: true });
+  }
+
+  /** The window lost the keyboard: a bubble without buttons goes a little later, as after a hover. */
+  private bubbleLeft() {
+    if (!this.bubbleKeys) return;
+    this.bubbleKeys = false;
+    if (this.hideAt && this.bubbleVisible) this.hideTimer = window.setTimeout(() => this.hideBubble(), 4000);
+  }
+
+  private bubbleKey(e: KeyboardEvent) {
+    if (!this.bubbleKeys) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (!this.sticky) { this.hideBubble(); return; } // (a question stays up: Esc isn't an answer)
+      this.bubbleKeys = false;
+      this.giveKeys();
+    } else if (e.key === "Tab") {
+      const all = [...this.bubble.querySelectorAll<HTMLElement>("button, input, select, a[href], [tabindex='0']")].filter((x) => x.offsetParent);
+      if (!all.length) { e.preventDefault(); return; }
+      const i = all.indexOf(document.activeElement as HTMLElement);
+      e.preventDefault();
+      all[e.shiftKey ? (i <= 0 ? all.length - 1 : i - 1) : (i + 1) % all.length].focus();
+    }
+  }
+
   /** counts bubbles shown, so a caller can tell whether its bubble was replaced */
   sayCount = 0;
 
@@ -247,7 +318,17 @@ export class Overlay {
       const e = document.createElement("button");
       e.innerHTML = iconize(btn.label);
       if (btn.primary) e.className = "primary";
-      e.onclick = (ev) => { ev.stopPropagation(); this.hideBubble(); btn.fn(); };
+      e.onclick = (ev) => {
+        ev.stopPropagation();
+        const keys = this.bubbleKeys;
+        this.bubbleKeys = false;
+        this.hideBubble();
+        btn.fn();
+        if (!keys) return;
+        // his next question is up already: stay with it
+        if (this.bubbleVisible && this.sticky) { this.bubbleKeys = true; this.bubble.focus({ preventScroll: true }); }
+        else this.giveKeys();
+      };
       this.bubbleBtns.appendChild(e);
     }
     // full size whatever his size, like the menu (buttons stay ≥ 24 px, text stays readable), as long
@@ -267,13 +348,18 @@ export class Overlay {
     this.place();
     const ms = opts.ms ?? (opts.buttons ? 0 : Math.min(7000, 1800 + text.length * 55));
     this.hideAt = ms > 0 ? Date.now() + ms : 0;
-    if (ms > 0 && !this.hovering) this.hideTimer = window.setTimeout(() => this.hideBubble(), ms);
+    this.announce(opts);
+    if (!this.sticky && opts.key !== "♪") this.lastSaid = { text, opts, at };
+    // another bubble took the place of the one you were in
+    if (this.bubbleKeys) this.bubble.focus({ preventScroll: true });
+    if (ms > 0 && !this.hovering && !this.bubbleKeys) this.hideTimer = window.setTimeout(() => this.hideBubble(), ms);
   };
 
   hideBubble() {
     const was = this.bubbleVisible;
     clearTimeout(this.hideTimer);
     this.hideAt = 0;
+    if (this.bubbleKeys) { this.bubbleKeys = false; this.giveKeys(); }
     this.hovering = false;
     this.b.talkUntil = 0;
     this.bubble.classList.remove("show");
@@ -360,6 +446,7 @@ export class Overlay {
   /** Open the menu at `at` (rig px, usually the click point). `build` is re-run by refreshMenu(). */
   openMenu(build: () => MenuModel, at?: { x: number; y: number }) {
     this.build = build;
+    this.bubbleKeys = false; // the menu has the keyboard now
     const p = this.b.pose;
     this.anchor = at ?? { x: CX + p.x, y: HIP_Y + p.y + NECK + FACE };
     if (!this.sticky) this.hideBubble();
@@ -815,7 +902,7 @@ export class Overlay {
   /** uiZoom, but no bigger than fits the screen space around him (layout px w × h; h 0 = don't care).
    *  When the window is only his own box (at a screen edge, no smooth movement), a full-size menu
    *  would be wider than the box and run off its side. Never below the plain size. */
-  private fitZoom(w: number, h = 0, v = this.visibleArea()) {
+  fitZoom(w: number, h = 0, v = this.visibleArea()) {
     const room = Math.min((v.x1 - v.x0 - 8) / Math.max(1, w), h ? (v.y1 - v.y0) * 0.8 / Math.max(1, h) : Infinity);
     return Math.min(this.uiZoom(), Math.max(1, room));
   }

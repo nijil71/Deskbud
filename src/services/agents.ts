@@ -44,6 +44,15 @@ export interface AttentionRow {
   context: string;
   permId?: string;
   permCut?: boolean;
+  /** what's being asked, all of it; missing when only the events log mentions it (that has one line) */
+  request?: PermRequest;
+}
+
+export interface PermRequest { tool: string; detail: string; preview: string }
+
+/** The one rule for every Allow button: only next to the whole request. */
+export function mayAllow(r: AttentionRow): boolean {
+  return r.state === "waiting" && !!r.permId && !!r.request && !r.permCut;
 }
 
 interface Session {
@@ -63,6 +72,7 @@ interface Session {
   permId?: string;
   permCut?: boolean;
   permDetail?: string;
+  request?: PermRequest;
 }
 
 /** No tool / prompt / stop for this long while a task is open → Stuck. */
@@ -177,6 +187,9 @@ export class AttentionInbox {
     if (e.event === "perm") {
       this.touch(key, agent, e);
       const s = this.live.get(key)!;
+      // the log's line about a request we already have in full
+      if (s.request && s.permId && s.permId === e.id) return;
+      s.request = undefined;
       s.phase = "waiting";
       s.since = e.ts;
       s.permId = e.id;
@@ -256,6 +269,9 @@ export class AttentionInbox {
       detail: p.detail || p.tool,
       cut: p.cut,
     });
+    const s = this.live.get(sessionKey(p));
+    if (s?.permId === p.id && p.tool !== "AskUserQuestion")
+      s.request = { tool: p.tool || "a tool", detail: p.detail ?? "", preview: p.preview ?? "" };
   }
 
   dropPerm(id: string) {
@@ -278,6 +294,10 @@ export class AttentionInbox {
     this.dismissed.set(key, at);
   }
 
+  isDismissed(key: string, at: number) {
+    return (this.dismissed.get(key) ?? 0) >= at;
+  }
+
   rows(now = Date.now()): AttentionRow[] {
     this.gc(now);
     const out: AttentionRow[] = [];
@@ -298,6 +318,7 @@ export class AttentionInbox {
         context: contextOf(s, state),
         permId: state === "waiting" ? s.permId : undefined,
         permCut: state === "waiting" ? s.permCut : undefined,
+        request: state === "waiting" && s.permId ? s.request : undefined,
       });
     }
     return out.sort((a, b) => {

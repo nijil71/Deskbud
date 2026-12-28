@@ -39,10 +39,10 @@ html, body {
 }
 .bubble.thought { border-radius: 22px; border-style: dashed; }
 .bubble.thought::after { width: 9px; height: 9px; border: 2.5px solid var(--ui-line); border-radius: 50%; bottom: -16px; transform: translateX(-30%); }
-.bubble code.perm { display: block; margin-top: 4px; padding: 3px 6px; border-radius: 6px; background: rgba(127,127,127,.15); font: 11px/1.35 ui-monospace, "Cascadia Code", Consolas, monospace; white-space: pre-wrap; word-break: break-all; max-height: 10.5em; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; user-select: text; }
+.bubble code.perm, .attn-row code.perm { display: block; margin-top: 4px; padding: 3px 6px; border-radius: 6px; background: rgba(127,127,127,.15); font: 11px/1.35 ui-monospace, "Cascadia Code", Consolas, monospace; white-space: pre-wrap; word-break: break-all; max-height: 10.5em; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; user-select: text; }
 .bubble .choice { display: block; margin-top: 4px; font-size: var(--fs-2); line-height: 1.35; opacity: .8; }
-.bubble code.perm-diff { max-height: 12em; }
-.bubble .perm-cut { display: block; margin-top: 4px; font-size: var(--fs-2); font-weight: 600; opacity: .75; }
+.bubble code.perm-diff, .attn-row code.perm-diff { max-height: 12em; }
+.bubble .perm-cut, .attn-row .perm-cut { display: block; margin-top: 4px; font-size: var(--fs-2); font-weight: 600; opacity: .75; }
 .bubble-btns { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
 .bubble-btns:empty { display: none; }
 .bubble button {
@@ -284,6 +284,8 @@ html, body {
 .chip:hover .chip-tip, .chip:focus-visible .chip-tip { opacity: 1; transform: translate(0, -50%); transition-delay: .25s; }
 .chip.on .chip-n { background: #fff; color: #1b1b1b; border-color: #1b1b1b; }
 
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+
 /* ---- camera flash ---- */
 #flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; border-radius: 40px; }
 #flash.go { animation: flash .45s ease-out; }
@@ -494,8 +496,10 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
 }
 
 /* ---- attention pill + quick inbox on the taskbar buddy ---- */
+/* --mz: full size when he's made smaller, like the menu (attention.ts place) */
 .attn-pill {
   position: absolute; left: 0; top: 0; z-index: 6;
+  transform: scale(var(--mz, 1)); transform-origin: 0 0;
   display: none; align-items: center; justify-content: center; gap: 6px;
   width: max-content; max-width: none; padding: 4px 10px; border-radius: 999px;
   border: 1.5px solid var(--ui-line); background: var(--ui-bg); color: var(--ui-ink);
@@ -508,11 +512,12 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
 .attn-pill .attn-dot { width: 7px; height: 7px; border-radius: 50%; background: #ff4500; flex: none; }
 .attn-pill[data-state="stuck"] .attn-dot { background: #d97706; }
 .attn-pill[data-state="finished"] .attn-dot { background: var(--t-green); }
-.attn-pill:hover { transform: translateY(-1px); }
+.attn-pill:hover { transform: translateY(-1px) scale(var(--mz, 1)); }
 .attn-pill:focus-visible { outline: 2px solid var(--t-accent); outline-offset: 2px; }
 
 .attn-pop {
   position: absolute; left: 0; top: 0; z-index: 7;
+  transform: scale(var(--mz, 1)); transform-origin: 0 0;
   display: none; width: 268px; max-height: 440px; overflow: auto;
   padding: 8px; border-radius: 16px;
   border: 2px solid var(--ui-line); background: var(--ui-bg); color: var(--ui-ink);
@@ -533,13 +538,14 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
 .attn-st.finished { color: var(--t-green); background: color-mix(in srgb, var(--t-green) 14%, var(--ui-bg)); }
 .attn-wait { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 800; font-size: 11px; color: var(--ui-muted); }
 .attn-row p { margin: 3px 0 0; font-size: 11px; font-weight: 600; color: var(--ui-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attn-row .ask { margin-top: 4px; font-size: 11px; font-weight: 600; }
+.attn-row:focus-visible, .attn-row code.perm:focus-visible, .attn-pop button:focus-visible, .bubble code.perm:focus-visible, .bubble:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 .attn-acts { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
 .attn-acts button {
   font: inherit; font-size: 11px; font-weight: 700; cursor: pointer;
   border: 1.5px solid var(--ui-line); background: var(--ui-bg); color: var(--ui-ink);
   border-radius: 8px; padding: 2px 7px;
 }
-.attn-allow { background: var(--ui-ink) !important; color: var(--ui-bg) !important; }
 .attn-x { width: 22px; padding: 0 !important; }
 .attn-more {
   display: block; width: 100%; margin-top: 8px; padding: 4px 0 0;
@@ -548,5 +554,5 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
 }
 .attn-more:hover { color: var(--ui-ink); }
 @media (prefers-reduced-motion: reduce) {
-  .attn-pill, .attn-pill:hover { transform: none; }
+  .attn-pill, .attn-pill:hover { transform: scale(var(--mz, 1)); }
 }

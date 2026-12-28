@@ -703,12 +703,3 @@ export function findCast(id: string | undefined | null): CastDef | undefined {
 export function castThumb(id: CastId): string {
   return CAST[id].thumb;
 }
-
-export const DEFAULT_THUMB = thumb(`
-  <ellipse cx="80" cy="198" rx="28" ry="5" fill="#000" opacity=".12"/>
-  <path d="M50 78 Q46 42 80 30 Q114 42 110 78" fill="#1a1614"/>
-  <ellipse cx="80" cy="88" rx="28" ry="30" fill="#f4c38a" stroke="${INK}" stroke-width="3.2"/>
-  <circle cx="68" cy="88" r="4" fill="${INK}"/><circle cx="92" cy="88" r="4" fill="${INK}"/>
-  <path d="M72 104 h16" stroke="${INK}" stroke-width="2.2"/>
-  <path d="M56 122 h48 l4 40 H52z" fill="#f2efe8" stroke="${INK}" stroke-width="2.6"/>
-`);

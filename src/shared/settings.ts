@@ -6,6 +6,8 @@ import { MENU_DEFAULTS, MENU_FIRST_DEFAULTS } from "./menu.ts";
 import type { NoiseKind } from "../services/noise.ts";
 import type { WaitSound } from "../services/waitsound.ts";
 import { SNIPPET_DEFAULTS, type Snippet } from "../services/snippets.ts";
+import { untouched } from "./onboard.ts";
+import { setMotion, type Motion } from "./motion.ts";
 import { LOOK_DEFAULTS, normalizeLook, type LookCfg } from "./look.ts";
 import { BUILTIN_CHARACTER } from "./characters.ts";
 import {
@@ -143,6 +145,10 @@ export interface Settings {
   micHotkey: boolean;
   /** a hotkey keeps the window you're in above all others (press again to undo) */
   pinHotkey: boolean;
+  /** a hotkey takes the keyboard to his bubble: a question, a permission request, or the last thing he said */
+  answerHotkey: boolean;
+  /** how much he moves: as Windows' Animation effects say, always less, or always everything (shared/motion.ts) */
+  motion: Motion;
   /** smooth movement: a see-through window covers his monitor and he moves inside it */
   smoothMove: boolean;
   /** a thin light edge around his hair, arms and legs, so he stays visible on dark wallpapers */
@@ -234,6 +240,8 @@ export const DEFAULTS: Settings = {
   smartClip: true,
   micHotkey: true,
   pinHotkey: true,
+  answerHotkey: true,
+  motion: "windows",
   smoothMove: true,
   outline: true,
 };
@@ -255,7 +263,9 @@ export async function loadSettings(): Promise<Settings> {
   const s = await store();
   const raw = await s.get<any>("settings");
   const v = migrate(merge(DEFAULTS, raw), raw);
+  if (raw === undefined || raw === null) untouched(v);
   useHotkeys(v.hotkeys);
+  setMotion(v.motion);
   return v;
 }
 
@@ -279,6 +289,7 @@ export function migrate(v: Settings, raw: any): Settings {
 
 export async function saveSettings(v: Settings) {
   useHotkeys(v.hotkeys);
+  setMotion(v.motion);
   const s = await store();
   await s.set("settings", v);
   await s.save();
@@ -309,7 +320,7 @@ export function assignDeep<T extends object>(target: T, src: T): T {
 }
 
 export function onSettings(cb: (s: Settings) => void) {
-  return listen<Settings>("settings-changed", (e) => { const v = merge(DEFAULTS, e.payload); useHotkeys(v.hotkeys); cb(v); });
+  return listen<Settings>("settings-changed", (e) => { const v = merge(DEFAULTS, e.payload); useHotkeys(v.hotkeys); setMotion(v.motion); cb(v); });
 }
 
 export async function loadNotes(): Promise<Note[]> {

@@ -26,10 +26,24 @@ export function parseUsage(raw: any): Usage | null {
   return u.five || u.week || u.cost != null || u.context != null ? u : null;
 }
 
-/** A window that has reset since Claude Code last reported it starts again from 0. */
+/** A window that has reset since Claude Code last reported it: nobody knows how much of the new one is
+ *  used (Claude Code in an app or editor doesn't report), so it isn't shown as 0%. */
 export function current(w: Window | null, now: number): Window | null {
-  if (!w) return null;
-  return w.resetsAt > 0 && now >= w.resetsAt ? { pct: 0, resetsAt: 0 } : w;
+  return w && !(w.resetsAt > 0 && now >= w.resetsAt) ? w : null;
+}
+
+const WINDOW_MS = 5 * 3600_000, DAY_MS = 24 * 3600_000;
+
+/** What the last report still says about now: the week's figure for a day, a session's for one window. */
+export function standing(u: Usage | null, now: number): Omit<Usage, "at"> {
+  const age = u ? now - u.at : Infinity;
+  const session = age < WINDOW_MS;
+  return {
+    five: current(u?.five ?? null, now),
+    week: age < DAY_MS ? current(u?.week ?? null, now) : null,
+    cost: session ? u!.cost : null,
+    context: session ? u!.context : null,
+  };
 }
 
 export type UsageNudge = { kind: "high" | "almost" | "reset"; pct: number; resetsAt: number } | null;

@@ -162,8 +162,8 @@ export async function setupInbox(c: Ctx) {
       if (it.questions?.length) return showQuestion(it, where);
       // the whole command, never cut short: the part that matters is often at the end (… && rm -rf x).
       // Edits add a short old → new snippet. Both scroll if long. Too long even for that: no Allow.
-      const detail = it.detail ? `<code class="perm" tabindex="-1">${esc(it.detail)}</code>` : "";
-      const preview = it.preview ? `<code class="perm perm-diff" tabindex="-1">${esc(it.preview)}</code>` : "";
+      const detail = it.detail ? `<code class="perm" tabindex="0">${esc(it.detail)}</code>` : "";
+      const preview = it.preview ? `<code class="perm perm-diff" tabindex="0">${esc(it.preview)}</code>` : "";
       const cut = it.cut ? `<small class="perm-cut">Too long to show in full. Check it in the terminal.</small>` : "";
       // no button is the highlighted default: allowing should be a choice you read, not a reflex
       const buttons = [

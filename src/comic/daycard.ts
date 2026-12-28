@@ -49,7 +49,7 @@ function getActor(): Buddy {
   return (actor = b);
 }
 
-function poseBuddy(o: DayCardLook): { markup: string; skin: string; sprite?: string } {
+function poseBuddy(o: DayCardLook, wave = true): { markup: string; skin: string; sprite?: string } {
   const pack = o.character && o.character !== BUILTIN_CHARACTER ? findCharacter(o.character) : undefined;
   if (pack && pack.states.idle && !["ronin", "kaito", "sora", "nyx", "vesper", "sumi"].includes(pack.id)) {
     return { markup: "", skin: "", sprite: assetUrl(stateAsset(pack, "idle")) };
@@ -68,7 +68,7 @@ function poseBuddy(o: DayCardLook): { markup: string; skin: string; sprite?: str
   b.setCharacter(pack ?? null);
   const tick = (dt: number) => { b.time += dt; bb.tick(dt); };
   for (let i = 0; i < 16; i++) tick(1 / 30);
-  b.play("wave", { text: "" }, { force: true });
+  if (wave) b.play("wave", { text: "" }, { force: true });
   for (let t = 0; t < 1.05; t += 1 / 30) { bb.blinkT = -1; bb.blinkIn = 99; tick(1 / 30); }
   const skin = Object.entries(lookPaletteVars(skinPack.id, look)).map(([k, v]) => `${k}:${v}`).join(";");
   return { markup: b.rig.svg.innerHTML.replace(/(rg\d+)_/g, "$1card_"), skin };
@@ -81,6 +81,14 @@ function tile(x: number, y: number, w: number, h: number, value: string, label: 
     <text x="20" y="78" font-family='${FONT}' font-size="13" font-weight="700" fill="${t.ink}">${esc(label)}</text>
     <text x="20" y="98" font-family='${FONT}' font-size="12" font-weight="600" fill="${t.mute}">${esc(sub)}</text>
   </g>`;
+}
+
+let still = "";
+/** The default character as he really looks, standing still: his picture in the character picker. */
+export function defaultFigure(): string {
+  if (still) return still;
+  const { markup, skin } = poseBuddy({}, false);
+  return (still = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${CX - 96} ${GROUND - 246} 192 252" width="192" height="252" style="${skin}"><style>${RIG_CSS}</style><g class="rg">${markup}</g></svg>`);
 }
 
 /** Standalone SVG for the day card. Character markup is posed from the live rig. */

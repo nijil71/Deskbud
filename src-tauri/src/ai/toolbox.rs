@@ -21,6 +21,8 @@ pub(super) struct Named {
     /// None: all of them
     count: Option<usize>,
     path: Option<PathBuf>,
+    /// "merge a.pdf, b.pdf and c.pdf": the ones after the first
+    also: Vec<PathBuf>,
     rest: String,
 }
 const NEW: &[&str] = &["last", "latest", "newest", "recent", "biggest", "largest", "smallest", "oldest"];
@@ -33,20 +35,45 @@ fn count_word(w: &str) -> Option<usize> {
     w.parse().ok().or_else(|| ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"].iter().position(|x| *x == w).map(|i| i + 1)).filter(|n| (1..=500).contains(n))
 }
 
+/// The files a sentence gives by path or by name with its ending, in quotes or not, and where they are in it.
+fn full_names(text: &str) -> Vec<(std::ops::Range<usize>, &str)> {
+    let at = |s: &str| s.as_ptr() as usize - text.as_ptr() as usize;
+    let mut v: Vec<&str> = Vec::new();
+    for (i, part) in text.split(['"', '“', '”']).enumerate() {
+        if i % 2 == 1 && Path::new(part).extension().is_some() { v.push(part); continue }
+        v.extend(part.split_whitespace().map(|w| w.trim_matches(|c: char| ",?!:;()'".contains(c)).trim_end_matches('.')).filter(|w| {
+            let p = Path::new(w);
+            p.file_stem().is_some_and(|s| !s.is_empty()) && p.extension().is_some_and(|e| filedo::kind(p) != filedo::Kind::Other || sheet::KINDS.contains(&e.to_string_lossy().to_lowercase().as_str())) && w.contains('.') && !w.starts_with("http")
+        }));
+    }
+    v.into_iter().map(|w| (at(w)..at(w) + w.len(), w)).collect()
+}
+/// "a.pdf, b.pdf and c.pdf", one after the other and nothing else between them. ("convert a.docx to b.pdf"
+/// and "compress a.pdf and email b.pdf" aren't a list.)
+fn listed(text: &str) -> Option<Named> {
+    let v = full_names(text);
+    if v.len() < 2 { return None }
+    for w in v.windows(2) {
+        let between = text[w[0].0.end..w[1].0.start].replace(['"', '“', '”'], " ").to_lowercase();
+        if !between.contains([',', '&', '+']) && !between.contains("and") && !between.contains("with") { return None }
+        if !between.replace([',', '&', '+'], " ").split_whitespace().all(|x| ["and", "with", "the", "my"].contains(&x)) { return None }
+    }
+    let rest = format!("{}them{}", &text[..v[0].0.start], &text[v[v.len() - 1].0.end..]).replace(['"', '“', '”'], "");
+    let mut paths = v.iter().map(|x| PathBuf::from(x.1));
+    let p = paths.next()?;
+    Some(Named { kind: p.extension()?.to_string_lossy().to_string(), name: p.file_stem()?.to_string_lossy().to_string(), folder: String::new(), when: String::new(), count: Some(v.len()), path: Some(p), also: paths.collect(), rest })
+}
+
 pub(super) fn named(text: &str) -> Option<Named> {
-    // a path or a name with its ending, in quotes or not
+    if let Some(n) = listed(text) { return Some(n) }
     let quoted = text.split(['"', '“', '”']).nth(1).filter(|q| Path::new(q).extension().is_some()).map(str::to_string);
-    let bare = || text.split_whitespace().map(|w| w.trim_matches(|c: char| ",?!:;()'".contains(c)).trim_end_matches('.')).find(|w| {
-        let p = Path::new(w);
-        p.file_stem().is_some_and(|s| !s.is_empty()) && p.extension().is_some_and(|e| filedo::kind(p) != filedo::Kind::Other || sheet::KINDS.contains(&e.to_string_lossy().to_lowercase().as_str())) && w.contains('.') && !w.starts_with("http")
-    }).map(str::to_string);
-    if let Some(q) = quoted.or_else(bare) {
+    if let Some(q) = quoted.or_else(|| full_names(text).first().map(|x| x.1.to_string())) {
         let rest = text.replace(['"', '“', '”'], "").replacen(&q, "it", 1);
-        // (a second one named by its full name: more than this reads)
+        // (a second one that isn't in a list with it: more than this reads)
         if rest.split_whitespace().any(|w| w.contains('.') && filedo::kind(Path::new(w.trim_matches(','))) != filedo::Kind::Other) { return None }
         let p = PathBuf::from(&q);
         let stem = p.file_stem()?.to_string_lossy().to_string();
-        return Some(Named { kind: p.extension()?.to_string_lossy().to_string(), name: stem, folder: String::new(), when: String::new(), count: Some(1), path: Some(p), rest });
+        return Some(Named { kind: p.extension()?.to_string_lossy().to_string(), name: stem, folder: String::new(), when: String::new(), count: Some(1), path: Some(p), also: Vec::new(), rest });
     }
     let w: Vec<&str> = text.split_whitespace().collect();
     let l: Vec<String> = w.iter().map(|x| x.to_lowercase().replace(['\'', '’'], "").trim_matches(|c: char| !c.is_alphanumeric()).to_string()).collect();
@@ -94,10 +121,19 @@ pub(super) fn named(text: &str) -> Option<Named> {
     // ("a voice recording" isn't called voice)
     let voice = name == ["voice"] && l[i].starts_with("recording");
     if voice { name.clear() }
-    Some(Named { kind: if voice { l[i].replace("recording", "audio") } else { l[i].clone() }, name: name.join(" "), folder, when, count: if all { None } else { Some(count.unwrap_or(1)) }, path: None, rest })
+    Some(Named { kind: if voice { l[i].replace("recording", "audio") } else { l[i].clone() }, name: name.join(" "), folder, when, count: if all { None } else { Some(count.unwrap_or(1)) }, path: None, also: Vec::new(), rest })
 }
 
 pub(super) fn files(n: &Named) -> Result<Vec<PathBuf>, String> {
+    if !n.also.is_empty() {
+        let mut v: Vec<PathBuf> = Vec::new();
+        for p in n.path.iter().chain(&n.also) {
+            let part = |x: Option<&std::ffi::OsStr>| x.map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+            let one = Named { kind: part(p.extension()), name: part(p.file_stem()), folder: String::new(), when: String::new(), count: Some(1), path: Some(p.clone()), also: Vec::new(), rest: String::new() };
+            for f in files(&one)? { if !v.contains(&f) { v.push(f) } }
+        }
+        return Ok(v);
+    }
     if let Some(p) = n.path.as_ref().filter(|p| p.is_absolute()) {
         return if p.is_file() { Ok(vec![p.clone()]) } else { Err(format!("I can't find “{}”.", p.display())) };
     }
@@ -624,7 +660,8 @@ pub fn as_step(text: &str) -> Option<Step> {
     let text = text.trim().trim_end_matches(['.', '!', '?']);
     if text.is_empty() || text.len() > 400 { return None }
     let step = |intent: &str, l: &[(&str, &str)]| Step { said: text.into(), intent: intent.into(), slots: l.iter().filter(|x| !x.1.is_empty()).map(|x| (x.0.to_string(), x.1.to_string())).collect(), sure: 1.0 };
-    if let Some(n) = named(text) {
+    // (a step holds one file, or some of a kind: not a list of names)
+    if let Some(n) = named(text).filter(|n| n.also.is_empty()) {
         let path = n.path.as_ref().map(|p| p.to_string_lossy().to_string());
         let name = path.clone().unwrap_or(n.name.clone());
         let count = n.count.filter(|c| *c > 1).map(|c| c.to_string()).unwrap_or_default();
@@ -721,6 +758,9 @@ mod tests {
             ("resize the vacation photo to 800x600", "photo|vacation|||1|resize it to 800x600"),
             ("convert resume.docx to pdf", "docx|resume|||1|convert it to pdf"),
             ("just pages 3 to 5 of \"march report.pdf\"", "pdf|march report|||1|just pages 3 to 5 of it"),
+            ("merge alpha.pdf and beta.pdf", "pdf|alpha|||2|merge them"),
+            ("merge alpha.pdf, \"march report.pdf\" and my gamma.pdf, under 2 MB", "pdf|alpha|||3|merge them, under 2 MB"),
+            ("convert a.docx & b.docx to pdf", "docx|a|||2|convert them to pdf"),
             ("turn the photos called trip into one pdf", "photos|trip|||all|turn them into one pdf"),
             ("make a pdf of the last 4 scans", "scans|||latest|4|make a pdf of them"),
         ] {
@@ -728,7 +768,7 @@ mod tests {
             // (whether "Downloads" is a folder depends on the PC the test runs on)
             assert!(got == want || got.replace("|downloads|", "||") == want.replace(" in Downloads,", ","), "{t}\n  got  {got}\n  want {want}");
         }
-        for t in ["merge these pdfs", "turn it into a pdf", "play some music", "open chrome", "make a video", "what's the time", "", "send an email to bob"] { assert_eq!(f(t), None, "{t}"); }
+        for t in ["merge these pdfs", "turn it into a pdf", "play some music", "open chrome", "make a video", "what's the time", "", "send an email to bob", "convert a.docx to b.pdf", "compress a.pdf and email b.pdf to anna", "merge a.pdf b.pdf"] { assert_eq!(f(t), None, "{t}"); }
     }
 
     #[test]
@@ -769,6 +809,7 @@ mod tests {
             ("zip the last 3 photos and send them to my phone", "zip them | share my phone"),
             ("turn the last 4 scans into one pdf and print it", "turn them into one pdf | print"),
             ("merge the selected files and send to my accountant by email", "merge the files | share my accountant email"),
+            ("merge alpha.pdf and beta.pdf and email it to Anna", "merge them | share Anna email"),
             ("just page 2 of lease.pdf and open the result", "just page 2 of it | open"),
         ] { assert_eq!(f(t).as_deref(), Some(w), "{t}") }
         for t in ["compress the last video and delete it", "merge the last two pdfs", "open chrome and email anna", "merge these and tell me a joke", "convert cv.docx to pdf and make it under 2 MB", "email it to anna and print it", "play music, then send this to anna", ""] { assert_eq!(f(t), None, "{t}") }

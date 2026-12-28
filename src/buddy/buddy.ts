@@ -9,6 +9,7 @@ import { isCastId } from "./cast";
 import { Fx } from "./fx";
 import { World } from "./world";
 import { Mood } from "./mood";
+import { still } from "../shared/motion";
 import { basePose, blendPose, copyPose, easeInOut, rand, Spring, clamp, Inertializer, INERT_KEYS as INERT_CHANNELS, type Pose } from "./pose";
 
 export type Fps = "high" | "mid" | "idle" | "low";
@@ -109,6 +110,8 @@ export class Buddy {
    *  Unlike `held` he still reacts, gets dragged and falls; he just doesn't go places. */
   private stayPutOn = false;
   private static readonly MOVES = new Set(["walk", "jumpTo", "peek", "pounce", "nudge", "rocket", "dvd", "zoomies", "ninja"]);
+  /** showing off: with less motion, only when you ask for it yourself (forced) */
+  private static readonly SHOWY = new Set(["dance", "rocket", "dvd", "zoomies", "ninja", "headspin", "fireworks"]);
   get stayingPut() { return this.stayPutOn; }
   stayPut(on: boolean) {
     this.stayPutOn = on;
@@ -177,6 +180,7 @@ export class Buddy {
     if (!f) return Promise.resolve(false);
     if (this.held && name !== "menuHold") return Promise.resolve(false);
     if (this.stayPutOn && Buddy.MOVES.has(name)) return Promise.resolve(false);
+    if (!opts.force && Buddy.SHOWY.has(name) && still()) return Promise.resolve(false);
     const a = f(args);
     a.name ||= name;
     const pr = a.priority ?? 1;
@@ -387,7 +391,7 @@ export class Buddy {
     const calmAction = !a || (a.priority ?? 1) <= 1;
     if (calmAction && a?.name !== "sleep") {
       this.mood.apply(p, this.time);
-      if (this.musicOn && a?.name !== "music" && a?.name !== "walk" && a?.name !== "dance") {
+      if (this.musicOn && !still() && a?.name !== "music" && a?.name !== "walk" && a?.name !== "dance") {
         const beat = this.time * Math.PI * 2 * 1.9;
         p.head += Math.sin(beat) * 3.2;
         p.headY += Math.abs(Math.sin(beat)) * 1.2;

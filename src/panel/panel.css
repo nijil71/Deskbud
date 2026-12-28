@@ -729,6 +729,12 @@ main.searching .when-on.off { display: block; }
 .ag-pill.finished { color: var(--green); background: color-mix(in srgb, var(--green) 14%, var(--card)); }
 .ag-wait { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 800; font-size: var(--fs-2); color: var(--muted); }
 .ag-ctx { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-2); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-row.asks { grid-template-columns: minmax(0, 1fr); }
+.ag-row.asks .ag-acts { justify-content: flex-start; }
+.ag-row .ask { margin-top: 6px; font-size: var(--fs-2); }
+.ag-row code.perm { display: block; margin-top: 4px; padding: 6px 8px; border-radius: 8px; background: var(--card); border: 1px solid var(--hair); font: 11.5px/1.4 ui-monospace, "Cascadia Code", Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 15em; overflow-y: auto; scrollbar-width: thin; user-select: text; }
+.ag-row .perm-cut { display: block; margin-top: 4px; font-weight: 600; color: var(--muted); }
+.ag-row:focus-visible, .ag-row code.perm:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ag-acts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; align-items: center; }
 .ag-acts .btn { padding: 5px 9px; font-size: var(--fs-2); }
 .ag-empty { text-align: center; padding: 10px 8px 6px; }
