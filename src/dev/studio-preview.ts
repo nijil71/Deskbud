@@ -122,11 +122,25 @@ function browserShot(): string {
   });
 }
 
+function chartShot(): string {
+  return canvasPng(860, 500, (ctx) => {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, 860, 500);
+    ctx.fillStyle = "#1552c8";
+    ctx.fillRect(0, 0, 180, 500);
+    ctx.fillStyle = "#1d1a1a";
+    ctx.font = "700 24px Segoe UI, sans-serif";
+    ctx.fillText("Visitors this week", 214, 56);
+    [150, 210, 180, 280, 240, 320, 260].forEach((h, i) => { ctx.fillStyle = i === 5 ? "#f2643d" : "#8fb4f5"; ctx.fillRect(220 + i * 86, 450 - h, 54, h); });
+  });
+}
+
 export async function demoCaptures(): Promise<{ list: CaptureMeta[]; thumbs: Map<string, string> }> {
   const shots = [
     { id: "c1", name: "deskbud-2026-12-27-vscode-1102.png", app: "vscode", src: codeShot(), w: 960, h: 560 },
     { id: "c2", name: "deskbud-2026-12-27-terminal-1058.png", app: "terminal", src: envShot(), w: 880, h: 420 },
     { id: "c3", name: "deskbud-2026-12-27-notes-1041.png", app: "notes", src: notesShot(), w: 720, h: 480 },
+    { id: "c5", name: "deskbud-2026-12-27-dashboard-1020.png", app: "dashboard", src: chartShot(), w: 860, h: 500 },
     { id: "c4", name: "deskbud-2026-12-27-chrome-1012.png", app: "chrome", src: browserShot(), w: 900, h: 520 },
   ];
   const thumbs = new Map(shots.map((s) => [s.id, s.src]));

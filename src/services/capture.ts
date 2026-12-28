@@ -37,20 +37,11 @@ export interface CaptureMeta {
 export type Pad = "none" | "s" | "m" | "l";
 export type Radius = 0 | 10 | 16 | 24;
 export type Shadow = "none" | "soft" | "deep";
-export type Aspect = "auto" | "16:9" | "4:3" | "1:1";
-export type BackdropId = "paper" | "studio" | "slate" | "sunset" | "fog" | "mesh" | "clear";
+export type Aspect = "auto" | "16:9" | "4:3" | "1:1" | "4:5";
 
-export const PAD_PX: Record<Pad, number> = { none: 0, s: 28, m: 52, l: 84 };
-
-export const BACKDROPS: { id: BackdropId; label: string }[] = [
-  { id: "paper", label: "Paper" },
-  { id: "studio", label: "Dark" },
-  { id: "slate", label: "Slate" },
-  { id: "sunset", label: "Sunset" },
-  { id: "fog", label: "Fog" },
-  { id: "mesh", label: "Mesh" },
-  { id: "clear", label: "None" },
-];
+/** Space around the picture, as a share of its size: a small snip and a whole screen get the same look. */
+const PAD_K: Record<Pad, number> = { none: 0, s: 0.05, m: 0.09, l: 0.15 };
+const mean = (w: number, h: number) => (w + h) / 2;
 
 /** App or window title → a short filename slug. Empty / junk falls back to "screen". */
 export function slugApp(raw: string): string {
@@ -282,7 +273,6 @@ export function coversForLine(line: string, words: OcrWord[], hits = findSecrets
   return out;
 }
 
-/** Combine overlapping redaction boxes so one secret isn't painted twice. */
 /** The same secret found in two readings of a picture is one cover: big enough for both. */
 export function joinCovers<T extends { box: Box; label: string }>(covers: T[]): T[] {
   const out: T[] = [];
@@ -297,6 +287,7 @@ export function joinCovers<T extends { box: Box; label: string }>(covers: T[]): 
   return out;
 }
 
+/** Combine overlapping redaction boxes so one secret isn't painted twice. */
 export function mergeBoxes(boxes: Box[]): Box[] {
   const out: Box[] = [];
   for (const b of boxes) {
@@ -311,6 +302,7 @@ export function aspectRatio(a: Aspect): number | null {
   if (a === "16:9") return 16 / 9;
   if (a === "4:3") return 4 / 3;
   if (a === "1:1") return 1;
+  if (a === "4:5") return 4 / 5;
   return null;
 }
 
@@ -322,6 +314,11 @@ export interface Layout {
   imgW: number;
   imgH: number;
   frameH: number;
+  /** the card: the picture with its window bar and evened edges */
+  cardX: number;
+  cardY: number;
+  cardW: number;
+  cardH: number;
 }
 
 /** How much bigger a copied or saved picture is: 2×, less for a huge one (the clipboard takes 8192 px a side). */
@@ -329,33 +326,44 @@ export function exportScale(lay: { canvasW: number; canvasH: number }): number {
   return Math.min(2, 8192 / Math.max(1, lay.canvasW, lay.canvasH));
 }
 
-/** Where the screenshot sits on the export canvas, including padding, frame and aspect. */
+/** Where the screenshot sits on the export canvas, including padding, frame and aspect.
+ *  `trim`: plain space cut from its sides, with the even space `m` put there instead. */
 export function layoutShot(
   imgW: number,
   imgH: number,
   pad: Pad,
   aspect: Aspect,
   frame: boolean,
+  trim: { l: number; t: number; r: number; b: number; m: number } | null = null,
 ): Layout {
-  const p = PAD_PX[pad];
-  const frameH = frame ? Math.max(22, Math.round(imgH * 0.045)) : 0;
-  const innerW = imgW;
-  const innerH = imgH + frameH;
-  let canvasW = innerW + p * 2;
-  let canvasH = innerH + p * 2;
+  const cardW = trim ? imgW - trim.l - trim.r + trim.m * 2 : imgW, inH = trim ? imgH - trim.t - trim.b + trim.m * 2 : imgH;
+  const p = pad === "none" ? 0 : Math.max(16, Math.round(mean(cardW, inH) * PAD_K[pad]));
+  const frameH = frame ? Math.round(Math.max(22, Math.min(44, mean(cardW, inH) * 0.045))) : 0;
+  const cardH = inH + frameH;
+  let canvasW = cardW + p * 2;
+  let canvasH = cardH + p * 2;
   const want = aspectRatio(aspect);
   if (want) {
     const have = canvasW / canvasH;
     if (have > want) canvasH = Math.round(canvasW / want);
     else canvasW = Math.round(canvasH * want);
   }
-  const imgX = Math.round((canvasW - innerW) / 2);
-  const imgY = Math.round((canvasH - innerH) / 2) + frameH;
-  return { canvasW, canvasH, imgX, imgY, imgW, imgH, frameH };
+  const cardX = Math.round((canvasW - cardW) / 2), cardY = Math.round((canvasH - cardH) / 2);
+  return {
+    canvasW, canvasH, imgW, imgH, frameH, cardX, cardY, cardW, cardH,
+    imgX: cardX + (trim ? trim.m - trim.l : 0), imgY: cardY + frameH + (trim ? trim.m - trim.t : 0),
+  };
 }
 
-export function shadowSpec(kind: Shadow): { blur: number; y: number; color: string } | null {
-  if (kind === "soft") return { blur: 28, y: 14, color: "rgba(29,26,26,.22)" };
-  if (kind === "deep") return { blur: 48, y: 22, color: "rgba(29,26,26,.38)" };
-  return null;
+export function radiusPx(r: Radius, w: number, h: number): number {
+  return (r / 16) * Math.max(8, Math.min(26, mean(w, h) * 0.02));
+}
+
+export function shadowsFor(kind: Shadow, w: number, h: number): { blur: number; y: number; color: string }[] {
+  if (kind === "none") return [];
+  const k = Math.max(0.5, Math.min(3, mean(w, h) / 600)), deep = kind === "deep";
+  return [
+    { blur: (deep ? 70 : 46) * k, y: (deep ? 30 : 18) * k, color: `rgba(20,14,14,${deep ? 0.42 : 0.24})` },
+    { blur: 6 * k, y: 2 * k, color: `rgba(20,14,14,${deep ? 0.24 : 0.14})` },
+  ];
 }

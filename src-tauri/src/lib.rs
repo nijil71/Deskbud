@@ -1321,6 +1321,17 @@ async fn ocr_boxes(id: String) -> Result<Vec<Vec<ocr::OcrLine>>, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// The desktop's own picture, to put behind a snip. Err when the desktop is only a colour.
+#[tauri::command(async)]
+fn studio_wallpaper() -> Result<tauri::ipc::Response, String> {
+    let p = win::wallpaper().ok_or("The desktop has no picture")?;
+    // (one nobody could load into a page isn't worth reading)
+    if std::fs::metadata(&p).map_err(|e| e.to_string())?.len() > 60 << 20 {
+        return Err("That picture is too big".into());
+    }
+    std::fs::read(&p).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
 /// Save a studio PNG to Downloads under the smart name. Never overwrites.
 #[tauri::command(async)]
 fn capture_save_png(name: String, bytes: Vec<u8>) -> Result<String, String> {
@@ -1981,6 +1992,7 @@ pub fn run() {
             capture_clear,
             capture_keep,
             capture_save_png,
+            studio_wallpaper,
             hotkeys::hotkeys_set,
             hotkeys::hotkeys_status,
             hotkeys::hotkeys_pause,
