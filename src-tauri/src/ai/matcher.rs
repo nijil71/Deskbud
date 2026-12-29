@@ -6,7 +6,7 @@
 //! (Deskbud doesn't download them yet). Without them only the names themselves are looked at.
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Mutex;
+use crate::sync::Mutex;
 
 use serde::Deserialize;
 
@@ -73,7 +73,7 @@ impl Match {
     }
     /// How likely each one is meant, and after the last: that none is.
     pub fn odds(&self, said: &str, lines: &[String]) -> Result<Vec<f32>, String> {
-        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = self.seen.lock().unwrap();
         if seen.len() > 5000 {
             seen.clear();
         }

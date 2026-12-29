@@ -2,7 +2,7 @@
 //! timers and reminders ("remind me to call the bank in twenty minutes").
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::sync::Mutex;
+use crate::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 

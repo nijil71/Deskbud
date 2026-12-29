@@ -7,7 +7,7 @@ use super::doer::{self, ui};
 use super::orders::Step;
 use super::tasks::Did;
 use super::{addr, control, mind, people, screen};
-use std::sync::Mutex;
+use crate::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// It's asked again this often at most, and after this many failed steps he gives up.

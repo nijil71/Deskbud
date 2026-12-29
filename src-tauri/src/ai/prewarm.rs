@@ -19,7 +19,8 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use crate::sync::Mutex;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Listener};
 
@@ -76,7 +77,7 @@ pub fn on_key(vk: u16) {
         return;
     }
     let fg = crate::win::foreground_hwnd();
-    let Ok(mut b) = burst().try_lock() else { return }; // never hold up your typing
+    let Some(mut b) = burst().try_lock() else { return }; // never hold up your typing
     match step(&mut b, fg, Instant::now(), PENDING.load(Ordering::Relaxed)) {
         Step::Fire => {
             if let Some(app) = handle().get().cloned() {
@@ -216,7 +217,7 @@ fn load() -> Stats {
 
 fn bump(f: impl FnOnce(&mut Stats)) {
     static LOCK: Mutex<()> = Mutex::new(());
-    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = LOCK.lock().unwrap();
     let mut s = load();
     f(&mut s);
     if let Ok(j) = serde_json::to_string(&s) {

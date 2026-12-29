@@ -14,7 +14,8 @@
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::Child;
-use std::sync::{Mutex, OnceLock};
+use crate::sync::Mutex;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Listener, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
@@ -360,7 +361,7 @@ pub(super) fn trigger(app: &AppHandle) {
 fn overlay_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     // the startup build and an early Ctrl+Alt+R mustn't both build it (the second would fail)
     static BUILDING: Mutex<()> = Mutex::new(());
-    let _one = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = BUILDING.lock().unwrap();
     if let Some(w) = app.get_webview_window(LABEL) {
         return Some(w);
     }

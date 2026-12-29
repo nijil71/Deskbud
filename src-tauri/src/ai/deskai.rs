@@ -5,7 +5,7 @@
 //! Both run on a thread of their own, one at a time; nothing leaves the PC.
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use crate::sync::Mutex;
 use tauri::{AppHandle, Emitter, Listener};
 
 static BUSY: Mutex<()> = Mutex::new(());

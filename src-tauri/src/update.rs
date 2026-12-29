@@ -129,10 +129,18 @@ fn sum_for(sums: &str, name: &str) -> Option<String> {
     })
 }
 
+/// The installer that was checked: its version, and the hash the release gave for it. Only in memory:
+/// the file sits in a folder any program of yours can write to, so it's checked again before it runs.
+static CHECKED: crate::sync::Mutex<Option<(String, String)>> = crate::sync::Mutex::new(None);
+
 /// Download (or reuse) the installer for `version` and return its path once its checksum matches.
-pub fn fetch_release(version: &str) -> Result<String, String> {
+/// Never one that isn't newer than `current`.
+pub fn fetch_release(version: &str, current: &str) -> Result<String, String> {
     if ver(version).is_none() || !version.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
         return Err("Odd version number".into());
+    }
+    if ver(version) <= ver(current) {
+        return Err("That version isn't newer than this one".into());
     }
     if !can_self_update() {
         return Err("This copy wasn't installed with the setup program, so it can't update itself".into());
@@ -146,6 +154,7 @@ pub fn fetch_release(version: &str) -> Result<String, String> {
     let path = dir.join(&name);
     // already downloaded (an earlier check, or before a restart)
     if std::fs::read(&path).is_ok_and(|b| crate::net::sha256(&b) == want) {
+        *CHECKED.lock().unwrap() = Some((version.to_string(), want));
         return Ok(path.to_string_lossy().into_owned());
     }
     let bytes = crate::net::get(&format!("{base}{name}"), 80 * 1024 * 1024, Duration::from_secs(300))?;
@@ -161,6 +170,7 @@ pub fn fetch_release(version: &str) -> Result<String, String> {
             let _ = std::fs::remove_file(e.path());
         }
     }
+    *CHECKED.lock().unwrap() = Some((version.to_string(), want));
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -172,6 +182,8 @@ pub fn launch_fetched(path: &str, version: &str) -> Result<(), String> {
     if p.parent() != Some(dir.as_path()) || p.file_name().is_none_or(|n| n.to_string_lossy() != name) || !p.is_file() {
         return Err("That installer is gone. I'll download it again".into());
     }
+    let want = CHECKED.lock().unwrap().clone().filter(|(v, _)| v == version).map(|(_, h)| h).ok_or("I'll download that installer again first")?;
+    let _held = still_the_same(p, &want)?;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     std::process::Command::new(p)
         .args(["/P", "/UPDATE", "/R"])
@@ -179,6 +191,23 @@ pub fn launch_fetched(path: &str, version: &str) -> Result<(), String> {
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Couldn't start the installer: {e}"))
+}
+
+/// The installer is still what was checked. While the file it returns is open nobody can change or
+/// replace it, so what was checked is what runs.
+fn still_the_same(p: &Path, want: &str) -> Result<std::fs::File, String> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let mut f = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(p).map_err(|e| format!("Couldn't open the installer: {e}"))?;
+    let mut b = Vec::new();
+    f.read_to_end(&mut b).map_err(|e| e.to_string())?;
+    if want.is_empty() || crate::net::sha256(&b) != want {
+        drop(f);
+        let _ = std::fs::remove_file(p);
+        return Err("That installer changed after I downloaded it, so I threw it away".into());
+    }
+    Ok(f)
 }
 
 #[cfg(test)]
@@ -193,6 +222,27 @@ mod tests {
         assert_eq!(sum_for(&format!("{h} *Deskbud_1.0.14_x64-setup.exe"), "Deskbud_1.0.14_x64-setup.exe"), Some(h.clone()));
         assert_eq!(sum_for(&sums, "Deskbud_1.0.13_x64-setup.exe"), None);
         assert_eq!(sum_for("xyz  Deskbud_1.0.14_x64-setup.exe", "Deskbud_1.0.14_x64-setup.exe"), None);
+    }
+
+    #[test]
+    fn an_installer_that_changed_never_runs() {
+        let d = std::env::temp_dir().join(format!("deskbud-installer-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("a-setup.exe");
+        // a real program, so it's sure to start while it's held
+        let exe = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap()).join(r"System32\whoami.exe");
+        std::fs::copy(exe, &p).unwrap();
+        let want = crate::net::sha256(&std::fs::read(&p).unwrap());
+        let held = still_the_same(&p, &want).unwrap();
+        assert!(std::fs::write(&p, "evil").is_err() && std::fs::remove_file(&p).is_err() && std::fs::rename(&p, d.join("b")).is_err(), "nobody swaps it now");
+        assert!(std::process::Command::new(&p).output().unwrap().status.success(), "but it runs");
+        drop(held);
+        std::fs::write(&p, "evil").unwrap();
+        assert!(still_the_same(&p, &want).is_err() && !p.exists());
+        let _ = std::fs::remove_dir_all(&d);
+        // not checked by this Deskbud, or older than it
+        assert!(launch_fetched(&updates_dir().unwrap().join("Deskbud_9.9.9_x64-setup.exe").to_string_lossy(), "9.9.9").is_err());
+        assert!(fetch_release("1.0.0", "2.0.0").unwrap_err().contains("newer") && fetch_release("2.0.0", "2.0.0").unwrap_err().contains("newer"));
     }
 
     #[test]

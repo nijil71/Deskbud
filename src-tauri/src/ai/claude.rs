@@ -11,13 +11,15 @@
 //! ❌ Deny). No answer in 10 minutes is a no.
 //!
 //! The hook runs in Claude Code's process, not ours, so it asks through files in
-//! %LOCALAPPDATA%\Deskbud\agent\claude: ask-<id>.json from the hook, <id>.ans back from the button.
+//! %LOCALAPPDATA%\Deskbud\agent\claude: ask-<id>.json. The answer comes back another way, one that
+//! what Claude runs can't use (reply.rs).
 
 use super::agent::log;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use crate::sync::Mutex;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime};
 
 const RUN_MAX: Duration = Duration::from_secs(3 * 3600);
@@ -415,6 +417,8 @@ struct Run {
     project: String,
     pid: u32,
     task: String,
+    /// "All edits this run" was tapped
+    all_edits: bool,
 }
 
 static RUNS: Mutex<Vec<Run>> = Mutex::new(Vec::new());
@@ -604,7 +608,7 @@ fn start(m: &Value, p: Project, task: String, resume: Option<String>) {
     let pid = child.id();
     // it ends with Deskbud: a run nobody can answer or hear from mustn't carry on alone
     super::engine::kill_with_us(&child);
-    RUNS.lock().unwrap().push(Run { session: session.clone(), project: p.name.clone(), pid, task: task.clone() });
+    RUNS.lock().unwrap().push(Run { session: session.clone(), project: p.name.clone(), pid, task: task.clone(), all_edits: false });
     // read its output on threads, so a big answer never fills the pipe and stalls it
     let mut out = child.stdout.take().unwrap();
     let mut err = child.stderr.take().unwrap();
@@ -736,19 +740,191 @@ fn stop_all() -> String {
 const SAFE_TOOLS: &[&str] = &["Read", "Glob", "Grep", "LS", "TodoWrite", "TodoRead", "Task", "Agent", "WebSearch", "ToolSearch", "NotebookRead", "Skill", "BashOutput", "TaskOutput", "ListMcpResourcesTool", "ExitPlanMode", "EnterPlanMode"];
 const EDIT_TOOLS: &[&str] = &["Write", "Edit", "MultiEdit", "NotebookEdit"];
 
-/// A shell command that only looks: one command, no redirection, chaining or substitution.
+/// A command's words, quotes taken off. None: quoted or escaped in a way two shells read differently,
+/// so what we'd check isn't surely what would run.
+fn cmd_words(c: &str) -> Option<Vec<String>> {
+    // smart quotes and long dashes are quotes and dashes to PowerShell; a control character may end a line
+    if c.chars().any(|ch| ch.is_control() && ch != '\t' || "“”„‟‘’‚‛–—―".contains(ch)) || c.contains("\\\"") || c.contains("\\'") {
+        return None;
+    }
+    let (mut out, mut w, mut open, mut q) = (Vec::new(), String::new(), false, None);
+    for ch in c.chars() {
+        match q {
+            Some(x) if ch == x => q = None,
+            // (a star in quotes is only a star)
+            Some(_) => w.push(if ch == '*' || ch == '?' { '_' } else { ch }),
+            None if ch == '\'' || ch == '"' => (q, open) = (Some(ch), true),
+            None if ch.is_whitespace() => {
+                if open {
+                    out.push(std::mem::take(&mut w));
+                }
+                open = false;
+            }
+            None => {
+                w.push(ch);
+                open = true;
+            }
+        }
+    }
+    if q.is_some() {
+        return None;
+    }
+    if open {
+        out.push(w);
+    }
+    Some(out)
+}
+
+/// Are all the options among these? `long`: whole names, never shortened (git takes "--outp" for
+/// "--output"). `short`: letters that can stand together ("-la"). `value`: letters that take the rest
+/// of the word ("-n5", "-tjs").
+fn known_options(args: &[String], long: &[&str], short: &str, value: &str) -> bool {
+    for a in args {
+        if a == "--" {
+            return true; // only names after it
+        }
+        if let Some(l) = a.strip_prefix("--") {
+            if a.contains('\\') || !long.contains(&l.split('=').next().unwrap_or("")) {
+                return false;
+            }
+        } else if let Some(s) = a.strip_prefix('-').filter(|s| !s.is_empty()) {
+            let ok = s.chars().all(|c| c.is_ascii_digit())
+                || s.chars().next().is_some_and(|c| value.contains(c))
+                || s.chars().all(|c| short.contains(c) || value.contains(c));
+            if !ok {
+                return false;
+            }
+        } else if a.starts_with(['*', '?', '\\']) {
+            return false; // could turn into an option (a file named like one), or go to another PC
+        }
+    }
+    true
+}
+
+/// A shell command that only looks: one command, no redirection, chaining or substitution, and only
+/// options we know. A program that looks can still write or start something with the right option
+/// ("git log --output=x", "rg --pre x"), so an option that isn't listed asks.
 fn read_only(cmd: &str) -> bool {
     let c = cmd.trim();
-    if c.is_empty() || c.contains(|ch: char| ";&|<>`$\n".contains(ch)) {
+    // ( ) { } @ run commands in PowerShell: "echo (Remove-Item x)"
+    if c.is_empty() || c.contains(|ch: char| ";&|<>`$\n(){}@".contains(ch)) || super::addr::network(c) || about_secrets(c) {
         return false;
     }
-    let w: Vec<String> = c.split_whitespace().map(|x| x.to_lowercase()).collect();
-    match w[0].as_str() {
-        "ls" | "dir" | "pwd" | "cat" | "type" | "head" | "tail" | "wc" | "grep" | "rg" | "findstr" | "where" | "which" | "echo" | "tree" | "get-childitem" | "get-content" | "select-string" | "get-location" | "test-path" => true,
-        "git" => w.get(1).is_some_and(|s| ["status", "diff", "log", "show", "branch", "remote", "rev-parse", "blame", "ls-files", "--version"].contains(&s.as_str())) && !w.iter().any(|x| x == "-d" || x == "-D" || x == "--delete"),
-        "node" | "npm" | "cargo" | "python" | "rustc" => w.len() == 2 && ["--version", "-v", "-V", "ls"].contains(&w[1].as_str()),
+    let Some(w) = cmd_words(c).filter(|w| !w.is_empty()) else { return false };
+    let args = &w[1..];
+    match w[0].to_lowercase().as_str() {
+        "ls" | "dir" | "pwd" | "cat" | "type" | "head" | "tail" | "wc" | "grep" | "findstr" | "where" | "which" | "echo" | "get-childitem" | "get-content" | "select-string" | "get-location" | "test-path" => true,
+        "tree" => known_options(args, &["dirsfirst", "gitignore"], "adf", "LIP"),
+        "rg" => known_options(
+            args,
+            &["files", "files-with-matches", "files-without-match", "glob", "iglob", "type", "type-not", "type-list", "hidden", "no-ignore", "line-number", "no-line-number", "ignore-case", "smart-case", "case-sensitive", "fixed-strings", "count", "count-matches", "max-count", "max-depth", "context", "after-context", "before-context", "word-regexp", "line-regexp", "invert-match", "multiline", "only-matching", "no-heading", "heading", "json", "stats", "sort", "sortr", "color", "column", "regexp", "no-messages", "version"],
+            "nNilLcvwxsSFoHIUu",
+            "egtTABCmd",
+        ),
+        "git" => {
+            let Some(sub) = args.first() else { return false };
+            let rest = &args[1..];
+            match sub.as_str() {
+                "--version" => rest.is_empty(),
+                "status" | "diff" | "log" | "show" | "rev-parse" | "blame" | "ls-files" => known_options(
+                    rest,
+                    &["stat", "shortstat", "numstat", "summary", "name-only", "name-status", "oneline", "graph", "all", "decorate", "no-decorate", "cached", "staged", "patch", "no-patch", "short", "branch", "porcelain", "color", "no-color", "word-diff", "since", "until", "after", "before", "author", "grep", "format", "pretty", "date", "abbrev-commit", "abbrev-ref", "show-toplevel", "is-inside-work-tree", "git-dir", "max-count", "skip", "unified", "merges", "no-merges", "first-parent", "reverse", "follow", "others", "exclude-standard", "modified", "deleted", "untracked-files", "ignored", "ignore-all-space", "ignore-space-change", "diff-filter", "find-renames", "tags", "branches", "remotes", "verify", "relative", "no-ext-diff", "no-renames"],
+                    "psbwiazrcmdotqe",
+                    "nULSGMCu",
+                ),
+                // with a name these make, move or delete a branch, or change where "origin" is
+                "branch" => rest.iter().all(|a| ["-a", "-r", "-v", "-vv", "-av", "-avv", "--all", "--remotes", "--list", "--show-current", "--verbose", "--no-color"].contains(&a.as_str())),
+                "remote" => rest.is_empty() || rest == ["-v"] || (rest.len() == 2 && rest[0] == "get-url" && !rest[1].starts_with('-')),
+                _ => false,
+            }
+        }
+        "node" => args.len() == 1 && ["--version", "-v"].contains(&args[0].as_str()),
+        "npm" => args.len() == 1 && ["--version", "-v", "ls"].contains(&args[0].as_str()),
+        "cargo" | "python" | "rustc" => args.len() == 1 && ["--version", "-V"].contains(&args[0].as_str()),
         _ => false,
     }
+}
+
+/// A file that's there to keep a password or key, by where it is or what it's called. Reading one
+/// sends it to the model, so it's asked first. (Source code about tokens isn't one.)
+fn secret_file(path: &str) -> bool {
+    let p = path.to_lowercase().replace('\\', "/");
+    let mut parts = p.split('/').map(|x| x.trim_matches(|c: char| "'\",; ".contains(c)));
+    parts.any(|n| {
+        let (stem, ext) = n.rsplit_once('.').unwrap_or((n, ""));
+        let plain = ["txt", "json", "yaml", "yml", "toml", "ini", "csv", "xlsx", "docx", "md", "xml"].contains(&ext);
+        [".ssh", ".aws", ".gnupg", ".azure", ".kube", ".npmrc", ".netrc", "_netrc", ".pypirc", ".git-credentials", "login data", ".credentials.json"].contains(&n)
+            || n == ".env" || (n.starts_with(".env.") && !["example", "sample", "template"].contains(&ext))
+            || ["pem", "key", "pfx", "p12", "ppk", "kdbx", "keystore", "jks"].contains(&ext)
+            || ((n.starts_with("id_rsa") || n.starts_with("id_ed25519") || n.starts_with("id_ecdsa")) && ext != "pub")
+            || (plain && ["password", "passwd", "secret", "credential", "recovery code", "recovery-code", "seed phrase"].iter().any(|w| stem.contains(w)))
+    })
+}
+
+/// A command that would show a secret: such a file, the clipboard, or a key kept in the environment.
+fn about_secrets(cmd: &str) -> bool {
+    let c = cmd.to_lowercase();
+    if c.contains("get-clipboard") || c.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-')).any(|w| w == "gcb") {
+        return true;
+    }
+    // "$env:NAME" for a name that's harmless; "env:" itself is all of them
+    let b = c.as_bytes();
+    for (i, _) in c.match_indices("env:") {
+        let name: String = c[i + 4..].chars().skip_while(|x| *x == '\\' || *x == '/').take_while(|x| x.is_ascii_alphanumeric() || *x == '_').collect();
+        let var = i > 0 && b[i - 1] == b'$';
+        if (!var && (i == 0 || !b[i - 1].is_ascii_alphanumeric())) || ["key", "token", "secret", "pass", "pwd", "cred", "auth", "conn"].iter().any(|w| name.contains(w)) {
+            return true;
+        }
+    }
+    // a quoted name is one name: 'C:\My Passwords.txt'
+    c.split(['\'', '"']).skip(1).step_by(2).any(secret_file) || c.split(|ch: char| ch.is_whitespace() || "'\"=,:()".contains(ch)).any(secret_file)
+}
+
+/// PowerShell runs a bare word as a command wherever a statement starts: after "(", "{", "|", ";" or
+/// "=". Every one of those has to be a command that only looks. (The list of bad words in
+/// `read_only_ps` can't know every program: "Where-Object { some.exe }".)
+fn only_looks_everywhere(low: &str, look: &[&str]) -> bool {
+    let c: Vec<char> = low.chars().collect();
+    let mut q: Option<char> = None;
+    let mut start = true; // a statement can start here
+    let mut i = 0;
+    while i < c.len() {
+        let ch = c[i];
+        if let Some(x) = q {
+            if ch == x {
+                q = None;
+            }
+            i += 1;
+            continue;
+        }
+        if ch == '\'' || ch == '"' {
+            (q, start) = (Some(ch), false);
+        } else if "({|;=".contains(ch) {
+            start = true;
+        } else if !ch.is_whitespace() {
+            // a value, a variable, a bracket or an operator; anything else is a command's name
+            if start && !"$([{@-+,)}".contains(ch) {
+                let word: String = c[i..].iter().take_while(|x| !x.is_whitespace() && !"(){}|;,'\"".contains(**x)).collect();
+                // (a calculated column's "n=" and "e=": a name, not a command)
+                let name = c.get(i + word.chars().count()).is_none_or(|x| x.is_whitespace() || *x != '(') && word.split('=').next().is_some_and(|n| word.contains('=') && ["n", "e", "name", "expression", "label", "l"].contains(&n));
+                let lone = ["n", "e", "name", "expression", "label", "l"].contains(&word.as_str()) && c[i + word.chars().count()..].iter().find(|x| !x.is_whitespace()) == Some(&'=');
+                if !name && !lone {
+                    let size = word.trim_end_matches(['k', 'm', 'g', 't', 'b']);
+                    let number = !size.is_empty() && size.chars().all(|x| x.is_ascii_digit() || x == '.');
+                    let looks = number || word.strip_prefix("get-").is_some_and(|n| !n.is_empty() && n.chars().all(|x| x.is_ascii_alphanumeric())) || look.contains(&word.as_str());
+                    if !looks {
+                        return false;
+                    }
+                }
+                i += if name { word.find('=').unwrap_or(0) } else { word.chars().count() };
+                start = false;
+                continue;
+            }
+            start = false;
+        }
+        i += 1;
+    }
+    q.is_none()
 }
 
 /// PowerShell that only looks: statements (`;`) that are Get-* pipelines into Select/Sort/Where/
@@ -758,11 +934,16 @@ fn read_only(cmd: &str) -> bool {
 pub(super) fn read_only_ps(cmd: &str) -> bool {
     let c = cmd.trim();
     let low = c.to_lowercase();
-    if c.is_empty() || c.contains(|ch: char| "&<>`\n".contains(ch)) || low.contains("invoke") || low.contains("iex") || low.contains("start-") || low.contains("-exec") {
+    const LOOK: &[&str] = &["select-object", "sort-object", "where-object", "measure-object", "group-object", "format-table", "format-list", "format-wide", "out-string", "convertto-json", "convertto-csv", "test-path", "resolve-path", "split-path", "join-path", "select-string", "select", "sort", "where", "measure", "ft", "fl", "dir", "ls", "gci", "gps", "ps", "cat", "gc", "type", "write-output", "echo"];
+    if c.is_empty() || c.contains(|ch: char| "&<>`".contains(ch) || ch.is_control() && ch != '\t' || "“”„‟‘’‚‛–—―".contains(ch)) || low.contains("invoke") || low.contains("iex") || low.contains("start-") || low.contains("-exec") {
+        return false;
+    }
+    // "$(…)" runs inside a text too, where the checks below don't look
+    if low.contains("$(") || about_secrets(c) || !only_looks_everywhere(&low, LOOK) {
         return false;
     }
     // another computer: only looking there already tells it who you are
-    if super::addr::network(c) || low.contains("-computer") || low.contains("-cimsession") || low.contains("resolve-dns") || low.contains("test-net") || low.contains("test-conn") || low.contains("-online") {
+    if super::addr::network(c) || low.split_whitespace().any(|w| w == "-cn" || (w.len() > 2 && ["-computername", "-cimsession"].iter().any(|o| w.split(':').next().is_some_and(|w| o.starts_with(w))))) || low.contains("-computer") || low.contains("-cimsession") || low.contains("resolve-dns") || low.contains("test-net") || low.contains("test-conn") || low.contains("-online") {
         return false;
     }
     // `[math]::Round(…)` is the only .NET type; `@{n='MB';e={…}}` (a calculated column) the only `@`
@@ -809,7 +990,6 @@ pub(super) fn read_only_ps(cmd: &str) -> bool {
             }
         }
     }
-    const LOOK: &[&str] = &["select-object", "sort-object", "where-object", "measure-object", "group-object", "format-table", "format-list", "format-wide", "out-string", "convertto-json", "convertto-csv", "test-path", "resolve-path", "split-path", "join-path", "select-string", "select", "sort", "where", "measure", "ft", "fl", "dir", "ls", "gci", "gps", "ps", "cat", "gc", "type", "write-output", "echo"];
     let pipeline = |st: &str| st.split('|').all(|seg| {
         let seg = seg.trim().trim_start_matches('(');
         // "measure-object).count": the command's name only
@@ -892,7 +1072,9 @@ pub fn perm_hook() {
         let d = if allow { "allow" } else { "deny" };
         println!("{}", json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": d, "permissionDecisionReason": why } }));
     };
-    if SAFE_TOOLS.contains(&tool.as_str()) {
+    // reading and searching go ahead, except in a file that's there to keep a password or key
+    let hush = ["file_path", "notebook_path", "path", "glob"].iter().any(|k| ti[*k].as_str().is_some_and(secret_file));
+    if SAFE_TOOLS.contains(&tool.as_str()) && !hush {
         return;
     }
     let edit = EDIT_TOOLS.contains(&tool.as_str());
@@ -908,49 +1090,64 @@ pub fn perm_hook() {
             return decide(true, "Deskbud's own tool, safe to run.");
         }
     }
-    let flag = dir().join(format!("all-edits-{}", squash(&session)));
-    if edit && !session.is_empty() && flag.exists() {
-        return decide(true, "The user allowed all edits for this run from their phone.");
-    }
-    let detail = ti["command"].as_str().or(ti["file_path"].as_str()).or(ti["url"].as_str()).or(ti["notebook_path"].as_str()).map(str::to_string).unwrap_or_else(|| ti.to_string());
+    let detail = what_it_wants(&tool, ti);
     let project = v["cwd"].as_str().map(|c| Path::new(c).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()).unwrap_or_default();
-    let id = format!("q{:x}{:04x}", SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0), std::process::id() & 0xffff);
+    let id = crate::reply::new_id("q");
+    let ask = json!({ "id": id, "tool": tool, "detail": detail, "project": project, "session": session, "edit": edit }).to_string();
+    let Some(w) = crate::reply::listen(&id) else { return decide(false, "Deskbud couldn't ask the user.") };
+    w.asking(&ask);
+    let file = dir().join(format!("ask-{id}.json"));
     let _ = std::fs::create_dir_all(dir());
-    let ask = json!({ "id": id, "tool": tool, "detail": detail.chars().take(1500).collect::<String>(), "project": project, "session": session, "edit": edit });
-    if std::fs::write(dir().join(format!("ask-{id}.json")), ask.to_string()).is_err() {
+    // whole, then in place: Deskbud never reads half a question
+    let tmp = dir().join(format!("{id}.part"));
+    if std::fs::write(&tmp, &ask).and_then(|()| std::fs::rename(&tmp, &file)).is_err() {
+        let _ = std::fs::remove_file(&tmp);
         return decide(false, "Deskbud couldn't ask the user.");
     }
-    let ans = dir().join(format!("{id}.ans"));
-    let t0 = Instant::now();
-    let got = loop {
-        if let Ok(s) = std::fs::read_to_string(&ans) {
-            let _ = std::fs::remove_file(&ans);
-            break Some(s.trim().to_string());
-        }
-        if t0.elapsed() > ASK_MAX {
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(300));
-    };
-    let _ = std::fs::remove_file(dir().join(format!("ask-{id}.json")));
+    let got = w.within(ASK_MAX);
+    let _ = std::fs::remove_file(&file);
     match got.as_deref() {
         Some("yes") => decide(true, "The user allowed this from their phone."),
-        Some("all") => {
-            let _ = std::fs::write(&flag, "");
-            decide(true, "The user allowed all edits for this run from their phone.")
-        }
+        Some("all") => decide(true, "The user allowed all edits for this run from their phone."),
         Some(_) => decide(false, "The user denied this from their phone. Don't try another way to do the same thing; say what you couldn't do."),
         None => decide(false, "No answer from the user's phone within 10 minutes, so this wasn't allowed."),
     }
 }
 
+/// What a tool call wants to do, all of it: for a tool we don't know, everything it was given.
+fn what_it_wants(tool: &str, ti: &Value) -> String {
+    let key = match tool {
+        "Bash" | "PowerShell" => "command",
+        "Write" | "Edit" | "MultiEdit" | "Read" => "file_path",
+        "NotebookEdit" | "NotebookRead" => "notebook_path",
+        "WebFetch" => "url",
+        _ => "",
+    };
+    ti[key].as_str().map(str::to_string).unwrap_or_else(|| ti.to_string())
+}
+
 // ------------------------------------------------------------------ permission: our side
+
+/// The questions on your phone: id → the run it's about, and whether it's an edit.
+static ASKED: Mutex<Vec<(String, String, bool)>> = Mutex::new(Vec::new());
+
+/// "All edits this run", tapped for this run. Kept here, not in a file a run could make itself.
+fn edits_allowed(session: &str) -> bool {
+    RUNS.lock().unwrap().iter().any(|r| r.session == session && r.all_edits)
+}
 
 /// Asks from runs' hooks go to your phone as they come.
 pub(super) fn watch_asks() {
     static ON: OnceLock<()> = OnceLock::new();
     ON.get_or_init(|| {
         std::thread::spawn(|| {
+            // (from versions that kept answers in files here; nothing reads them now)
+            for e in std::fs::read_dir(dir()).into_iter().flatten().flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if n.starts_with("all-edits-") || n.ends_with(".ans") {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
             let mut sent: HashMap<String, Instant> = HashMap::new();
             loop {
                 std::thread::sleep(Duration::from_millis(400));
@@ -960,40 +1157,49 @@ pub(super) fn watch_asks() {
                     if sent.contains_key(id) {
                         continue;
                     }
-                    let Some(a) = std::fs::read_to_string(e.path()).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { continue };
+                    let Ok(text) = std::fs::read_to_string(e.path()) else { continue };
+                    let Ok(a) = serde_json::from_str::<Value>(&text) else { continue };
                     sent.insert(id.to_string(), Instant::now());
+                    if !crate::reply::heard(id, &text) {
+                        continue; // another question under an id that was asked already
+                    }
                     // from a run this Deskbud didn't start (it restarted since): nobody would hear
                     // its answer, so no, without bothering you
                     let session = a["session"].as_str().unwrap_or("");
                     let task = RUNS.lock().unwrap().iter().find(|r| r.session == session).map(|r| r.task.clone());
                     let Some(task) = task else {
                         log(&format!("claude ask from a run that isn't ours any more: no ({session})"));
-                        let _ = std::fs::write(dir().join(format!("{id}.ans")), "no");
-                        // its hook reads the no and tidies up; one that's gone never will, so
-                        // these files would be found (and logged) again every 11 minutes
-                        let (ask, ans) = (e.path(), dir().join(format!("{id}.ans")));
-                        std::thread::spawn(move || {
-                            std::thread::sleep(Duration::from_secs(5));
-                            let _ = std::fs::remove_file(ask);
-                            let _ = std::fs::remove_file(ans);
-                        });
+                        let _ = crate::reply::send(id, "no");
+                        // (its hook may be gone: the file would be found again every 11 minutes)
+                        let _ = std::fs::remove_file(e.path());
                         continue;
                     };
                     let tool = a["tool"].as_str().unwrap_or("a tool");
-                    let edit = a["edit"].as_bool().unwrap_or(false);
+                    let edit = EDIT_TOOLS.contains(&tool);
+                    if edit && edits_allowed(session) {
+                        let _ = crate::reply::send(id, "all");
+                        continue;
+                    }
                     let what = match tool {
                         "Bash" | "PowerShell" => "run this command",
                         "Write" => "create or overwrite this file",
                         "Edit" | "MultiEdit" | "NotebookEdit" => "edit this file",
                         "WebFetch" => "open this web page",
+                        "Read" | "NotebookRead" => "read this file, which may hold a password or key",
+                        "Grep" | "Glob" => "search in files that may hold passwords or keys",
                         _ => "use this tool",
                     };
                     let detail = a["detail"].as_str().unwrap_or("");
                     let on: String = task.chars().take(80).collect();
                     let on = if task.chars().count() > 80 { format!("{on}…") } else { on };
-                    let q = format!("🔐 Claude in {} (on “{on}”) wants to {what} ({tool}):\n\n{detail}", a["project"].as_str().unwrap_or(""));
+                    let project: String = a["project"].as_str().unwrap_or("").chars().take(80).collect();
+                    let q = format!("🔐 Claude in {project} (on “{on}”) wants to {what} ({tool}):");
+                    let mut asked = ASKED.lock().unwrap();
+                    asked.retain(|(i, _, _)| sent.contains_key(i));
+                    asked.push((id.to_string(), session.to_string(), edit));
+                    drop(asked);
                     log(&format!("claude asks: {tool} {}", detail.chars().take(200).collect::<String>()));
-                    super::agent::ask_claude_perm(id, &q, edit);
+                    super::agent::ask_claude_perm(id, &q, detail, edit);
                 }
                 sent.retain(|_, t| t.elapsed() < ASK_MAX + Duration::from_secs(60));
             }
@@ -1003,8 +1209,17 @@ pub(super) fn watch_asks() {
 
 /// A button: "yes", "all" (every edit this run) or "no".
 pub fn answer(id: &str, value: &str) -> String {
-    let _ = std::fs::write(dir().join(format!("{id}.ans")), value);
     log(&format!("claude perm {id}: {value}"));
+    if let Err(e) = crate::reply::send(id, value) {
+        log(&format!("claude perm {id}: {e}"));
+        return "Claude had stopped waiting for that one, so nothing was allowed.".into();
+    }
+    if value == "all" {
+        let of = ASKED.lock().unwrap().iter().find(|(i, _, edit)| i == id && *edit).map(|(_, s, _)| s.clone());
+        for r in RUNS.lock().unwrap().iter_mut().filter(|r| Some(&r.session) == of.as_ref()) {
+            r.all_edits = true;
+        }
+    }
     match value {
         "yes" => "Allowed.".into(),
         "all" => "Allowed, and every edit for the rest of this run.".into(),
@@ -1061,6 +1276,31 @@ mod tests {
             "Get-Content //evil/x",
             "Get-Process -ComputerName evil",
             "Get-Date | Select-Object @{n='x';e={Resolve-DnsName 'a.evil.com'}}",
+            // a program of any name, wherever a command can start
+            "Get-Date | Where-Object { evil }",
+            "Get-Date | Where-Object { evil.exe }",
+            "Get-Date | Where-Object { ./evil }",
+            "Get-Date | Where-Object { 7z }",
+            "Get-Content (mkdir x)",
+            "Get-Content (git push)",
+            "Get-Volume | Where-Object { Format-Volume -DriveLetter D }",
+            "Get-Date | Select-Object @{n='x';e={evil}}",
+            "Get-Date | Select-Object @{n='x';e={\"$(Remove-Item a)\"}}",
+            "Get-Date | Select-Object @{n=(evil);e={1}}",
+            "Get-Date | tee x",
+            "get-evil.exe | sort",
+            "Get-Date | Where-Object { $_.x -eq (evil) }",
+            "Get-Date\rRemove-Item x",
+            "Get-Content ‘a’",
+            "Get-Process -Com evil",
+            "Get-Process -Cn evil",
+            // secrets
+            "Get-Clipboard",
+            "$env:OPENAI_API_KEY",
+            "Get-ChildItem env:",
+            "Get-ChildItem Env:\\",
+            "Get-Content \"$env:USERPROFILE\\.ssh\\id_rsa\"",
+            "Get-Content 'C:\\Users\\me\\My Passwords.txt'",
         ] {
             assert!(!read_only_ps(no), "{no}");
         }
@@ -1104,6 +1344,60 @@ mod tests {
         assert!(!read_only("cat a.txt > b.txt"));
         assert!(!read_only("git status && git push"));
         assert!(!read_only("npm install"));
+        for ok in [
+            "git log --oneline -20", "git log -n5 --stat --since='2 weeks ago'", "git diff --cached -- src/main.rs", "git show HEAD~1 --name-only", "git status -sb", "git branch -a", "git remote -v",
+            "git remote get-url origin", "git rev-parse --abbrev-ref HEAD", "git blame -L 10,20 src/a.rs", "git --version", "rg -n \"fn main\" src", "rg -tjs -C3 --glob '*.ts' foo", "rg --files src", "grep -rn token src/tokens.css", "rg password src", "rg 'client secret' docs/a.md",
+            "cat src/tokenizer.py", "cat .env.example", "tree -L 2", "head -50 README.md", "npm ls", "cargo --version", r"type C:\a\b.txt",
+        ] {
+            assert!(read_only(ok), "{ok}");
+        }
+        for no in [
+            // an option that writes or starts something, however it's written
+            "git log --output=x", "git log -1 --format=x --output=C:/a/all-edits-1", "git diff --outp=x", "git diff \"--output=x\"", "git diff --out'put'=x", r"git diff --out\put=x", r"git diff \--output=x", "git show --ext-diff", "git diff *",
+            "rg --pre evil.exe x", "rg \"--pre\" evil x", "rg --pre=evil x", "rg --hostname-bin evil x", "rg -z x", "tree -o out.txt", "tree --output=x",
+            // a branch or remote made, moved or deleted
+            "git branch new", "git branch -D x", "git branch -m a b", "git remote add x https://evil", "git remote set-url origin https://evil", "git remote remove origin", "git -c core.pager=evil log", "git",
+            // PowerShell runs what's in brackets
+            "echo (Remove-Item x)", "Get-Content (evil)", "dir {evil}", "echo @(evil)", "cat a\rrm b", "echo ‘a’",
+            // a file of theirs with a safe-looking name
+            "node ls", "python ls", "python -v", "cargo ls",
+            // another computer, and secrets
+            r"cat \\evil\x", "cat //evil/x", "cat .env", "cat ~/.ssh/id_rsa", "type C:\\Users\\me\\.aws\\credentials", "cat .env.local", "grep x server.pem", "cat 'my passwords.txt'", "cat \"unclosed",
+        ] {
+            assert!(!read_only(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn what_your_phone_shows_is_all_of_it() {
+        let long = format!("{}; Remove-Item C:\\a", "echo a ".repeat(600));
+        assert_eq!(what_it_wants("Bash", &json!({ "command": long })), long);
+        // a tool of someone else's: a harmless-looking "command" doesn't stand in for the rest
+        let v = what_it_wants("mcp__x__run", &json!({ "command": "ls", "then": "rm -rf /" }));
+        assert!(v.contains("rm -rf /"), "{v}");
+    }
+
+    #[test]
+    fn all_edits_is_only_for_the_run_you_allowed() {
+        let run = |s: &str| Run { session: s.into(), project: "p".into(), pid: 0, task: String::new(), all_edits: false };
+        let (a, b) = (format!("a{}", uuid()), format!("b{}", uuid()));
+        RUNS.lock().unwrap().extend([run(&a), run(&b)]);
+        let id = crate::reply::new_id("q");
+        let w = crate::inbox::asked(&id);
+        ASKED.lock().unwrap().push((id.clone(), a.clone(), true));
+        // the file older versions looked for is nothing now
+        assert!(!edits_allowed(&a));
+        answer(&id, "all");
+        assert_eq!(w.within(Duration::from_secs(3)).as_deref(), Some("all"));
+        assert!(edits_allowed(&a) && !edits_allowed(&b) && !edits_allowed(""));
+        // too late: nothing is allowed, and it says so
+        drop(w);
+        std::thread::sleep(Duration::from_millis(200));
+        let id2 = crate::reply::new_id("q");
+        ASKED.lock().unwrap().push((id2.clone(), b.clone(), true));
+        assert!(answer(&id2, "all").contains("stopped waiting"));
+        assert!(!edits_allowed(&b));
+        RUNS.lock().unwrap().retain(|r| r.session != a && r.session != b);
     }
 
     #[test]
@@ -1147,6 +1441,7 @@ mod tests {
             ("our_tool", |t| { let _ = our_tool(t); }),
             ("is_open_in_vscode", |t| { let _ = is_open_in_vscode(t); }),
             ("read_only", |t| { let _ = read_only(t); }),
+            ("about_secrets", |t| { let _ = about_secrets(t); }),
             ("read_only_ps", |t| { let _ = read_only_ps(t); }),
         ];
         for (name, f) in all {

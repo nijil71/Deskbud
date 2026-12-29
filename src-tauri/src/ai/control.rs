@@ -14,7 +14,7 @@
 
 use super::agent::log;
 use crate::win;
-use std::sync::Mutex;
+use crate::sync::Mutex;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -14,7 +14,7 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use crate::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 const WINDOW_MS: i64 = 5 * 3600 * 1000;

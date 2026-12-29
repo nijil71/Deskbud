@@ -435,7 +435,7 @@ pub mod maps {
     use serde::{Deserialize, Serialize};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
-    use std::sync::Mutex;
+    use crate::sync::Mutex;
 
     #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
     pub struct Known {
@@ -458,7 +458,7 @@ pub mod maps {
         ok.then(|| super::super::agent::agent_dir().join("maps").join(format!("{exe}.json")))
     }
     fn with<T>(exe: &str, f: impl FnOnce(&mut Map) -> T) -> T {
-        let mut all = MAPS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = MAPS.lock().unwrap();
         f(all.entry(exe.to_string()).or_insert_with(|| file(exe).and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()))
     }
     fn save(exe: &str) {
@@ -532,7 +532,7 @@ pub mod maps {
     }
     #[cfg(test)]
     pub fn forget(exe: &str) {
-        MAPS.lock().unwrap_or_else(|e| e.into_inner()).insert(exe.into(), Map::new());
+        MAPS.lock().unwrap().insert(exe.into(), Map::new());
     }
 }
 

@@ -26,7 +26,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Mutex, OnceLock};
+use crate::sync::Mutex;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 // ---------------------------------------------------------------- saved config
@@ -2137,10 +2138,11 @@ mod tests {
 
     #[test]
     fn a_question_from_start_to_finish_on_the_phone() {
-        let _one = fake::ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = fake::ONE.lock().unwrap();
         fake::take();
         let c = fake::cfg();
         let id = format!("ptest{}", std::process::id());
+        let w = crate::inbox::asked(&id);
         send_item(&c, &json!({ "kind": "perm", "id": id, "tool": "AskUserQuestion", "project": "demo", "questions": two_questions().q }));
         let msg = ASKS.lock().unwrap().iter().find(|a| a.id == id).unwrap().msg;
         let out = fake::take();
@@ -2152,7 +2154,7 @@ mod tests {
         // the second in words, as a reply to it
         assert!(wrote_back(&c, &json!({ "message_id": 5, "reply_to_message": { "message_id": msg } }), "2"));
         assert!(!ASKS.lock().unwrap().iter().any(|a| a.id == id));
-        let got = crate::inbox::wait_answer(&id, Duration::from_secs(1)).unwrap();
+        let got = crate::inbox::wait_answer(&w, Duration::from_secs(1)).unwrap();
         assert!(got.starts_with("answers:") && got.contains("React") && got.contains("E2E"), "{got}");
         assert!(fake::take().iter().any(|(m, b)| m == "editMessageText" && b["text"].as_str().unwrap().contains("Sent to Claude") && b["reply_markup"].is_null()));
         tap("q1.0"); // a late tap
@@ -2164,14 +2166,15 @@ mod tests {
 
     #[test]
     fn a_permission_answered_in_words() {
-        let _one = fake::ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = fake::ONE.lock().unwrap();
         let c = fake::cfg();
         for (n, (cut, text, want)) in [(false, "Yes", Some("yes")), (false, "no.", Some("no")), (false, "use pnpm instead", Some("no:use pnpm instead")), (true, "yes", None), (true, "Split it up", Some("no:Split it up"))].into_iter().enumerate() {
             let id = format!("pword{}x{n}", std::process::id());
+            let w = crate::inbox::asked(&id);
             send_item(&c, &json!({ "kind": "perm", "id": id, "tool": "Bash", "detail": "npm i", "cut": cut }));
             let msg = ASKS.lock().unwrap().iter().find(|a| a.id == id).unwrap().msg;
             assert!(wrote_back(&c, &json!({ "message_id": 5, "reply_to_message": { "message_id": msg } }), text));
-            assert_eq!(crate::inbox::wait_answer(&id, Duration::from_millis(300)).as_deref(), want, "{text}");
+            assert_eq!(crate::inbox::wait_answer(&w, Duration::from_millis(300)).as_deref(), want, "{text}");
             take_ask(&id);
         }
         assert!(!wrote_back(&c, &json!({ "message_id": 5 }), "yes"), "not a reply: not an answer");

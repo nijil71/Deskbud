@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use crate::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const LIMIT: usize = 24;
@@ -26,7 +26,7 @@ pub fn set_keep(on: bool) {
 
 /// Delete every kept capture.
 pub fn clear() {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let _turn = TURN.lock().unwrap();
     let _ = std::fs::remove_dir_all(dir());
 }
 
@@ -151,7 +151,7 @@ pub fn ingest_png(bytes: &[u8], app: &str) -> Result<Meta, String> {
     let mut png = std::io::Cursor::new(Vec::new());
     img.write_to(&mut png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
     let png = crate::win::dpapi_protect(&png.into_inner()).ok_or("Windows couldn't encrypt that capture")?;
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let _turn = TURN.lock().unwrap();
     let mut idx = load_index();
     let taken: Vec<String> = idx.items.iter().map(|m| m.name.clone()).collect();
     let fallback = source_app();
@@ -190,7 +190,7 @@ pub fn ingest_path(path: &Path) -> Result<Meta, String> {
 }
 
 pub fn list() -> Vec<Meta> {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let _turn = TURN.lock().unwrap();
     let mut idx = load_index();
     idx.items.retain(|m| file_of(&m.id).is_some());
     idx.items
@@ -216,7 +216,7 @@ fn file_of(id: &str) -> Option<PathBuf> {
 }
 
 pub fn delete(id: &str) -> Result<(), String> {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let _turn = TURN.lock().unwrap();
     let mut idx = load_index();
     idx.items.retain(|m| m.id != id);
     if let Some(p) = file_of(id) {

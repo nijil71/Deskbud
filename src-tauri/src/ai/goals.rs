@@ -672,8 +672,8 @@ fn note(s: &Step) -> Did {
 fn to_notes(t: &str) -> Result<(), String> {
     use tauri::Emitter;
     use tauri_plugin_store::StoreExt;
-    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    static ONE: crate::sync::Mutex<()> = crate::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap();
     let app = super::voice::app().ok_or("I'm not ready yet")?;
     let store = app.get_store("deskbud.json").map_or_else(|| app.store("deskbud.json"), Ok).map_err(|e| e.to_string())?;
     let notes = with_note(store.get("notes"), t, crate::cc::now_ms());

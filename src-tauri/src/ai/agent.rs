@@ -17,7 +17,8 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use crate::sync::Mutex;
+use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 use tauri::AppHandle;
 
@@ -104,7 +105,7 @@ pub(super) fn log(line: &str) {
     }
     use std::io::Write;
     static LOCK: Mutex<()> = Mutex::new(());
-    let _g = LOCK.lock();
+    let _g = LOCK.lock().unwrap();
     let dir = agent_dir();
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("agent.log");
@@ -1586,7 +1587,8 @@ pub(super) mod brain {
     use serde_json::Value;
     use std::path::PathBuf;
     use std::process::Child;
-    use std::sync::{Mutex, OnceLock, RwLock};
+    use crate::sync::Mutex;
+    use std::sync::{OnceLock, RwLock};
     use std::time::{Duration, Instant};
 
     /// Deskbud's own; tests set AGENT_BRAIN_PORT to run beside it
@@ -4420,12 +4422,26 @@ pub(super) fn choose_claude_project(m: &Value, question: &str, picks: Vec<(Strin
 }
 
 /// ✅ Allow / ✅ All edits this run (edits only) / ❌ Deny for something Claude wants to do.
-pub(super) fn ask_claude_perm(ask_id: &str, q: &str, edit: bool) {
+/// Claude's question on your phone: `q`, then all of `detail`. What doesn't fit in a message goes as a
+/// file; if that can't be sent, there's no Allow, since you'd be allowing something you can't see.
+pub(super) fn ask_claude_perm(ask_id: &str, q: &str, detail: &str, edit: bool) {
+    // (Telegram counts UTF-16; 4096 at most)
+    const FITS: usize = 3000;
+    let fits = detail.encode_utf16().count() <= FITS;
+    let sent = fits || notify::bot_upload("sendDocument", "document", "What Claude wants to do.txt", detail.as_bytes(), &[]).is_ok();
+    let q = &match (fits, sent) {
+        (true, _) => format!("{q}\n\n{detail}"),
+        (_, true) => format!("{q}\n\n{}…\n\n⚠️ That's only the start. All of it is in the file above: read it before you allow it.", detail.chars().take(FITS / 2).collect::<String>()),
+        (_, false) => format!("{q}\n\n{}…\n\n⚠️ That's only the start, and I couldn't send you the rest, so you can't allow it from here.", detail.chars().take(FITS / 2).collect::<String>()),
+    };
     static NEXT: AtomicU64 = AtomicU64::new(1 << 41);
     let id = NEXT.fetch_add(1, Ordering::SeqCst);
     pending().lock().unwrap().insert(id, (Act::ClaudePerm { id: ask_id.to_string(), q: q.to_string() }, Instant::now()));
-    let mut row = vec![json!({ "text": "✅ Allow", "callback_data": format!("ag:y:{id}") })];
-    if edit {
+    let mut row = Vec::new();
+    if sent {
+        row.push(json!({ "text": "✅ Allow", "callback_data": format!("ag:y:{id}") }));
+    }
+    if edit && sent {
         row.push(json!({ "text": "✅ All edits this run", "callback_data": format!("ag:a:{id}") }));
     }
     row.push(json!({ "text": "❌ Deny", "callback_data": format!("ag:n:{id}") }));
@@ -4686,7 +4702,7 @@ mod tests {
     #[test]
     fn his_questions_come_to_the_phone() {
         use super::super::tasks::Did;
-        let _one = notify::fake::ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = notify::fake::ONE.lock().unwrap();
         notify::fake::take();
         let done = Arc::new(AtomicBool::new(false));
         let d2 = done.clone();
@@ -4715,7 +4731,7 @@ mod tests {
 
     #[test]
     fn a_typed_yes_answers_only_the_last_question() {
-        let _one = notify::fake::ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = notify::fake::ONE.lock().unwrap();
         assert_eq!((yes_or_no("Yes!"), yes_or_no("no."), yes_or_no("yes and open chrome"), yes_or_no("Don’t")), (Some(true), Some(false), None, Some(false)));
         confirm(&Value::Null, Act::Clipboard("a test".into()));
         assert!(matches!(typed_answer(true), Some(Some(Act::Clipboard(t))) if t == "a test"));

@@ -5,7 +5,7 @@
 //! headset's real sensitivity), so the advice errs on the cautious side. The counting (WHO's
 //! weekly allowance) is in src/services/hearing.ts.
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use crate::sync::Mutex;
 use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
 use windows::Win32::Media::Audio::{eConsole, eRender, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, PKEY_AudioEndpoint_FormFactor};
 use windows::Win32::System::Com::StructuredStorage::PropVariantToUInt32;

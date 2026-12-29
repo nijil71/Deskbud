@@ -1001,21 +1001,25 @@ pub fn above_us(pid: u32) -> bool {
 
 /// Executable file name (e.g. "ms-teams.exe") of a process, lower-cased.
 pub fn process_name(pid: u32) -> String {
+    process_path(pid).rsplit(['\\', '/']).next().unwrap_or("").to_lowercase()
+}
+
+/// Where a process's program is: "C:\\…\\deskbud.exe". Empty: it's gone, or Windows won't say.
+pub fn process_path(pid: u32) -> String {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     unsafe {
         let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
-        let mut buf = [0u16; 520];
+        let mut buf = [0u16; 2048];
         let mut len = buf.len() as u32;
         let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
         let _ = CloseHandle(h);
         if !ok {
             return String::new();
         }
-        let full = String::from_utf16_lossy(&buf[..len as usize]);
-        full.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase()
+        String::from_utf16_lossy(&buf[..len as usize])
     }
 }
 

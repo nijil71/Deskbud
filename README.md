@@ -18,7 +18,7 @@ runs your focus timer, converts files you drop on him, and has a personality of 
 
 </div>
 
-<p align="center"><b>Free and open source.</b> No account, no tracking, no ads, no subscription. About 3 MB to download.</p>
+<p align="center"><b>Free and open source.</b> No account, no tracking, no ads, no subscription. About 5 MB to download.</p>
 
 ---
 
@@ -28,7 +28,7 @@ runs your focus timer, converts files you drop on him, and has a personality of 
 2. **Run it.** No admin rights needed. If Windows says *"Windows protected your PC"*, click **More info → Run anyway** ([why?](#windows-protected-your-pc)).
 3. **Say hi.** Your buddy drops onto the taskbar, waves, and asks a few quick questions (about a minute, or Skip). Then right-click him for everything else.
 
-That's it. He starts with Windows from now on (you can turn that off in Settings).
+That's it. He can start with Windows too: he asks in those first questions, and it's a switch in Settings.
 
 **winget:** once the package is accepted in the Windows Package Manager catalogue, `winget install nijil71.Deskbud`. Until then, use the installer above or Scoop.
 
@@ -99,7 +99,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **A personality.** Hobbies, moods and outfits. Blinks, breathes and watches your cursor.
 - **Skins.** Default, Night, Color, Neon, Paper, or a pack you drop in the skins folder. Settings → Buddy. [Make a skin →](docs/SKINS.md)
 - **Looks.** Change his hair, glasses, outfit, extras and colours in Settings → Buddy, or switch to Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Drop a character folder or `.zip` there, or press **Import folder** / **Import .zip**. [Make a character →](docs/CHARACTERS.md)
-- **Light on your PC.** An installer of about 3 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
+- **Light on your PC.** An installer of about 5 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
 
 **AI helpers (optional, off until you turn them on)**
 
@@ -123,7 +123,7 @@ Some features use free tools. When one is needed, the buddy offers to install it
 
 ## Privacy
 
-Deskbud has no account, no analytics and no tracking. Everything stays on your PC except the few requests below, and none of them include anything about you.
+Deskbud has no account, no analytics and no tracking. Everything stays on your PC except the requests below. Three of them carry your own things, and only after you set them up yourself: your phone (Telegram), a cloud model, and tools you add.
 
 | What | When | Sent to | Turn it off |
 |---|---|---|---|
@@ -137,11 +137,14 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 | Video downloads | Only when you click Video or MP3 | The video site, through yt-dlp | Don't click it |
 | AI model downloads | Once, when you switch on an AI helper that needs a model you don't have | GitHub and Hugging Face (the pinned files listed in [docs/AI.md](docs/AI.md)) | Leave the AI helpers off |
 | Your own cloud model | Only if you choose a cloud API in Settings → AI | The service you chose (the text, files or messages that helper works on) | Choose Deskbud's model or a local one |
+| Alerts on my phone | Only if you link a Telegram bot of your own | [Telegram](https://telegram.org): the alerts you switch on, and what they're about. With phone approvals or replies on, that's the whole command or file change Claude asks about, and its last message | Settings → Alerts on my phone |
+| Phone assistant *(experimental)* | Only if you switch it on, when you message your bot | Telegram: your messages and his answers, and the files (up to 50 MB) and screenshots you ask for. Bot chats aren't end-to-end encrypted | Settings → Alerts on my phone |
+| Tools for other apps (MCP) | Only for tools you add, when you ask for something they do | The app or service the tool belongs to (what you asked, and what he filled in for it) | Settings → AI → Tools |
 | GitHub alerts | Every 3 minutes, only if you switch them on | GitHub, through the GitHub CLI with your own sign-in (your pull requests, reviews asked of you, and the main branch of repos you work in here) | Settings → GitHub |
 
 **Read on your PC only:** the first pages of new PDFs and Word files in Downloads, to catch due dates (Settings → Catch due dates; only a reminder you say yes to is kept). with classic Outlook open, today's and tomorrow's meeting times, titles, locations and Teams links (never the body), kept in memory.
 
-**Stored only on your PC**, in `%APPDATA%\com.deskbud.app\`: settings (including any calendar link you add), notes, meetings, mood, and the optional activity diary (app and site names plus time spent, never window contents). Backups of the last 7 days sit next to it in `backups\`.
+**Stored only on your PC**, in `%APPDATA%\com.deskbud.app\`: settings (including any calendar link you add), notes, meetings, mood, and the optional activity diary (app and site names plus time spent, never window contents). Backups of the last 7 days and the last 6 hours sit next to it in `backups\`. AI models, the phone assistant's log and its newest 20 voice notes, and a log of crashes (only where in the code, never your text) are in `%LOCALAPPDATA%\Deskbud\`; downloaded updates are in `%LOCALAPPDATA%\Deskbud-updates\`.
 
 **Encrypted:** the details you save for filling in forms, for your Windows account on this PC only.
 
@@ -169,7 +172,7 @@ Right-click → **Quiet** silences him for an hour; the row under it makes that 
 
 1. If you turned on Claude Code alerts, turn them off first in Settings so the hooks are removed from `~/.claude/settings.json`.
 2. Windows Settings → **Apps** → **Deskbud** → **Uninstall**.
-3. To also delete your notes and settings, delete the folder `%APPDATA%\com.deskbud.app`.
+3. To also delete your notes and settings, delete the folder `%APPDATA%\com.deskbud.app`. For AI models and logs, delete `%LOCALAPPDATA%\Deskbud` and `%LOCALAPPDATA%\Deskbud-updates`.
 
 ### Does it work on macOS or Linux?
 
@@ -199,8 +202,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 - **Committers and reviewers:** [@nijil71](https://github.com/nijil71). Changes from other contributors are merged only after review.
 - **Approvers:** [@nijil71](https://github.com/nijil71). Every signed release is approved by hand.
 - Only installers built from this repository by the [Release workflow](.github/workflows/release.yml) are signed. Third-party tools Deskbud can use (FFmpeg, yt-dlp, pandoc, LibreOffice) and the optional AI engine and models ([THIRD_PARTY.md](THIRD_PARTY.md)) are not included or signed by this project.
-- **Privacy:** see the [Privacy](#privacy) section. Deskbud sends no personal data anywhere. Its only network requests are listed there, and each one can be turned off.
-- **System changes:** Deskbud starts with Windows (turn off in Settings), simulates a 1-pixel mouse move and an F15 key press only when keep-alive is on, and changes `~/.claude/settings.json` only when you turn on Claude Code alerts. It can be removed from Windows Settings → Apps.
+- **Privacy:** see the [Privacy](#privacy) section. Deskbud sends nothing about you unless you connect something yourself (a Telegram bot, a cloud model, a tool). Its network requests are listed there, and each one can be turned off.
+- **System changes:** Deskbud starts with Windows only if you choose it, simulates a 1-pixel mouse move and an F15 key press only when keep-alive is on, and changes `~/.claude/settings.json` only when you turn on Claude Code alerts. It can be removed from Windows Settings → Apps.
 
 ## Contributing
 

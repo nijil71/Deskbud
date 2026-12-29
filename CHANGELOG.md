@@ -53,6 +53,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Less memory for the AI helpers. Reading your pictures for Find kept about 40 MB more for every picture until you came back; now it stays level. Documents, for Find or Tidy, no longer load the picture reader (about 0.7 GB). And Deskbud Mind leaves memory when it hasn't been used for 10 minutes and he isn't listening, however it was started.
 - With "Hey buddy" off, he often said he didn't get what you asked about a file: Deskbud Mind was stopped before it could answer.
 - “Hey buddy” no longer stays up to 400 MB bigger after a long request: it gives that back half a minute after you're done with him.
+- Only you can answer for Claude, Codex and Cursor. Your Allow or Deny goes straight from Deskbud to the agent that asked, and only for exactly what you were shown.
+- Claude runs from your phone: more commands ask first. Only commands that surely just look go ahead by themselves, and reading a key file, `.env` or the clipboard asks too.
+- A long command on your phone is never cut without saying so: all of it comes as a file, and without that there's no Allow.
+- An update is checked again right before it's installed, so a file swapped after the download never runs. He never "updates" to an older version.
+- One bad file doesn't take him down with it. That job stops and says so, he carries on, and `%LOCALAPPDATA%\Deskbud\crash.log` notes where in the code it happened.
+- If starting takes too long he says so and offers to try again, instead of staying invisible. Your calendar or the agents list can't hold him up.
+- Notes and settings are backed up every hour he runs, not only when he starts.
+- Settings: buttons no longer stick to the field above them (Clear the diary, Back to the usual menu and others), and lines no longer touch the text above.
+- Allow and Deny have a tick and a cross, and turn soft green or red under your pointer or the keyboard. At rest both stay grey.
+- His windows load and call only what they need, so a mistake in one can't reach your files or your phone.
 - The right-click menu had empty spots in the middle of its list. It's one list now, two to a row, and a bit shorter.
 - After More… in the right-click menu there was no way back to the short list. Less, at the end of the list, puts it away again.
 - At the edge of the screen his bubbles, the agent inbox and the menu were squeezed or cut off. They have the whole screen to use now, and stay on it.

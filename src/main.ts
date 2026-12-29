@@ -1189,7 +1189,7 @@ async function boot() {
   const claudeBusy = () => !!claude && (claude.sessions().some((s) => s.state === "working" && Date.now() - s.seen < 5 * 60_000) || Date.now() - claude.lastStopAt < 60_000);
   startUpdateChecks(buddy, ui, () => ({ away: brain.presence.locked || brain.awayMs >= 10 * 60_000, busy: voice.inCall || brain.focus.running || claudeBusy() }));
   brain.calendar.onChange = () => ui.refreshMenu();
-  await brain.calendar.start();
+  await soon(brain.calendar.start(), "calendar");
   // Microphone: its hotkey (Rust) or the menu switch toggles it; a poll catches changes made elsewhere.
   await listen<{ on?: boolean; title?: string; error?: string }>("pin-window", (e) => onPinWindow(e.payload));
   // the hotkey to his bubble: what's on screen, then what's waiting, then the last thing he said
@@ -1258,7 +1258,7 @@ async function boot() {
   // he acts out the session he follows; helpers hide while he's carried or flying
   brain.claudeNow = () => claude?.lead() ?? null;
   helpers.visible = () => settings.claudeShow && !buddy.dragging && buddy.world.surface.kind !== "air" && !buddy.hidden;
-  await attention.start().catch((e) => console.warn("attention inbox:", e));
+  await soon(attention.start(), "attention inbox");
   invoke("set_typing", { on: settings.play.typing }).catch(() => {});
   let wasInCall = false;
   await listen<Presence>("presence", (e) => {
@@ -1283,7 +1283,7 @@ async function boot() {
   });
   await listen<{ exe: string; title: string }>("fg-app", (e) => brain.onApp(e.payload.exe, e.payload.title));
   await listen<Fg>("fg", (e) => { brain.onForeground(e.payload); tips?.onForeground(e.payload.exe, e.payload.title, brain.category); });
-  await rhythm.start();
+  await soon(rhythm.start(), "rhythm");
   await listen<Media | null>("media", (e) => { brain.onMedia(e.payload); if (sing) sing.synced = 0; /* new song or paused: look now */ });
   // "media" only comes when the song changes: one already playing when we start (or the page
   // reloads) would go unnoticed, with no bobbing along and no sing button, until the next song
@@ -1398,6 +1398,8 @@ async function boot() {
   buddy.start();
   buddy.play("idle", { dur: 0.1 });
   await win.show();
+  clearTimeout(stuck);
+  if (saidStuck) ui.drop("!stuck");
   buddy.syncHitbox();
 
   // window watchdog: display changes (VDI/RDP fullscreen, docking, scaling) can resize or move our
@@ -1458,8 +1460,22 @@ async function boot() {
   if (import.meta.env.DEV) (window as any).__app = { brain, buddy, ui, voice, menuModel, tour, quests, github, updates, refreshPorts, showPorts, showUpdates, showBrightness, singTick, hearTick, tellHearing, get sing() { return sing; }, get hear() { return hear; }, chipsTick, onUpdProgress, tellUpdating, showFocusControls, chipTest: { mic: (v: boolean) => { micMuted = v; }, ports: (v: Listener[]) => { devPorts = v; }, upd: (on: boolean, name = "") => { updating = on; updNow = name; }, hear: (v: HearState) => { hear = v; } }, patchSettings, get settings() { return settings; } };
 }
 
+/** A step he can do without at start-up: if it fails or hangs, he starts anyway (and it may still finish). */
+function soon(p: Promise<unknown>, what: string, ms = 5000): Promise<unknown> {
+  const late = new Promise((r) => setTimeout(() => { r(null); }, ms));
+  return Promise.race([p.catch((e) => console.warn(`start-up, ${what}:`, e)), late]);
+}
+
+// A step that hangs would leave him invisible for good, with nothing said: after a while, say so.
+let saidStuck = false;
+const stuck = setTimeout(() => {
+  saidStuck = true;
+  void getCurrentWindow().show().then(() => ui.say("I'm taking a while to start.", { key: "!stuck", ms: 0, buttons: [{ label: "Try again", primary: true, fn: () => location.reload() }] }));
+}, 20_000);
+
 // Something at start-up failed (a file in use, a busy PC): try once more rather than stay invisible.
 boot().then(() => sessionStorage.removeItem("boot-again")).catch((e) => {
+  clearTimeout(stuck);
   console.error("start-up:", e);
   if (!sessionStorage.getItem("boot-again")) {
     sessionStorage.setItem("boot-again", "1");

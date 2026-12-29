@@ -440,6 +440,10 @@ export class Overlay {
       const e = document.createElement("button");
       e.innerHTML = iconize(btn.label);
       if (btn.primary) e.className = "primary";
+      if (btn.answer) {
+        e.classList.add(`ans-${btn.answer}`);
+        e.insertAdjacentHTML("afterbegin", icon(btn.answer === "yes" ? "check" : "x"));
+      }
       if (btn.num) {
         e.dataset.num = String(btn.num);
         e.setAttribute("aria-keyshortcuts", String(btn.num));

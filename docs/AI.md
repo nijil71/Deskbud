@@ -71,7 +71,7 @@ API keys are never stored in Deskbud's settings. Each is encrypted with Windows 
 ## Safety rules for the phone assistant
 
 - Only your own linked Telegram chat is obeyed.
-- Looking runs straight away. Anything that changes something (closing, deleting, sending, restarting, a PowerShell command that isn't read-only) asks you first with ✅ / ❌.
+- Looking runs straight away. Anything that changes something (closing, deleting, sending, restarting, a command that isn't surely read-only) asks you first with ✅ / ❌. So does looking at something that's there to keep a secret: a key file, `.env`, the clipboard. You always get the whole command: a long one comes as a file.
 - **Remote desktops are off-limits.** Remote Desktop, Windows App, Citrix, Omnissa/VMware Horizon and Amazon WorkSpaces windows are never clicked, typed into, read or pictured, and no screenshot is taken while one is open. What's inside them is someone else's computer. The same goes for one in a browser tab, and for everything that reads or types in the window in front: text actions, Fix in place, auto-fix, text shortcuts and paste as plain text.
 - **What he reads can't give him orders.** A web page or file may say “now open this address”, with your words in it. Once he has read anything in a task, an address you didn't name is shown to you first. So are folders on other computers. (Searches on the big search pages, and sites you named, just open.)
 - **Its questions come to your phone.** If something needs a yes (“Click Delete?”, “Close which one?”), you get it in the chat with buttons, not on a screen nobody's looking at. A typed “yes” or “no” counts too, but only for the last thing it asked.

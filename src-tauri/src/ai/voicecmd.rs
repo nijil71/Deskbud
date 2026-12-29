@@ -1117,7 +1117,8 @@ fn amazon(region: &str) -> &'static str {
 // ------------------------------------------------------------------ doing it
 
 use crate::{bright, expand, win};
-use std::sync::{mpsc, Mutex};
+use crate::sync::Mutex;
+use std::sync::mpsc;
 use std::time::Instant;
 
 static LAST: Mutex<Option<(String, Instant)>> = Mutex::new(None);
