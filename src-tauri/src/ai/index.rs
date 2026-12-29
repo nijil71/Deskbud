@@ -30,6 +30,8 @@ const DIM: usize = 512;
 const AWAY: Duration = Duration::from_secs(4 * 60);
 /// The vision model (Mind + its picture reader, ~2.4 GB while it reads) needs about this much memory free to run well.
 const VISION_FREE_MB: u64 = 2500;
+/// The same without its picture reader, which takes about 0.7 GB: enough for documents.
+const TEXT_FREE_MB: u64 = 1800;
 /// A phone message pauses indexing this long (the agent's own model wants the memory).
 const YIELD_FOR: Duration = Duration::from_secs(10 * 60);
 const EMBED_IDLE: Duration = Duration::from_secs(5 * 60);
@@ -345,7 +347,7 @@ pub fn setup() {
     });
 }
 
-/// The files not looked at yet (or changed since), documents first (no vision model needed),
+/// The files not looked at yet (or changed since), documents first (no picture reader needed),
 /// newest first; entries for files that are gone are dropped.
 fn to_do() -> Vec<Found> {
     let all = files();
@@ -354,10 +356,10 @@ fn to_do() -> Vec<Found> {
     let before = s.len();
     s.retain(|k, _| here.contains(k));
     let gone = before - s.len();
-    // newest first, pictures and documents alike (the same model reads both)
     // pictures wait while nothing can look at them (a model elsewhere that can't see)
     let sees = can_see();
-    let todo: Vec<Found> = all.into_iter().filter(|f| sees || f.kind != "picture").filter(|f| s.get(&*f.path.to_string_lossy()).is_none_or(|e| e.size != f.size || e.mtime != f.mtime)).collect();
+    let mut todo: Vec<Found> = all.into_iter().filter(|f| sees || f.kind != "picture").filter(|f| s.get(&*f.path.to_string_lossy()).is_none_or(|e| e.size != f.size || e.mtime != f.mtime)).collect();
+    documents_first(&mut todo);
     let (docs, pics) = (todo.iter().filter(|f| f.kind == "document").count(), todo.iter().filter(|f| f.kind == "picture").count());
     let done = s.values().filter(|e| !e.failed).count();
     drop(s);
@@ -368,6 +370,12 @@ fn to_do() -> Vec<Found> {
     DONE.store(done, Ordering::Relaxed);
     log(&format!("{done} files indexed, {docs} documents and {pics} pictures to go"));
     todo
+}
+
+/// Documents before pictures, each still newest first: the picture reader's 0.7 GB is only taken once
+/// there are pictures to look at, and it isn't started and stopped between them.
+fn documents_first(todo: &mut [Found]) {
+    todo.sort_by_key(|f| f.kind == "picture");
 }
 
 /// How many files of this kind ("image", "pdf", "document", "any") it hasn't looked inside yet.
@@ -509,8 +517,9 @@ use super::aicfg::{Choice, Role};
 use super::engine::{self, Server};
 use super::provider;
 
-fn vision() -> &'static Mutex<Option<Server>> {
-    static V: Mutex<Option<Server>> = Mutex::new(None);
+/// The model that reads files, and whether its picture reader is loaded with it.
+fn vision() -> &'static Mutex<Option<(Server, bool)>> {
+    static V: Mutex<Option<(Server, bool)>> = Mutex::new(None);
     &V
 }
 fn embed() -> &'static Mutex<Option<(Server, Instant)>> {
@@ -522,9 +531,14 @@ fn llm() -> PathBuf {
     engine::llm_dir()
 }
 
-/// The vision model: the model you picked (Settings → AI), else Deskbud Mind, with its picture reader.
+/// The model you picked (Settings → AI), else Deskbud Mind.
+fn brain_file() -> Option<PathBuf> {
+    provider::model_file(Role::Brain).filter(|p| p.exists()).or_else(|| engine::text_models().into_iter().next().map(|m| m.0))
+}
+
+/// The vision model: that one, with its picture reader.
 fn vision_files() -> Option<(PathBuf, PathBuf)> {
-    let m = provider::model_file(Role::Brain).filter(|p| p.exists()).or_else(|| engine::text_models().into_iter().next().map(|m| m.0))?;
+    let m = brain_file()?;
     let proj = engine::mmproj_for(&m)?;
     Some((m, proj))
 }
@@ -540,29 +554,40 @@ fn spawn(args: &[String], port: u16, below_normal: bool) -> Result<Server, Strin
     Ok(s)
 }
 
-/// The vision model running (it reads documents' text too).
-fn ensure_vision() -> Result<(), Skip> {
+/// How the model that reads files is started, with its picture reader or without. The shared settings
+/// matter here: without "-cram 0" it kept 41 MB for every picture it had looked at (2026-12-28).
+fn brain_args(model: &Path, proj: Option<&Path>) -> Vec<String> {
+    let mut args: Vec<String> = ["-m", &model.to_string_lossy(), "-c", "4096", "-np", "1", "-t", "6", "-tb", "10"].iter().map(|s| s.to_string()).collect();
+    args.extend(engine::CPU_FLAGS.iter().map(|s| s.to_string()));
+    if let Some(p) = proj {
+        args.extend(["--mmproj", &p.to_string_lossy(), "--image-max-tokens", "256", "--no-mmproj-offload"].iter().map(|s| s.to_string()));
+    }
+    args
+}
+
+/// The model that reads files, running. `eyes`: with its picture reader (0.7 GB more), started again
+/// for it if need be; for a document's text it's left out.
+fn ensure_brain(eyes: bool) -> Result<(), Skip> {
     if provider::remote(Role::Brain).is_some() {
         return Ok(()); // nothing to start: the model runs elsewhere
     }
     {
         let mut v = vision().lock().unwrap();
-        if v.is_none() {
-            let free = engine::free_ram_mb();
-            if free < VISION_FREE_MB {
-                return Err(Skip::Later(format!("{:.1} GB free, pictures need {:.1}", free as f64 / 1024.0, VISION_FREE_MB as f64 / 1024.0)));
+        if v.as_ref().is_none_or(|(_, sees)| eyes && !sees) {
+            let (model, proj) = if eyes {
+                let (m, p) = vision_files().ok_or_else(|| Skip::Later("no vision model (Deskbud Mind and its picture reader)".into()))?;
+                (m, Some(p))
+            } else {
+                (brain_file().ok_or_else(|| Skip::Later("no model to read with (Deskbud Mind)".into()))?, None)
+            };
+            v.take(); // the one without a picture reader makes room for the one with it
+            let (free, need) = (engine::free_ram_mb(), if eyes { VISION_FREE_MB } else { TEXT_FREE_MB });
+            if free < need {
+                return Err(Skip::Later(format!("{:.1} GB free, {} need {:.1}", free as f64 / 1024.0, if eyes { "pictures" } else { "documents" }, need as f64 / 1024.0)));
             }
-            let (model, proj) = vision_files().ok_or_else(|| Skip::Later("no vision model (Deskbud Mind and its picture reader)".into()))?;
-            let args: Vec<String> = [
-                "-m", &model.to_string_lossy(), "--mmproj", &proj.to_string_lossy(), "--image-max-tokens", "256", "--no-mmproj-offload",
-                "-c", "4096", "-np", "1", "-t", "6", "-tb", "10", "--device", "none", "-ngl", "0", "--no-repack", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0",
-            ]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
             let t0 = Instant::now();
-            *v = Some(spawn(&args, VISION_PORT, true).map_err(Skip::Later)?);
-            log(&format!("vision model up in {:.1} s", t0.elapsed().as_secs_f32()));
+            *v = Some((spawn(&brain_args(&model, proj.as_deref()), VISION_PORT, true).map_err(Skip::Later)?, eyes));
+            log(&format!("model up in {:.1} s{}", t0.elapsed().as_secs_f32(), if eyes { ", with its picture reader" } else { "" }));
         }
     }
     Ok(())
@@ -570,7 +595,7 @@ fn ensure_vision() -> Result<(), Skip> {
 
 fn caption(p: &Path) -> Result<String, Skip> {
     let pic = super::organize_ai::picture(p).ok_or_else(|| Skip::Never("not a picture it can open".into()))?;
-    ensure_vision()?;
+    ensure_brain(true)?;
     let body = json!({
         "messages": [{ "role": "user", "content": [
             { "type": "image_url", "image_url": { "url": format!("data:image/jpeg;base64,{pic}") } },
@@ -591,7 +616,7 @@ fn caption(p: &Path) -> Result<String, Skip> {
 /// One sentence on what a document is: its text often never says ("my cv" and a resume that
 /// starts with a name and a phone number).
 fn describe_doc(name: &str, text: &str) -> Result<String, Skip> {
-    ensure_vision()?;
+    ensure_brain(false)?;
     let body = json!({
         "messages": [{ "role": "user", "content": format!("File name: {name}\nIts first text:\n{}\n\nIn one sentence of at most 30 words, say what kind of document this is and what it's about, using the everyday words someone would search with (like \"A resume (CV) of a full stack developer\" or \"A phone bill for March 2026\").", clip(text, 1500)) }],
         "max_tokens": 70, "temperature": 0, "chat_template_kwargs": { "enable_thinking": false },
@@ -817,6 +842,25 @@ mod tests {
         assert_eq!(redact("Change Request Form, Springfield 62704, Illinois"), "Change Request Form, Springfield 62704, Illinois");
         assert_eq!(redact("CIN: U72900GJ2007PLC105869 x"), "CIN: [hidden] x");
         assert_eq!(redact("starting: Qwen3.5-9B-IQ4_XS.gguf"), "starting: Qwen3.5-9B-IQ4_XS.gguf");
+    }
+
+    #[test]
+    fn documents_come_before_pictures() {
+        let f = |name: &str, kind| Found { path: name.into(), size: 1, mtime: 0, kind };
+        let mut v = vec![f("new.jpg", "picture"), f("new.pdf", "document"), f("old.jpg", "picture"), f("old.txt", "document")];
+        documents_first(&mut v);
+        assert_eq!(v.iter().map(|x| x.path.to_string_lossy().to_string()).collect::<Vec<_>>(), ["new.pdf", "old.txt", "new.jpg", "old.jpg"]);
+    }
+
+    /// Nothing is kept for each picture, and a document's text doesn't bring the picture reader in.
+    #[test]
+    fn started_without_a_growing_cache() {
+        let (m, p) = (Path::new("mind.gguf"), Path::new("eyes.gguf"));
+        for proj in [None, Some(p)] {
+            let a = brain_args(m, proj);
+            assert!(a.windows(2).any(|w| w == ["-cram", "0"]), "{a:?}");
+            assert_eq!(a.iter().any(|x| x == "--mmproj"), proj.is_some());
+        }
     }
 
     #[test]

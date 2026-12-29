@@ -126,33 +126,55 @@ pub fn stop() {
     *SERVER.lock().unwrap() = None;
 }
 
+/// Something in its place, for a test: is it left alone?
+#[cfg(test)]
+pub fn stand_in(c: Option<std::process::Child>) -> bool {
+    let mut s = SERVER.lock().unwrap();
+    match c {
+        Some(c) => *s = Some(engine::Server(c)),
+        None => return s.is_some(),
+    }
+    true
+}
+
 /// It also does the writing (Ctrl+Alt+R, Fix, rewording by voice: textfx.rs) when its model was
 /// taught to: one model in memory instead of two.
 pub fn writes() -> bool {
     on() && can("write")
 }
 static WROTE: Mutex<Option<Instant>> = Mutex::new(None);
-/// Written with and not listening: it stops after this long.
+/// Not used and not listening: it stops after this long (far longer than any one request may take).
 const WRITE_IDLE: Duration = Duration::from_secs(10 * 60);
+/// The last use of any kind: writing, a question about a file, a form, an order.
+static USED: Mutex<Option<Instant>> = Mutex::new(None);
 /// Up for a writing job or a Telegram message: starts it if needed, and counts as a use.
 pub fn up_for_writing() -> bool {
     touch();
-    static IDLE: std::sync::Once = std::sync::Once::new();
-    IDLE.call_once(|| {
-        std::thread::spawn(|| loop {
-            std::thread::sleep(Duration::from_secs(30));
-            let idle = WROTE.lock().unwrap().is_some_and(|t| t.elapsed() >= WRITE_IDLE);
-            if idle && !super::voice::listening() {
-                *WROTE.lock().unwrap() = None;
-                stop();
-            }
-        });
-    });
     up()
 }
 /// Still writing: keep it from the idle stop.
 pub fn touch() {
-    *WROTE.lock().unwrap() = Some(Instant::now());
+    let now = Some(Instant::now());
+    *WROTE.lock().unwrap() = now;
+    *USED.lock().unwrap() = now;
+}
+fn unused(used: Option<Instant>, listening: bool, now: Instant) -> bool {
+    !listening && used.is_some_and(|t| now.duration_since(t) >= WRITE_IDLE)
+}
+/// However it was started, it stops by itself. (Only writing used to set this off.)
+fn stop_when_unused() {
+    static IDLE: std::sync::Once = std::sync::Once::new();
+    IDLE.call_once(|| {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(30));
+            // held while deciding: `up` counts its use before it waits for this, so nobody is told
+            // it's running just as it goes
+            let mut s = SERVER.lock().unwrap();
+            if s.is_some() && unused(*USED.lock().unwrap(), super::voice::listening(), Instant::now()) {
+                *s = None;
+            }
+        });
+    });
 }
 /// Running and answering.
 pub fn is_up() -> bool {
@@ -160,6 +182,8 @@ pub fn is_up() -> bool {
 }
 
 fn up() -> bool {
+    *USED.lock().unwrap() = Some(Instant::now());
+    stop_when_unused();
     let mut s = SERVER.lock().unwrap();
     // (a test uses the app's, when that's running: two don't fit beside a day's work)
     if (s.is_some() || cfg!(test)) && engine::healthy(PORT) {
@@ -720,6 +744,16 @@ fn choices(q: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stops_when_unused() {
+        let t = Instant::now();
+        let later = t + WRITE_IDLE;
+        assert!(unused(Some(t), false, later));
+        assert!(!unused(Some(t), true, later)); // he's listening: it has to be there
+        assert!(!unused(Some(t), false, later - Duration::from_secs(1)));
+        assert!(!unused(None, false, later));
+    }
 
     /// Stopping once it's too unsure changes nothing that's done. Only reads: nothing is done.
     /// Needs a Mind: cargo test ... stops_early -- --ignored --nocapture

@@ -180,9 +180,12 @@ fn on_event(v: Value) {
     }
 }
 
+/// Called over and over while "Hey buddy" is off, so Mind goes only when he really was listening:
+/// it used to be stopped 1.5 s into a question about a file, and he said he didn't get it.
 fn stop() {
-    READY.store(false, Ordering::SeqCst);
-    super::mind::stop();
+    if READY.swap(false, Ordering::SeqCst) {
+        super::mind::stop();
+    }
     let last = HELPER.lock().unwrap().take();
     if let Some(mut h) = last {
         drop(h.pipe); // its input closing is its sign to leave
@@ -2484,6 +2487,19 @@ pub fn finished(t: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With "Hey buddy" off, Mind can answer about a file: it only goes when he stops listening.
+    #[test]
+    fn mind_is_left_alone_while_voice_is_off() {
+        use std::os::windows::process::CommandExt;
+        let c = Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null()).creation_flags(0x0800_0000).spawn().unwrap();
+        super::super::mind::stand_in(Some(c));
+        stop();
+        assert!(super::super::mind::stand_in(None), "stopped while he wasn't listening");
+        READY.store(true, Ordering::SeqCst);
+        stop();
+        assert!(!super::super::mind::stand_in(None), "kept after he stopped listening");
+    }
 
     #[test]
     fn a_click_in_the_app_you_named() {

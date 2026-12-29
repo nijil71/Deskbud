@@ -1349,6 +1349,11 @@ fn already_in(folder: &str, dir: &Path) -> bool {
     dir.components().any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case(folder))
 }
 
+/// Whether the model is shown this file, not only told about it (`look` and `peek`).
+fn shown(it: &Item) -> bool {
+    !it.cloud && it.size > 0 && PICTURE.contains(&ext_of(&it.name).as_str()) && it.size < 40 << 20 && kinds_for(&it.name).len() > 1
+}
+
 /// `limit`: decide only the newest this many; tests only.
 fn sort(id: u64, dir: &Path, names: &[String], limit: usize, ev: &mut dyn FnMut(Ev)) {
     com();
@@ -1369,6 +1374,8 @@ fn sort(id: u64, dir: &Path, names: &[String], limit: usize, ev: &mut dyn FnMut(
             Ok(m) => m,
             Err(why) => return off(ev, &why),
         };
+        // nothing to look at: the picture reader's 0.7 GB stays free
+        let proj = proj.filter(|_| its[..total].iter().any(shown));
         ev(Ev::Status("start", 0, total, if tight { "Waking the model… Your PC is low on memory, so this will be slower." } else { "Waking the model…" }));
         match start(&model, proj.as_deref(), id) {
             Ok(s) => (Some(s), proj.is_some()),
@@ -1444,6 +1451,16 @@ mod tests {
         assert_eq!(date(1796902797), "2026-12-10");
         assert_eq!(base64(b"Man"), "TWFu");
         assert_eq!(base64(b"Ma"), "TWE=");
+    }
+
+    #[test]
+    fn only_pictures_need_the_picture_reader() {
+        let it = |name: &str, size| Item { name: name.into(), path: PathBuf::new(), size, mtime: 0, cloud: false };
+        assert!(shown(&it("IMG_4821.jpg", 1 << 20)) && shown(&it("scan.PNG", 1 << 20)));
+        assert!(!shown(&it("doc_88213.pdf", 1 << 20)) && !shown(&it("notes.txt", 100)) && !shown(&it("noextension", 100)));
+        // too big to be opened, empty, or only in the cloud: never sent
+        assert!(!shown(&it("huge.png", 50 << 20)) && !shown(&it("empty.png", 0)));
+        assert!(!shown(&Item { cloud: true, ..it("IMG_4821.jpg", 1 << 20) }));
     }
 
     /// The AI step over the real Downloads, read-only (nothing moves): prints every
