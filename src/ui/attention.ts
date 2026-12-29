@@ -7,7 +7,7 @@ import type { Buddy } from "../buddy/buddy";
 import { CX, FACE, HIP_Y, NECK } from "../buddy/rig";
 import { collapseAway } from "../panel/micro-ui";
 import {
-  wentTo,
+  wentTo, type Went,
   AttentionInbox, agentLabel, clampBox, fmtWait, inboxFrom, pillSummary,
   type AgentEvent, type AttentionRow, type PermHint,
 } from "../services/agents";
@@ -280,10 +280,11 @@ export class AttentionHud {
         <span class="attn-st ${r.state}">${pill}</span>
         <time class="attn-wait" datetime="${r.since}"></time>
       </div>
+      ${r.title ? `<p class="attn-title" title="${esc(r.title)}">${esc(r.title)}</p>` : ""}
       ${aboutHtml(r)}
       <div class="attn-acts">
         ${answerHtml(r, "", "attn")}
-        <button type="button" class="attn-go" data-act="go" data-win="${r.win}" data-project="${esc(r.project)}" data-agent="${r.agent}">Go to it</button>
+        <button type="button" class="attn-go" data-act="go" data-win="${r.win}" data-project="${esc(r.project)}" data-agent="${r.agent}" data-host="${esc(r.host)}" data-title="${esc(r.title)}">Go to it</button>
         ${dismiss}
       </div>
     </article>`;
@@ -294,12 +295,12 @@ export class AttentionHud {
       b.onclick = async (e) => {
         e.stopPropagation();
         const project = b.dataset.project ?? "";
-        const exe = await invoke<string | null>("agent_focus", {
-          win: Number(b.dataset.win) || 0, project, agent: b.dataset.agent ?? "claude",
+        const went = await invoke<Went | null>("agent_focus", {
+          win: Number(b.dataset.win) || 0, project, agent: b.dataset.agent ?? "claude", host: b.dataset.host ?? "",
         }).catch(() => null);
         // the list goes and he says where you are: with that window in front already, nothing else would show it worked
         this.close();
-        this.ui.say(wentTo(exe, project), { ms: 4000 });
+        this.ui.say(wentTo(went, b.dataset.title || project), { ms: 4000 });
       };
     });
     this.pop.querySelectorAll<HTMLButtonElement>(".attn-allow, .attn-deny").forEach((b) => {

@@ -50,6 +50,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Built-in characters. Settings → Buddy can switch Default Deskbud for Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Those six are drawn on the live rig, with their own hair, clothes, neck, sleeves and shoes.
 
 ### Fixed
+- **Go to it** opens the exact Claude session. Before, sessions in the Claude app only got you to the app, on whichever one was open. The list of agents now shows each session's name too.
 - The right-click menu had empty spots in the middle of its list. It's one list now, two to a row, and a bit shorter.
 - After More… in the right-click menu there was no way back to the short list. Less, at the end of the list, puts it away again.
 - At the edge of the screen his bubbles, the agent inbox and the menu were squeezed or cut off. They have the whole screen to use now, and stay on it.

@@ -200,9 +200,21 @@ test("a stuck agent whose request nobody answered is marked, until it moves on",
   assert.equal(again[0].asked, undefined);
 });
 
+test("a row keeps its session's name and its id in the Claude app, and takes a new name", () => {
+  const box = new AttentionInbox();
+  box.handle(ev({ event: "prompt", ts: 1000, title: "Old name", host: "local_12345678" }));
+  box.handle(ev({ event: "pre", ts: 2000 }));
+  box.handle(ev({ event: "stop", ts: 3000, title: "Fix the login" }));
+  box.handle(ev({ event: "stop", ts: 3000, session: "s2" }));
+  const rows = box.rows(4000);
+  assert.deepEqual(rows.map((r) => [r.session, r.title, r.host]), [["s1", "Fix the login", "local_12345678"], ["s2", "", ""]]);
+});
+
 test("Go to it says where you are, or that the window is gone", () => {
-  assert.match(wentTo("claude.exe", "shop"), /Claude.*“shop”/, "the Claude app: which session to pick");
-  assert.match(wentTo("windowsterminal.exe", "shop"), /Here it is: “shop”/);
-  assert.match(wentTo("", ""), /the session/, "a program we couldn't name");
+  const at = (exe: string, opened = false) => ({ exe, opened });
+  assert.match(wentTo(at("claude.exe", true), "Fix the login"), /Here it is: “Fix the login”/, "the session itself is open");
+  assert.match(wentTo(at("claude.exe"), "shop"), /Claude.*“shop”/, "only the Claude app: which session to pick");
+  assert.match(wentTo(at("windowsterminal.exe"), "shop"), /Here it is: “shop”/);
+  assert.match(wentTo(at(""), ""), /the session/, "a program we couldn't name");
   assert.match(wentTo(null, "shop"), /can't find/);
 });

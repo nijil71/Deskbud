@@ -17,6 +17,9 @@ export interface AgentEvent {
   tool?: string;
   detail?: string;
   cut?: boolean;
+  /** the session's name, and the Claude app's id for it (none: it runs in a terminal or an editor) */
+  title?: string;
+  host?: string;
 }
 
 export interface PermHint {
@@ -41,6 +44,10 @@ export interface AttentionRow {
   since: number;
   seen: number;
   win: number;
+  /** its name, "" if it has none */
+  title: string;
+  /** the Claude app's id for it, "" outside the app */
+  host: string;
   context: string;
   permId?: string;
   permCut?: boolean;
@@ -63,6 +70,8 @@ interface Session {
   project: string;
   session: string;
   win: number;
+  title: string;
+  host: string;
   seen: number;
   /** working | waiting | finished | gone */
   phase: "working" | "waiting" | "finished";
@@ -94,12 +103,16 @@ export function agentId(a?: string): AgentId {
   return a === "codex" || a === "cursor" ? a : "claude";
 }
 
-/** What to say after "Go to it". `exe`: the program that came to the front, null when none was found.
- *  The Claude app keeps all its sessions in one window, so its name is all that tells them apart. */
-export function wentTo(exe: string | null, project: string): string {
-  if (exe === null) return "I can't find its window. It may be closed.";
-  const name = project ? `“${project}”` : "the session";
-  return /^claude(\.exe)?$/i.test(exe) ? `Here's Claude. It's ${name} in its list.` : `Here it is: ${name}.`;
+/** Where "Go to it" took you (agentdesk.rs): the program that came to the front, and whether the session
+ *  itself is open there. */
+export interface Went { exe: string; opened: boolean }
+
+/** What to say after "Go to it" (null: no window was found). The Claude app keeps all its sessions in one
+ *  window: when he couldn't open the right one, its name is all that tells them apart. */
+export function wentTo(went: Went | null, called: string): string {
+  if (!went) return "I can't find its window. It may be closed.";
+  const name = called ? `“${called}”` : "the session";
+  return !went.opened && /^claude(\.exe)?$/i.test(went.exe) ? `Here's Claude. It's ${name} in its list.` : `Here it is: ${name}.`;
 }
 
 export function agentLabel(a: AgentId): string {
@@ -221,6 +234,8 @@ export class AttentionInbox {
     const s = this.live.get(key)!;
     if (e.win) s.win = e.win;
     if (e.project) s.project = e.project;
+    if (e.title) s.title = e.title;
+    if (e.host) s.host = e.host;
     s.seen = e.ts;
     if (e.act) s.act = e.act;
     if (e.message) s.message = e.message;
@@ -329,6 +344,8 @@ export class AttentionInbox {
         since: state === "stuck" ? s.progressAt : s.since,
         seen: s.seen,
         win: s.win,
+        title: s.title,
+        host: s.host,
         context: contextOf(s, state),
         permId: state === "waiting" ? s.permId : undefined,
         permCut: state === "waiting" ? s.permCut : undefined,
@@ -354,6 +371,7 @@ export class AttentionInbox {
     if (!s) {
       s = {
         key, agent, project: e.project ?? "", session: e.session ?? "", win: e.win ?? 0,
+        title: e.title ?? "", host: e.host ?? "",
         seen: e.ts, phase: "working", since: e.ts, progressAt: e.ts, started: 0, act: "think", message: "",
       };
       this.live.set(key, s);

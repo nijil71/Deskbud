@@ -6,6 +6,7 @@
 import { PRIO } from "../ui/prio.ts";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
+import { wentTo, type Went } from "./agents.ts";
 import { WaitMusic, waitChime, type WaitSound } from "./waitsound.ts";
 import type { Buddy } from "../buddy/buddy";
 import type { Overlay } from "../ui/overlay";
@@ -21,7 +22,9 @@ export interface ClaudeEvent { event: "prompt" | "stop" | "notify" | "pre" | "to
   /** for "pre" and "tool": the tool, a fingerprint of the call (cc.rs `call_id`), and the helper inside the session that made it (none: the session itself) */
   tool?: string; call?: string; sub?: string;
   /** the app it came from: "claude", "codex" or "cursor" (none: Claude) */
-  agent?: string }
+  agent?: string;
+  /** the Claude app's id for the session (none: it runs in a terminal or an editor) */
+  host?: string }
 
 const agentName = (a?: string) => (a === "codex" ? "Codex" : a === "cursor" ? "Cursor" : "Claude");
 
@@ -46,10 +49,10 @@ export function answeredBy(ask: { ts: number; call?: string; tool?: string; sub?
 
 /** A session the buddy is counting: Claude is working on it, or waiting for you. `act` is what it's
  *  doing right now, since `actAt`. */
-export interface ClaudeSession { key: string; project: string; state: "working" | "waiting"; since: number; seen: number; win?: number; act: Act; actAt: number }
+export interface ClaudeSession { key: string; project: string; state: "working" | "waiting"; since: number; seen: number; win?: number; host?: string; act: Act; actAt: number }
 
 /** A little helper beside the buddy, for a session he isn't acting out himself. */
-export interface HelperView { key: string; project: string; state: "working" | "waiting" | "done"; act: Act; win: number }
+export interface HelperView { key: string; project: string; state: "working" | "waiting" | "done"; act: Act; win: number; host?: string }
 
 /** A helper whose session finished stays this long, cheering, before it leaves. */
 export const DONE_SHOW_MS = 12_000;
@@ -101,6 +104,7 @@ export class ClaudeWatcher {
   private projects = new Map<string, string>(); // session → its project
   private live = new Map<string, ClaudeSession>(); // working or waiting right now
   private wins = new Map<string, number>(); // session → its window
+  private hosts = new Map<string, string>(); // session → the Claude app's id for it
   private open = new Map<string, Map<string, ClaudeEvent>>(); // session → its calls that haven't finished
   private asks = new Map<string, ClaudeEvent>(); // session → the call it's waiting for you about, if known
   /** sessions that finished lately (for their helper's little cheer) */
@@ -110,6 +114,8 @@ export class ClaudeWatcher {
 
   /** The session's window. The one seen at a prompt wins: you were typing in it. */
   windowOf(key: string) { return this.wins.get(key) ?? 0; }
+  /** The Claude app's id for the session; undefined outside the app. */
+  hostOf(key: string) { return this.hosts.get(key); }
 
   private setAct(s: ClaudeSession, act: string | undefined, ts: number) {
     const a = (act && ACTS.has(act) ? act : "tool") as Act;
@@ -119,6 +125,7 @@ export class ClaudeWatcher {
   handle(e: ClaudeEvent): { kind: "done" | "needs"; dur?: number } | null {
     const key = e.session || e.project;
     if (e.win && (e.event === "prompt" || !this.wins.has(key))) this.wins.set(key, e.win);
+    if (e.host) this.hosts.set(key, e.host);
     if (e.project) this.projects.set(key, e.project);
     const cur = this.live.get(key);
     if (cur) cur.seen = e.ts;
@@ -152,7 +159,7 @@ export class ClaudeWatcher {
       return null;
     }
     if (e.event === "end") {
-      this.started.delete(key); this.live.delete(key); this.stoppedAt.delete(key); this.wins.delete(key); this.finished.delete(key); this.projects.delete(key);
+      this.started.delete(key); this.live.delete(key); this.stoppedAt.delete(key); this.wins.delete(key); this.hosts.delete(key); this.finished.delete(key); this.projects.delete(key);
       if (this.leadKey === key) this.leadKey = "";
       return null;
     }
@@ -206,7 +213,7 @@ export class ClaudeWatcher {
   /** Live sessions, the ones waiting for you first. Forgets sessions silent for 3 h. */
   sessions(now = Date.now()): ClaudeSession[] {
     for (const [k, s] of this.live) if (now - s.seen > STALE_MS) this.live.delete(k);
-    for (const s of this.live.values()) s.win = this.wins.get(s.key) ?? 0;
+    for (const s of this.live.values()) { s.win = this.wins.get(s.key) ?? 0; s.host = this.hosts.get(s.key); }
     return [...this.live.values()].sort((a, b) => (a.state === b.state ? a.since - b.since : a.state === "waiting" ? -1 : 1));
   }
 
@@ -232,9 +239,9 @@ export class ClaudeWatcher {
     const lead = this.lead(now)?.key ?? "";
     for (const [k, f] of this.finished) if (now - f.ts > DONE_SHOW_MS) this.finished.delete(k);
     const live = this.sessions(now).filter((s) => s.key !== lead)
-      .map((s): HelperView => ({ key: s.key, project: s.project, state: s.state, act: s.act, win: s.win ?? 0 }));
+      .map((s): HelperView => ({ key: s.key, project: s.project, state: s.state, act: s.act, win: s.win ?? 0, host: s.host }));
     const done = [...this.finished].filter(([k]) => k !== lead && !this.live.has(k))
-      .map(([k, f]): HelperView => ({ key: k, project: f.project, state: "done", act: "think", win: this.wins.get(k) ?? 0 }));
+      .map(([k, f]): HelperView => ({ key: k, project: f.project, state: "done", act: "think", win: this.wins.get(k) ?? 0, host: this.hosts.get(k) }));
     return [...live, ...done];
   }
 }
@@ -280,8 +287,15 @@ export function countLabel(c: { working: number; waiting: number }) {
   return [c.working ? `${c.working} working` : "", c.waiting ? `${c.waiting} need${c.waiting > 1 ? "" : "s"} you` : ""].filter(Boolean).join(" · ");
 }
 
-/** Bring a session's terminal / editor to the front. Says so if it can't. */
-export function goToSession(ui: Overlay, win: number) {
+/** Bring a session's terminal / editor to the front, or open it in the Claude app (`host`: the app's id
+ *  for it; one window holds all its sessions). Says so if it can't. */
+export function goToSession(ui: Overlay, win: number, host?: string) {
+  if (host) {
+    invoke<Went | null>("agent_focus", { win, project: "", agent: "claude", host })
+      .then((w) => { if (!w?.opened) ui.say(wentTo(w, ""), { ms: 2800 }); })
+      .catch(() => ui.say("Couldn't switch to it 😕", { ms: 2500 }));
+    return;
+  }
   if (!win) { ui.say("I don't know which window that session is in 🤔", { ms: 2800 }); return; }
   invoke<boolean>("window_focus", { id: win }).then((ok) => {
     if (!ok) ui.say("That window seems to be gone 🤔", { ms: 2800 });
@@ -298,7 +312,7 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
   const unneed = (key: string) => { if (needs.delete(key)) c.ui.drop(`!claude:${key}`); };
   // the little helpers for the other sessions: redrawn on every event, and each second (a finished
   // one leaves after its cheer; they hide while he's in the air)
-  const goHelper = (h: HelperView) => { alarm.ack(h.key); goToSession(c.ui, h.win); };
+  const goHelper = (h: HelperView) => { alarm.ack(h.key); goToSession(c.ui, h.win, h.host); };
   const refresh = () => c.helpers?.update(w.helpers(), goHelper);
   setInterval(refresh, 1000);
   await listen<ClaudeEvent>("claude-event", ({ payload: e }) => {
@@ -325,7 +339,8 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
     if (r.kind === "done" && c.quiet()) return;
     const where = e.project ? ` in <b>${esc(e.project)}</b>` : "";
     const win = w.windowOf(key);
-    const go = win ? [{ label: "Go to it", primary: true, fn: () => { alarm.ack(key); goToSession(c.ui, win); } }] : [];
+    const host = w.hostOf(key);
+    const go = win || host ? [{ label: "Go to it", primary: true, fn: () => { alarm.ack(key); goToSession(c.ui, win, host); } }] : [];
     if (r.kind === "done") {
       // a long one (10 min or more) earns fireworks: he stays on the spot, so "Go to it" stays put too
       c.b.play((r.dur ?? 0) >= 10 * 60_000 ? "fireworks" : "celebrate", undefined, { force: true });
