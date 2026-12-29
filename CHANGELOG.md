@@ -59,6 +59,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Notes and settings are backed up every hour he runs, not only when he starts.
 - Settings: buttons no longer stick to the field above them (Clear the diary, Back to the usual menu and others), and lines no longer touch the text above.
 - Allow and Deny have a tick and a cross, and turn soft green or red under your pointer or the keyboard. At rest both stay grey.
+- Answer a request in My day or the agents list, and his bubble about it closes. Before, it stayed up, and your next click on it went to the request you'd already answered.
+- He stands still while the agents list is open, and nothing in it moves while your pointer is on it. Before, he walked and hopped with it, and the buttons slid away as you clicked.
 - His windows load and call only what they need, so a mistake in one can't reach your files or your phone.
 - The right-click menu had empty spots in the middle of its list. It's one list now, two to a row, and a bit shorter.
 - After More… in the right-click menu there was no way back to the short list. Less, at the end of the list, puts it away again.

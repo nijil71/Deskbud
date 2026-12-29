@@ -45,6 +45,13 @@ export class AttentionHud {
   private list: HTMLElement;
   /** opened with the hotkey: the popover has the keyboard, and gives it back when it closes */
   private keys = false;
+  /** where he stood when it opened: it holds still there, not on his bobbing head */
+  private spot = { x: 0, y: 0 };
+  /** your pointer is on it: nothing in it moves until you leave */
+  private over = false;
+  /** …or on the button that opens it */
+  private overPill = false;
+  private stayTimer = 0;
 
   constructor(private host: HTMLElement, private ui: Overlay, private buddy: Buddy, private opts: AttentionHudOpts) {
     this.pill = document.createElement("button");
@@ -53,6 +60,8 @@ export class AttentionHud {
     this.pill.setAttribute("aria-haspopup", "dialog");
     this.pill.addEventListener("pointerdown", (e) => e.stopPropagation());
     this.pill.addEventListener("click", (e) => { e.stopPropagation(); this.toggle(); });
+    this.pill.addEventListener("pointerenter", () => { if (this.open) return; this.overPill = true; this.stand(); this.stay(); });
+    this.pill.addEventListener("pointerleave", () => { this.overPill = false; if (!this.open) this.shut(); });
     host.appendChild(this.pill);
 
     this.pop = document.createElement("div");
@@ -69,6 +78,8 @@ export class AttentionHud {
       this.close();
       this.opts.openAgents();
     };
+    this.pop.addEventListener("pointerenter", () => { this.over = this.open; if (this.open) this.stay(); });
+    this.pop.addEventListener("pointerleave", () => { this.over = false; if (this.open) this.stay(); });
     host.appendChild(this.pop);
     window.addEventListener("blur", () => { this.keys = false; });
 
@@ -145,18 +156,38 @@ export class AttentionHud {
     return this.ui.menuOpen || performance.now() - this.ui.menuClosedAt < 160 || document.body.classList.contains("stunt");
   }
 
+  /** He stands still while it's open, so the buttons don't walk off. (Left alone for a minute he may go
+   *  again, and it goes with him: open for hours, it shouldn't keep him rooted to the spot.) */
+  private stay() {
+    clearTimeout(this.stayTimer);
+    this.buddy.stayPut(true, "agents");
+    if (!this.over) this.stayTimer = window.setTimeout(() => this.buddy.stayPut(false, "agents"), 60_000);
+  }
+
+  /** where he is now (not mid-hop) */
+  private stand() { this.spot = { x: this.buddy.pose.x, y: Math.max(0, this.buddy.pose.y) }; }
+
+  private shut() {
+    this.open = this.over = this.overPill = false;
+    clearTimeout(this.stayTimer);
+    this.buddy.stayPut(false, "agents");
+  }
+
   /** Follow him every frame: pill beside the head, popover above, both kept on screen. */
   place() {
     const rows = this.box.rows();
     const sum = pillSummary(rows);
-    if (this.ui.menuOpen) this.open = this.keys = false; // the menu takes its place (and the keyboard), and it doesn't jump back after
+    if (this.ui.menuOpen && this.open) { this.shut(); this.keys = false; } // the menu takes its place (and the keyboard), and it doesn't jump back after
     const hide = !sum || this.buddy.hidden || this.buddy.dragging || (this.aside && !this.keys);
     this.pill.classList.toggle("show", !!sum && !hide && !this.open);
     this.pop.classList.toggle("show", this.open && !!sum && !hide);
-    if (!sum) { this.open = false; return; }
+    if (!sum) { if (this.open) this.shut(); return; }
+    if (this.buddy.dragging) this.spot = { x: 0, y: 0 };
+    if (hide) this.over = this.overPill = false;
+    if (this.open && this.over) return;
 
     const area = this.open ? this.besideBubble(this.visible()) : this.visible();
-    const p = this.buddy.pose;
+    const p = this.open || this.overPill ? this.spot : this.buddy.pose;
     const headY = HIP_Y + p.y + NECK + FACE;
     const bx = CX + p.x;
 
@@ -227,6 +258,9 @@ export class AttentionHud {
   show() {
     if (!pillSummary(this.box.rows())) return;
     this.open = true;
+    if (!this.overPill) this.stand();
+    this.overPill = false;
+    this.stay();
     this.paintPop();
     this.place();
   }
@@ -246,7 +280,7 @@ export class AttentionHud {
   }
 
   close() {
-    this.open = false;
+    this.shut();
     if (this.keys) { this.keys = false; this.ui.giveKeys(); }
     this.pop.classList.remove("show");
     this.pill.classList.toggle("show", !!pillSummary(this.box.rows()) && !this.buddy.hidden && !this.aside);

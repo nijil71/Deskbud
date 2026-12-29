@@ -137,7 +137,7 @@ export async function setupInbox(c: Ctx) {
   };
   // its own key, so taking one back never hides some other bubble, and one waiting in line can be dropped
   const key = (id: string) => `!inbox:${id}`;
-  const next = (id: string, wait = 400) => { c.ui.drop(key(id)); if (q.done(id)) setTimeout(show, wait); c.ui.showWaiting(); c.changed?.(); };
+  const next = (id: string, wait = 400) => { answers.delete(id); c.ui.drop(key(id)); if (q.done(id)) setTimeout(show, wait); c.ui.showWaiting(); c.changed?.(); };
   c.ui.moreWaiting = () => q.items.length - 1; // (the first is said, or in his line of bubbles)
 
   function show() {
@@ -203,14 +203,16 @@ export async function setupInbox(c: Ctx) {
     });
   }
 
+  /** Taken back, or answered somewhere else: down it comes, and the next one follows. */
+  const gone = (id: string) => { held.delete(id); next(id); };
   await listen<InboxItem>("inbox", ({ payload }) => {
-    const wasHead = q.head?.id;
-    const headChanged = q.add(payload);
-    if (payload.kind === "cancel") { held.delete(payload.id); answers.delete(payload.id); c.ui.drop(key(payload.id)); if (wasHead === payload.id) setTimeout(show, 400); }
-    else if (headChanged) show();
+    if (payload.kind === "cancel") { gone(payload.id); return; }
+    if (q.add(payload)) show();
     c.ui.showWaiting();
     c.changed?.();
   });
+  // My day and the agents list answer on their own. (From this bubble it has left the line already.)
+  await listen<string>("inbox-answered", ({ payload: id }) => gone(id));
 
   // You answered in Claude Code itself: take the bubble down, and let its hook end ("dismiss" leaves
   // the decision to Claude Code; it also tidies the message on your phone).
