@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Talk to him, not only at him. "Hey buddy, what time is it, because I have a lot to do today…" gets the time and how much of the day is left, not a call or a reminder. "I just got the job" or "why is the sky blue" gets a short answer. Typed in the Launcher too. The time, day and battery always come from Windows, and orders work as before.
 - His bubble shows what's waiting behind it: the edges of the others, and how many. It glides to its new size when what's in it changes, and Allow or Deny folds it into one line that says what you chose ("Allowed: npm run build"). With the keyboard in it (Ctrl+Alt+J), 1, 2, 3 pick an answer to Claude's question. Allow and Deny have no number: that stays a choice you make on purpose.
 - Answer him from the keyboard. Ctrl+Alt+J takes you to his bubble: a question, a permission request, the agents waiting for you, or the last thing he said. Tab moves, Esc gives the keyboard back to your app. Screen readers are told what he says. Change or turn off the keys in Settings → Shortcuts.
 - Less motion. Settings → Buddy → How much he moves: on Less he sits still, with no roaming, dancing, games or camera flash, while reminders, meetings and questions still come. It follows Windows' Animation effects unless you choose, so if those are off he now sits still.

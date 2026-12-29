@@ -329,6 +329,7 @@ fn situation(heard: &str, done: &str) -> Option<String> {
         Some(s) => s,
         None => screen_lines()?,
     };
+    *SCREEN.lock().unwrap() = Some((Instant::now(), screen.clone()));
     let dash = |s: String| if s.trim().is_empty() { "-".to_string() } else { s };
     let asked = ASKED.lock().unwrap().take().unwrap_or_default();
     let saved = if can("saved") { nearest(heard).iter().map(|(n, t)| format!("{n} = {t}")).collect::<Vec<_>>().join("; ") } else { String::new() };
@@ -389,6 +390,9 @@ fn screen_lines() -> Option<String> {
 pub struct Read {
     pub lines: Vec<String>,
     pub sure: f32,
+    /// How sure it is of the first action's name alone. A sentence of its own ("say | text=…") is many
+    /// words, each with others that would do, so all of them together never look sure.
+    pub pick: f32,
     pub took: Duration,
 }
 /// Under this nothing it says is done, or asked about (voice.rs, long.rs, answer_to).
@@ -398,8 +402,82 @@ pub fn read(heard: &str) -> Option<Read> {
 }
 /// …also what it's less sure of, where a guess is asked about and never just done.
 pub fn read_from(heard: &str, least: f32) -> Option<Read> {
-    let r = ask(least, || situation(heard, "")).or_else(|| plainly(heard).or_else(|| to_phone(polite(&super::callname::plain(heard)))).or_else(|| wont(heard)).map(|_| Read { lines: Vec::new(), sure: 0.0, took: Duration::ZERO }))?;
+    read_with(heard, least, false)
+}
+/// …and what it would answer in its own words is written to the end (voice.rs: `chat`).
+pub fn read_or_talk(heard: &str, least: f32) -> Option<Read> {
+    read_with(heard, least, true)
+}
+fn read_with(heard: &str, least: f32, talks: bool) -> Option<Read> {
+    let r = ask_from("", least, talks, || situation(heard, "")).or_else(|| plainly(heard).or_else(|| to_phone(polite(&super::callname::plain(heard)))).or_else(|| wont(heard)).map(|_| Read { lines: Vec::new(), sure: 0.0, pick: 0.0, took: Duration::ZERO }))?;
     as_said(heard, r)
+}
+/// What it says back to something that isn't an order, on the screen it has just read. No facts in it can
+/// be trusted: it makes up the time (`fitting`).
+pub fn talk_back(heard: &str) -> Option<String> {
+    let r = ask_from(SAY, 0.0, true, || {
+        // (the same screen as a moment ago: reading it again would take a second)
+        if let Some(s) = SCREEN.lock().unwrap().take().filter(|s| s.0.elapsed() < Duration::from_secs(20)) {
+            *AHEAD.lock().unwrap() = Some((Instant::now(), crate::win::foreground_hwnd(), s.1));
+        }
+        situation(heard, "")
+    })?;
+    super::agent::log(&format!("mind: said something back in {} ms", r.took.as_millis()));
+    said_by(&r)
+}
+/// The words of a `say`.
+pub fn said_by(r: &Read) -> Option<String> {
+    let t = r.lines.first()?.strip_prefix(SAY)?.trim();
+    (!t.is_empty()).then(|| t.to_string())
+}
+const SAY: &str = "say | text=";
+/// The screen the last answer was about.
+static SCREEN: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+
+/// What came of what it said back, checked in code.
+#[derive(Debug, PartialEq)]
+pub enum Fits {
+    Yes(String),
+    /// It gives a time, which it can't know: the clock says that
+    Time,
+    /// It can't help, says your words back, or tells you it did something. It only talked.
+    No,
+}
+pub fn fitting(said: &str, heard: &str) -> Fits {
+    let p = super::callname::plain(said);
+    let w: Vec<&str> = p.split(' ').collect();
+    let refuses = ["i cant", "i cannot", "im not able", "i am not able", "im unable", "i am unable"].iter().any(|x| format!(" {p} ").contains(&format!(" {x} ")));
+    const DOES: &[&str] = &["open", "opened", "close", "closed", "call", "called", "send", "sent", "delete", "deleted", "set", "remind", "reminded", "play", "played", "book", "booked", "order", "ordered", "message", "messaged", "email", "emailed", "reply", "replied", "turn", "turned", "start", "started", "add", "added", "move", "moved", "search", "write", "wrote"];
+    let claims = w.windows(2).any(|x| ["ill", "ive"].contains(&x[0]) && DOES.contains(&x[1])) || w.windows(3).any(|x| x[0] == "i" && ["will", "have", "just"].contains(&x[1]) && DOES.contains(&x[2]));
+    if p.is_empty() || p == super::callname::plain(heard) || refuses || claims {
+        return Fits::No;
+    }
+    let low = said.to_lowercase();
+    // "5:30", "at 6 pm", "10 hours left", "until midnight" (not "24 hours in a day")
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let clock = low.match_indices(':').any(|(i, _)| digit(low[..i].chars().last()) && digit(low[i + 1..].chars().next()));
+    let hour = w.windows(2).any(|x| super::tasks::number(x[0]).is_some() && ["am", "pm", "oclock"].contains(&x[1])) || w.iter().any(|x| x.strip_suffix("pm").or(x.strip_suffix("am")).is_some_and(|n| n.parse::<u32>().is_ok()));
+    let left = w.iter().any(|x| ["hour", "hours", "minute", "minutes"].contains(x)) && w.iter().any(|x| ["left", "until", "till"].contains(x));
+    if clock || hour || left {
+        return Fits::Time;
+    }
+    // two sentences are plenty to hear
+    let mut end = said.len();
+    let mut n = 0;
+    for (i, c) in said.char_indices() {
+        let i = i + c.len_utf8();
+        if ".!?".contains(c) && said[i..].starts_with(' ') {
+            n += 1;
+            if n == 2 {
+                end = i;
+                break;
+            }
+        }
+    }
+    // (cut off in the middle: up to where the last sentence ended)
+    let t = said[..end].trim();
+    let whole = t.ends_with(['.', '!', '?', '"']);
+    Fits::Yes(if whole { t.to_string() } else { t.rfind(['.', '!', '?']).map_or(format!("{}…", t.trim_end_matches(',')), |i| t[..=i].to_string()) })
 }
 /// "Close all windows but keep Notepad open", "minimize everything except the browser".
 fn all_but(heard: &str) -> Option<String> {
@@ -564,6 +642,11 @@ pub fn form(system: &str, user: &str, schema: serde_json::Value, most: u32) -> O
 /// `least`: less sure than this, its answer isn't used. It only gets less sure as it writes, so then it
 /// stops there (one went on for 5 s to come out 10% sure, 2026-12-23).
 fn ask(least: f32, s: impl FnOnce() -> Option<String>) -> Option<Read> {
+    ask_from("", least, false, s)
+}
+/// `start`: its answer begins with this. `talks`: what it says in its own words is written to the end,
+/// when it's sure that saying something is the answer.
+fn ask_from(start: &str, least: f32, talks: bool, s: impl FnOnce() -> Option<String>) -> Option<Read> {
     if !on() {
         return None;
     }
@@ -573,9 +656,10 @@ fn ask(least: f32, s: impl FnOnce() -> Option<String>) -> Option<Read> {
         return None;
     }
     let s = s()?;
-    let prompt = format!("{}<|im_end|>\n<|im_start|>assistant\n", prompt(&s));
+    let prompt = format!("{}<|im_end|>\n<|im_start|>assistant\n{start}", prompt(&s));
     let body = json!({ "prompt": prompt, "n_predict": if can("long") { 240 } else { 120 }, "temperature": 0, "stop": ["<|im_end|>"], "n_probs": 1, "cache_prompt": true, "stream": true }).to_string();
-    let (mut lp, mut text, mut n, mut end) = (0.0f64, String::new(), 0, json!({}));
+    let (mut lp, mut text, mut n, mut end) = (0.0f64, start.to_string(), 0, json!({}));
+    let mut pick = (!start.is_empty()).then_some(1.0f32);
     let (mut first, mut cut) = (None, false);
     let got = engine::stream(PORT, "/completion", &body, Duration::from_secs(20), &mut |v| {
         first.get_or_insert_with(|| t0.elapsed());
@@ -584,9 +668,15 @@ fn ask(least: f32, s: impl FnOnce() -> Option<String>) -> Option<Read> {
             lp += chance(c);
             n += 1;
         }
+        if pick.is_none() && text.contains(['|', '\n']) {
+            pick = Some(lp.exp() as f32);
+        }
         if v["stop"] == true {
             end = v["timings"].clone();
             return false;
+        }
+        if talks && text.starts_with("say |") && pick.is_some_and(|p| p >= LEAST) {
+            return text.len() < 260;
         }
         cut = (lp.exp() as f32) < least;
         !cut
@@ -604,7 +694,8 @@ fn ask(least: f32, s: impl FnOnce() -> Option<String>) -> Option<Read> {
     if lines.is_empty() {
         return None;
     }
-    Some(Read { lines, sure: lp.exp() as f32, took })
+    let sure = lp.exp() as f32;
+    Some(Read { lines, sure, pick: pick.unwrap_or(sure), took })
 }
 
 /// What a line asks for: ("win_close", [("app", "Chrome")]). A correction ("fix | …") is the order it corrects to.
@@ -717,6 +808,14 @@ fn choices(q: &str) -> Vec<String> {
     out
 }
 
+/// For voice.rs's test: what it makes of `heard` on a made-up screen. `before`: "said > what came of it".
+#[cfg(test)]
+pub fn on_a_test_screen(heard: &str, before: &str) -> Option<Read> {
+    *BEFORE.lock().unwrap() = before.split_once(" > ").map(|(y, c)| format!("you \"{y}\" > {c}")).into_iter().collect();
+    *AHEAD.lock().unwrap() = Some((Instant::now(), crate::win::foreground_hwnd(), "front: Brave | Inbox - Gmail\nopen: Brave (YouTube, Docs, Calendar), Teams (General), Notepad (notes.txt), File Explorer (Downloads)\nview: button Compose | link Inbox | link Sent | link Drafts | edit Search mail | button Settings | button Reply | button Forward | button Archive | button Delete | tab Primary | tab Promotions | button Refresh page".into()));
+    read_or_talk(heard, LEAST)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -807,7 +906,7 @@ mod tests {
 
     #[test]
     fn never_the_opposite() {
-        let r = |l: &str, sure: f32| Read { lines: vec![l.into()], sure, took: Duration::ZERO };
+        let r = |l: &str, sure: f32| Read { lines: vec![l.into()], sure, pick: sure, took: Duration::ZERO };
         let said = |t: &str, l: &str| as_said(t, r(l, 0.9)).unwrap().lines[0].clone();
         for (t, l, w) in [
             ("don't close teams", "win_close | app=Teams", "say | text=OK, I won't."),
@@ -845,7 +944,7 @@ mod tests {
     }
     #[test]
     fn to_your_phone_and_do_i_have() {
-        let weak = |l: &str| Read { lines: vec![l.into()], sure: 0.36, took: Duration::ZERO };
+        let weak = |l: &str| Read { lines: vec![l.into()], sure: 0.36, pick: 0.36, took: Duration::ZERO };
         for (t, w) in [("send me the zebra parade plan on my phone", Some("share | name=zebra parade plan | to=me")), ("Can you send my invoice file to my phone?", Some("share | name=invoice | to=me")), ("send this to my phone", None), ("send the last screenshot to my phone", None), ("send me a reminder on my phone", None), ("send the plan to anna", None)] {
             let r = as_said(t, weak("find | name=x")).unwrap();
             assert_eq!(r.lines[0].strip_prefix("find").is_none().then_some(r.lines[0].as_str()), w, "{t}");
@@ -858,9 +957,32 @@ mod tests {
         crate::odd::each("to_phone", &|t: &str| { let _ = to_phone(&format!("send {t} to my phone")); let _ = how_to(t); });
     }
 
+    /// What round 10 really wrote (2026-12-29), and what may be said of it.
+    #[test]
+    fn only_what_it_can_know() {
+        let yes = |t: &str| Fits::Yes(t.into());
+        for (said, heard, w) in [
+            ("That's exciting!", "i just got the job", yes("That's exciting!")),
+            ("That's okay, I'll wait.", "i was going to send that email to sam but i think i'll wait", yes("That's okay, I'll wait.")),
+            ("There are 24 hours in a day, and each hour has 60 minutes. So 24 × 60 = 1440 minutes total.", "how many minutes are there in a day", yes("There are 24 hours in a day, and each hour has 60 minutes. So 24 × 60 = 1440 minutes total.")),
+            ("One. Two. Three.", "x", yes("One. Two.")),
+            ("Octopuses have three hearts. When they swim, the m", "x", yes("Octopuses have three hearts.")),
+            ("It's 5:30 PM now.", "what time is it", Fits::Time),
+            ("You have about 10 hours left until midnight.", "can i finish a film", Fits::Time),
+            ("Be there by 6 pm.", "x", Fits::Time),
+            ("I'm sorry, but I can't help with that.", "x", Fits::No),
+            ("I'll remind you tomorrow.", "x", Fits::No),
+            ("I've sent the invoices.", "x", Fits::No),
+            ("I paid way too much for these shoes.", "i paid way too much for these shoes", Fits::No),
+            ("", "x", Fits::No),
+        ] {
+            assert_eq!(fitting(said, heard), w, "{said}");
+        }
+        crate::odd::each("fitting", &|t: &str| { let _ = fitting(t, "x"); });
+    }
     #[test]
     fn a_weak_guess_isnt_asked_about() {
-        let r = |sure: f32, l: &[&str]| Read { lines: l.iter().map(|x| x.to_string()).collect(), sure, took: Duration::ZERO };
+        let r = |sure: f32, l: &[&str]| Read { lines: l.iter().map(|x| x.to_string()).collect(), sure, pick: sure, took: Duration::ZERO };
         assert!(worth_asking(&r(0.4, &["play | q=jazz"])) && worth_asking(&r(0.7, &["click | q=Archive"])));
         assert!(!worth_asking(&r(0.45, &["click | q=Archive"])) && !worth_asking(&r(0.5, &["open | app=Word", "clear_text"])));
     }

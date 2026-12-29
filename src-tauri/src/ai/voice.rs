@@ -1125,7 +1125,22 @@ fn mind_turn(h: &Heard) -> Option<End> {
         return None;
     }
     let least = if by_hand() { GUESS } else { NEARLY };
-    let r = super::mind::read_from(&h.text, least).filter(super::mind::worth_asking)?;
+    let r = super::mind::read_or_talk(&h.text, least)?;
+    if let Some(c) = chat(&r, &h.text, spoken_to(h), lowest(&h.steps) >= NEARLY) {
+        log(&format!("voice: Deskbud Mind read it in {} ms: something to talk about ({:.0}% sure of that)", r.took.as_millis(), r.pick * 100.0));
+        agent::keep_words(&format!("  mind (talk): {}", r.lines.join(" / ")));
+        // (what's in front of you may say it: that's better than anything of his own)
+        let page = (!matches!(c, Chat::Fact(_)) && agent::is_question(&h.text)).then(|| screen::front().and_then(|f| super::look::on_page(&h.text, &f))).flatten();
+        if let Some(t) = page.or_else(|| answered(c, &r, &h.text)) {
+            show(json!({ "ev": "heard", "text": h.text }));
+            *TALKED.lock().unwrap() = Some(Instant::now());
+            return Some(End::Done(t));
+        }
+        if called_off() {
+            return Some(End::Off);
+        }
+    }
+    let r = Some(r).filter(super::mind::worth_asking)?;
     log(&format!("voice: Deskbud Mind read it in {} ms, {:.0}% sure", r.took.as_millis(), r.sure * 100.0));
     agent::keep_words(&format!("  mind ({:.0}%): {}", r.sure * 100.0, r.lines.join(" / ")));
     let (act, slots) = super::mind::parse(&r.lines[0]);
@@ -1155,7 +1170,12 @@ fn mind_turn(h: &Heard) -> Option<End> {
     if r.sure >= NEARLY {
         match act.as_str() {
             // a few words of his own: "You're in Brave on screen 2."
-            "say" if !slot("text").is_empty() => return Some(End::Done(slot("text"))),
+            "say" if !slot("text").is_empty() => {
+                return Some(End::Done(match super::mind::fitting(&slot("text"), &h.text) {
+                    super::mind::Fits::Time => now_line(),
+                    _ => slot("text"),
+                }))
+            }
             // "remember my locker code is 4471", or what's selected: kept on this PC only
             "remember" if !slot("name").is_empty() => {
                 let mut t = slot("text");
@@ -1233,6 +1253,140 @@ fn mind_turn(h: &Heard) -> Option<End> {
         }
     }
     None
+}
+
+// ------------------------------------------------------------------ talking back
+
+/// When he last just talked with you: "no, I mean the meetings", said next, is for him too.
+static TALKED: Mutex<Option<Instant>> = Mutex::new(None);
+/// It's him you're talking to, for certain: by his name, typed, or in the middle of a talk with him.
+fn spoken_to(h: &Heard) -> bool {
+    h.named || by_hand() || h.near && TALKED.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(25))
+}
+
+/// Something to answer, not to do.
+#[derive(Debug, PartialEq)]
+enum Chat {
+    /// Deskbud Mind has said it already
+    Said,
+    /// …or still has to
+    Reply,
+    /// The time, the day or the battery: code knows those
+    Fact(String),
+}
+/// Is it talk? Only what isn't sure to be an order: those go on as they were.
+/// `known`: the small order model has a good idea of what to do.
+fn chat(r: &super::mind::Read, text: &str, to_him: bool, known: bool) -> Option<Chat> {
+    let (act, _) = super::mind::parse(r.lines.first()?);
+    let picked = r.pick >= NEARLY;
+    let words = plain(text).split(' ').count();
+    match act.as_str() {
+        "say" if picked && r.sure < NEARLY => (to_him || agent::is_question(text)).then_some(Chat::Said),
+        "none" if to_him && words >= 3 => Some(Chat::Reply),
+        // "what time is it, because I have to…": all that follows is why, whatever it made of it
+        "clock" | "status" if picked && (r.lines.len() == 1 || r.sure < NEARLY) => told(text).map(Chat::Fact),
+        a if !picked && to_him && !known && words >= 4 && !["look", "ask", "pick", "yes", "no", "answer"].contains(&a) => Some(Chat::Reply),
+        _ => None,
+    }
+}
+/// What you ask, and what you say around it: "what time is it right now" + "I have a lot to do today".
+fn asked_and_why(text: &str) -> (String, String) {
+    let low = text.to_ascii_lowercase();
+    let cut = [", ", ". ", "? ", "! ", " because "].iter().filter_map(|c| low.find(c).map(|i| (i, i + c.len()))).min();
+    let Some((a, b)) = cut else { return (text.to_string(), String::new()) };
+    let (one, two) = (text[..a].trim(), text[b..].trim());
+    let two = ["because ", "since ", "and ", "so ", "but "].iter().find_map(|w| two.get(..w.len()).filter(|x| x.eq_ignore_ascii_case(w)).map(|x| &two[x.len()..])).unwrap_or(two);
+    if !agent::is_question(one) && agent::is_question(two) { (two.into(), one.into()) } else { (one.into(), two.into()) }
+}
+/// The answer code has to that. None: it isn't about the time, the day or the battery.
+fn told(text: &str) -> Option<String> {
+    let q = plain(&asked_and_why(text).0);
+    let has = |l: &[&str]| q.split(' ').any(|w| l.contains(&w));
+    if has(&["battery", "charge", "charged", "charging", "plugged"]) {
+        return Some(agent::battery_line());
+    }
+    if has(&["until", "till"]) {
+        let n = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        return Some(until(&q, n.wHour.into(), n.wMinute.into()).unwrap_or_else(now_line));
+    }
+    if has(&["enough", "late", "early", "left"]) {
+        return Some(now_line());
+    }
+    if has(&["time"]) {
+        // (with a day's plans behind it, how much of the day is left is what helps)
+        return if plain(&asked_and_why(text).1).split(' ').count() >= 5 { Some(now_line()) } else { glance("what time is it") };
+    }
+    has(&["day", "date"]).then(|| glance("what day is it")).flatten()
+}
+/// "How long until five o'clock": "It's 2:45 PM, so 2 hours and 15 minutes until 5:00 PM." The next five
+/// there is, unless it's said which. None: until something else (Christmas, lunch).
+fn until(q: &str, h: u32, m: u32) -> Option<String> {
+    let w: Vec<&str> = q.split(' ').collect();
+    let i = w.iter().position(|x| ["until", "till"].contains(x))? + 1;
+    let after = &w[i..];
+    let (to, rest) = match *after.first()? {
+        "noon" | "midday" => (12, 1),
+        "midnight" => (0, 1),
+        x => {
+            let (n, half) = x.strip_suffix("pm").map(|n| (n, Some(12))).or(x.strip_suffix("am").map(|n| (n, Some(0)))).unwrap_or((x, None));
+            let n = tasks::number(n).filter(|n| (1..=12).contains(n))? % 12;
+            let next = after.get(1).copied().unwrap_or_default();
+            let half = half.or(match next { "pm" => Some(12), "am" => Some(0), _ => None });
+            // (the nearer of the two)
+            let to = half.map_or_else(|| if (n + 12) * 60 > h * 60 + m && h * 60 + m >= n * 60 { n + 12 } else { n }, |x| n + x);
+            (to, if ["am", "pm", "oclock"].contains(&next) { 2 } else { 1 })
+        }
+    };
+    // ("five days", "five thirty")
+    if after.get(rest).is_some_and(|x| !["today", "tonight", "tomorrow", "now", "then", "from"].contains(x)) {
+        return None;
+    }
+    let left = (to * 60 + 24 * 60 - (h * 60 + m)) % (24 * 60);
+    let at = match to { 0 => "midnight".into(), 12 => "noon".into(), t => clock_words(t, 0) };
+    Some(if left == 0 { format!("It's {at} right now.") } else { format!("It's {}, so {} until {at}.", clock_words(h, m), span(left)) })
+}
+fn clock_words(h: u32, m: u32) -> String {
+    format!("{}:{m:02} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" })
+}
+/// 320 → "5 hours and 20 minutes"
+fn span(min: u32) -> String {
+    let some = |n: u32, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
+    match (min / 60, min % 60) {
+        (0, m) => some(m, "minute"),
+        (h, 0) => some(h, "hour"),
+        (h, m) => format!("{} and {}", some(h, "hour"), some(m, "minute")),
+    }
+}
+/// "It's 6:40 PM, so 5 hours and 20 minutes until midnight."
+fn now_line() -> String {
+    let n = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    until_midnight(n.wHour.into(), n.wMinute.into())
+}
+fn until_midnight(h: u32, m: u32) -> String {
+    let left = span(24 * 60 - (h * 60 + m).min(24 * 60 - 1));
+    let time = format!("It's {}", clock_words(h, m));
+    // (in the morning nobody counts to midnight)
+    if h < 12 { format!("{time}.") } else { format!("{time}, so {left} until midnight.") }
+}
+/// What he says. None: nothing good came of it, and it goes on as an order he can't place.
+fn answered(c: Chat, r: &super::mind::Read, text: &str) -> Option<String> {
+    use super::mind::{fitting, said_by, talk_back, Fits};
+    let said = match c {
+        // (no word of Mind's about the rest: it took 5 s more, and most of them were no use, 2026-12-29)
+        Chat::Fact(t) => return Some(t),
+        Chat::Said => said_by(r)?,
+        Chat::Reply => talk_back(text)?,
+    };
+    if called_off() {
+        return None;
+    }
+    match fitting(&said, text) {
+        Fits::Yes(t) => Some(t),
+        Fits::Time => Some(now_line()),
+        // (typed, he asks what you mean: lost)
+        Fits::No if by_hand() => None,
+        Fits::No => Some("I'm not sure how to help with that one, but I'm listening.".into()),
+    }
 }
 
 // ------------------------------------------------------------------ what the small model read, done
@@ -2571,6 +2725,62 @@ mod tests {
     }
 
     /// "What's my battery", heard as "Hey Billy, one side of it", once pressed a media key.
+    /// Talk is answered, orders are left alone. (What round 10 read, 2026-12-29.)
+    #[test]
+    fn talk_or_an_order() {
+        let r = |pick: f32, sure: f32, l: &[&str]| super::super::mind::Read { lines: l.iter().map(|x| x.to_string()).collect(), sure, pick, took: Duration::ZERO };
+        let long = "what time is it right now, because i have a lot to do today and i want to finish my work, call my friend, answer all my messages and go to bed early";
+        assert!(matches!(chat(&r(1.0, 0.26, &["clock", "call"]), long, true, false), Some(Chat::Fact(t)) if t == now_line()));
+        assert_eq!(asked_and_why(long).0, "what time is it right now");
+        assert!(asked_and_why(long).1.starts_with("i have a lot"));
+        assert_eq!(asked_and_why("I have to catch a train in an hour, how much battery do I have left").0, "how much battery do I have left");
+        assert_eq!(chat(&r(0.99, 0.0, &["say | text=Sunlight scatters."]), "why is the sky blue", false, false), Some(Chat::Said));
+        assert_eq!(chat(&r(0.97, 0.94, &["none"]), "i'm so tired today", true, false), Some(Chat::Reply));
+        assert_eq!(chat(&r(0.34, 0.02, &["when | on=quiet"]), "i want to finish work early today, go to the gym", true, false), Some(Chat::Reply));
+        // not to him, or an order
+        assert_eq!(chat(&r(0.97, 0.94, &["none"]), "i'm so tired today", false, false), None);
+        assert_eq!(chat(&r(0.99, 0.0, &["say | text=Nice."]), "we should go there", false, false), None);
+        assert_eq!(chat(&r(1.0, 0.98, &["open | app=Excel"]), "my brother said to check my budget, so open excel", true, false), None);
+        assert_eq!(chat(&r(1.0, 0.24, &["remind | what=pizza"]), "set a timer for that pizza please", true, false), None);
+        assert_eq!(chat(&r(1.0, 0.95, &["clock", "open | app=Spotify"]), "what time is it and open spotify", true, false), None);
+        assert_eq!(chat(&r(0.4, 0.3, &["open | app=Word"]), "could you get word up for me", true, true), None);
+        assert_eq!(chat(&r(0.9, 0.8, &["status"]), "which apps are running at the moment", true, false), None);
+        assert_eq!((until_midnight(18, 40).as_str(), until_midnight(23, 0).as_str(), until_midnight(9, 5).as_str()), ("It's 6:40 PM, so 5 hours and 20 minutes until midnight.", "It's 11:00 PM, so 1 hour until midnight.", "It's 9:05 AM."));
+        for (q, h, m, w) in [
+            ("how long is it until five oclock", 14, 45, Some("It's 2:45 PM, so 2 hours and 15 minutes until 5:00 PM.")),
+            ("how long until 5", 18, 0, Some("It's 6:00 PM, so 11 hours until 5:00 AM.")),
+            ("how long until 5 pm", 3, 0, Some("It's 3:00 AM, so 14 hours until 5:00 PM.")),
+            ("how long until 9", 7, 30, Some("It's 7:30 AM, so 1 hour and 30 minutes until 9:00 AM.")),
+            ("how long until noon", 11, 59, Some("It's 11:59 AM, so 1 minute until noon.")),
+            ("how long until midnight", 23, 0, Some("It's 11:00 PM, so 1 hour until midnight.")),
+            ("how long until christmas", 9, 0, None), ("how long until five thirty", 9, 0, None), ("until", 9, 0, None),
+        ] {
+            assert_eq!(until(q, h, m).as_deref(), w, "{q} at {h}:{m}");
+        }
+        crate::odd::each("until", &|t: &str| { let _ = until(&plain(&format!("until {t}")), 9, 0); });
+        crate::odd::each("asked_and_why", &|t: &str| { let _ = asked_and_why(t); let _ = told(t); });
+    }
+
+    /// What he'd say or do for whole sentences, on a made-up screen: nothing is done. TALK: a file of
+    /// `kind|want|said|before`. Needs a Mind: cargo test ... whole_sentences -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn whole_sentences() {
+        for l in std::fs::read_to_string(std::env::var("TALK").unwrap()).unwrap().lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let v: Vec<&str> = l.split('|').collect();
+            let t = Instant::now();
+            let Some(r) = super::super::mind::on_a_test_screen(v[2], v[3]) else { println!("TALK none\t{}", v[2]); continue };
+            let first = t.elapsed().as_millis();
+            let c = chat(&r, v[2], true, false);
+            let what = match c {
+                Some(c) => format!("SAYS {}", answered(c, &r, v[2]).unwrap_or("(nothing)".into())),
+                None if quick_known(v[2]) => "as before (rules)".into(),
+                None => format!("as before: {} ({:.0}%)", r.lines.join(" // "), r.sure * 100.0),
+            };
+            println!("TALK {}\t{first} + {} ms\t{}\t{what}", v[0], t.elapsed().as_millis() - first, v[2]);
+        }
+    }
+
     #[test]
     fn asks_before_a_guess() {
         let _g = NEXT_TEST.lock().unwrap();
