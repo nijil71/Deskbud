@@ -3898,10 +3898,10 @@ fn mind_turn(m: &Value, text: &str, gen: u64) -> bool {
             }
             "Hi! What do you need from the PC?".into()
         }
-        a if mind::talk(a) => return false,
+        a if mind::talk(a) && !(a == "look" && super::long::on()) => return false,
         _ => {
             let mut steps = mind::steps(&r, text);
-            if steps.len() > 1 && super::long::on() {
+            if super::long::on() {
                 super::long::as_clicks(&mut steps);
             }
             super::long::begin(text);

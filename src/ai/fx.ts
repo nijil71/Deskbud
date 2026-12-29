@@ -14,6 +14,8 @@ interface Open {
   act?: string; copyOnly?: boolean;
   /** the app you selected in ("ms-teams.exe"), from the foreground window when you pressed the hotkey */
   app?: string;
+  /** Deskbud Mind's writing add-on is there: text jobs switch it on (mind.rs for_text) */
+  addon?: boolean;
   /** writing runs on a model elsewhere (Settings → AI): words come through fx:gen, not the port */
   remote?: { model: string; cloud: boolean } | null;
 }
@@ -320,7 +322,7 @@ async function run(a: Act | null, custom = "") {
   boil(true);
   result = "";
   bold = false;
-  const task = (port: number) => Promise.resolve(a?.id === "fix" && !cur?.remote && port === MIND_PORT ? (bold = true, FIX_BOLD) : a ? a.prompt : `Change the text as asked: ${custom}`);
+  const task = (port: number) => Promise.resolve(a?.id === "fix" && !cur?.remote && !cur?.addon && port === MIND_PORT ? (bold = true, FIX_BOLD) : a ? a.prompt : `Change the text as asked: ${custom}`);
   // Explain and Summarise are three sentences or bullets; a rewrite can be as long as its text
   // (about 3 characters a token), and cutting it off would paste half of it
   const budget = a && !a.replace ? 220 : Math.min(1800, Math.round(cur.text.length / 3) + 120);
@@ -397,6 +399,8 @@ async function template(text: string, task: string, port: number, signal: AbortS
   return ((await r.json()) as { prompt: string }).prompt;
 }
 
+const withAddon = (o: Open | null) => (o?.addon ? { lora: [{ id: 0, scale: 1 }] } : {});
+
 /** While you pick an action, the model reads your text (everything up to the task) into its
  * prompt cache. An action sent meanwhile simply queues behind it and finds it cached. */
 let pre: AbortController | null = null;
@@ -410,7 +414,7 @@ function prefill(o: Open) {
     const prompt = full.slice(0, full.lastIndexOf(PREFIX_END) + PREFIX_END.length);
     await fetch(`http://127.0.0.1:${o.port}/completion`, {
       method: "POST", signal: c.signal, headers: { "content-type": "application/json" },
-      body: JSON.stringify({ prompt, n_predict: 0, cache_prompt: true }),
+      body: JSON.stringify({ prompt, n_predict: 0, cache_prompt: true, ...withAddon(o) }), // (the same as stream(), or it reads it all again)
     });
   })().catch(() => {}); // only a head start: the action works without it
 }
@@ -426,7 +430,7 @@ async function stream(taskFor: (port: number) => Promise<string>, text: string, 
     method: "POST", signal: ctl.signal, headers: { "content-type": "application/json" },
     // the non-thinking sampling Mind's base (Qwen3.5) was made for (top_k 20, top_p 0.8, a presence penalty against loops),
     // at a lower temperature: Fix and Polite stay closer to your words
-    body: JSON.stringify({ prompt, stream: true, cache_prompt: true, n_predict: budget, temperature: 0.4, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.0 }),
+    body: JSON.stringify({ prompt, stream: true, cache_prompt: true, n_predict: budget, temperature: 0.4, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.0, ...withAddon(cur) }),
   });
   if (!res.ok || !res.body) throw new Error(`The model said ${res.status}.`);
   const dec = new TextDecoder();

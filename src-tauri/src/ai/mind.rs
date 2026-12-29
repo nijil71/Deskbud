@@ -25,7 +25,15 @@ pub fn dir() -> PathBuf {
     engine::llm_dir().join("mind")
 }
 fn file() -> Option<PathBuf> {
-    engine::ggufs(&dir()).into_iter().next().map(|x| x.0)
+    newest(engine::ggufs(&dir()).into_iter().map(|x| x.0).collect())
+}
+/// The biggest model there; of our own rounds the newest, which can be the smaller file (r12 after r10).
+fn newest(all: Vec<PathBuf>) -> Option<PathBuf> {
+    let first = all.first()?;
+    if super::models::round(first).is_none() {
+        return Some(first.clone());
+    }
+    all.into_iter().max_by_key(|f| super::models::round(f))
 }
 /// Its model file is there, and it isn't switched off.
 pub fn on() -> bool {
@@ -37,6 +45,30 @@ pub fn on() -> bool {
 pub fn can(what: &str) -> bool {
     let Some(f) = file() else { return false };
     std::fs::read_to_string(f.with_extension("json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).is_some_and(|v| v[what] == true)
+}
+
+/// The writing add-on for this Mind: small added weights (llm\mind-text\<model>-text.gguf) that are
+/// switched on for text jobs only, so orders are read exactly as without it. Not in llm\mind, where
+/// every .gguf counts as a model.
+fn addon() -> Option<PathBuf> {
+    let stem = file()?.file_stem()?.to_string_lossy().to_string();
+    Some(engine::llm_dir().join("mind-text").join(format!("{stem}-text.gguf"))).filter(|p| p.exists())
+}
+/// The running server was started with it. (Asking for it on one without is an error.)
+static WITH_ADDON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn has_addon() -> bool {
+    WITH_ADDON.load(Ordering::SeqCst)
+}
+/// The text card's own requests can use it: it's in the running server, or will be when that starts.
+pub fn addon_for_card() -> bool {
+    if is_up() { has_addon() } else { addon().is_some() }
+}
+/// A text job's request, with the add-on switched on for it.
+pub fn for_text(mut body: serde_json::Value) -> serde_json::Value {
+    if has_addon() {
+        body["lora"] = json!([{ "id": 0, "scale": 1.0 }]);
+    }
+    body
 }
 
 // ------------------------------------------------------------------ what you asked him to keep
@@ -199,6 +231,14 @@ fn up() -> bool {
         let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
         let mut args: Vec<String> = ["-m", &m.to_string_lossy(), "-c", "4096", "-np", "1", "-t", &(n / 2).max(2).to_string(), "-tb", &n.to_string()].iter().map(|x| x.to_string()).collect();
         args.extend(engine::CPU_FLAGS.iter().map(|x| x.to_string()));
+        // (reads in smaller pieces: 32 MB less, and just as quick)
+        args.extend(["-ub".to_string(), "256".to_string()]);
+        let addon = addon();
+        if let Some(a) = &addon {
+            // (loaded, but off unless a request asks for it: for_text)
+            args.extend(["--lora".to_string(), a.to_string_lossy().to_string(), "--lora-init-without-apply".to_string()]);
+        }
+        WITH_ADDON.store(addon.is_some(), Ordering::SeqCst);
         match engine::spawn(&engine::Launch { port: PORT, args: &args, background: false }) {
             Ok(c) => *s = Some(engine::Server(c)),
             Err(e) => {
@@ -291,8 +331,8 @@ pub fn short(t: &str) -> String {
 }
 
 /// The screen, read ahead (when he's called, and after he's done something): the order needn't wait
-/// for it. (when, the window in front then, its lines)
-static AHEAD: Mutex<Option<(Instant, isize, String)>> = Mutex::new(None);
+/// for it. (when, the window in front then, its lines, the controls that didn't fit in them)
+static AHEAD: Mutex<Option<(Instant, isize, String, Vec<String>)>> = Mutex::new(None);
 pub fn look_ahead(after: Duration) {
     if !on() {
         return;
@@ -301,8 +341,8 @@ pub fn look_ahead(after: Duration) {
     std::thread::spawn(move || {
         std::thread::sleep(after);
         let fg = crate::win::foreground_hwnd();
-        if let Some(s) = screen_lines() {
-            *AHEAD.lock().unwrap() = Some((Instant::now(), fg, s.clone()));
+        if let Some((s, more)) = screen_lines() {
+            *AHEAD.lock().unwrap() = Some((Instant::now(), fg, s.clone(), more));
             if super::voice::listening() {
                 read_ahead(&s, n);
             }
@@ -348,11 +388,12 @@ fn read_ahead(screen: &str, n: u64) {
 /// The seven lines it reads (ml/mind/SPEC.md). None when the window in front is a remote desktop.
 fn situation(heard: &str, done: &str) -> Option<String> {
     let fg = crate::win::foreground_hwnd();
-    let ahead = AHEAD.lock().unwrap().take().filter(|(t, h, _)| t.elapsed() < Duration::from_secs(8) && *h == fg).map(|x| x.2);
-    let screen = match ahead {
+    let ahead = AHEAD.lock().unwrap().take().filter(|(t, h, ..)| t.elapsed() < Duration::from_secs(8) && *h == fg).map(|x| (x.2, x.3));
+    let (screen, more) = match ahead {
         Some(s) => s,
         None => screen_lines()?,
     };
+    let screen = bring(&screen, &more, heard);
     *SCREEN.lock().unwrap() = Some((Instant::now(), screen.clone()));
     let dash = |s: String| if s.trim().is_empty() { "-".to_string() } else { s };
     let asked = ASKED.lock().unwrap().take().unwrap_or_default();
@@ -365,8 +406,39 @@ fn situation(heard: &str, done: &str) -> Option<String> {
     Some(format!("{}{saved}{done}{tools}\nasked: {}\nheard: {}", start(&screen), dash(asked), heard.to_lowercase().trim()))
 }
 
-/// front, open and view.
-fn screen_lines() -> Option<String> {
+/// How many controls the view line holds (as many as it learned with).
+const VIEW: usize = 25;
+/// The controls you named that didn't fit in the view, put in place of its last ones: "export as pdf"
+/// is the 60th button of a full window, and he can't choose what he isn't shown. The start of the line
+/// stays as it was, so what the model read ahead still counts.
+fn bring(screen: &str, more: &[String], heard: &str) -> String {
+    let words = |t: &str| t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 2).map(String::from).collect::<Vec<_>>();
+    let (said, low) = (words(heard), heard.to_lowercase());
+    let same = |a: &str, b: &str| a == b || a.chars().count() > 4 && b.chars().count() > 4 && (a.starts_with(b) || b.starts_with(a));
+    // how much of its name you said, 0 for less than half ("button Export as PDF": the kind isn't its name)
+    let named = |c: &str| {
+        let n = c.split_once(' ').map_or(c, |x| x.1);
+        let w = words(n);
+        let hit = w.iter().filter(|x| said.iter().any(|s| same(s, x))).count();
+        // (languages written without spaces)
+        if w.is_empty() || hit * 2 < w.len() { if !n.is_ascii() && low.contains(&n.to_lowercase()) { 100 } else { 0 } } else { hit * 100 / w.len() }
+    };
+    let mut best: Vec<(usize, &String)> = more.iter().map(|c| (named(c), c)).filter(|x| x.0 > 0).collect();
+    best.sort_by(|a, b| b.0.cmp(&a.0));
+    best.truncate(5);
+    let Some((head, view)) = screen.rsplit_once("\nview: ").filter(|_| !best.is_empty()) else { return screen.to_string() };
+    let mut view: Vec<&str> = view.split(" | ").collect();
+    for (_, c) in best.iter().rev() {
+        // the last one you didn't name makes room
+        let Some(i) = view.iter().rposition(|v| named(v) == 0) else { break };
+        view.remove(i);
+        view.push(c);
+    }
+    format!("{head}\nview: {}", view.join(" | "))
+}
+
+/// front, open and view; and the controls the view had no room for.
+fn screen_lines() -> Option<(String, Vec<String>)> {
     let ws: Vec<AppWin> = control::app_windows().into_iter().filter(|w| !w.remote).collect();
     let fg = crate::win::foreground_hwnd();
     if control::app_windows().iter().any(|w| w.hwnd == fg && w.remote) {
@@ -375,7 +447,9 @@ fn screen_lines() -> Option<String> {
     let front = ws.iter().find(|w| w.hwnd == fg && !w.minimized).or_else(|| ws.iter().find(|w| !w.minimized));
     let dash = |s: String| if s.trim().is_empty() { "-".to_string() } else { s };
     let front_line = front.map(|f| format!("{} | {}", name(f), short(&f.title))).unwrap_or_default();
-    let view = front.map(|f| ui::view(f.hwnd, browser(f), 25).join(" | ")).unwrap_or_default();
+    let mut view = front.map(|f| ui::view(f.hwnd, browser(f), VIEW)).unwrap_or_default();
+    let more = view.split_off(view.len().min(VIEW));
+    let view = view.join(" | ");
     // open: each app once, with its tabs (a browser) or its other windows
     let mut apps: Vec<String> = Vec::new();
     for w in &ws {
@@ -407,7 +481,7 @@ fn screen_lines() -> Option<String> {
         }
     }
     let screens = if can("screens") { screens_line(&ws).map(|s| format!("\nscreens: {s}")).unwrap_or_default() } else { String::new() };
-    Some(format!("front: {}\nopen: {}{screens}\nview: {}", dash(front_line), dash(open.join(", ")), dash(view)))
+    Some((format!("front: {}\nopen: {}{screens}\nview: {}", dash(front_line), dash(open.join(", ")), dash(view)), more))
 }
 
 /// What it read: its lines, and how sure it is of all of them together.
@@ -442,7 +516,7 @@ pub fn talk_back(heard: &str) -> Option<String> {
     let r = ask_from(SAY, 0.0, true, || {
         // (the same screen as a moment ago: reading it again would take a second)
         if let Some(s) = SCREEN.lock().unwrap().take().filter(|s| s.0.elapsed() < Duration::from_secs(20)) {
-            *AHEAD.lock().unwrap() = Some((Instant::now(), crate::win::foreground_hwnd(), s.1));
+            *AHEAD.lock().unwrap() = Some((Instant::now(), crate::win::foreground_hwnd(), s.1, Vec::new()));
         }
         situation(heard, "")
     })?;
@@ -595,16 +669,25 @@ fn as_said(heard: &str, r: Read) -> Option<Read> {
             return Some(Read { lines: vec![format!("file_ask | ask=how many{rest}")], sure: r.sure.max(0.8), ..r });
         }
     }
+    let r = held_back(heard, r);
     if how_to(heard) && !r.lines.iter().any(|l| talk(&parse(l).0) || ["where", "web", "look", "file_ask", "calc", "table", "use"].contains(&parse(l).0.as_str())) {
         // (typed: "Take a screenshot?")
         return Some(Read { sure: r.sure.min(0.55), ..r });
     }
     Some(r)
 }
+/// "Put four guests, don't book it yet" came with a press on Reserve at the end (2026-12-29): with a "don't"
+/// further on in what you said, pressing or sending is asked about, however sure it is.
+fn held_back(heard: &str, r: Read) -> Read {
+    const OUT: &[&str] = &["click", "send", "share", "message", "email", "reply", "forward", "call"];
+    let p = super::callname::plain(heard);
+    let not = [" dont ", " don't ", " do not ", " never "].iter().any(|n| polite(&p).contains(n));
+    if not && r.lines.iter().any(|l| OUT.contains(&parse(l).0.as_str())) { Read { sure: r.sure.min(0.7), ..r } } else { r }
+}
 /// In the middle of a long task (long.rs): the screen as it is now, and what was done so far.
 pub fn read_on(heard: &str, done: &str) -> Option<Read> {
     *AHEAD.lock().unwrap() = None;
-    ask(LEAST, || situation(heard, done))
+    ask(LEAST, || situation(heard, done)).map(|r| held_back(heard, r))
 }
 /// Which lines of a page answer a question (ml/mind/PAGES.md), from 1. None of them: empty.
 pub fn which_lines(page: &str, lines: &[String], q: &str) -> Option<Vec<usize>> {
@@ -636,7 +719,9 @@ pub fn tell(text: &str, task: &str, most: u32, on: &mut dyn FnMut(&str) -> bool)
     if !up() {
         return Err("Deskbud Mind isn't running".into());
     }
-    let body = json!({ "messages": [{ "role": "system", "content": super::textfx::SYSTEM }, { "role": "user", "content": super::textfx::user_turn(text, task) }], "temperature": 0, "max_tokens": most, "stream": true, "chat_template_kwargs": { "enable_thinking": false } }).to_string();
+    let body = json!({ "messages": [{ "role": "system", "content": super::textfx::SYSTEM }, { "role": "user", "content": super::textfx::user_turn(text, task) }], "temperature": 0, "max_tokens": most, "stream": true, "chat_template_kwargs": { "enable_thinking": false } });
+    // (a question about the text isn't one of the add-on's jobs)
+    let body = if task == super::textfx::SUMMARY { for_text(body) } else { body }.to_string();
     engine::stream(PORT, "/v1/chat/completions", &body, Duration::from_secs(40), &mut |v| v["choices"][0]["delta"]["content"].as_str().is_none_or(&mut *on))
 }
 /// How files dropped on him should end up, in words the rules (filedo.rs) don't know. He asks before he
@@ -836,7 +921,7 @@ fn choices(q: &str) -> Vec<String> {
 #[cfg(test)]
 pub fn on_a_test_screen(heard: &str, before: &str) -> Option<Read> {
     *BEFORE.lock().unwrap() = before.split_once(" > ").map(|(y, c)| format!("you \"{y}\" > {c}")).into_iter().collect();
-    *AHEAD.lock().unwrap() = Some((Instant::now(), crate::win::foreground_hwnd(), "front: Brave | Inbox - Gmail\nopen: Brave (YouTube, Docs, Calendar), Teams (General), Notepad (notes.txt), File Explorer (Downloads)\nview: button Compose | link Inbox | link Sent | link Drafts | edit Search mail | button Settings | button Reply | button Forward | button Archive | button Delete | tab Primary | tab Promotions | button Refresh page".into()));
+    *AHEAD.lock().unwrap() = Some((Instant::now(), crate::win::foreground_hwnd(), "front: Brave | Inbox - Gmail\nopen: Brave (YouTube, Docs, Calendar), Teams (General), Notepad (notes.txt), File Explorer (Downloads)\nview: button Compose | link Inbox | link Sent | link Drafts | edit Search mail | button Settings | button Reply | button Forward | button Archive | button Delete | tab Primary | tab Promotions | button Refresh page".into(), Vec::new()));
     read_or_talk(heard, LEAST)
 }
 
@@ -852,6 +937,31 @@ mod tests {
         assert!(!unused(Some(t), true, later)); // he's listening: it has to be there
         assert!(!unused(Some(t), false, later - Duration::from_secs(1)));
         assert!(!unused(None, false, later));
+    }
+
+    #[test]
+    fn the_newest_round_answers() {
+        let f = |v: &[&str]| newest(v.iter().map(PathBuf::from).collect()).map(|p| p.to_string_lossy().to_string());
+        assert_eq!(f(&["deskbud-mind-r10.gguf", "deskbud-mind-r12.gguf"]).as_deref(), Some("deskbud-mind-r12.gguf"));
+        assert_eq!(f(&["my-own.gguf", "deskbud-mind-r12.gguf"]).as_deref(), Some("my-own.gguf"));
+        assert_eq!(f(&[]), None);
+    }
+
+    /// What you name is shown to him, wherever it is in the window; the rest of the view stays put.
+    #[test]
+    fn named_controls_come_into_view() {
+        let v: Vec<String> = (1..=25).map(|i| format!("button Item {i}")).collect();
+        let s = format!("front: Word | Report\nopen: -\nview: {}", v.join(" | "));
+        let more: Vec<String> = ["button Export as PDF", "menu item Print Preview", "link Terms of Service", "button 共有"].map(String::from).to_vec();
+        let got = bring(&s, &more, "can you export this as a pdf");
+        assert!(got.ends_with("button Item 24 | button Export as PDF") && got.starts_with(&s[..s.len() - 20]), "{got}");
+        assert_eq!(got.split(" | ").count(), s.split(" | ").count());
+        // nothing named, or nothing left over: as it was
+        assert_eq!(bring(&s, &more, "turn it up a bit"), s);
+        assert_eq!(bring(&s, &[], "export as pdf"), s);
+        assert!(bring(&s, &more, "これを共有して").ends_with("button 共有"));
+        // one you named that's in view already isn't pushed out
+        assert!(bring(&s, &more, "item 25 or the print preview").contains("button Item 25"));
     }
 
     /// Stopping once it's too unsure changes nothing that's done. Only reads: nothing is done.
@@ -938,6 +1048,15 @@ mod tests {
         stop();
     }
 
+    #[test]
+    fn a_dont_further_on_asks_first() {
+        let sure = |t: &str, l: &[&str]| as_said(t, Read { lines: l.iter().map(|x| x.to_string()).collect(), sure: 0.95, pick: 0.95, took: Duration::ZERO }).unwrap().sure;
+        assert!(sure("put four guests, and don't book it yet", &["fill | box=Guests | text=4", "click | q=Reserve"]) < 0.8);
+        assert!(sure("write i'm late to anna but do not send it", &["message | to=Anna | text=i'm late"]) < 0.8);
+        assert!(sure("put four guests, and don't book it yet", &["fill | box=Guests | text=4"]) > 0.9);
+        assert!(sure("close notepad and don't save it", &["win_close | app=Notepad | save=no"]) > 0.9);
+        assert!(sure("put four guests and reserve it", &["fill | box=Guests | text=4", "click | q=Reserve"]) > 0.9);
+    }
     #[test]
     fn never_the_opposite() {
         let r = |l: &str, sure: f32| Read { lines: vec![l.into()], sure, pick: sure, took: Duration::ZERO };
@@ -1059,7 +1178,7 @@ mod live {
     fn reads_this_screen() {
         for heard in ["close this tab", "open notepad", "scroll down", "mute"] {
             let t = std::time::Instant::now();
-            let s = super::screen_lines().expect("front is a remote desktop");
+            let (s, _) = super::screen_lines().expect("front is a remote desktop");
             let took = t.elapsed();
             let count = |k: &str| s.lines().find(|l| l.starts_with(k)).map_or(0, |l| l.matches(" | ").count() + 1);
             let r = super::read(heard).expect("no answer");

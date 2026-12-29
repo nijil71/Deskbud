@@ -71,7 +71,7 @@ pub fn translate(r: &Remote, body: &Value, stream: bool) -> Value {
 
 /// Fields only llama-server knows: other servers refuse some of them.
 /// (logprobs too: some servers refuse it, and Tidy treats an answer without them as sure)
-const LLAMA_ONLY: &[&str] = &["id_slot", "cache_prompt", "n_predict", "top_k", "min_p", "repeat_penalty", "slot_id", "n_probs", "samplers", "grammar", "logprobs", "top_logprobs"];
+const LLAMA_ONLY: &[&str] = &["id_slot", "cache_prompt", "n_predict", "top_k", "min_p", "repeat_penalty", "slot_id", "n_probs", "samplers", "grammar", "logprobs", "top_logprobs", "lora"];
 
 fn to_openai(r: &Remote, body: &Value, stream: bool) -> Value {
     let mut o: Map<String, Value> = body.as_object().cloned().unwrap_or_default();

@@ -1208,7 +1208,8 @@ fn mind_turn(h: &Heard) -> Option<End> {
         }
     }
     let mut steps = super::mind::steps(&r, &h.text);
-    if steps.len() > 1 && long::on() {
+    // (on its own too: it was dropped, and he said he didn't know, 2026-12-28)
+    if long::on() {
         long::as_clicks(&mut steps);
     }
     if steps.iter().any(|s| super::mind::talk(&s.intent)) {

@@ -2369,6 +2369,7 @@ pub(super) mod ui {
 
     /// What a person sees of a window, for Deskbud Mind (mind.rs): "button Send", the page's own
     /// controls first in a browser, without the title bar's and the browser's own buttons. Read only.
+    /// The first `max` are what he's shown; those after them (up to 200) are there to be asked for by name.
     pub fn view(hwnd: isize, browser: bool, max: usize) -> Vec<String> {
         const FRAME: &[&str] = &["minimize", "maximize", "restore", "close", "back", "forward", "reload", "refresh", "new tab", "search tabs", "tab search", "extensions", "side panel", "settings and more", "bookmark this tab", "view site information", "address and search bar", "customize layout...", "go back", "go forward", "update", "collapse app bar", "brave shields", "brave rewards", "brave wallet", "show sidebar", "leo ai", "vpn", "chrome", "brave"];
         let mut out: Vec<String> = Vec::new();
@@ -2386,7 +2387,7 @@ pub(super) mod ui {
             for s in starts {
                 let Ok(arr) = s.FindAllBuildCache(TreeScope_Descendants, &cond, &cache) else { continue };
                 for i in 0..arr.Length().unwrap_or(0).min(1500) {
-                    if out.len() >= max {
+                    if out.len() >= 200 {
                         return out;
                     }
                     let Ok(e) = arr.GetElement(i) else { continue };
@@ -2404,6 +2405,10 @@ pub(super) mod ui {
                     if !out.contains(&line) {
                         out.push(line);
                     }
+                }
+                // (a page that fills it: the browser's own window needn't be read as well)
+                if out.len() >= max {
+                    return out;
                 }
             }
         }

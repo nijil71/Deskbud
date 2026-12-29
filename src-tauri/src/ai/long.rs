@@ -146,7 +146,8 @@ fn choose(mut steps: Vec<Step>, sure: f32, t: &Task) -> Next {
     Next::Do(steps, ask)
 }
 
-/// "look" in the middle of a task: finding it is clicking it (screen.rs looks past what's in view).
+/// "look": what you want isn't in view, and finding it is clicking it. screen.rs looks past what's in
+/// view (menus, the rest of the window), and asks first when the name isn't surely the one.
 pub fn as_clicks(steps: &mut [Step]) {
     for s in steps.iter_mut().filter(|s| s.intent == "look") {
         s.intent = "click".into();

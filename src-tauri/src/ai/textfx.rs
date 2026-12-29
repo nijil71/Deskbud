@@ -415,7 +415,7 @@ fn open_overlay(app: &AppHandle, fg: isize, text: String, rect: Option<R>, lines
             json!({ "x": x, "y": y, "w": r.2 / s, "h": r.3 / s })
         })
         .collect();
-    let mut payload = json!({ "text": text, "rect": rect_css, "lines": lines_css, "cursor": { "x": rcx, "y": rcy }, "work": work, "port": port(), "at": now_ms(),
+    let mut payload = json!({ "text": text, "rect": rect_css, "lines": lines_css, "cursor": { "x": rcx, "y": rcy }, "work": work, "port": port(), "addon": mind() && super::mind::addon_for_card(), "at": now_ms(),
         // a model elsewhere: the card asks for the words through fx:gen, not the engine's port
         "remote": remote().map(|r| json!({ "model": r.model, "cloud": r.cloud })) });
     if let (Some(p), Some(e)) = (payload.as_object_mut(), extra.as_object()) {
@@ -624,7 +624,8 @@ const FIX: &str = "Correct the mistakes in spelling, grammar, capitalisation and
 const FIX_BOLD: &str = "Fix the grammar.";
 /// The text with its mistakes mended, whichever way does it best on this model.
 fn mend(text: &str, budget: usize) -> Result<String, String> {
-    if remote().is_some() || !mind() {
+    // (the writing add-on learned with the careful wording, and mends as much with it in one go)
+    if remote().is_some() || !mind() || super::mind::addon_for_card() {
         return complete(FIX, text, budget);
     }
     let bold = strip_quotes(&complete(FIX_BOLD, text, budget)?, text);
@@ -881,6 +882,7 @@ fn complete_here(task: &str, text: &str, budget: usize) -> Option<String> {
     let prompt = body_of(&resp)?["prompt"].as_str()?.to_string();
     let fix = task == FIX || task == FIX_BOLD; // your words again, not new ones
     let req = json!({ "prompt": prompt, "cache_prompt": true, "n_predict": budget, "temperature": if fix { 0.0 } else { 0.4 }, "top_p": 0.8, "top_k": 20, "min_p": 0, "presence_penalty": if fix { 0.0 } else { 1.0 } });
+    let req = if mind() { super::mind::for_text(req) } else { req };
     // the 4B writes ~8 words a second: a 2500-character fix can take a minute or two
     let (code, resp) = http("POST", "/completion", &req.to_string(), Duration::from_secs(300))?;
     if code != 200 {

@@ -1244,7 +1244,12 @@ fn click(f: &Front, name: &str, sure: bool) -> Did {
             if r.is_empty() { Did::Cant(format!("I can see “{seen}”, but something covers it.")) } else { clicked(&seen, c) }
         }
         Err(e) if e.contains("places") => Did::Cant(format!("“{name}” is there more than once. Which one? Say a few more of the words on it.")),
-        Err(_) => Did::Cant(format!("I can't see “{name}” in {}.", f.app)),
+        // nothing is called that: Deskbud Mind picks the control it's for ("make this a PDF" → Export),
+        // and he always asks before pressing one you didn't name
+        Err(_) => match (!sure).then(|| super::point::nearest(f, name)).flatten() {
+            Some(label) => Did::Sure(format!("I can't see “{name}”. Click “{}”?", super::point::short(&label)), Act::Click(label)),
+            None => Did::Cant(format!("I can't see “{name}” in {}.", f.app)),
+        },
     }
 }
 

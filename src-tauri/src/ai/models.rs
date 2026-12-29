@@ -222,7 +222,7 @@ fn usable(id: &str) -> bool {
 }
 
 /// "deskbud-mind-r10.gguf" → 10
-fn round(f: &Path) -> Option<u32> {
+pub(super) fn round(f: &Path) -> Option<u32> {
     let n = f.file_name()?.to_string_lossy().to_string();
     let n = n.strip_prefix("deskbud-mind-r")?;
     n.strip_suffix(".gguf").or_else(|| n.strip_suffix(".json"))?.parse().ok()
@@ -765,6 +765,9 @@ mod tests {
         let files = &pack("mind").unwrap().files;
         let dir = at(&base, &files[0].save).parent().unwrap().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
+        for f in files {
+            std::fs::create_dir_all(at(&base, &f.save).parent().unwrap()).unwrap();
+        }
         for n in ["deskbud-mind-r1.gguf", "deskbud-mind-r1.json", "deskbud-mind-r999.gguf", "deskbud-mind-mine.gguf", "my-own.gguf", "off"] {
             std::fs::write(dir.join(n), "x").unwrap();
         }
@@ -776,7 +779,8 @@ mod tests {
         drop_old_minds(&base);
         let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
         left.sort();
-        let mut want: Vec<String> = files.iter().map(|f| f.save.rsplit('/').next().unwrap().to_string()).chain(["deskbud-mind-r999.gguf", "deskbud-mind-mine.gguf", "my-own.gguf", "off"].map(String::from)).collect();
+        // (its writing add-on has a folder of its own)
+        let mut want: Vec<String> = files.iter().filter(|f| f.save.starts_with("llm/mind/")).map(|f| f.save.rsplit('/').next().unwrap().to_string()).chain(["deskbud-mind-r999.gguf", "deskbud-mind-mine.gguf", "my-own.gguf", "off"].map(String::from)).collect();
         want.sort();
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(left, want);

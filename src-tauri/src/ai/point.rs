@@ -236,6 +236,15 @@ pub fn by_model(a: &Ask, f: &Front) -> Result<(Rect, String), String> {
     }
 }
 
+/// The control that does what's wanted, though it isn't called that: its name. None: nothing surely does.
+pub fn nearest(f: &Front, want: &str) -> Option<String> {
+    if f.remote || !super::mind::on() {
+        return None;
+    }
+    let ask = format!("Where is the {want}?");
+    ui::spot(f.hwnd, &|names| choose(names, &ask).ok().flatten()).map(|x| x.1.lines().next().unwrap_or_default().trim().to_string()).filter(|l| !l.is_empty())
+}
+
 /// Which of these controls is it for? None: none of them.
 /// Asked as a question about a page whose lines are the buttons, which is what Deskbud Mind learned.
 fn choose(names: &[(&str, &str)], ask: &str) -> Result<Option<usize>, String> {
@@ -273,7 +282,7 @@ fn choose_big(names: &[(&str, &str)], ask: &str) -> Result<Option<usize>, String
 }
 
 /// "Save (Ctrl+S)\nSaves the file" → "Save (Ctrl+S)"
-fn short(s: &str) -> String {
+pub fn short(s: &str) -> String {
     let l = s.lines().next().unwrap_or("").trim();
     if l.chars().count() <= 42 { l.to_string() } else { format!("{}…", l.chars().take(40).collect::<String>().trim_end()) }
 }
