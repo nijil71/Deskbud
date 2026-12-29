@@ -658,7 +658,7 @@ interface AutoShown { id: number; on: boolean; said: string; when: string; doing
 interface AutoCard { auto: { every: boolean }; show: AutoShown }
 
 const AUTO_ICON: Record<string, string> = {
-  time: "clock", call_start: "phone", call_end: "phone", meeting: "calendar", claude_done: "sparkles", claude_asks: "sparkles", ci_fail: "branch", review: "branch", focus_end: "headphones", screenshot: "camera", download: "download", file: "folder",
+  time: "clock", call_start: "phone", call_end: "phone", meeting: "calendar", claude_done: "check", claude_asks: "chat", ci_fail: "branch", review: "branch", focus_end: "headphones", screenshot: "camera", download: "download", file: "folder",
   message: "chat", mail: "send", battery_low: "charging", battery_full: "charging", plugged: "plug", unplugged: "plug", headphones: "headphones", headphones_out: "headphones", screen_in: "monitor", screen_out: "monitor", usb: "plug", wifi: "globe", offline: "globe", online: "globe",
   copy: "copy", phrase: "mic", screen: "eye", lock: "laptop", unlock: "laptop", startup: "laptop", app_open: "external", app_close: "x",
 };
@@ -1498,7 +1498,7 @@ function launcher() {
     sel = Math.min(sel, Math.max(0, r.length - 1));
     $("#ll").innerHTML = r.map((it, k) => `
       <li class="${k === sel ? "sel" : ""}" data-k="${k}" tabindex="-1">
-        <span class="ico">${icon(it.kind === "ask" || it.kind === "askoff" ? "sparkles" : it.kind === "sum" ? "calculator" : it.kind === "app" ? "zap" : it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : it.kind === "tool" ? (HELP.find((h) => h.id === it.id)?.icon ?? "zap") : iconFor(it.target))}</span>
+        <span class="ico">${icon(it.kind === "ask" || it.kind === "askoff" ? "wand" : it.kind === "sum" ? "calculator" : it.kind === "app" ? "zap" : it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : it.kind === "tool" ? (HELP.find((h) => h.id === it.id)?.icon ?? "zap") : iconFor(it.target))}</span>
         <span class="grow"><b>${esc(it.name)}</b><small>${esc(it.target)}</small></span>
         ${it.kind === "pin" ? `<button class="mini" data-unpin="${it.i}" title="Unpin">${icon("x")}</button>` : `<kbd>${icon("enter")}</kbd>`}
       </li>`).join("") || `<li class="empty">Nothing pinned matches.</li>`;
@@ -1677,7 +1677,7 @@ async function settings() {
     ${group("basics", `
     <section class="card">
       ${row("How much he speaks up", hint("Chill chats most. Work stays calm on the taskbar. Quiet sits still.", "Chill: full personality, climbs windows, up to 5 bubbles of his own an hour. Work: at most 2. Quiet: no chatter or reminders. In every mode, meetings and Claude asking for you still get through, and keep-alive keeps working. Right-click him and pick Quiet to have him quiet for an hour, or until tomorrow."),
-        `<span class="seg" role="radiogroup" aria-label="Mode">${(["chill", "work", "quiet"] as const).map((m) => `<button class="segb ${S.mode === m ? "on" : ""}" data-mode="${m}" role="radio" aria-checked="${S.mode === m}">${m === "work" ? icon("briefcase") + " Work" : m === "chill" ? icon("sparkles") + " Chill" : icon("mute") + " Quiet"}</button>`).join("")}</span>`)}
+        `<span class="seg" role="radiogroup" aria-label="Mode">${(["chill", "work", "quiet"] as const).map((m) => `<button class="segb ${S.mode === m ? "on" : ""}" data-mode="${m}" role="radio" aria-checked="${S.mode === m}">${m === "work" ? icon("briefcase") + " Work" : m === "chill" ? icon("leaf") + " Chill" : icon("mute") + " Quiet"}</button>`).join("")}</span>`)}
       ${row("My work hours", hint("His day, your reminders and keep-alive follow these.", "Coffee at the start, a meal break mid-shift, wrap-up at the end, then the comic and standup notes."),
         `<span class="row gap"><input type="time" id="ks" aria-label="Work hours start" value="${tm(K.startMin)}"> – <input type="time" id="kn" aria-label="Work hours end" value="${tm(K.endMin)}"></span>`)}
       ${row("Start with Windows", "", sw("as", auto))}
@@ -1826,7 +1826,7 @@ async function settings() {
     </section>
 
     <section class="card">
-      <h3>${icon("sparkles")} During calls</h3>
+      <h3>${icon("phone")} During calls</h3>
       ${row("Pause music and videos", hint("Things you paused yourself stay paused.", "Spotify, a YouTube tab, any player that shows in Windows' media controls."), sw("cpau", S.callPause))}
       ${row("Turn down background apps", hint("Slows the apps below, so your call gets the CPU first.", "They go into Windows' Efficiency mode (the green leaf in Task Manager) while your microphone is in use: they keep working, just slower, and get their speed back when the call ends. Call apps, browsers and Windows itself are never touched."), sw("hon", S.hush.on))}
       ${subs("hsubs", S.hush.on, `
@@ -1847,7 +1847,7 @@ async function settings() {
     </section>
 
     <section class="card">
-      <h3>${icon("sparkles")} AI helpers' hotkeys</h3>
+      <h3>${icon("wand")} AI helpers' hotkeys</h3>
       <p class="muted hk-p">Each is only taken while its helper is on, in <a href="#" data-go="settings:ai">AI</a>.</p>
       ${HOTKEYS.filter((h) => "ai" in h).map(hotkeyRow).join("")}
     </section>
@@ -2716,7 +2716,7 @@ let helpQuery = "";
 function help() {
   view.innerHTML = `
     <section class="card help-top">
-      <div class="row gap"><input id="hq" class="grow" placeholder="Search help, e.g. mute, pdf" value="${esc(helpQuery)}" autocomplete="off"><button class="btn primary" id="htour">${icon("sparkles")} Set me up again</button></div>
+      <div class="row gap"><input id="hq" class="grow" placeholder="Search help, e.g. mute, pdf" value="${esc(helpQuery)}" autocomplete="off"><button class="btn primary" id="htour">${icon("user")} Set me up again</button></div>
     </section>
     <div id="hlist"></div>`;
   const list = $("#hlist");
@@ -2763,11 +2763,11 @@ function help() {
 function labTab() {
   const groups: [string, [string, string, string, unknown?][]][] = [
     ["Moves", [["walk", "walk", "Walk"], ["__throw", "throw", "Throw"], ["__climb", "mountain", "Climb window"], ["__screen", "monitor", "Other screen"], ["peek", "eye", "Peek"], ["turn", "turn", "Turn"], ["lookAround", "search", "Look around"], ["dizzy", "star", "Dizzy"]]],
-    ["Play", [["boing", "sparkles", "Hair boing"], ["fixGlasses", "glasses", "Glasses"], ["boop", "heart", "Boop"], ["tickle", "faceHappy", "Tickle"], ["hop", "arrowUp", "Hop"], ["grumpy", "faceMeh", "Grumpy", { text: "Hey! Enough poking" }], ["pounce", "pointer", "Pounce", { x: 0 }], ["pant", "faceSmile", "Pant"], ["eager", "hand", "Eager"], ["typeAlong", "laptop", "Type along"]]],
+    ["Play", [["boing", "faceHappy", "Hair boing"], ["fixGlasses", "glasses", "Glasses"], ["boop", "heart", "Boop"], ["tickle", "faceHappy", "Tickle"], ["hop", "arrowUp", "Hop"], ["grumpy", "faceMeh", "Grumpy", { text: "Hey! Enough poking" }], ["pounce", "pointer", "Pounce", { x: 0 }], ["pant", "faceSmile", "Pant"], ["eager", "hand", "Eager"], ["typeAlong", "laptop", "Type along"]]],
     ["Feelings", [["wave", "hand", "Wave", { text: "Hello!" }], ["celebrate", "party", "Celebrate", { text: "Woohoo!", hat: true }], ["pet", "heart", "Pet"], ["poke", "pointer", "Poke"], ["yawn", "moon", "Yawn"], ["stretch", "stretch", "Stretch"], ["sleep", "zzz", "Sleep", { sitting: true }], ["wakeUp", "clock", "Wake"], ["shh", "mute", "Shh"], ["think", "bulb", "Think"]]],
     ["Hobbies", [["read", "book", "Read"], ["juggle", "juggle", "Juggle"], ["music", "headphones", "Music"], ["doodle", "pencil", "Doodle"], ["yoyo", "yoyo", "Yo-yo"], ["coffee", "coffee", "Coffee"], ["magic", "wand", "Magic"], ["news", "news", "Newspaper"], ["__news", "news", "HN headlines"], ["holdPhone", "phone", "Phone", { text: "Scrolling…" }]]],
     ["Work", [["__nudge", "dot", "Keep-alive nudge"], ["focus", "laptop", "Focus"], ["breakTime", "leaf", "Break"], ["drink", "droplet", "Water"], ["eyeBreak", "glasses", "Eye break", { secs: 6 }], ["posture", "chair", "Posture"], ["holdSign", "sign", "Sign", { text: "Standup!" }], ["holdNote", "note", "Note", { text: "Buy milk" }]]],
-    ["Crazy", [["rocket", "rocket", "Jetpack", { text: "Nailed it." }], ["headspin", "music", "Headspin", { text: "🕺" }], ["dvd", "monitor", "DVD bounce"], ["zoomies", "walk", "Zoomies"], ["ninja", "eyeOff", "Ninja"], ["fireworks", "sparkles", "Fireworks"], ["onFire", "zap", "On fire", { text: "You're on fire 🔥" }], ["yeet", "trash", "Yeet"]]],
+    ["Crazy", [["rocket", "rocket", "Jetpack", { text: "Nailed it." }], ["headspin", "music", "Headspin", { text: "🕺" }], ["dvd", "monitor", "DVD bounce"], ["zoomies", "walk", "Zoomies"], ["ninja", "eyeOff", "Ninja"], ["fireworks", "party", "Fireworks"], ["onFire", "zap", "On fire", { text: "You're on fire 🔥" }], ["yeet", "trash", "Yeet"]]],
     ["Your place", [["yourPlace", "bookmark", "Your place"], ["holdPlace", "bookmark", "Hold it"]]],
     ["Desk", [["grab", "folder", "Grab a copy", { prop: "folder" }], ["catchDrop", "download", "Catch a download", { prop: "box" }], ["driveIn", "plug", "USB in"], ["driveOut", "plug", "USB out"], ["sweep", "trash", "Sweep the bin"], ["netDown", "plug", "Internet down"]]],
     ["System", [["sweaty", "thermo", "High CPU", { cpu: 93 }], ["heavyBox", "box", "High RAM", { mem: 94 }], ["lowBattery", "batteryLow", "Low battery", { pct: 12 }], ["charging", "charging", "Charging"], ["camera", "camera", "Camera"], ["catchPaper", "paper", "Clipboard", { text: "copied text" }], ["__weather", "cloud", "Weather"], ["weather", "rain", "Rain", { kind: "rain", text: "Rainy!" }], ["weather", "snow", "Snow", { kind: "snow", text: "Snow!" }], ["weather", "sun", "Sunny", { kind: "sun", text: "Sunny!" }]]],

@@ -44,3 +44,6 @@ vercel.json
 
 # model training (Deskbud Mind, the order model): kept on this PC; the model page on Hugging Face describes it
 ml/
+
+# launch videos, gallery pictures and write-ups: large, kept on this PC
+/marketing/

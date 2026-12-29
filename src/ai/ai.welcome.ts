@@ -99,7 +99,7 @@ export function step(ctx: Ctx) {
     next: () => (picked.size ? "Continue" : "Not now"),
     summary: () => {
       const t = aiSummary(picked, dl);
-      return t ? [{ icon: "sparkles", text: t }] : [];
+      return t ? [{ icon: "wand", text: t }] : [];
     },
     save: async () => {
       const patch = applyAi(picked, from);
