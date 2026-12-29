@@ -99,6 +99,31 @@ fn tidy(l: &mut Vec<Session>) {
     let mut had = std::collections::HashSet::new();
     l.retain(|s| had.insert(if s.host.is_empty() { s.id.clone() } else { s.host.clone() }));
 }
+/// A session of Claude Code's: (the Claude app's id for it, empty in a terminal or an editor; its name,
+/// empty if it has none).
+pub fn place(id: &str) -> Option<(String, String)> {
+    place_in(&dir(), id)
+}
+fn place_in(dir: &Path, id: &str) -> Option<(String, String)> {
+    if id.is_empty() {
+        return None;
+    }
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter_map(|p| serde_json::from_slice::<Value>(&std::fs::read(p).ok()?).ok())
+        .filter(|v| v["sessionId"] == id)
+        .filter_map(|v| Some((parse(&v)?, v["name"].as_str().is_some_and(|n| !n.trim().is_empty()), v["updatedAt"].as_u64())))
+        // (one that crashed leaves its file behind)
+        .max_by_key(|(_, _, at)| *at)
+        .map(|(s, named, _)| (s.host, if named { clip(&s.name, 80) } else { String::new() }))
+}
+/// The address that opens this session in the Claude app. None: not an id of the app's.
+pub fn link(host: &str) -> Option<String> {
+    (host.starts_with("local_") && id_ok(host)).then(|| format!("claude://claude.ai/epitaxy/{host}"))
+}
 fn find(host: &str) -> Option<Session> {
     list().into_iter().find(|s| !s.host.is_empty() && s.host == host)
 }
@@ -377,6 +402,21 @@ pub(crate) mod tests {
         assert_eq!(with("name", Value::Null).unwrap().name, "shop");
         // a terminal's or an editor's, or an id that isn't one: no button for it
         assert_eq!(with("entrypoint", json!("cli")).unwrap().host, "");
+        assert_eq!(link(A), Some(format!("claude://claude.ai/epitaxy/{A}")));
+        for no in ["", "local_", "session_01234567", "local_1234/../../new", "local_1234567?x=1", "local_1234567 --flag"] {
+            assert_eq!(link(no), None, "{no}");
+        }
+        // looked up by Claude Code's own id
+        let d = std::env::temp_dir().join(format!("deskbud-place-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let put = |f: &str, v: Value| std::fs::write(d.join(f), v.to_string()).unwrap();
+        put("1.json", v.clone());
+        put("2.json", json!({ "sessionId": "term", "entrypoint": "cli", "kind": "interactive", "cwd": r"C:\code\shop" }));
+        put("3.json", json!({ "sessionId": "x", "entrypoint": "cli", "name": "left behind", "updatedAt": 1 }));
+        std::fs::write(d.join("4.json"), "not json").unwrap();
+        let got = ["x", "term", "gone", ""].map(|id| place_in(&d, id));
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(got, [Some((A.to_string(), "Fix the login".to_string())), Some((String::new(), String::new())), None, None]);
         assert_eq!(with("hostSessionId", json!("a/../b c d e")).unwrap().host, "");
         assert!(with("spare", json!(true)).is_none() && with("kind", json!("print")).is_none() && with("sessionId", Value::Null).is_none());
         for odd in [json!(null), json!([]), json!("x"), json!({})] {

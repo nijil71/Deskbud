@@ -615,6 +615,7 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
 .attn-st.finished { color: var(--t-green); background: color-mix(in srgb, var(--t-green) 14%, var(--ui-bg)); }
 .attn-wait { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 800; font-size: 11px; color: var(--ui-muted); }
 .attn-row p { margin: 3px 0 0; font-size: 11px; font-weight: 600; color: var(--ui-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attn-row .attn-title { margin-top: 5px; font-size: 12px; font-weight: 650; color: var(--ui-ink); }
 .attn-row .ask { margin-top: 8px; font-size: 11px; font-weight: 600; }
 .attn-row:focus-visible, .attn-row code.perm:focus-visible, .attn-pop button:focus-visible, .bubble code.perm:focus-visible, .bubble:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 .attn-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }

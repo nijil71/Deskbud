@@ -84,6 +84,8 @@ pub fn day_line(line: &Value) -> Value {
     if let Some(obj) = v.as_object_mut() {
         obj.remove("detail");
         obj.remove("preview");
+        obj.remove("title");
+        obj.remove("host");
     }
     v
 }
@@ -193,9 +195,29 @@ pub fn list_windows() -> Vec<WinHint> {
         .collect()
 }
 
-/// Bring the session's terminal or editor forward. Says which program that was ("claude.exe"), or None
-/// if nothing matching is still open.
-pub fn focus_agent(recorded: isize, project: &str, agent: &str) -> Option<String> {
+/// Where "Go to it" took you.
+#[derive(serde::Serialize)]
+pub struct Went {
+    /// the program that came forward ("claude.exe")
+    exe: String,
+    /// the session itself is open there, not just the window it's in
+    opened: bool,
+}
+
+/// Bring the session's terminal or editor forward, or open it in the Claude app (`host`: the app's id
+/// for it). None if nothing matching is still open.
+pub fn focus_agent(recorded: isize, project: &str, agent: &str, host: &str) -> Option<Went> {
+    if let Some(link) = crate::ai::sessions::link(host) {
+        // the window first: it may be minimised, and we may bring it forward (you just clicked)
+        crate::locks::focus_window(recorded);
+        if crate::win::shell_open(&link) {
+            return Some(Went { exe: "claude.exe".into(), opened: true });
+        }
+    }
+    focus_window_of(recorded, project, agent).map(|exe| Went { exe, opened: false })
+}
+
+fn focus_window_of(recorded: isize, project: &str, agent: &str) -> Option<String> {
     let wins = list_windows();
     let exe = |id: isize| wins.iter().find(|w| w.id == id).map(|w| w.exe.to_ascii_lowercase()).unwrap_or_default();
     if recorded != 0 && crate::locks::focus_window(recorded) {
@@ -283,8 +305,9 @@ mod tests {
         assert!(!day_worthy("pre"));
         assert!(!day_worthy("tool"));
         let line = day_line(&serde_json::json!({
-            "event": "perm", "id": "p1", "detail": "curl -H 'Authorization: Bearer SECRET'", "preview": "SECRET"
+            "event": "perm", "id": "p1", "detail": "curl -H 'Authorization: Bearer SECRET'", "preview": "SECRET", "title": "SECRET", "host": "local_1"
         }));
+        assert!(line.get("title").is_none() && line.get("host").is_none());
         assert!(line.get("detail").is_none());
         assert!(line.get("preview").is_none());
         assert_eq!(line["id"], "p1");

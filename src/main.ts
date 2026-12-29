@@ -985,8 +985,8 @@ function showClaudeSessions() {
     `${s.state === "waiting" ? "🔔" : "⏳"} <b>${esc(s.project || "Claude")}</b> <small>${s.state === "waiting" ? "needs you" : ACT_WORDS[s.act]} · ${fmtDur(Date.now() - s.since)}</small>`);
   if (list.length > 6) rows.push(`<small>and ${list.length - 6} more</small>`);
   // "Go to …": jump to a session's terminal / editor (the ones waiting for you first)
-  const go = list.filter((s) => s.win).slice(0, 3).map((s) => ({
-    label: `Go to ${(s.project || "Claude").slice(0, 16)}`, primary: s.state === "waiting", fn: () => goToSession(ui, s.win!),
+  const go = list.filter((s) => s.win || s.host).slice(0, 3).map((s) => ({
+    label: `Go to ${(s.project || "Claude").slice(0, 16)}`, primary: s.state === "waiting", fn: () => goToSession(ui, s.win ?? 0, s.host),
   }));
   ui.say(rows.join("<br>"), { html: true, ms: go.length ? 15_000 : 10_000, prio: PRIO.you, once: true, buttons: go.length ? go : undefined });
 }

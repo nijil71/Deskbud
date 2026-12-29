@@ -356,6 +356,17 @@ test("claude: a session remembers its window; the one from the prompt wins", () 
   assert.equal(w.windowOf("s2"), 444, "no prompt seen: the first window we hear of");
 });
 
+test("claude: a session keeps its id in the Claude app, for him and his helpers, until it ends", () => {
+  const w = new ClaudeWatcher();
+  w.handle({ ...ev("prompt", 0, "", "a"), win: 5, host: "local_aaaaaaaa" });
+  w.handle({ ...ev("prompt", 1_000, "", "b"), win: 5, host: "local_bbbbbbbb" });
+  w.handle(ev("pre", 2_000, "", "b"));
+  assert.deepEqual(w.sessions(2_000).map((s) => s.host), ["local_aaaaaaaa", "local_bbbbbbbb"]);
+  assert.deepEqual(w.helpers(2_000).map((h) => h.host), [w.lead(2_000)?.key === "a" ? "local_bbbbbbbb" : "local_aaaaaaaa"]);
+  w.handle(ev("end", 3_000, "", "b"));
+  assert.equal(w.hostOf("b"), undefined);
+});
+
 test("claude acted out: about to use a tool = that tool; just used one = thinking; unknown words = a tool", () => {
   const w = new ClaudeWatcher();
   w.handle(ev("prompt", 0));

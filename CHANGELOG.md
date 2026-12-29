@@ -68,6 +68,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - He knows right away when you lock the PC. Behind the lock screen's picture he thought you were still there for two more minutes, so what Claude asked just then never reached your phone.
 - "Send this to my phone" goes to your phone, even if you have a folder with "phone" in its name.
 - His windows load and call only what they need, so a mistake in one can't reach your files or your phone.
+- **Go to it** opens the exact Claude session. Before, sessions in the Claude app only got you to the app, on whichever one was open. The list of agents now shows each session's name too.
 - The right-click menu had empty spots in the middle of its list. It's one list now, two to a row, and a bit shorter.
 - After More… in the right-click menu there was no way back to the short list. Less, at the end of the list, puts it away again.
 - At the edge of the screen his bubbles, the agent inbox and the menu were squeezed or cut off. They have the whole screen to use now, and stay on it.
