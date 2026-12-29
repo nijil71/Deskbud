@@ -1061,10 +1061,11 @@ fn inbox_pending() -> Vec<serde_json::Value> {
     agentdesk::pending_perms()
 }
 
-/// Focus the terminal or editor for a Claude / Codex / Cursor session.
+/// Go to a Claude / Codex / Cursor session: its terminal or editor, or the session in the Claude app.
+// async = runs off the main thread (ShellExecute can block briefly)
 #[tauri::command]
-fn agent_focus(win: isize, project: String, agent: String) -> Option<String> {
-    agentdesk::focus_agent(win, &project, &agent)
+async fn agent_focus(win: isize, project: String, agent: String, host: Option<String>) -> Option<agentdesk::Went> {
+    agentdesk::focus_agent(win, &project, &agent, host.as_deref().unwrap_or(""))
 }
 
 /// Copy a PNG (the day card) to the clipboard.

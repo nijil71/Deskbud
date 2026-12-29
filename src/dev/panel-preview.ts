@@ -135,7 +135,7 @@ w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
     return previewAgentSeed().perms.map((p) => ({ kind: "perm", ...p }));
   }
   if (cmd === "claude_usage") return q.get("empty") === "1" ? null : { cost_usd: 1.84 };
-  if (cmd === "agent_focus") return "claude.exe";
+  if (cmd === "agent_focus") return { exe: "claude.exe", opened: true };
   if (cmd === "clip_set_png") return true;
   if (cmd === "save_day_png") return "Downloads\\\\deskbud-agents.png";
   if (cmd === "inbox_answer") return null;

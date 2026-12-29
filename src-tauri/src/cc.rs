@@ -656,7 +656,15 @@ pub fn hook_main(event: &str) {
 
 /// One hook event: a line for the buddy, and the "/claude" record.
 fn record_event(event: &str, input: &str) {
-    let line = event_line(event, input, now_ms());
+    let mut line = event_line(event, input, now_ms());
+    // which one it is: its name, and the Claude app's id for it (one window holds all of the app's
+    // sessions, so "Go to it" needs more than the window)
+    if matches!(event, "prompt" | "stop" | "notify") {
+        if let Some((host, title)) = crate::ai::sessions::place(line["session"].as_str().unwrap_or("")) {
+            if !host.is_empty() { line["host"] = json!(host); }
+            if !title.is_empty() { line["title"] = json!(title); }
+        }
+    }
     let path = events_file();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);

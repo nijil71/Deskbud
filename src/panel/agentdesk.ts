@@ -5,7 +5,7 @@ import { icon } from "../shared/icons";
 import { collapseAway } from "./micro-ui";
 import { openPicture } from "./viewer";
 import {
-  wentTo,
+  wentTo, type Went,
   AttentionInbox, agentLabel, fmtWait, inboxFrom, type AgentEvent, type AttentionRow, type PermHint,
 } from "../services/agents";
 import { applyDismissed, dismissEverywhere, onDismissed } from "../services/dismissed";
@@ -51,7 +51,7 @@ export function previewAgentSeed(now = demoNow()): { events: AgentEvent[]; perms
   return {
     cost: 1.84,
     events: [
-      { event: "prompt", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 18 * min, win: 11 },
+      { event: "prompt", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 18 * min, win: 11, title: "Calmer panel animations" },
       { event: "pre", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 16 * min, act: "edit" },
       { event: "notify", agent: "claude", project: "Deskbud", session: "cl-wait", ts: now - 4 * min - 8000, message: "Allow edit to panel.ts?", win: 11 },
       { event: "prompt", agent: "codex", project: "atlas-api", session: "cx-stuck", ts: now - 22 * min, win: 12 },
@@ -59,7 +59,7 @@ export function previewAgentSeed(now = demoNow()): { events: AgentEvent[]; perms
       { event: "prompt", agent: "cursor", project: "notes-app", session: "cu-fin", ts: now - 9 * min, win: 13 },
       { event: "stop", agent: "cursor", project: "notes-app", session: "cu-fin", ts: now - 3 * min - 12000, message: "Shipped the notes filter", win: 13 },
       { event: "prompt", agent: "claude", project: "Deskbud", session: "cl-done", ts: now - 40 * min },
-      { event: "stop", agent: "claude", project: "Deskbud", session: "cl-done", ts: now - 26 * min },
+      { event: "stop", agent: "claude", project: "Deskbud", session: "cl-done", ts: now - 26 * min, title: "Memory use with and without the AI helpers" },
       { event: "allow", agent: "claude", project: "Deskbud", session: "cl-done", ts: now - 38 * min },
       { event: "deny", agent: "codex", project: "atlas-api", session: "cx-stuck", ts: now - 50 * min },
       { event: "prompt", agent: "codex", project: "atlas-api", session: "cx-old", ts: now - 70 * min },
@@ -110,12 +110,13 @@ function rowHtml(r: AttentionRow) {
   const dismiss = r.state !== "waiting" || !r.permId
     ? `<button class="mini ag-dismiss" data-act="x" data-key="${esc(r.key)}" title="Dismiss" aria-label="Dismiss">${icon("x")}</button>`
     : "";
-  const line = [agentLabel(r.agent), STATE[r.state], r.request ? "" : r.context].filter(Boolean).map(esc).join(" · ");
+  const name = r.title || r.project || "Untitled workspace";
+  const line = [r.title ? r.project : "", agentLabel(r.agent), STATE[r.state], r.request ? "" : r.context].filter(Boolean).map(esc).join(" · ");
   return `<article class="ag-row${r.request ? " asks" : ""}" tabindex="-1" data-key="${esc(r.key)}" data-state="${r.state}">
     <div class="ag-main">
       <div class="ag-top">
         <i class="ag-dot" aria-hidden="true"></i>
-        <b class="ag-proj" title="${esc(r.project)}">${esc(r.project || "Untitled workspace")}</b>
+        <b class="ag-proj" title="${esc(name)}">${esc(name)}</b>
         <time class="ag-wait" data-since="${r.since}"${r.state === "finished" ? " data-ago" : ""}></time>
       </div>
       <p class="ag-ctx" title="${line}">${line}</p>
@@ -123,7 +124,7 @@ function rowHtml(r: AttentionRow) {
     </div>
     <div class="ag-acts">
       ${answerHtml(r, "btn", "ag")}
-      <button class="btn ag-go" data-act="go" data-win="${r.win}" data-project="${esc(r.project)}" data-agent="${r.agent}">Go to it</button>
+      <button class="btn ag-go" data-act="go" data-win="${r.win}" data-project="${esc(r.project)}" data-agent="${r.agent}" data-host="${esc(r.host)}" data-title="${esc(r.title)}">Go to it</button>
       ${dismiss}
     </div>
   </article>`;
@@ -289,10 +290,10 @@ function bindRows(body: HTMLElement, o: AgentDeskOpts, repaint: () => void) {
   body.querySelectorAll<HTMLButtonElement>(".ag-go").forEach((b) => {
     b.onclick = async () => {
       const project = b.dataset.project ?? "";
-      const exe = await invoke<string | null>("agent_focus", {
-        win: Number(b.dataset.win) || 0, project, agent: b.dataset.agent ?? "claude",
+      const went = await invoke<Went | null>("agent_focus", {
+        win: Number(b.dataset.win) || 0, project, agent: b.dataset.agent ?? "claude", host: b.dataset.host ?? "",
       }).catch(() => null);
-      o.toast(wentTo(exe, project));
+      o.toast(wentTo(went, b.dataset.title || project));
     };
   });
   body.querySelectorAll<HTMLButtonElement>(".ag-allow, .ag-deny").forEach((b) => {
