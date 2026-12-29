@@ -115,13 +115,13 @@ export class Buddy {
   /** A bubble with buttons is up (App updates, a reminder…): the bubble rides on his head, so he
    *  doesn't set off anywhere until it's answered, or the buttons slide away from under your cursor.
    *  Unlike `held` he still reacts, gets dragged and falls; he just doesn't go places. */
-  private stayPutOn = false;
+  private stayFor = new Set<"bubble" | "agents">(); // (or the agents list is open: the same goes for it)
   private static readonly MOVES = new Set(["walk", "jumpTo", "peek", "pounce", "nudge", "rocket", "dvd", "zoomies", "ninja"]);
   /** showing off: with less motion, only when you ask for it yourself (forced) */
   private static readonly SHOWY = new Set(["dance", "rocket", "dvd", "zoomies", "ninja", "headspin", "fireworks"]);
-  get stayingPut() { return this.stayPutOn; }
-  stayPut(on: boolean) {
-    this.stayPutOn = on;
+  get stayingPut() { return this.stayFor.size > 0; }
+  stayPut(on: boolean, who: "bubble" | "agents" = "bubble") {
+    if (on) this.stayFor.add(who); else this.stayFor.delete(who);
     if (on && ["walk", "run", "peek"].includes(this.actionName)) this.stop(); // stop where he is (a jump lands first)
   }
   silent = false;           // play reactions without their speech bubble
@@ -186,7 +186,7 @@ export class Buddy {
     const f = this.registry[name];
     if (!f) return Promise.resolve(false);
     if (this.held && name !== "menuHold") return Promise.resolve(false);
-    if (this.stayPutOn && Buddy.MOVES.has(name)) return Promise.resolve(false);
+    if (this.stayingPut && Buddy.MOVES.has(name)) return Promise.resolve(false);
     if (!opts.force && Buddy.SHOWY.has(name) && still()) return Promise.resolve(false);
     const a = f(args);
     a.name ||= name;

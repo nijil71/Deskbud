@@ -788,12 +788,14 @@ pub fn inbox_cli(args: &[String]) -> i32 {
 /// The buddy answered a question from his inbox ("yes", "no", "dismiss", or "answers:{…}" to Claude's
 /// own questions).
 #[tauri::command]
-fn inbox_answer(id: String, answer: String) -> Result<(), String> {
+fn inbox_answer(app: AppHandle, id: String, answer: String) -> Result<(), String> {
     if !matches!(answer.as_str(), "yes" | "no" | "dismiss") && !answer.starts_with("answers:{") {
         return Err("bad answer".into());
     }
     inbox::answer(&id, &answer)?;
     notify::answered_at_desk(&id, &answer);
+    // answered in My day or the agents list: his bubble about it comes down too
+    let _ = app.emit("inbox-answered", &id);
     Ok(())
 }
 
