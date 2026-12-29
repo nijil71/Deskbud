@@ -17,6 +17,9 @@ use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, Global
 use windows::Win32::System::Power::{
     GetSystemPowerStatus, SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SYSTEM_POWER_STATUS,
 };
+use windows::Win32::System::RemoteDesktop::{
+    WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
+};
 use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, OpenInputDesktop, SwitchDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_SWITCHDESKTOP,
 };
@@ -79,8 +82,28 @@ pub fn your_idle_ms() -> u64 {
     }
 }
 
-/// True when the workstation is locked (input desktop isn't switchable to).
+/// Windows' own word on whether this session is locked. None: it wouldn't say.
+fn session_locked() -> Option<bool> {
+    unsafe {
+        let (mut p, mut n) = (windows::core::PWSTR::null(), 0u32);
+        WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut p, &mut n).ok()?;
+        if p.is_null() {
+            return None;
+        }
+        let info = (n as usize >= std::mem::size_of::<WTSINFOEXW>()).then(|| std::ptr::read_unaligned(p.0 as *const WTSINFOEXW));
+        WTSFreeMemory(p.0 as _);
+        let info = info.filter(|i| i.Level == 1)?;
+        Some(info.Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32)
+    }
+}
+
+/// True when the PC is locked, or Windows has another desktop up (its own "allow this app?" question).
+/// The desktop alone doesn't tell: behind the lock screen's picture yours is still the one with the input,
+/// so he thought you were at the desk until you'd been idle for two minutes.
 pub fn is_locked() -> bool {
+    if session_locked() == Some(true) {
+        return true;
+    }
     unsafe {
         match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_SWITCHDESKTOP) {
             Ok(h) => {
