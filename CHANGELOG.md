@@ -66,6 +66,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Answer a request in My day or the agents list, and his bubble about it closes. Before, it stayed up, and your next click on it went to the request you'd already answered.
 - He stands still while the agents list is open, and nothing in it moves while your pointer is on it. Before, he walked and hopped with it, and the buttons slid away as you clicked.
 - He knows right away when you lock the PC. Behind the lock screen's picture he thought you were still there for two more minutes, so what Claude asked just then never reached your phone.
+- "Send this to my phone" goes to your phone, even if you have a folder with "phone" in its name.
 - His windows load and call only what they need, so a mistake in one can't reach your files or your phone.
 - The right-click menu had empty spots in the middle of its list. It's one list now, two to a row, and a bit shorter.
 - After More… in the right-click menu there was no way back to the short list. Less, at the end of the list, puts it away again.

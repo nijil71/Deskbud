@@ -367,9 +367,9 @@ fn step_with(text: &str, these: &[&str], the_words: &[&str]) -> Option<Step> {
             let to_end = app.unwrap_or(end);
             if i < to_end {
                 if !is(i, &["to"]) || !(1..=5).contains(&(to_end - i - 1)) { return None }
-                // ("to Documents" is a place, not a person)
+                // ("to Documents" is a place, not a person; "my phone" is yours, even with a folder called Phone backup)
                 let to = words(i + 1, to_end);
-                if filejobs::is_folder(&to) { return None }
+                if !super::people::is_you(&to) && filejobs::is_folder(&to) { return None }
                 slots.push(("to".into(), to));
             }
             if let Some(k) = app { slots.push(("app".into(), words(k + 1, end))) } else if verb.ends_with("mail") { slots.push(("app".into(), "email".into())) }
@@ -836,6 +836,23 @@ mod tests {
         ] { assert_eq!(f(t).as_deref(), Some(w), "{t}") }
         for t in ["copy this", "delete this line", "remove this from the list", "send this message to anna", "move this window to the left screen", "open this in chrome", "print this page", "send anna this", "put this on hold for now and then call me", "copy this to the clipboard", "share this screen", "send this week's report to anna", "email anna", "move these to taxes and email them to anna", "delete the selected text", "delete these slides", "copy this text to notepad", ""] { assert_eq!(f(t), None, "{t}") }
         crate::odd::each("this_step", &|t: &str| { let _ = this_step(t); let _ = this_step(&format!("send this to {t}")); let _ = this_step(&format!("move these {t}")); });
+    }
+    /// With a real folder that has "phone" in its name, "my phone" is still your phone.
+    #[test]
+    fn my_phone_is_not_a_folder() {
+        let d = PathBuf::from(super::super::doer::user_folder("Desktop")).join(format!("deskbud phone backup {}", std::process::id()));
+        struct Gone(PathBuf);
+        impl Drop for Gone { fn drop(&mut self) { let _ = std::fs::remove_dir(&self.0); filejobs::new_names(); } }
+        let _gone = Gone(d.clone());
+        std::fs::create_dir_all(&d).unwrap();
+        filejobs::new_names();
+        assert!(filejobs::is_folder("my phone"));
+        let to = |s: Step| s.slot("to").to_string();
+        assert_eq!(this_step("send this to my phone").map(to).as_deref(), Some("my phone"));
+        assert_eq!(this_step("send these photos to phone").map(to).as_deref(), Some("phone"));
+        assert!(matches!(&nexts("and send them to my phone").unwrap()[..], [Next::With(s)] if super::super::people::to_me(s)));
+        // (a folder you name in full is still a place)
+        assert!(this_step("send this to phone backup").is_none());
     }
     #[test]
     fn several_jobs_in_one_sentence() {

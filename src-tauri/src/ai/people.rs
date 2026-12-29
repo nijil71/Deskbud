@@ -825,7 +825,11 @@ fn file_label(p: &Path) -> String {
 
 /// "Send me the invoice": to you, not to someone called Me.
 pub fn to_me(s: &Step) -> bool {
-    s.intent == "share" && ["me", "myself", "my phone", "phone", "the phone", "telegram", "my telegram", "me on telegram"].contains(&plain(s.slot("to")).as_str())
+    s.intent == "share" && is_you(s.slot("to"))
+}
+/// "Me", "my phone": you, whatever your folders are called.
+pub fn is_you(to: &str) -> bool {
+    ["me", "myself", "my phone", "phone", "the phone", "telegram", "my telegram", "me on telegram"].contains(&plain(to).as_str())
 }
 /// Your own files, to your phone: the chat you linked in Telegram, and nowhere else.
 /// `quiet`: you asked from there, so the file is the answer.
