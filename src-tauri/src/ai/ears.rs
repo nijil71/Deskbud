@@ -5,7 +5,8 @@
 //! Built like Siri's voice trigger, in stages, each one only awake when the one before says so:
 //!   1. a tiny voice detector (Silero, 0.6 MB): is anyone speaking at all?
 //!   2. a fast recogniser (Moonshine) on the last two seconds: is he being called? (callname.rs)
-//!   3. then each request goes to an accurate one (Parakeet).
+//!   3. then each request goes to an accurate one (Parakeet). A long request
+//!      leaves it hundreds of MB bigger for good: when you're done with him it's loaded afresh.
 //! Called once, he stays: what you say next is for him too, until it's been quiet for a while.
 //!
 //! Sound stays in memory (the last few seconds) and is never written to disk, logged or sent.
@@ -48,6 +49,13 @@ const EARLY_MOST: f32 = 12.0;
 const SOFT: f32 = 10.0;
 /// Called, and nothing said: he goes after this long.
 const WAIT: f32 = 7.0;
+/// After a request longer than this (seconds) the accurate recogniser keeps over 100 MB it no longer
+/// needs, after half a minute of talk 400 MB…
+const LONG: f32 = 10.0;
+/// …so it's loaded afresh, this long after he was last wanted. Other talk and noise in the room don't
+/// put it off: there may be no end to them. (Leaving it out until somebody speaks
+/// would save far more, but the first request then waits up to 6 s on a busy PC.)
+const REST: Duration = Duration::from_secs(30);
 /// After he's done something, how long he stays for the next.
 const STAY: f32 = 9.0;
 
@@ -173,11 +181,64 @@ enum Mode {
     Held(bool),
 }
 
+/// The accurate recogniser: there, or being loaded afresh.
+struct Good {
+    lib: &'static Lib,
+    now: Option<Asr<'static>>,
+    coming: Option<std::thread::JoinHandle<Result<Asr<'static>, String>>>,
+    /// when he was last listening to a request
+    used: Instant,
+    /// the longest it has read since it was loaded, in samples: what its size comes from
+    longest: usize,
+    /// it was waited for: what was said meanwhile is still to be heard
+    late: bool,
+}
+
+impl Good {
+    fn load(lib: &'static Lib) -> Result<Asr<'static>, String> {
+        let m = lib.parakeet(&dir().join("good"), 2)?;
+        m.text(&vec![0.0; RATE]); // the first use of a model is slow: get it over with
+        Ok(m)
+    }
+    /// Somebody is speaking: it's needed in a second or two.
+    fn soon(&mut self) {
+        if self.now.is_none() && self.coming.is_none() {
+            let lib = self.lib;
+            self.longest = 0;
+            self.coming = Some(std::thread::spawn(move || Self::load(lib)));
+        }
+    }
+    /// It, waiting for it if it's still on its way (the microphone goes on meanwhile). None: it
+    /// didn't load this time, say for lack of memory.
+    fn get(&mut self) -> Option<&Asr<'static>> {
+        self.soon();
+        self.late |= self.coming.as_ref().is_some_and(|c| !c.is_finished());
+        self.arrive();
+        self.now.as_ref()
+    }
+    /// Take it in (waiting for it, if need be).
+    fn arrive(&mut self) {
+        if let Some(c) = self.coming.take() {
+            self.now = c.join().ok().and_then(Result::ok);
+        }
+    }
+    /// The old one goes first: a PC short of memory has no room for two.
+    fn rest(&mut self, after: Duration) {
+        if self.coming.as_ref().is_some_and(|c| c.is_finished()) {
+            self.arrive();
+        }
+        if self.now.is_some() && self.longest > n(LONG) && self.used.elapsed() >= after {
+            self.now = None;
+            self.soon();
+        }
+    }
+}
+
 /// Everything the helper knows. Positions count samples since it started.
 struct Ears<'a> {
     vad: Vad<'a>,
     fast: Asr<'a>,
-    good: Asr<'a>,
+    good: Good,
     say: Box<dyn Fn(Value) + 'a>,
     /// what's on the Start menu, as words: ["google", "chrome"]
     apps: Vec<Vec<String>>,
@@ -238,12 +299,12 @@ fn median(mut v: Vec<f32>, at: f32) -> f32 {
 }
 
 impl<'a> Ears<'a> {
-    fn new(lib: &'a Lib, say: impl Fn(Value) + 'a) -> Result<Ears<'a>, String> {
+    fn new(lib: &'static Lib, say: impl Fn(Value) + 'a) -> Result<Ears<'a>, String> {
         let d = dir();
         let e = Ears {
             vad: lib.vad(&d.join("silero_vad.onnx"))?,
             fast: lib.moonshine(&d.join("fast"), 1)?,
-            good: lib.parakeet(&d.join("good"), 2)?,
+            good: Good { lib, now: Some(Good::load(lib)?), coming: None, used: Instant::now(), longest: 0, late: false },
             say: Box::new(say),
             apps: super::agent::start_apps().iter().map(|(n, _)| plain(n).split(' ').map(str::to_string).collect()).collect(),
             buf: Vec::with_capacity(RATE * 50),
@@ -274,8 +335,28 @@ impl<'a> Ears<'a> {
             early: None,
         };
         // the first use of a model is slow: get it over with
-        let _ = (e.fast.text(&vec![0.0; RATE]), e.good.text(&vec![0.0; RATE]));
+        e.fast.text(&vec![0.0; RATE]);
         Ok(e)
+    }
+
+    /// What the accurate recogniser makes of it (the fast one, if that can't be loaded).
+    fn read(&mut self, v: &[f32]) -> String {
+        match self.good.get() {
+            Some(g) => {
+                let t = g.text(v);
+                self.good.longest = self.good.longest.max(v.len());
+                t
+            }
+            None => self.fast.text(v),
+        }
+    }
+    /// He hasn't been wanted for a while: time to make the accurate recogniser small again.
+    fn rest(&mut self, after: Duration) {
+        if self.mode != Mode::Waiting {
+            self.good.used = Instant::now();
+        } else if self.onset.is_none() {
+            self.good.rest(after);
+        }
     }
 
     /// Samples from one position to another, brought to a steady loudness (people sit far away).
@@ -328,8 +409,15 @@ impl<'a> Ears<'a> {
         self.vad.reset();
     }
 
-    /// Take in what the microphone brought and act on it.
+    /// What the microphone brought. After a wait for the accurate recogniser that's seconds of talk:
+    /// taken in small steps, as it was said, or "Buddy, pause" is over before he has looked at it.
     fn hear(&mut self, audio: &[f32]) {
+        let step = if std::mem::take(&mut self.good.late) { n(0.1) } else { audio.len().max(1) };
+        audio.chunks(step).for_each(|a| self.take(a));
+    }
+
+    /// Take it in and act on it.
+    fn take(&mut self, audio: &[f32]) {
         self.buf.extend_from_slice(audio);
         let mut level = 0.0f32;
         while self.fed + FRAME <= self.base + self.buf.len() {
@@ -344,6 +432,7 @@ impl<'a> Ears<'a> {
             // once he knows your voice's level, a video across the room doesn't keep a request open
             let yours = self.mode != Mode::Here || db > self.you - 16.0;
             if speaking && yours {
+                self.good.soon();
                 if self.onset.is_none() {
                     // it notices a little late
                     self.onset = Some(self.fed.saturating_sub(n(0.4)).max(self.done_to).max(self.base));
@@ -390,12 +479,8 @@ impl<'a> Ears<'a> {
             if self.fed - from >= n(0.35) {
                 let clip = self.clip(from, self.fed);
                 let whole = from == on;
-                let called = |t: &str| {
-                    let order = || whole && callname::misheard(t).is_some_and(|o| super::voice::known(&o) || self.has_app(&o));
-                    callname::find(t, whole, ended).map(|c| c.hey).or_else(|| order().then_some(false))
-                };
                 let t = self.fast.text(&clip);
-                let mut hey = called(&t);
+                let mut hey = self.called_in(&t, whole, ended);
                 look(&t, "fast");
                 // The fast one writes "a body" or nothing for his name with many voices. The good one
                 // costs four times as much: it's asked when that happened, and once about the start
@@ -404,9 +489,9 @@ impl<'a> Ears<'a> {
                 let start = whole && !self.twice && said > n(1.1);
                 let maybe = if whole { callname::nearly(&t) } else { callname::nearly_hey(&t) && self.fed - self.asked_good > n(GOOD_EVERY) };
                 if hey.is_none() && (maybe || start || (whole && ended && !self.twice)) {
-                    let t = self.good.text(&clip);
+                    let t = self.read(&clip);
                     look(&t, "good");
-                    hey = called(&t);
+                    hey = self.called_in(&t, whole, ended);
                     self.asked_good = self.fed;
                 }
                 self.twice |= start;
@@ -426,6 +511,12 @@ impl<'a> Ears<'a> {
         if ended {
             self.onset = None;
         }
+    }
+
+    /// Whether he's called in it, and with a "hey".
+    fn called_in(&self, t: &str, whole: bool, ended: bool) -> Option<bool> {
+        let order = || whole && callname::misheard(t).is_some_and(|o| super::voice::known(&o) || self.has_app(&o));
+        callname::find(t, whole, ended).map(|c| c.hey).or_else(|| order().then_some(false))
     }
 
     /// "open chrome", and Chrome is on this PC.
@@ -466,7 +557,8 @@ impl<'a> Ears<'a> {
             self.paused = true;
             (self.say)(json!({ "ev": "think" }));
             let t = Instant::now();
-            let text = self.good.text(&padded(slower(&self.clip(from, self.last_voice + n(0.3)), SLOWER)));
+            let clip = padded(slower(&self.clip(from, self.last_voice + n(0.3)), SLOWER));
+            let text = self.read(&clip);
             self.so_far = callname::request(&text, named);
             self.mark = text.trim_end().chars().last().filter(|c| ".?!".contains(*c)).map(String::from).unwrap_or_default();
             // something he doesn't know, and short: the other one may have heard an order he does
@@ -483,7 +575,8 @@ impl<'a> Ears<'a> {
             let secs = (self.last_voice - from) as f32 / RATE as f32 - 0.4;
             self.other.clear();
             if self.so_far.split_whitespace().count() as f32 > FAST * secs.max(0.3) && super::orders::would_act(&self.so_far) {
-                self.other = callname::request(&self.good.text(&padded(self.clip(from, self.last_voice + n(0.3)))), named);
+                let clip = padded(self.clip(from, self.last_voice + n(0.3)));
+                self.other = callname::request(&self.read(&clip), named);
             }
             self.took = t.elapsed().as_millis() as u64;
             if noise(&self.so_far) {
@@ -544,6 +637,7 @@ impl<'a> Ears<'a> {
     }
 
     fn hold(&mut self) {
+        self.good.soon();
         self.mode = Mode::Held(false);
         self.early = None;
         self.req = Some((self.fed.saturating_sub(n(0.25)).max(self.base), false));
@@ -573,7 +667,8 @@ impl<'a> Ears<'a> {
             return;
         }
         let to = self.fed;
-        let text = self.good.text(&padded(slower(&self.clip(from, to), SLOWER)));
+        let clip = padded(slower(&self.clip(from, to), SLOWER));
+        let text = self.read(&clip);
         self.early = Some((to, text));
     }
     /// Nothing was said after this: not even softly, where the voice detector hears nothing. (It goes
@@ -589,7 +684,10 @@ impl<'a> Ears<'a> {
         // a tap isn't a request, and a model given nothing makes something up
         if self.fed - from > n(0.5) {
             (self.say)(json!({ "ev": "think" }));
-            let text = self.early.take().filter(|e| self.all_by(e.0)).map(|e| e.1).unwrap_or_else(|| self.good.text(&padded(slower(&self.clip(from, self.fed), SLOWER))));
+            let text = self.early.take().filter(|e| self.all_by(e.0)).map(|e| e.1).unwrap_or_else(|| {
+                let clip = padded(slower(&self.clip(from, self.fed), SLOWER));
+                self.read(&clip)
+            });
             self.other.clear();
             self.mark = text.trim_end().chars().last().filter(|c| ".?!".contains(*c)).map(String::from).unwrap_or_default();
             self.so_far = callname::request(&text, false);
@@ -721,9 +819,9 @@ fn listen() -> Result<(), String> {
         }
         std::process::exit(0); // the app is gone (even if a model is still loading)
     });
-    let lib = Lib::open(&dir().join("bin"))?;
+    let lib: &'static Lib = Box::leak(Box::new(Lib::open(&dir().join("bin"))?));
     super::orders::start(print);
-    let mut ears = Ears::new(&lib, |mut v| {
+    let mut ears = Ears::new(lib, |mut v| {
         // what it comes to, as the small model reads it: a few milliseconds
         if v["ev"] == "heard" {
             let mut steps = super::orders::read(v["text"].as_str().unwrap_or_default());
@@ -772,6 +870,7 @@ fn listen() -> Result<(), String> {
         if !audio.is_empty() {
             ears.hear(&audio);
         }
+        ears.rest(REST);
         let want = wake || ears.mode != Mode::Waiting;
         if want && mic.is_none() {
             mic = Some(Mic::open(tx.clone()));
@@ -785,10 +884,10 @@ fn listen() -> Result<(), String> {
 /// What each sound file comes to, as the listener tells the app: its first request, if he was called.
 #[cfg(test)]
 pub(super) fn hear_files(files: &[PathBuf]) -> Vec<Option<Value>> {
-    let lib = Lib::open(&dir().join("bin")).unwrap();
+    let lib: &'static Lib = Box::leak(Box::new(Lib::open(&dir().join("bin")).unwrap()));
     super::orders::start(|_| {});
     let got = std::cell::RefCell::new(None);
-    let mut ears = Ears::new(&lib, |v| {
+    let mut ears = Ears::new(lib, |v| {
         if v["ev"] == "heard" && got.borrow().is_none() {
             *got.borrow_mut() = Some(v);
         }
@@ -853,7 +952,7 @@ mod tests {
     #[ignore]
     fn cost() {
         let a = wav(&PathBuf::from(std::env::var("EARS_WAV").unwrap()));
-        let lib = Lib::open(&dir().join("bin")).unwrap();
+        let lib: &'static Lib = Box::leak(Box::new(Lib::open(&dir().join("bin")).unwrap()));
         for good in [false, true] {
             for th in [1, 2, 4] {
                 let m = if good { lib.parakeet(&dir().join("good"), th) } else { lib.moonshine(&dir().join("fast"), th) }.unwrap();
@@ -878,10 +977,10 @@ mod tests {
         let only = std::env::var("EARS_ONLY").unwrap_or_default();
         let show = std::env::var("EARS_SHOW").is_ok();
         let truth: Value = serde_json::from_slice(&std::fs::read(root.join("truth.json")).unwrap()).unwrap();
-        let lib = Lib::open(&dir().join("bin")).unwrap();
+        let lib: &'static Lib = Box::leak(Box::new(Lib::open(&dir().join("bin")).unwrap()));
         let events = RefCell::new(Vec::<(f32, Value)>::new());
         let now = Cell::new(0.0f32);
-        let mut ears = Ears::new(&lib, |v| {
+        let mut ears = Ears::new(lib, |v| {
             if v["ev"] != "level" {
                 events.borrow_mut().push((now.get(), v));
             }
@@ -925,11 +1024,11 @@ mod tests {
     #[test]
     #[ignore]
     fn held() {
-        let lib = Lib::open(&dir().join("bin")).unwrap();
+        let lib: &'static Lib = Box::leak(Box::new(Lib::open(&dir().join("bin")).unwrap()));
         let mut files: Vec<PathBuf> = std::fs::read_dir(std::env::var("EARS_HELD").unwrap()).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
         files.sort();
         let got = RefCell::new(String::new());
-        let mut ears = Ears::new(&lib, |v| {
+        let mut ears = Ears::new(lib, |v| {
             if v["ev"] == "heard" {
                 *got.borrow_mut() = v["text"].as_str().unwrap_or_default().to_string();
             }
@@ -975,6 +1074,134 @@ mod tests {
             assert_eq!(texts[0].split(' ').count(), texts[1].split(' ').count());
         }
     }
+    /// What this process has for itself, in MB.
+    fn mine() -> u64 {
+        let q = format!("(Get-Process -Id {}).PrivateMemorySize64 / 1MB", std::process::id());
+        let o = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &q]).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().replace(',', ".").parse::<f64>().unwrap_or(0.0) as u64
+    }
+    /// The first call after the accurate recogniser was loaded afresh, and right while it is, in real
+    /// time, for each .wav in EARS_COLD: heard as well and as soon as when it never left? And its size
+    /// before and after.
+    #[test]
+    #[ignore]
+    fn after_a_rest() {
+        let lib: &'static Lib = Box::leak(Box::new(Lib::open(&dir().join("bin")).unwrap()));
+        super::super::orders::start(|_| {});
+        let mut files: Vec<PathBuf> = std::fs::read_dir(std::env::var("EARS_COLD").unwrap()).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+        files.sort();
+        let (start, got) = (Cell::new(Instant::now()), RefCell::new(Vec::<(f32, Value)>::new()));
+        let mut ears = Ears::new(lib, |v| {
+            if ["wake", "heard"].contains(&v["ev"].as_str().unwrap()) {
+                got.borrow_mut().push((start.get().elapsed().as_secs_f32(), v));
+            }
+        })
+        .unwrap();
+        let fresh = mine();
+        let long: Vec<f32> = files.iter().flat_map(|f| wav(f)).cycle().take(n(30.0)).collect();
+        ears.read(&long);
+        let grown = mine();
+        ears.good.used = Instant::now();
+        ears.rest(REST);
+        assert!(ears.good.now.is_some()); // not yet
+        ears.rest(Duration::ZERO);
+        let t = Instant::now();
+        while ears.good.now.is_none() {
+            std::thread::sleep(Duration::from_millis(20));
+            ears.rest(REST);
+        }
+        println!("SIZE fresh {fresh} MB, after 30 s of talk {grown} MB, loaded afresh {} MB (in {:.1} s)", mine(), t.elapsed().as_secs_f32());
+        ears.rest(Duration::ZERO);
+        assert!(ears.good.now.is_some()); // nothing to give back: left alone
+        for f in &files {
+            let mut a = vec![0.0; n(0.5)];
+            a.extend(wav(f));
+            let last = a.iter().rposition(|x| x.abs() > 0.02).unwrap_or(0);
+            a.truncate(last + 1);
+            a.resize(last + n(5.0), 0.0);
+            let mut texts = Vec::new();
+            for how in ["there", "afresh", "loading"] {
+                ears.mode = Mode::Waiting;
+                ears.gap();
+                ears.floor = -50.0;
+                ears.good.get();
+                if how != "there" {
+                    ears.good.longest = n(LONG) + 1;
+                    ears.rest(Duration::ZERO);
+                    assert!(ears.good.now.is_none());
+                }
+                if how == "afresh" {
+                    ears.good.arrive();
+                }
+                got.borrow_mut().clear();
+                start.set(Instant::now());
+                let mut fed = 0;
+                while fed < a.len() && !got.borrow().iter().any(|e| e.1["ev"] == "heard") {
+                    let to = n(start.get().elapsed().as_secs_f32()).min(a.len());
+                    if to < fed + RATE / 50 && to < a.len() {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
+                    ears.hear(&a[fed..to]);
+                    fed = to;
+                }
+                let end = last as f32 / RATE as f32;
+                let at = |ev: &str| got.borrow().iter().find(|e| e.1["ev"] == ev).map(|e| (e.0 - end, e.1["text"].as_str().unwrap_or_default().to_string()));
+                let (wake, heard) = (at("wake"), at("heard"));
+                println!("REST {}\t{}\t{:.1}\t{:.2}\t{:.2}\t{}", f.file_stem().unwrap().to_string_lossy(), how, end - 0.5, wake.map_or(99.0, |w| w.0), heard.as_ref().map_or(99.0, |h| h.0), heard.as_ref().map_or("-", |h| &h.1));
+                texts.push(heard.map(|h| h.1));
+                assert_eq!(texts[0], *texts.last().unwrap());
+            }
+        }
+    }
+    /// A long request (EARS_LONG, "Hey buddy, …" for 15 seconds or more), as it goes in the app: he
+    /// answers, goes back to waiting, people talk on (EARS_ROOM), and the accurate recogniser still
+    /// gives its extra memory back.
+    #[test]
+    #[ignore]
+    fn small_again() {
+        let lib: &'static Lib = Box::leak(Box::new(Lib::open(&dir().join("bin")).unwrap()));
+        super::super::orders::start(|_| {});
+        let heard = RefCell::new(None);
+        let mut ears = Ears::new(lib, |v| {
+            if v["ev"] == "heard" {
+                *heard.borrow_mut() = Some(v["text"].to_string());
+            }
+        })
+        .unwrap();
+        let mut a = vec![0.0; n(0.5)];
+        a.extend(wav(&PathBuf::from(std::env::var("EARS_LONG").unwrap())));
+        a.resize(a.len() + n(3.0), 0.0);
+        for c in a.chunks(n(0.1)) {
+            ears.hear(c);
+            ears.rest(REST);
+        }
+        println!("SMALL heard {}", heard.borrow().as_deref().unwrap_or("nothing"));
+        let grown = mine();
+        ears.again(0.0);
+        for c in vec![0.0; n(STAY + 4.0)].chunks(n(0.1)) {
+            ears.hear(c);
+            ears.rest(REST);
+        }
+        assert!(ears.mode == Mode::Waiting && ears.good.now.is_some());
+        let left = Instant::now();
+        let room = wav(&PathBuf::from(std::env::var("EARS_ROOM").unwrap()));
+        let mut fresh = None;
+        // (in real time)
+        for c in room.chunks(n(0.1)).cycle() {
+            let t = Instant::now();
+            ears.hear(c);
+            ears.rest(REST);
+            if ears.good.now.is_none() && fresh.is_none() {
+                fresh = Some(left.elapsed());
+            } else if fresh.is_some() && ears.good.now.is_some() || left.elapsed() > REST * 3 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100).saturating_sub(t.elapsed()));
+        }
+        println!("SMALL {grown} MB after the request, loaded afresh {:?} after he went, {} MB then", fresh, mine());
+        assert!(fresh.is_some_and(|f| f >= REST - Duration::from_secs(1)));
+    }
     /// What the recogniser writes for each sound file in a folder (EARS_WAVS), in heard.tsv there:
     /// its mistakes are what the small order model has to live with (ml/orders/mishear.py).
     #[test]
@@ -982,7 +1209,7 @@ mod tests {
     fn writes_down() {
         use std::io::Write;
         let root = PathBuf::from(std::env::var("EARS_WAVS").unwrap());
-        let lib = Lib::open(&dir().join("bin")).unwrap();
+        let lib: &'static Lib = Box::leak(Box::new(Lib::open(&dir().join("bin")).unwrap()));
         let asr = lib.parakeet(&dir().join("good"), 4).unwrap();
         let done = std::fs::read_to_string(root.join("heard.tsv")).unwrap_or_default().lines().count();
         let mut out = std::fs::OpenOptions::new().create(true).append(true).open(root.join("heard.tsv")).unwrap();

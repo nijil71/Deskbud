@@ -52,6 +52,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - Less memory for the AI helpers. Reading your pictures for Find kept about 40 MB more for every picture until you came back; now it stays level. Documents, for Find or Tidy, no longer load the picture reader (about 0.7 GB). And Deskbud Mind leaves memory when it hasn't been used for 10 minutes and he isn't listening, however it was started.
 - With "Hey buddy" off, he often said he didn't get what you asked about a file: Deskbud Mind was stopped before it could answer.
+- “Hey buddy” no longer stays up to 400 MB bigger after a long request: it gives that back half a minute after you're done with him.
 - The right-click menu had empty spots in the middle of its list. It's one list now, two to a row, and a bit shorter.
 - After More… in the right-click menu there was no way back to the short list. Less, at the end of the list, puts it away again.
 - At the edge of the screen his bubbles, the agent inbox and the menu were squeezed or cut off. They have the whole screen to use now, and stay on it.

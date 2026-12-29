@@ -99,6 +99,7 @@ api! {
     st_new: "SherpaOnnxCreateOfflineStream" fn(*const c_void) -> *const c_void;
     st_free: "SherpaOnnxDestroyOfflineStream" fn(*const c_void);
     st_wave: "SherpaOnnxAcceptWaveformOffline" fn(*const c_void, i32, *const f32, i32);
+    rec_free: "SherpaOnnxDestroyOfflineRecognizer" fn(*const c_void);
     decode: "SherpaOnnxDecodeOfflineStream" fn(*const c_void, *const c_void);
     json: "SherpaOnnxGetOfflineStreamResultAsJson" fn(*const c_void) -> P;
     json_free: "SherpaOnnxDestroyOfflineStreamResultJson" fn(P);
@@ -112,7 +113,7 @@ api! {
 /// The DLL and its functions. Never unloaded: its process ends with it.
 pub struct Lib(Api);
 
-/// A C string that lives as long as the process (a handful of paths, once).
+/// A C string that lives as long as the process (a handful of paths each time a model is loaded).
 fn c(s: impl AsRef<str>) -> P {
     CString::new(s.as_ref()).unwrap_or_default().into_raw()
 }
@@ -219,6 +220,13 @@ impl Lib {
 }
 
 pub struct Asr<'a> { api: &'a Api, r: *const c_void }
+// (it isn't tied to the thread that made it, and only one at a time has it)
+unsafe impl Send for Asr<'_> {}
+impl Drop for Asr<'_> {
+    fn drop(&mut self) {
+        unsafe { (self.api.rec_free)(self.r) }
+    }
+}
 impl Asr<'_> {
     /// 16 kHz mono in, the words out.
     pub fn text(&self, samples: &[f32]) -> String {
