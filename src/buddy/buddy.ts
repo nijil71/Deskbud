@@ -22,7 +22,7 @@ export interface SayOpts {
   /** One without `fn` only closes the bubble. The × does that already, so it's drawn only when it is the
    *  one thing to press ("Got it", primary).
    *  `num`: 1–9 picks it while the bubble has the keyboard. For choices only, never for allowing something. */
-  buttons?: { label: string; fn?: () => void; primary?: boolean; num?: number }[];
+  buttons?: { label: string; fn?: () => void; primary?: boolean; num?: number; answer?: "yes" | "no" }[];
   /** You closed it with the × without choosing: what that means here (never the risky answer). */
   onClose?: () => void;
   html?: boolean;

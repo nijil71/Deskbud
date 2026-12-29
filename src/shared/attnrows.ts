@@ -2,6 +2,7 @@
 // (panel/agentdesk.ts): what a permission request shows, and redrawing without pulling a button out
 // from under your pointer or the keyboard.
 import { mayAllow, type AttentionRow } from "../services/agents.ts";
+import { icon } from "./icons.ts";
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -17,7 +18,7 @@ export function aboutHtml(r: AttentionRow, lineCls = ""): string {
 /** Allow (only next to the whole request, and never the highlighted one) and Deny. */
 export function answerHtml(r: AttentionRow, cls: string, prefix: string): string {
   if (!r.permId || !r.request) return "";
-  const b = (act: string, label: string) => `<button type="button" class="${cls} ${prefix}-${act}" data-act="${act}" data-id="${esc(r.permId!)}">${label}</button>`;
+  const b = (act: string, label: string) => `<button type="button" class="${cls} ${prefix}-${act} ans-${act === "allow" ? "yes" : "no"}" data-act="${act}" data-id="${esc(r.permId!)}">${icon(act === "allow" ? "check" : "x")}${label}</button>`;
   return (mayAllow(r) ? b("allow", "Allow") : "") + b("deny", "Deny");
 }
 

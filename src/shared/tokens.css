@@ -17,6 +17,12 @@
   --t-red-ink: #c4272d;     /* red text: 4.5:1 on paper */
   --t-amber: #f2a33a;       /* getting close (plan usage) */
 
+  /* Allow and Deny, under the pointer or the keyboard only: at rest they're grey, so neither pulls you.
+     A blue-leaning green and an orange-leaning red stay apart longest for red-green colour blindness;
+     the tick and the cross say it without colour. Text on them is 5:1 or more. */
+  --yes-bg: #ccf3ea; --yes-ink: #0b6a5c;
+  --no-bg: #ffdcd3; --no-ink: #b32c11;
+
   /* type: five steps. Everything else is a rounding error that made the panel feel unplanned. */
   --fs-1: 10.5px;           /* captions, badges, hints under tiles */
   --fs-2: 11.5px;           /* secondary rows, chips, buttons in bubbles */
@@ -39,5 +45,12 @@
     0 8px 20px rgba(28, 25, 23, 0.10),
     0 18px 40px rgba(28, 25, 23, 0.08);
 }
+@media (prefers-color-scheme: dark) {
+  :root { --yes-bg: #145750; --yes-ink: #adf0dd; --no-bg: #6e2920; --no-ink: #fbd3cb; }
+}
+/* (the class twice: it has to win over each surface's own button:hover) */
+button.ans-yes.ans-yes:is(:hover, :focus-visible) { background: var(--yes-bg); color: var(--yes-ink); border-color: color-mix(in srgb, var(--yes-ink) 35%, transparent); }
+button.ans-no.ans-no:is(:hover, :focus-visible) { background: var(--no-bg); color: var(--no-ink); border-color: color-mix(in srgb, var(--no-ink) 35%, transparent); }
+.ans-yes .i, .ans-no .i { width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px; stroke-width: 2.4; }
 /* These are the light colours. In dark mode (Settings > Basics > Colours: Match Windows) the panel (panel.css) and his menu and bubbles (style.css)
    both switch, to the same dark ones. */

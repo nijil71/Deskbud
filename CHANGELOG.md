@@ -57,6 +57,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - One bad file doesn't take him down with it. That job stops and says so, he carries on, and `%LOCALAPPDATA%\Deskbud\crash.log` notes where in the code it happened.
 - If starting takes too long he says so and offers to try again, instead of staying invisible. Your calendar or the agents list can't hold him up.
 - Notes and settings are backed up every hour he runs, not only when he starts.
+- Settings: buttons no longer stick to the field above them (Clear the diary, Back to the usual menu and others), and lines no longer touch the text above.
+- Allow and Deny have a tick and a cross, and turn soft green or red under your pointer or the keyboard. At rest both stay grey.
 - His windows load and call only what they need, so a mistake in one can't reach your files or your phone.
 - The right-click menu had empty spots in the middle of its list. It's one list now, two to a row, and a bit shorter.
 - After More… in the right-click menu there was no way back to the short list. Less, at the end of the list, puts it away again.

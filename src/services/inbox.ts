@@ -176,8 +176,8 @@ export async function setupInbox(c: Ctx) {
       const cut = it.cut ? `<small class="perm-cut">Too long to show in full. Check it in the terminal.</small>` : "";
       // no button is the highlighted default: allowing should be a choice you read, not a reflex
       const buttons = [
-        ...(it.cut ? [] : [{ label: "Allow", fn: () => decide(it, true) }]),
-        { label: "Deny", fn: () => decide(it, false) },
+        ...(it.cut ? [] : [{ label: "Allow", answer: "yes" as const, fn: () => decide(it, true) }]),
+        { label: "Deny", answer: "no" as const, fn: () => decide(it, false) },
         { label: "In terminal", fn: () => answer(it, "dismiss") },
       ];
       c.ui.say(`🔐 ${who} wants to use <b>${esc(it.tool ?? "a tool")}</b>${where}${detail}${preview}${cut}`, { onClose: () => answer(it, "dismiss"), html: true, ms: 0, key: key(it.id), prio: PRIO.ask, buttons });
