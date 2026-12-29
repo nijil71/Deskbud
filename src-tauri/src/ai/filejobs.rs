@@ -6,7 +6,7 @@ use super::orders::Step;
 use super::tasks::{yes_or_no, Act, Did};
 use super::{control, doer};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use crate::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Debug, Clone)]
@@ -26,9 +26,9 @@ pub fn note(p: &Path) {
 }
 /// Tests that do real jobs take turns: LAST is one for all of them, so "move it" would take another's file.
 #[cfg(test)]
-pub fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+pub fn one_at_a_time() -> crate::sync::MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
-    TURN.lock().unwrap_or_else(|e| e.into_inner())
+    TURN.lock().unwrap()
 }
 pub fn last() -> Option<PathBuf> {
     LAST.lock().unwrap().clone().filter(|l| l.0.elapsed() < Duration::from_secs(180) && l.1.exists()).map(|l| l.1)
@@ -290,7 +290,7 @@ pub fn is_folder(name: &str) -> bool {
     n.as_ref().is_some_and(|n| n.1.iter().any(|x| is_called(x, &p)))
 }
 /// The names of your folders, for a few seconds.
-static NAMES: std::sync::Mutex<Option<(std::time::Instant, std::collections::HashSet<String>)>> = std::sync::Mutex::new(None);
+static NAMES: crate::sync::Mutex<Option<(std::time::Instant, std::collections::HashSet<String>)>> = crate::sync::Mutex::new(None);
 /// There's a new folder: look again.
 pub fn new_names() {
     *NAMES.lock().unwrap() = None;

@@ -455,7 +455,7 @@ pub enum Did {
 }
 
 /// When he last typed, and in which window: "undo that" means there.
-static TYPED: std::sync::Mutex<Option<Typed>> = std::sync::Mutex::new(None);
+static TYPED: crate::sync::Mutex<Option<Typed>> = crate::sync::Mutex::new(None);
 #[derive(Clone, Default)]
 struct Typed {
     at: Option<Instant>,
@@ -484,7 +484,7 @@ fn now_typed(h: isize, text: String, mark: Option<char>, on: bool) {
     *t = Some(Typed { at: Some(Instant::now()), hwnd: h, text, before, mark, on, claude });
 }
 /// How you ended what you just said (the recogniser hears it): for what comes after it.
-static MARK: std::sync::Mutex<Option<char>> = std::sync::Mutex::new(None);
+static MARK: crate::sync::Mutex<Option<char>> = crate::sync::Mutex::new(None);
 pub fn heard_mark(c: Option<char>) {
     *MARK.lock().unwrap() = c;
 }

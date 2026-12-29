@@ -11,7 +11,8 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Sender};
-use std::sync::{Mutex, OnceLock};
+use crate::sync::Mutex;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// The task was asked by voice: he shows the steps and asks on the PC, nothing goes to the phone.

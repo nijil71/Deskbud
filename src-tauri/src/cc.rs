@@ -510,16 +510,14 @@ pub(crate) fn perm_hook_for(input: &str, agent: &str) {
     if !crate::inbox::buddy_running() {
         return;
     }
-    let id = format!("p{:x}{:04x}", now_ms(), std::process::id() & 0xffff);
+    let id = crate::reply::new_id("p");
     let req = perm_request_for(input, &id, now_ms(), agent);
-    if crate::inbox::post(&req).is_err() {
-        return;
-    }
+    let Some(w) = crate::inbox::ask(&req) else { return };
     append_event(&json!({
         "event": "perm", "id": id, "agent": agent, "project": req["project"], "session": req["session"],
         "tool": req["tool"], "detail": log_line(&req), "cut": req["cut"], "ts": req["ts"], "win": 0,
     }));
-    let got = crate::inbox::wait_answer_or_phone(&id, PERM_WAIT, PERM_PHONE_WAIT);
+    let got = crate::inbox::wait_answer_or_phone(&w, PERM_WAIT, PERM_PHONE_WAIT);
     if got.is_none() {
         let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": id, "ts": now_ms() }));
     }
@@ -538,17 +536,17 @@ pub(crate) fn cursor_perm_hook(input: &str) {
         println!("{ask}");
         return;
     }
-    let id = format!("p{:x}{:04x}", now_ms(), std::process::id() & 0xffff);
+    let id = crate::reply::new_id("p");
     let req = perm_request_for(input, &id, now_ms(), "cursor");
-    if crate::inbox::post(&req).is_err() {
+    let Some(w) = crate::inbox::ask(&req) else {
         println!("{ask}");
         return;
-    }
+    };
     append_event(&json!({
         "event": "perm", "id": id, "agent": "cursor", "project": req["project"], "session": req["session"],
         "tool": req["tool"], "detail": log_line(&req), "cut": req["cut"], "ts": req["ts"], "win": 0,
     }));
-    let got = crate::inbox::wait_answer_or_phone(&id, PERM_WAIT, PERM_PHONE_WAIT);
+    let got = crate::inbox::wait_answer_or_phone(&w, PERM_WAIT, PERM_PHONE_WAIT);
     if got.is_none() {
         let _ = crate::inbox::post(&json!({ "kind": "cancel", "id": id, "ts": now_ms() }));
     }
@@ -600,13 +598,11 @@ fn reply_hook(input: &str) {
     }
     let v: Value = serde_json::from_str(input.trim_start_matches('\u{feff}').trim()).unwrap_or(Value::Null);
     let session = v["session_id"].as_str().unwrap_or("").to_string();
-    let id = format!("r{:x}{:04x}", now_ms(), std::process::id() & 0xffff);
+    let id = crate::reply::new_id("r");
     let project = v["cwd"].as_str().map(|c| project_name(Path::new(c))).unwrap_or_default();
     let item = json!({ "kind": "reply", "id": id, "session": session, "project": project, "said": last_said(&v), "ts": now_ms() });
-    if crate::inbox::post(&item).is_err() {
-        return;
-    }
-    match crate::inbox::wait_reply(&id, REPLY_DECIDE, REPLY_WAIT) {
+    let Some(w) = crate::inbox::ask(&item) else { return };
+    match crate::inbox::wait_reply(&w, REPLY_DECIDE, REPLY_WAIT) {
         crate::inbox::Reply::Say(text) => {
             // as if you'd typed it: the buddy, "/claude" and "Claude finished" see a new prompt
             let mut prompt = json!({ "session_id": session, "prompt": text, "from_phone": true });

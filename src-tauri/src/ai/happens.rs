@@ -8,7 +8,7 @@ use crate::win;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use crate::sync::Mutex;
 
 /// Every moment there is (moments.txt has the words, ml/mind/SPEC.md the same names).
 pub const KINDS: &[&str] = &[

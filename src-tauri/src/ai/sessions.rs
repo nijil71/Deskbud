@@ -15,7 +15,7 @@ use super::screen;
 use crate::notify;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use crate::sync::Mutex;
 use std::time::Duration;
 
 /// In front of every button's data ("cs:<id>", "cs:r": look again).
@@ -432,7 +432,7 @@ pub(crate) mod tests {
     /// The whole way on the phone, and nothing that isn't a reply to it is touched.
     #[test]
     fn a_reply_goes_to_its_session_and_nothing_else_does() {
-        let _one = notify::fake::ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = notify::fake::ONE.lock().unwrap();
         notify::fake::take();
         *NOW.lock().unwrap() = vec![s(A, "One", State::Idle), s(B, "Two", State::Working)];
         let got = || std::mem::take(&mut *TYPED.lock().unwrap());

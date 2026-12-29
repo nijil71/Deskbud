@@ -8,6 +8,7 @@ mod desk;
 mod ccnow;
 mod clip;
 mod convert;
+mod crash;
 mod dl;
 mod estimate;
 mod expand;
@@ -24,6 +25,8 @@ mod mcp;
 mod media;
 mod net;
 mod notify;
+mod reply;
+mod sync;
 mod ocr;
 #[cfg(test)]
 mod odd;
@@ -49,7 +52,8 @@ mod ai;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use crate::sync::Mutex;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -446,7 +450,44 @@ fn clip_restore(st: St, text: String, index: usize) {
 // async = runs off the main thread (ShellExecute can block briefly)
 #[tauri::command]
 async fn shell_open(target: String) -> bool {
-    win::shell_open(&target)
+    may_open(&target) && win::shell_open(&target)
+}
+
+/// A pin can be anything Win+R takes, so this only refuses links that carry code or a hidden search,
+/// which are never a file, an app or a page.
+fn may_open(target: &str) -> bool {
+    let t = target.trim();
+    if t.is_empty() || t.chars().any(char::is_control) {
+        return false;
+    }
+    let kind = t.split_once(':').map(|(k, _)| k.to_ascii_lowercase()).unwrap_or_default();
+    !["javascript", "vbscript", "data", "search-ms", "search", "ms-officecmd", "ms-appinstaller", "mhtml"].contains(&kind.as_str())
+}
+
+#[cfg(test)]
+mod door_tests {
+    use super::*;
+
+    #[test]
+    fn what_opens() {
+        for t in ["https://x.y", r"C:\a b\c.txt", "msteams:", "ms-settings:display", "ms-screenclip:", "shell:Downloads", "notepad", r"\\nas\films", "spotify:track:1", "mailto:a@b.c", r"C:\search\x"] {
+            assert!(may_open(t), "{t}");
+        }
+        for t in ["", " ", "javascript:x", " JavaScript:x", "search-ms:query=x", "data:text/html,x", "ms-appinstaller:?source=x", "a\0b"] {
+            assert!(!may_open(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn small_windows_call_only_their_own() {
+        for (w, c, ok) in [
+            ("main", "shell_open", true), ("panel", "my_details", true), ("pin-3", "pin_data", true), ("studio", "capture_list", true), ("welcome", "gh_status", true),
+            ("pin-3", "shell_open", false), ("studio", "my_details", false), ("welcome", "update_install", false), ("ai-fx", "shell_open", false), ("ai-organize", "file_do", false),
+            ("studio2", "capture_list", false), ("", "shell_open", false), ("other", "clip_set", false),
+        ] {
+            assert_eq!(may_call(w, c), ok, "{w} {c}");
+        }
+    }
 }
 
 /// Which formats a dropped file can be converted to (and which engine is missing, if any).
@@ -713,6 +754,32 @@ pub fn ears_helper() {
     ai::ears::helper();
 }
 
+/// What the small windows may ask of the Rust side: only what they use, so a hole in one of them doesn't
+/// reach your files, your phone or your details. The buddy and the panel use nearly all of it.
+/// tests/windows.test.ts reads this table and checks it against what each page calls.
+const WINDOW_COMMANDS: &[(&str, &[&str])] = &[
+    ("studio", &["capture_add_bytes", "capture_clear", "capture_data", "capture_delete", "capture_list", "capture_pin", "capture_reveal", "capture_save_png", "clip_set", "clip_set_png", "ocr_boxes", "studio_drag", "studio_wallpaper"]),
+    ("welcome", &["calendar_outlook", "characters_list", "claude_hooks_set", "claude_hooks_status", "claude_present", "do_nudge", "focus_me", "get_foreground", "get_monitors", "get_taskbars", "get_windows", "gh_sign_in", "gh_status", "install_tool", "set_hitbox", "set_window_rect", "skins_list", "tg_status"]),
+    ("pin-", &["get_cursor", "get_monitors", "get_taskbars", "pin_data", "pin_save"]),
+    ("ai-fx", &[]),
+    ("ai-organize", &[]),
+];
+
+fn may_call(window: &str, command: &str) -> bool {
+    matches!(window, "main" | "panel")
+        || WINDOW_COMMANDS.iter().any(|(w, l)| if w.ends_with('-') { window.starts_with(w) } else { window == *w } && l.contains(&command))
+}
+
+fn only_its_own(all: impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'static) -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'static {
+    move |i| {
+        if may_call(i.message.webview_ref().label(), i.message.command()) {
+            return all(i);
+        }
+        i.resolver.reject("This window can't do that");
+        true
+    }
+}
+
 /// `deskbud --page/--ask …` (main.rs). Returns the exit code.
 pub fn inbox_cli(args: &[String]) -> i32 {
     inbox::cli_main(args)
@@ -772,14 +839,15 @@ fn update_can_install() -> bool {
 
 /// Download the installer for a GitHub release and check its checksum. Returns where it is.
 #[tauri::command]
-async fn update_fetch(version: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || update::fetch_release(&version)).await.map_err(|e| e.to_string())?
+async fn update_fetch(app: AppHandle, version: String) -> Result<String, String> {
+    let current = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || update::fetch_release(&version, &current)).await.map_err(|e| e.to_string())?
 }
 
 /// Run a downloaded installer, then quit so it can replace us (it starts the new version after).
 #[tauri::command]
 async fn update_install(app: AppHandle, path: String, version: String) -> Result<(), String> {
-    update::launch_fetched(&path, &version)?;
+    tauri::async_runtime::spawn_blocking(move || update::launch_fetched(&path, &version)).await.map_err(|e| e.to_string())??;
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(400));
         app.exit(0);
@@ -1897,6 +1965,7 @@ fn build_tray(app: &AppHandle, st: &Arc<Shared>) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    crash::watch();
     backup::run(); // before the store plugin reads deskbud.json
     let shared = Arc::new(Shared {
         keep: Mutex::new(KeepCfg::default()),
@@ -1927,7 +1996,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(shared.clone())
         .manage(pin::Pins::default())
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(only_its_own(tauri::generate_handler![
             focus_me,
             set_colours,
             installed_apps,
@@ -2107,7 +2176,7 @@ pub fn run() {
             set_typing,
             set_capture_hidden,
             quit
-        ])
+        ]))
         .setup(move |app| {
             let handle = app.handle().clone();
 

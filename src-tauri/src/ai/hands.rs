@@ -6,7 +6,8 @@
 //! isn't taken for you. A precision touchpad's comes without one too: then it's yours unless he's
 //! just used the mouse himself (`mine`).
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::SeqCst};
-use std::sync::{Mutex, OnceLock};
+use crate::sync::Mutex;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// ms since the first look at the clock (0: never)

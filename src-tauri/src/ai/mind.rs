@@ -14,7 +14,7 @@ use super::orders::Step;
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use crate::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 8490;
@@ -156,7 +156,7 @@ pub fn touch() {
 }
 /// Running and answering.
 pub fn is_up() -> bool {
-    SERVER.lock().map(|s| s.is_some()).unwrap_or(false) && engine::healthy(PORT)
+    SERVER.lock().unwrap().is_some() && engine::healthy(PORT)
 }
 
 fn up() -> bool {

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use crate::sync::Mutex;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -882,10 +882,8 @@ fn by_name(a: &Path, b: &Path) -> std::cmp::Ordering {
 /// Everything in `want`, for these files. An error starting with "need:" names a free tool that's missing.
 pub fn run(paths: &[String], want: &Want) -> Result<Out, String> {
     let _one = match BUSY.try_lock() {
-        Ok(g) => g,
-        // (a broken file once stopped a job halfway: that one is over)
-        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
-        Err(_) => return Err(WAIT.into()),
+        Some(g) => g,
+        None => return Err(WAIT.into()),
     };
     STOP.store(false, Ordering::SeqCst);
     let mut files: Vec<PathBuf> = paths.iter().map(PathBuf::from).filter(|p| p.exists()).collect();

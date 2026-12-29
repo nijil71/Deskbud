@@ -12,7 +12,7 @@
     "innosetup": false,
     "installer": {
         "script": [
-            "Start-Process -FilePath \"$dir\\Deskbud_2.0.0_x64-setup.exe\" -ArgumentList '/S' -Wait"
+            "Start-Process -FilePath \"$dir\\Deskbud_$($version)_x64-setup.exe\" -ArgumentList '/S' -Wait"
         ]
     },
     "uninstaller": {

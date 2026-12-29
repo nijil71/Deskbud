@@ -7,12 +7,13 @@
 //       Exit code: 0 = yes, 1 = no, 2 = no answer in time (or dismissed), 3 = Deskbud isn't running.
 //
 // Like the Claude Code hooks (cc.rs) it's plain files in %APPDATA%\com.deskbud.app, no server or
-// port: the CLI appends a line to inbox.jsonl, the running buddy tails it, and an answer comes back
-// as answers\<id>.txt. Deskbud is a windowed app, so a shell waits for it only when the output is
+// port: the CLI appends a line to inbox.jsonl, and the running buddy tails it. Only the answer doesn't
+// go through a file, since it decides what an agent may do: see reply.rs. Deskbud is a windowed app, so a shell waits for it only when the output is
 // captured: `$a = deskbud --ask "…"` (PowerShell) or `a=$(deskbud --ask "…")` (bash).
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
+use crate::reply::Wait;
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Emitter};
 
@@ -25,9 +26,6 @@ fn dir() -> PathBuf {
 }
 fn inbox_file() -> PathBuf {
     dir().join("inbox.jsonl")
-}
-fn answer_file(id: &str) -> PathBuf {
-    dir().join("answers").join(format!("{id}.txt"))
 }
 /// Present while a request was also sent to your phone (notify.rs): its hook may wait longer.
 fn phone_file(id: &str) -> PathBuf {
@@ -55,8 +53,12 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn new_id() -> String {
-    format!("{:x}{:04x}", now_ms(), std::process::id() & 0xffff)
+/// Post a question and get ready for its answer. None: it couldn't be asked.
+pub fn ask(v: &Value) -> Option<Wait> {
+    let w = crate::reply::listen(v["id"].as_str()?)?;
+    w.asking(&v.to_string());
+    post(v).ok()?;
+    Some(w)
 }
 
 /// Append one request for the buddy.
@@ -76,14 +78,14 @@ pub fn buddy_running() -> bool {
         .is_some_and(|age| age < Duration::from_secs(20))
 }
 
-/// Wait for the buddy's answer to request `id`: Some("yes" | "no" | "dismiss"), None on timeout.
-pub fn wait_answer(id: &str, timeout: Duration) -> Option<String> {
-    wait_answer_or_phone(id, timeout, timeout)
+/// Wait for the buddy's answer: Some("yes" | "no" | "dismiss"), None on timeout.
+pub fn wait_answer(w: &Wait, timeout: Duration) -> Option<String> {
+    wait_answer_or_phone(w, timeout, timeout)
 }
 
 /// Like wait_answer, but up to `phone` instead of `timeout` once the request went to your phone.
-pub fn wait_answer_or_phone(id: &str, timeout: Duration, phone: Duration) -> Option<String> {
-    let path = answer_file(id);
+pub fn wait_answer_or_phone(w: &Wait, timeout: Duration, phone: Duration) -> Option<String> {
+    let id = w.id();
     let start = Instant::now();
     let mut limit = timeout;
     let found = loop {
@@ -95,12 +97,10 @@ pub fn wait_answer_or_phone(id: &str, timeout: Duration, phone: Duration) -> Opt
             crate::agentdesk::mark_perm_closed(id);
             break None;
         }
-        if let Ok(s) = std::fs::read_to_string(&path) {
-            let _ = std::fs::remove_file(&path);
+        if let Some(s) = w.within(Duration::from_millis(200).min(limit)) {
             crate::agentdesk::mark_perm_closed(id);
-            break Some(s.trim().to_string());
+            break Some(s);
         }
-        std::thread::sleep(Duration::from_millis(200));
         if start.elapsed().as_secs() % 10 == 0 && !buddy_running() {
             crate::agentdesk::mark_perm_closed(id);
             break None; // he quit while we were waiting
@@ -110,19 +110,13 @@ pub fn wait_answer_or_phone(id: &str, timeout: Duration, phone: Duration) -> Opt
     found
 }
 
-/// The buddy answered (called from the UI).
+/// The buddy answered (called from the UI). Err: nothing waits for it any more.
 pub fn answer(id: &str, value: &str) -> Result<(), String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err("bad id".into());
     }
-    let path = answer_file(id);
-    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-    // written whole, then put in place: a waiting hook never reads half a reply
-    let tmp = path.with_extension("part");
-    std::fs::write(&tmp, value).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
     crate::agentdesk::mark_perm_closed(id);
-    Ok(())
+    crate::reply::send(id, value)
 }
 
 // ---------------------------------------------------------------- replying to Claude from your phone
@@ -165,15 +159,14 @@ pub enum Reply {
 
 /// The hook's side. Gives up after `decide` unless the buddy marked it as sent to your phone; then
 /// waits up to `max`, keeping the mark fresh so the buddy can tell it's still listening.
-pub fn wait_reply(id: &str, decide: Duration, max: Duration) -> Reply {
-    let (path, phone) = (answer_file(id), phone_file(id));
+pub fn wait_reply(w: &Wait, decide: Duration, max: Duration) -> Reply {
+    let phone = phone_file(w.id());
     let start = Instant::now();
     let mut on_phone = false;
     let mut beat = Instant::now();
     let mut checked = Instant::now();
     let out = loop {
-        if let Ok(s) = std::fs::read_to_string(&path) {
-            let _ = std::fs::remove_file(&path);
+        if let Some(s) = w.within(Duration::from_millis(200)) {
             break match s.strip_prefix("say:") {
                 Some(t) if !t.trim().is_empty() => Reply::Say(t.trim().to_string()),
                 _ => Reply::Ended,
@@ -205,7 +198,6 @@ pub fn wait_reply(id: &str, decide: Duration, max: Duration) -> Reply {
                 break Reply::Ended; // he quit while we were waiting
             }
         }
-        std::thread::sleep(Duration::from_millis(200));
     };
     let _ = std::fs::remove_file(&phone);
     out
@@ -299,16 +291,20 @@ pub fn cli_main(args: &[String]) -> i32 {
         eprintln!("Deskbud isn't running");
         return 3;
     }
-    let id = new_id();
+    let id = crate::reply::new_id("");
     let v = json!({ "kind": c.kind, "id": id, "text": c.text, "from": c.from, "yes": c.yes, "no": c.no, "ts": now_ms() });
-    if let Err(e) = post(&v) {
-        eprintln!("couldn't reach Deskbud: {e}");
-        return 3;
-    }
     if c.kind == "page" {
+        if let Err(e) = post(&v) {
+            eprintln!("couldn't reach Deskbud: {e}");
+            return 3;
+        }
         return 0;
     }
-    let got = wait_answer(&id, Duration::from_secs(c.timeout));
+    let Some(w) = ask(&v) else {
+        eprintln!("couldn't reach Deskbud");
+        return 3;
+    };
+    let got = wait_answer(&w, Duration::from_secs(c.timeout));
     if got.is_none() {
         let _ = post(&json!({ "kind": "cancel", "id": id, "ts": now_ms() })); // take the question down
     }
@@ -370,6 +366,10 @@ pub fn worker(app: AppHandle) {
             pos += done as u64;
             for l in buf.lines() {
                 if let Ok(mut v) = serde_json::from_str::<Value>(l) {
+                    // a second question under an id you've been shown already isn't the same one
+                    if v["kind"] != "cancel" && v["id"].as_str().is_some_and(|id| !crate::reply::heard(id, l)) {
+                        continue;
+                    }
                     // away: also to your phone (marks it `phone`, so the buddy holds it for you)
                     crate::notify::inbox_item(&mut v);
                     // a reply wait is for your phone only: nothing for his bubble
@@ -382,9 +382,21 @@ pub fn worker(app: AppHandle) {
     });
 }
 
+/// Tests: a question that was asked and read, waiting for its answer.
+#[cfg(test)]
+pub fn asked(id: &str) -> Wait {
+    let w = crate::reply::listen(id).unwrap();
+    w.asking("test");
+    assert!(crate::reply::heard(id, "test"));
+    w
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn new_id() -> String {
+        crate::reply::new_id("t")
+    }
     fn a(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
     }
@@ -410,9 +422,16 @@ mod tests {
     #[test]
     fn answers_round_trip_and_ids_are_checked() {
         let id = new_id();
+        let w = asked(&id);
+        // the old way in: a file next to the question
+        let _ = std::fs::create_dir_all(dir().join("answers"));
+        std::fs::write(dir().join("answers").join(format!("{id}.txt")), "yes").unwrap();
+        assert_eq!(wait_answer(&w, Duration::from_millis(500)), None, "a file is no answer");
         answer(&id, "yes").unwrap();
-        assert_eq!(wait_answer(&id, Duration::from_secs(2)).as_deref(), Some("yes"));
-        assert!(!answer_file(&id).exists(), "consumed");
+        assert_eq!(wait_answer(&w, Duration::from_secs(2)).as_deref(), Some("yes"));
+        drop(w);
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(answer(&id, "yes").is_err(), "nobody waits any more");
         assert!(answer("../evil", "yes").is_err());
         assert!(answer("", "yes").is_err());
     }
@@ -422,20 +441,21 @@ mod tests {
         // not on the phone: gives up at the short limit
         let id = new_id() + "a";
         let t = Instant::now();
-        assert_eq!(wait_answer_or_phone(&id, Duration::from_millis(300), Duration::from_secs(5)), None);
+        assert_eq!(wait_answer_or_phone(&asked(&id), Duration::from_millis(300), Duration::from_secs(5)), None);
         assert!(t.elapsed() < Duration::from_secs(2));
         // on the phone: an answer after the short limit still arrives, and the mark is cleared
         // (the wait gives up if the buddy isn't running: look alive, as he does)
         let _ = std::fs::create_dir_all(dir());
         let _ = std::fs::write(alive_file(), now_ms().to_string());
         let id = new_id() + "b";
+        let w = asked(&id);
         mark_phone(&id, true);
         let id2 = id.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(900));
             answer(&id2, "no").unwrap();
         });
-        assert_eq!(wait_answer_or_phone(&id, Duration::from_millis(300), Duration::from_secs(5)).as_deref(), Some("no"));
+        assert_eq!(wait_answer_or_phone(&w, Duration::from_millis(300), Duration::from_secs(5)).as_deref(), Some("no"));
         assert!(!phone_file(&id).exists());
     }
 
@@ -447,21 +467,23 @@ mod tests {
         // never sent to your phone: stops at the short limit
         let id = new_id() + "r1";
         let t = Instant::now();
-        assert_eq!(wait_reply(&id, short, long), Reply::Ended);
+        assert_eq!(wait_reply(&asked(&id), short, long), Reply::Ended);
         assert!(t.elapsed() < Duration::from_secs(2));
         // "skip" from the buddy: stops at once
         let id = new_id() + "r2";
+        let w = asked(&id);
         answer(&id, "skip").unwrap();
-        assert_eq!(wait_reply(&id, short, long), Reply::Ended);
+        assert_eq!(wait_reply(&w, short, long), Reply::Ended);
         // on your phone: your words come back whole, after the short limit too
         let id = new_id() + "r3";
+        let w = asked(&id);
         mark_phone(&id, true);
         let id2 = id.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(900));
             answer(&id2, "say:  run the tests\nthen push  ").unwrap();
         });
-        assert_eq!(wait_reply(&id, short, long), Reply::Say("run the tests\nthen push".into()));
+        assert_eq!(wait_reply(&w, short, long), Reply::Say("run the tests\nthen push".into()));
         assert!(!phone_file(&id).exists(), "the mark goes with it");
         // its mark taken away (Deskbud started over): stops, and doesn't bring the mark back
         let id = new_id() + "r4";
@@ -471,12 +493,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(700));
             mark_phone(&id2, false);
         });
-        assert_eq!(wait_reply(&id, short, long), Reply::Ended);
+        assert_eq!(wait_reply(&asked(&id), short, long), Reply::Ended);
         assert!(!phone_file(&id).exists());
         // nothing at all: times out
         let id = new_id() + "r5";
         mark_phone(&id, true);
-        assert_eq!(wait_reply(&id, short, Duration::from_millis(900)), Reply::TimedOut);
+        assert_eq!(wait_reply(&asked(&id), short, Duration::from_millis(900)), Reply::TimedOut);
         // the buddy tells a waiting hook from a gone one by its mark's age
         let id = new_id() + "r6";
         mark_phone(&id, true);

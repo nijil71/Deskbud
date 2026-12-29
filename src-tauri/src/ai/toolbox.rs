@@ -8,7 +8,7 @@ use super::{filejobs, mind, plugs};
 use crate::filedo::{self, Want};
 use crate::sheet;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use crate::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The files a sentence names, and the sentence with "it" or "them" in their place.

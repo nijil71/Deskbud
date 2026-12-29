@@ -46,6 +46,9 @@ features = [
   "Win32_System_Power",
   "Win32_System_RestartManager",
   "Win32_System_Console",
+  "Win32_System_Pipes",
+  "Win32_System_IO",
+  "Win32_Security",
   "Win32_System_Threading",
   "Win32_System_Com",
   "Media_Control",
@@ -109,7 +112,8 @@ debug = false
 codegen-units = 1
 lto = true
 opt-level = "z"
-panic = "abort"
+# "unwind": one bad file or odd text ends the job it's in (catch_unwind in ai/), not all of him
+panic = "unwind"
 strip = true
 
 # Built for size ("z") to keep the installer under 2 MB, except the image codecs: under "z",

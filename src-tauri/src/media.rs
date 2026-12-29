@@ -6,7 +6,7 @@
 //! from "pause for the call".
 //!
 //! Call apps themselves are never paused (some register a media session for their call audio).
-use std::sync::Mutex;
+use crate::sync::Mutex;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
     GlobalSystemMediaTransportControlsSessionManager as Mgr,

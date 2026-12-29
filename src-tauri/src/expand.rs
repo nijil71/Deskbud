@@ -12,7 +12,8 @@
 //! so you can write abbreviations in Settings without them expanding.
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use crate::sync::Mutex;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
