@@ -1176,6 +1176,8 @@ fn mind_turn(h: &Heard) -> Option<End> {
             "say" if !slot("text").is_empty() => {
                 return Some(End::Done(match super::mind::fitting(&slot("text"), &h.text) {
                     super::mind::Fits::Time => now_line(),
+                    // (never "I've sent it" when nothing was)
+                    super::mind::Fits::Claims => return Some(End::Huh(super::mind::NOTHING_YET.into())),
                     _ => slot("text"),
                 }))
             }
@@ -1388,8 +1390,8 @@ fn answered(c: Chat, r: &super::mind::Read, text: &str) -> Option<String> {
         Fits::Yes(t) => Some(t),
         Fits::Time => Some(now_line()),
         // (typed, he asks what you mean: lost)
-        Fits::No if by_hand() => None,
-        Fits::No => Some("I'm not sure how to help with that one, but I'm listening.".into()),
+        Fits::No | Fits::Claims if by_hand() => None,
+        Fits::No | Fits::Claims => Some("I'm not sure how to help with that one, but I'm listening.".into()),
     }
 }
 

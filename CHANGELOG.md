@@ -68,6 +68,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - He stands still while the agents list is open, and nothing in it moves while your pointer is on it. Before, he walked and hopped with it, and the buttons slid away as you clicked.
 - He knows right away when you lock the PC. Behind the lock screen's picture he thought you were still there for two more minutes, so what Claude asked just then never reached your phone.
 - "Send this to my phone" goes to your phone, even if you have a folder with "phone" in its name.
+- He no longer says he did something he didn't. Asked twice to "make it a pdf", he once answered "I left it as a PDF" and had done nothing. And "did you send it?" or "what did you just do?" gets the answer from what he noted. Before, "did you send it" could click Sent.
 - His windows load and call only what they need, so a mistake in one can't reach your files or your phone.
 - **Go to it** opens the exact Claude session. Before, sessions in the Claude app only got you to the app, on whichever one was open. The list of agents now shows each session's name too.
 - The right-click menu had empty spots in the middle of its list. It's one list now, two to a row, and a bit shorter.

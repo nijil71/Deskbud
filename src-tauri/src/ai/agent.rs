@@ -3866,7 +3866,8 @@ fn mind_turn(m: &Value, text: &str, gen: u64) -> bool {
             *MIND_ASKED.lock().unwrap() = Some((text.to_string(), slot("q"), Instant::now()));
             slot("q")
         }
-        "say" if !slot("text").is_empty() => slot("text"),
+        // (never "I've sent it" when nothing was)
+        "say" if !slot("text").is_empty() => if mind::fitting(&slot("text"), text) == mind::Fits::Claims { mind::NOTHING_YET.into() } else { slot("text") },
         "remember" if !slot("name").is_empty() => {
             let mut t = slot("text");
             if t == "selection" || t.is_empty() {

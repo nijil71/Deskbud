@@ -507,7 +507,7 @@ pub fn read_or_talk(heard: &str, least: f32) -> Option<Read> {
     read_with(heard, least, true)
 }
 fn read_with(heard: &str, least: f32, talks: bool) -> Option<Read> {
-    let r = ask_from("", least, talks, || situation(heard, "")).or_else(|| plainly(heard).or_else(|| to_phone(polite(&super::callname::plain(heard)))).or_else(|| wont(heard)).map(|_| Read { lines: Vec::new(), sure: 0.0, pick: 0.0, took: Duration::ZERO }))?;
+    let r = ask_from("", least, talks, || situation(heard, "")).or_else(|| plainly(heard).or_else(|| to_phone(polite(&super::callname::plain(heard)))).or_else(|| wont(heard)).or_else(|| did_i(heard)).map(|_| Read { lines: Vec::new(), sure: 0.0, pick: 0.0, took: Duration::ZERO }))?;
     as_said(heard, r)
 }
 /// What it says back to something that isn't an order, on the screen it has just read. No facts in it can
@@ -538,17 +538,45 @@ pub enum Fits {
     Yes(String),
     /// It gives a time, which it can't know: the clock says that
     Time,
-    /// It can't help, says your words back, or tells you it did something. It only talked.
+    /// It can't help, or says your words back.
     No,
+    /// It tells you it did something, or will. It only talked.
+    Claims,
+}
+/// Said instead of a claim like that.
+pub const NOTHING_YET: &str = "I haven't done anything yet. Tell me what you'd like, in other words.";
+/// "I left it as a PDF", "I've sent it", "It's done", "I'll remind you": nothing of the kind happened.
+/// (`p`: plain. What he felt or thought is no claim: "I loved that one".)
+const WILL: &[&str] = &["open", "close", "call", "send", "delete", "set", "remind", "play", "book", "order", "message", "email", "reply", "turn", "start", "add", "move", "search", "write", "save", "print", "rename", "convert", "copy", "cancel", "schedule", "create", "update", "change", "put"];
+fn claims(p: &str) -> bool {
+    // (those that don't end in -ed)
+    const DID: &[&str] = &["left", "sent", "made", "put", "did", "done", "wrote", "written", "set", "took", "taken", "ran", "cut", "kept", "found", "shut", "hid", "hidden", "built", "gave", "given", "brought", "told", "began", "begun"];
+    const FELT: &[&str] = &["loved", "liked", "enjoyed", "wanted", "hoped", "missed", "wondered", "wished", "laughed", "guessed", "noticed", "learned", "agreed", "expected", "imagined", "used", "need", "feed", "indeed"];
+    const DONE: &[&str] = &["done", "sent", "saved", "deleted", "booked", "ordered", "converted", "moved", "renamed", "printed", "copied"];
+    let w: Vec<&str> = p.split(' ').collect();
+    let did = |x: &str| DID.contains(&x) || x.len() > 3 && x.ends_with("ed") && !FELT.contains(&x);
+    let small = |x: &str| ["just", "already", "also", "now", "have", "went", "ahead", "and"].contains(&x);
+    (0..w.len()).any(|i| {
+        let next = |mut k: usize| { while k < w.len() && k < i + 5 && small(w[k]) { k += 1 } w.get(k).copied().unwrap_or("") };
+        match w[i] {
+            "i" if w.get(i + 1) == Some(&"will") => WILL.contains(&next(i + 2)),
+            "ill" => WILL.contains(&next(i + 1)),
+            "i" | "ive" => did(next(i + 1)),
+            "its" | "theyre" => DONE.contains(&next(i + 1)),
+            _ => false,
+        }
+    }) || w[0] == "done" || ["all done", "all set", "it is done", "it has been"].iter().any(|x| p.starts_with(x))
 }
 pub fn fitting(said: &str, heard: &str) -> Fits {
     let p = super::callname::plain(said);
     let w: Vec<&str> = p.split(' ').collect();
     let refuses = ["i cant", "i cannot", "im not able", "i am not able", "im unable", "i am unable"].iter().any(|x| format!(" {p} ").contains(&format!(" {x} ")));
-    const DOES: &[&str] = &["open", "opened", "close", "closed", "call", "called", "send", "sent", "delete", "deleted", "set", "remind", "reminded", "play", "played", "book", "booked", "order", "ordered", "message", "messaged", "email", "emailed", "reply", "replied", "turn", "turned", "start", "started", "add", "added", "move", "moved", "search", "write", "wrote"];
-    let claims = w.windows(2).any(|x| ["ill", "ive"].contains(&x[0]) && DOES.contains(&x[1])) || w.windows(3).any(|x| x[0] == "i" && ["will", "have", "just"].contains(&x[1]) && DOES.contains(&x[2]));
-    if p.is_empty() || p == super::callname::plain(heard) || refuses || claims {
+    if p.is_empty() || p == super::callname::plain(heard) || refuses {
         return Fits::No;
+    }
+    // (what he did, from his own record: `did_i`)
+    if claims(&p) && !asks_what_i_did(heard) {
+        return Fits::Claims;
     }
     let low = said.to_lowercase();
     // "5:30", "at 6 pm", "10 hours left", "until midnight" (not "24 hours in a day")
@@ -627,6 +655,36 @@ pub(super) fn how_to(heard: &str) -> bool {
 fn polite(t: &str) -> &str {
     ["please ", "no ", "ok ", "okay ", "wait ", "oh ", "hey ", "buddy ", "and ", "but "].iter().fold(t, |t, l| t.strip_prefix(l).unwrap_or(t))
 }
+/// "Did you send it?", "What did you just do?", "Is it done?": about him, and never an order to send or press.
+/// ("Did you see the game" is talk.)
+fn asks_what_i_did(heard: &str) -> bool {
+    let p = super::callname::plain(heard);
+    let w: Vec<&str> = polite(&p).split(' ').filter(|x| !["just", "already", "actually", "really", "even", "now", "yet"].contains(x)).collect();
+    let act = |x: &str| {
+        let is = |x: &str| x != "play" && WILL.contains(&x);
+        is(x) || ["do", "done", "finish", "finished", "make", "made", "sent", "written", "wrote", "left", "taken"].contains(&x)
+            || x.strip_suffix("ed").is_some_and(|s| is(s) || is(&format!("{s}e")) || s.strip_suffix('i').is_some_and(|s| is(&format!("{s}y"))) || s.len() > 2 && is(&s[..s.len() - 1]))
+    };
+    match w[..] {
+        ["what", "did" | "have", "you", "do" | "done", ..] => true,
+        ["did" | "have" | "didnt" | "havent", "you", x, ..] => act(x),
+        ["is", "it" | "that", x] => act(x) || x == "ready",
+        ["are", "you", "done" | "finished", ..] => w.len() <= 5,
+        _ => false,
+    }
+}
+/// The answer to that, from what he noted: the last thing you asked, and what came of it.
+fn did_i(heard: &str) -> Option<String> {
+    if !asks_what_i_did(heard) {
+        return None;
+    }
+    let b = BEFORE.lock().unwrap();
+    let last = b.iter().rev().filter_map(|x| x.strip_prefix("you \"")?.split_once("\" > ")).find(|x| !asks_what_i_did(x.0));
+    Some(match last {
+        Some((you, came)) => format!("say | text=The last thing you asked me was “{}”. What came of it: {}.", you.replace('|', "/"), came.replace('|', "/").trim_end_matches(['.', '?', '!'])),
+        None => "say | text=I have nothing noted that I did just now. What would you like?".into(),
+    })
+}
 /// "Don't close the notes": what comes after it is something he'd do, so the answer is that he won't.
 fn wont(heard: &str) -> Option<String> {
     let p = super::callname::plain(heard);
@@ -645,6 +703,9 @@ fn to_phone(t: &str) -> Option<String> {
 /// What code knows better than the model: "don't close Teams" never closes Teams, and "how do I…" is a
 /// question first.
 fn as_said(heard: &str, r: Read) -> Option<Read> {
+    if let Some(l) = did_i(heard) {
+        return Some(Read { lines: vec![l], sure: 0.95, pick: 0.95, ..r });
+    }
     if let Some(l) = plainly(heard) {
         return Some(Read { lines: vec![l], sure: 0.95, ..r });
     }
@@ -1110,6 +1171,21 @@ mod tests {
         crate::odd::each("to_phone", &|t: &str| { let _ = to_phone(&format!("send {t} to my phone")); let _ = how_to(t); });
     }
 
+    #[test]
+    fn what_he_did_is_from_his_record() {
+        for t in ["did you do it", "Did you send it?", "did you already save my file", "have you saved my notes", "have you copied it", "have you replied to anna", "what did you just do", "what have you done", "is it done", "is it ready yet", "are you done", "ok did you delete my file", "didn't you print it"] {
+            assert!(asks_what_i_did(t), "{t}");
+        }
+        for t in ["did you see the game", "did you hear what i said", "have you played chess", "have you eaten", "did you know that", "is it raining", "is it done by hand in japan", "send it", "what do you do", "what did anna do", "are you there", "save it", "did you", ""] {
+            assert!(!asks_what_i_did(t), "{t}");
+        }
+        // never a press on "Sent", and what he says of himself isn't taken for a made-up claim
+        let r = as_said("did you send it", Read { lines: vec!["click | q=Sent".into()], sure: 0.95, pick: 0.95, took: Duration::ZERO }).unwrap();
+        let t = r.lines[0].strip_prefix(SAY).unwrap().to_string();
+        assert!(matches!(fitting(&t, "did you send it"), Fits::Yes(_)), "{t}");
+        assert!(matches!(fitting("The last thing you asked me was “x”. What came of it: i sent it.", "is it done"), Fits::Yes(_)));
+        crate::odd::each("asks_what_i_did", &|t: &str| { let _ = asks_what_i_did(&format!("did you {t}")); let _ = did_i(&format!("have you {t}")); });
+    }
     /// What round 10 really wrote (2026-12-29), and what may be said of it.
     #[test]
     fn only_what_it_can_know() {
@@ -1124,8 +1200,21 @@ mod tests {
             ("You have about 10 hours left until midnight.", "can i finish a film", Fits::Time),
             ("Be there by 6 pm.", "x", Fits::Time),
             ("I'm sorry, but I can't help with that.", "x", Fits::No),
-            ("I'll remind you tomorrow.", "x", Fits::No),
-            ("I've sent the invoices.", "x", Fits::No),
+            ("I'll remind you tomorrow.", "x", Fits::Claims),
+            ("I've sent the invoices.", "x", Fits::Claims),
+            // (live, 2026-12-29: he had done nothing)
+            ("I left it as a PDF, so do you need anything else?", "make it a pdf", Fits::Claims),
+            ("I sent it to Anna.", "x", Fits::Claims),
+            ("Okay, I just saved that for you.", "x", Fits::Claims),
+            ("I've already converted the file.", "x", Fits::Claims),
+            ("It's done!", "x", Fits::Claims),
+            ("Done. Anything else?", "x", Fits::Claims),
+            ("OK, I won't.", "x", yes("OK, I won't.")),
+            ("I loved that film too!", "x", yes("I loved that film too!")),
+            ("I need a nap as well.", "x", yes("I need a nap as well.")),
+            ("I'm excited for you!", "x", yes("I'm excited for you!")),
+            ("You're in Brave on screen 2.", "where am i", yes("You're in Brave on screen 2.")),
+            ("It's closed on Sundays.", "x", yes("It's closed on Sundays.")),
             ("I paid way too much for these shoes.", "i paid way too much for these shoes", Fits::No),
             ("", "x", Fits::No),
         ] {
