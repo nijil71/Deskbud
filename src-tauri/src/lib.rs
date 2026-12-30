@@ -59,6 +59,13 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 
+/// His version for logs and web requests. Local test builds name themselves here (scripts/release.mjs),
+/// since their Cargo version stays the same.
+pub(crate) const VERSION: &str = match option_env!("DESKBUD_TEST_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 // ------------------------------------------------------------------ shared state
 
 #[derive(Deserialize, Serialize, Clone, Debug)]

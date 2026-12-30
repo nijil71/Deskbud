@@ -51,6 +51,8 @@ cd src-tauri
 cargo test             # Rust unit tests
 ```
 
+While you work, `npm run test:rust` runs the same Rust tests with quicker settings (the `local` profile in `src-tauri/Cargo.toml`): only what changed is compiled again.
+
 To build a real installer: `npm run tauri build`. It lands in `src-tauri/target/release/bundle/`.
 
 ## How the code is organised
@@ -119,14 +121,15 @@ docs: explain how to change work hours
 ## Releasing (maintainers)
 
 1. Move the **Unreleased** items in `CHANGELOG.md` under a new version heading.
-2. Bump the version everywhere and build locally: `npm run release` (patch), `npm run release -- minor`, or `npm run release -- 2.0.0`.
-3. Commit, tag and push:
+2. Run `cargo test --release` in `src-tauri` once. Everyday local tests and `npm run release -- test` use quicker settings than the public build, so this is where the tests meet the real ones. `npm run release -- test full` makes a test installer with the real settings.
+3. Bump the version everywhere and build locally: `npm run release` (patch), `npm run release -- minor`, or `npm run release -- 2.0.0`.
+4. Commit, tag and push:
    ```powershell
    git commit -am "release: v1.0.4"
    git tag v1.0.4
    git push origin main v1.0.4
    ```
-4. The [Release workflow](.github/workflows/release.yml) builds the installers and publishes them on the [Releases page](https://github.com/nijil71/Deskbud/releases). Installed buddies offer the update within about 12 hours.
+5. The [Release workflow](.github/workflows/release.yml) builds the installers and publishes them on the [Releases page](https://github.com/nijil71/Deskbud/releases). Installed buddies offer the update within about 12 hours.
 
 `npm run release` also copies the installer into `releases/`. A buddy you built yourself on the same PC picks it up within about 2 minutes and offers a one-click update. That local shortcut is turned off in the published builds.
 

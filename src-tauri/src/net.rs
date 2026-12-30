@@ -55,7 +55,7 @@ pub fn get(url: &str, max: usize, timeout: Duration) -> Result<Vec<u8>, String> 
     let client = HttpClient::Create(&filter).map_err(|e| e.message().to_string())?;
     if let Ok(h) = client.DefaultRequestHeaders() {
         if let Ok(ua) = h.UserAgent() {
-            let _ = ua.TryParseAdd(&HSTRING::from(concat!("Deskbud/", env!("CARGO_PKG_VERSION"))));
+            let _ = ua.TryParseAdd(&HSTRING::from(format!("Deskbud/{}", crate::VERSION)));
         }
     }
     let uri = Uri::CreateUri(&HSTRING::from(url)).map_err(|_| "That doesn't look like a valid link".to_string())?;
@@ -229,7 +229,7 @@ pub fn send_with(method: &str, url: &str, headers: &[(&str, &str)], body: Option
     .map_err(e)?;
     let req = HttpRequestMessage::Create(&m, &uri).map_err(e)?;
     let hs = req.Headers().map_err(e)?;
-    let _ = hs.UserAgent().and_then(|ua| ua.TryParseAdd(&HSTRING::from(concat!("Deskbud/", env!("CARGO_PKG_VERSION")))));
+    let _ = hs.UserAgent().and_then(|ua| ua.TryParseAdd(&HSTRING::from(format!("Deskbud/{}", crate::VERSION))));
     for (k, v) in headers {
         hs.TryAppendWithoutValidation(&HSTRING::from(*k), &HSTRING::from(*v)).map_err(e)?;
     }
