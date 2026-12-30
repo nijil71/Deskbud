@@ -104,15 +104,27 @@ impl KeepCfg {
     }
 }
 
-#[derive(Default)]
-struct HitBox {
+#[derive(Clone, Copy, Debug, Deserialize)]
+struct HitRect {
     x: f64,
     y: f64,
     w: f64,
     h: f64,
+}
+
+#[derive(Default)]
+struct HitBox {
+    /// him, and each bubble, button or list beside him: what's between them stays clickable
+    rects: Vec<HitRect>,
     lock: bool, // force interactive (dragging, menu open)
     /// when the page last sent it (it resends every second). See HIT_STALE.
     at: Option<Instant>,
+}
+
+impl HitBox {
+    fn takes(&self, x: f64, y: f64) -> bool {
+        self.lock || self.rects.iter().any(|r| r.w > 0.0 && r.h > 0.0 && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h)
+    }
 }
 
 /// With Smooth movement, the main window covers his whole screen. If the page stops sending its
@@ -248,8 +260,10 @@ fn set_window_rect(app: AppHandle, x: i32, y: i32, w: i32, h: i32) -> bool {
 }
 
 #[tauri::command]
-fn set_hitbox(st: St, x: f64, y: f64, w: f64, h: f64, lock: bool) {
-    *st.hit.lock().unwrap() = HitBox { x, y, w, h, lock, at: Some(Instant::now()) };
+fn set_hitbox(st: St, x: f64, y: f64, w: f64, h: f64, lock: bool, more: Option<Vec<HitRect>>) {
+    let mut rects = more.unwrap_or_default();
+    rects.push(HitRect { x, y, w, h });
+    *st.hit.lock().unwrap() = HitBox { rects, lock, at: Some(Instant::now()) };
 }
 
 #[tauri::command]
@@ -469,6 +483,23 @@ fn may_open(target: &str) -> bool {
     }
     let kind = t.split_once(':').map(|(k, _)| k.to_ascii_lowercase()).unwrap_or_default();
     !["javascript", "vbscript", "data", "search-ms", "search", "ms-officecmd", "ms-appinstaller", "mhtml"].contains(&kind.as_str())
+}
+
+#[cfg(test)]
+mod hit_tests {
+    use super::*;
+
+    #[test]
+    fn only_him_and_his_bubble_take_clicks() {
+        let r = |x: f64, y: f64, w: f64, h: f64| HitRect { x, y, w, h };
+        let mut h = HitBox { rects: vec![r(0.0, 0.0, 100.0, 200.0), r(140.0, 20.0, 200.0, 40.0), r(500.0, 0.0, 0.0, 50.0)], ..Default::default() };
+        assert!(h.takes(50.0, 150.0) && h.takes(200.0, 30.0));
+        // the screen between them, and under the bubble, is yours
+        assert!(!h.takes(120.0, 30.0) && !h.takes(200.0, 150.0));
+        assert!(!h.takes(500.0, 10.0), "an empty box catches nothing");
+        h.lock = true;
+        assert!(h.takes(900.0, 900.0));
+    }
 }
 
 #[cfg(test)]
@@ -1719,8 +1750,7 @@ fn cursor_worker(app: AppHandle, st: Arc<Shared>) {
             let inside = {
                 let h = st.hit.lock().unwrap();
                 let fresh = h.at.is_some_and(|t| t.elapsed() < HIT_STALE);
-                fresh
-                    && (h.lock || (x as f64 >= h.x && x as f64 <= h.x + h.w && y as f64 >= h.y && y as f64 <= h.y + h.h))
+                fresh && h.takes(x as f64, y as f64)
             };
             if ignoring != Some(!inside) {
                 if let Some(w) = app.get_webview_window("main") {

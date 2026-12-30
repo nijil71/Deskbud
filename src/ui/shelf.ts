@@ -193,7 +193,7 @@ export class Shelf {
       html: true, ms: 0, key: "shelf", prio: PRIO.you, once: true, onShow: (el) => this.wireRows(el, list),
       buttons: [
         { label: "Done", primary: true },
-        { label: "Clear", fn: () => { void this.done(this.list().map((e) => e.path), true).then(() => this.ui.say("Shelf cleared 🧹", { ms: 1800 })); } },
+        { label: "Clear", fn: () => { void this.done(this.list().map((e) => e.path), true).then(() => this.ui.done("Shelf cleared")); } },
       ],
     });
   }
@@ -204,7 +204,7 @@ export class Shelf {
       const pick = () => row.dataset.i === "all" ? list.map((e) => e.path) : [list[+row.dataset.i!].path];
       this.wireDrag(row, pick, (e) => {
         if ((e.target as HTMLElement).closest(".shelf-x")) {
-          void this.done(pick()).then(() => this.count ? this.show() : this.ui.say("Shelf's empty now", { ms: 1800 }));
+          void this.done(pick()).then(() => this.count ? this.show() : this.ui.done("The shelf is empty now"));
           return;
         }
         if (row.dataset.i === "all") return;
@@ -239,7 +239,7 @@ export class Shelf {
           await this.done(ps);
           this.b.play("celebrate", undefined, { force: true });
           if (this.ui.currentKey === "shelf" && this.ui.bubbleVisible) {
-            if (this.count) void this.show(); else this.ui.say("Delivered! Shelf's empty now ✨", { ms: 2200 });
+            if (this.count) void this.show(); else this.ui.done("Delivered. The shelf is empty now");
           }
         }
       } catch (err) {

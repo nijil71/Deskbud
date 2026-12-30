@@ -62,11 +62,11 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 **Work helpers**
 
 - **Stays Available.** When you've been idle for about 3.5 minutes during work hours, he nudges the mouse by 1 pixel and back so Teams (and similar apps) don't mark you Away. He stops during calls and when your PC is locked.
-- **Focus timer.** Pomodoro rounds with breaks, a heads-up a minute before each break (+5 min if you need it), and optional brown noise, rain or waves. Reminders wait until the break.
+- **Focus timer.** Pomodoro rounds with breaks, a heads-up a minute before each break (+5 min if you need it), and optional brown noise, rain or waves. His own breaks wait until yours.
 - **Focus guard.** During a focus round, opening YouTube, Reddit or anything else on your list gets a gentle nudge back to work. Nothing is blocked.
-- **Self-care reminders.** Water, stretching, 20-20-20 eye breaks and posture, each on its own schedule and only while you're at the desk. They wait for a natural pause, so they don't land mid-sentence.
+- **Breaks he takes himself.** About once an hour he stretches, drinks some water and looks far away for 20 seconds, and you can join in. No sound, nothing to click away, and only at a natural pause.
 - **Smoother calls.** During a call he turns down OneDrive, game launchers, builds and other background hogs (Windows' Efficiency mode), and gives them their speed back afterwards. Your music pauses when the call starts and plays again when it ends.
-- **Meeting warnings with a Join button.** He reads your calendar (classic Outlook just works; Google, iCloud and the new Outlook through a calendar link) and holds up a sign 5 minutes and 1 minute before each meeting, with **Join** for Teams, Zoom and Meet links. Or quick-add "14:30 Standup".
+- **Meeting warnings with a Join button.** He reads your calendar (classic Outlook just works; Google, iCloud and the new Outlook through a calendar link) and tells you 5 minutes and 1 minute before each meeting, with **Join** for Teams, Zoom and Meet links. Or quick-add "14:30 Standup".
 - **He holds your place.** Back from a call or a break, he shows what you were in the middle of, the steps that led there and the line you left yourself, with a button that takes you back.
 - **Start-of-day brief.** When your day starts: the meetings ahead and how long you'll be in calls, your longest free stretch, GitHub things waiting for you and repos with unpushed work, in one bubble. Right-click → **Today's brief** any time.
 - **A shelf for files.** Drop files on him to hold them, then drag them back out onto any folder, email or chat when you need them.

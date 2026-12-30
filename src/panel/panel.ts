@@ -27,6 +27,7 @@ const extraDay = Object.values(import.meta.glob<{ day?: (d: string) => string }>
 import { summarizeWeek, weeksWithData, weekStart, weekDays, addDays, timesheet, timesheetCsv, timesheetMarkdown, type History } from "../services/report";
 import { comicSvg, comicPng } from "../comic/comic";
 import { icon } from "../shared/icons";
+import { BREAK_EVERY } from "../buddy/breaks";
 import { MENU_ITEMS, MENU_DEFAULTS, MENU_FIRST_DEFAULTS, menuPlace, splitMenu, type MenuItemId, type MenuPlace } from "../shared/menu";
 import type { Preview } from "./preview";
 import type { FocusState } from "../services/focus";
@@ -335,18 +336,21 @@ async function bindDetails() {
 }
 function workdayHtml() {
   const R = S.reminders;
-  const opts = [10, 15, 20, 30, 45, 50, 60, 90, 120];
+
   return `
     <section class="card">
       <h3>${icon("droplet")} Breaks</h3>
+      <div class="setting">
+        <span class="ico">${icon("clock")}</span><span class="grow">How often</span>
+        <select id="brevery" aria-label="How often he takes a break">${BREAK_EVERY.map((o) => `<option value="${o}" ${S.breakEvery === o ? "selected" : ""}>every ${o} min</option>`).join("")}</select>
+      </div>
       ${BREAKS.map(([k, ic, label]) => `
         <div class="setting">
           <span class="ico">${icon(ic)}</span><span class="grow">${label}</span>
-          <select data-every="${k}">${opts.map((o) => `<option value="${o}" ${R[k].every === o ? "selected" : ""}>every ${o} min</option>`).join("")}</select>
-          <button class="mini" data-test="${k}" title="Try it" aria-label="Try the ${label.toLowerCase()} reminder">${icon("play")}</button>
+          <button class="mini" data-test="${k}" title="See it" aria-label="See him do it: ${label.toLowerCase()}">${icon("play")}</button>
           <label class="switch"><input type="checkbox" data-on="${k}" ${R[k].on ? "checked" : ""}><i></i></label>
         </div>`).join("")}
-      <p class="muted">Only while you're at the desk, never in calls or focus rounds, and always at a natural pause, like when you stop typing.</p>
+      <p class="muted">He does it himself, in one go, without a sound or a question: join in or carry on. Only while you're at the desk, never in calls or focus rounds, and always at a natural pause, like when you stop typing.</p>
     </section>
     <section class="card" id="calcard">
       <h3>${icon("calendar")} Meetings</h3>
@@ -368,7 +372,7 @@ function workdayHtml() {
         <button class="btn" id="madd">Add</button>
       </div>
       <ul class="list" id="ml"></ul>
-      <p class="muted">He holds up a sign 5 min and 1 min before each meeting, with a <b>Join</b> button for Teams, Zoom, Meet and Webex links. Declined, cancelled and "free" ones are skipped.</p>
+      <p class="muted">He tells you 5 min and 1 min before each meeting, with a <b>Join</b> button for Teams, Zoom, Meet and Webex links. Declined, cancelled and "free" ones are skipped.</p>
     </section>
     <section class="card">
       <h3>${icon("bookmark")} Your place</h3>
@@ -398,7 +402,7 @@ function drawMeetings() {
 
 function bindWorkday() {
   const R = S.reminders;
-  $$("[data-every]").forEach((s) => ((s as HTMLSelectElement).onchange = () => { R[s.dataset.every as keyof typeof R].every = +(s as HTMLSelectElement).value; save(); }));
+  $<HTMLSelectElement>("#brevery").onchange = (e) => { S.breakEvery = +(e.target as HTMLSelectElement).value; save(); };
   $$("[data-on]").forEach((c) => ((c as HTMLInputElement).onchange = () => { R[c.dataset.on as keyof typeof R].on = (c as HTMLInputElement).checked; save(); }));
   $$("[data-test]").forEach((b) => (b.onclick = () => lab("__remind", b.dataset.test)));
   $<HTMLInputElement>("#brf").onchange = (e) => { S.brief = (e.target as HTMLInputElement).checked; save(); };
@@ -1676,7 +1680,7 @@ async function settings() {
 
     ${group("basics", `
     <section class="card">
-      ${row("How much he speaks up", hint("Chill chats most. Work stays calm on the taskbar. Quiet sits still.", "Chill: full personality, climbs windows, up to 5 bubbles of his own an hour. Work: at most 2. Quiet: no chatter or reminders. In every mode, meetings and Claude asking for you still get through, and keep-alive keeps working. Right-click him and pick Quiet to have him quiet for an hour, or until tomorrow."),
+      ${row("How much he speaks up", hint("Chill chats most. Work stays calm on the taskbar. Quiet sits still.", "Chill: full personality, climbs windows, brings up to 5 things up himself an hour. Work: at most 2. Quiet: no chatter, offers or breaks. In every mode, meetings and Claude asking for you still get through, and keep-alive keeps working. Right-click him and pick Quiet to have him quiet for an hour, or until tomorrow."),
         `<span class="seg" role="radiogroup" aria-label="Mode">${(["chill", "work", "quiet"] as const).map((m) => `<button class="segb ${S.mode === m ? "on" : ""}" data-mode="${m}" role="radio" aria-checked="${S.mode === m}">${m === "work" ? icon("briefcase") + " Work" : m === "chill" ? icon("leaf") + " Chill" : icon("mute") + " Quiet"}</button>`).join("")}</span>`)}
       ${row("My work hours", hint("His day, your reminders and keep-alive follow these.", "Coffee at the start, a meal break mid-shift, wrap-up at the end, then the comic and standup notes."),
         `<span class="row gap"><input type="time" id="ks" aria-label="Work hours start" value="${tm(K.startMin)}"> – <input type="time" id="kn" aria-label="Work hours end" value="${tm(K.endMin)}"></span>`)}
@@ -1753,7 +1757,7 @@ async function settings() {
       </div>
       ${row("Your name", hint("Used in greetings. Stays on this PC."), `<input id="un" placeholder="optional" value="${esc(S.userName)}" style="width:150px">`)}
       ${row("Birthday", "", `<input type="date" id="bd" value="${bday}">`)}
-      ${mutedN ? row("Muted suggestions", hint(`${mutedN} kind${mutedN > 1 ? "s" : ""} of suggestion you waved away twice`), `<button class="btn" id="unmute">Unmute all</button>`) : ""}
+      ${mutedN ? row("Muted suggestions", hint(`${mutedN} kind${mutedN > 1 ? "s" : ""} of suggestion you told him not to show`), `<button class="btn" id="unmute">Unmute all</button>`) : ""}
     </section>
 
     <section class="card">

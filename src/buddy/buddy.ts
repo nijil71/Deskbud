@@ -39,6 +39,8 @@ export interface SayOpts {
   once?: boolean;
   /** The bubble you just answered folds into this one line for a second (ui.fold), and lets clicks through. */
   fold?: boolean;
+  /** What it's called when it folds to a small tab because you haven't answered ("Claude asks"). */
+  tab?: string;
 }
 
 export interface Action {
@@ -132,6 +134,8 @@ export class Buddy {
   onFrame?: (dt: number) => void;
   /** light around him (aura.ts): drawn every frame, at full speed, for as long as it's set */
   glow?: (dt: number) => void;
+  /** a quiet countdown beside his head (the 20 seconds of an eye break): 0–1 left, null when it's over */
+  count?: (left: number | null, secs: number) => void;
   /** speech bubble hook, wired up by the UI layer */
   say?: (text: string, opts?: SayOpts) => void;
   /** while > time, the mouth lip-syncs (a speech bubble is up) */
@@ -537,14 +541,14 @@ export class Buddy {
   private lastHit = "";
   private lastHitAt = 0;
   /** Resent every second even when unchanged: Rust lets clicks through if it stops hearing from us. */
-  syncHitbox(extra?: DOMRect | null, lock = false) {
+  syncHitbox(extra: { x: number; y: number; width: number; height: number }[] = [], lock = false) {
     const b = this.sprite.active ? this.sprite.bbox(this.pose) : this.rig.bbox(this.pose);
-    let x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h;
-    if (extra) { x0 = Math.min(x0, extra.left); y0 = Math.min(y0, extra.top); x1 = Math.max(x1, extra.right); y1 = Math.max(y1, extra.bottom); }
     const o = this.world.windowOrigin();
     const s = this.world.scale;
-    const hb = { x: Math.round(o.x + x0 * s), y: Math.round(o.y + y0 * s), w: Math.round((x1 - x0) * s), h: Math.round((y1 - y0) * s), lock };
-    const key = `${hb.x},${hb.y},${hb.w},${hb.h},${lock}`;
+    const px = (x: number, y: number, w: number, h: number) => ({ x: Math.round(o.x + x * s), y: Math.round(o.y + y * s), w: Math.round(w * s), h: Math.round(h * s) });
+    // he and each thing beside him on its own: one box around them all would swallow clicks on what shows between
+    const hb = { ...px(b.x, b.y, b.w, b.h), more: extra.map((r) => px(r.x, r.y, r.width, r.height)), lock };
+    const key = JSON.stringify(hb);
     const now = performance.now();
     if (key === this.lastHit && now - this.lastHitAt < 1000) return;
     this.lastHit = key;

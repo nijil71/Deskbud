@@ -8,6 +8,7 @@
 //   • Your system drive runs low → he strains under a box. Empty the bin / Storage settings.
 //   • The internet drops → he's left holding a cut cable, and cheers when it's back.
 //   • Typing a sentence with Caps Lock on → he points it out (once in a while).
+// He always acts it out. The slip with buttons counts towards how much he may say in an hour (Voice.offer).
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import type { Buddy } from "../buddy/buddy";
@@ -62,13 +63,13 @@ export async function wireDesk(c: Ctx) {
     const prop = f.dirs === f.count ? "folder" : f.count > 1 ? "stack" : PIC.test(one) ? "pic" : ARCHIVE.test(one) ? "box" : "paper";
     const what = one ? `<b>${esc(short(base(one)))}</b>` : `<b>${f.count} ${f.dirs === f.count ? "folders" : "things"}</b>`;
     play("grab", { prop, cut: f.cut });
-    if (voice.muted("desk-copy")) return;
+    if (!voice.offer("desk-copy")) return;
     const acts = [
       { label: "Hold it", fn: () => void shelf.add(f.paths.map((p, i) => ({ path: p, dir: i < f.dirs }))) },
       ...(f.count > 1 || f.dirs ? [{ label: "Zip it", fn: () => void zip(f.paths) }] : []),
       ...fileActs.map((a) => a(f.paths)).filter((a): a is { label: string; fn: () => void } => !!a),
     ].slice(0, 4);
-    setTimeout(() => ui.say(`${f.cut ? "✂️ Cut" : "📋 Got"} ${what}${f.cut ? ". Paste it where it goes" : ""}`, { html: true, ms: 7000, key: "desk-copy", prio: PRIO.normal, buttons: acts }), 700);
+    setTimeout(() => ui.say(what, { html: true, ms: 7000, key: "desk-copy", prio: PRIO.normal, buttons: acts }), 700);
   });
 
   async function zip(paths: string[]) {
@@ -96,26 +97,26 @@ export async function wireDesk(c: Ctx) {
       if (i > 360) return;
       await new Promise((r) => setTimeout(r, 30_000));
     }
-    if (!c.dates()) return;
-    if (b.priority < 2 && !b.dragging) play("holdUp", { prop: "paper", dur: 3 });
+    if (!c.dates() || !voice.offer("due", true)) return; // (a date you'd miss: a full hour doesn't stop it)
     ui.say(`${esc(d.line)} Shall I remind you?`, {
       html: true, ms: 45_000, key: `due ${path}`, prio: PRIO.normal,
       buttons: [...d.times.map(([label, at], i) => ({ label, primary: i === 0, fn: () => {
-        invoke("due_remind", { what: d.what, at }).then(() => ui.say(`OK, I'll remind you at 9: ${label.toLowerCase()}.`, { ms: 4000, key: "due-ok", prio: PRIO.you }), (e) => ui.say(esc(String(e)), { ms: 5000, key: "due-ok" }));
-      } })), { label: "No thanks" }],
+        invoke("due_remind", { what: d.what, at }).then(() => ui.say(`OK, I'll remind you at 9: ${label.toLowerCase()}.`, { key: "due-ok", prio: PRIO.you }), (e) => ui.say(esc(String(e)), { ms: 5000, key: "due-ok" }));
+      } }))],
     });
   }
   shelf.onFresh = (r: Recent) => {
     if (r.kind === "download" && /\.(pdf|docx)$/i.test(r.path)) void dates(r.path);
-    if (!free() || !cool("fresh", 8000) || voice.muted("desk-fresh")) return;
+    if (!free() || !cool("fresh", 8000)) return;
     const name = base(r.path), pic = r.kind === "screenshot" || PIC.test(name);
     void b.play("catchDrop", { prop: pic ? "pic" : DOC.test(name) ? "paper" : "box" }, { force: b.priority < 2 });
+    if (!voice.offer("desk-fresh")) return; // (he still caught it: it's under right-click for 15 minutes)
     const acts = [
-      { label: "Open", fn: () => open(r.path) },
+      { label: "Open", primary: true, fn: () => open(r.path) },
       { label: "Show in folder", fn: () => reveal(r.path) },
       ...fileActs.map((a) => a([r.path])).filter((a): a is { label: string; fn: () => void } => !!a),
     ].slice(0, 4);
-    const msg = r.kind === "screenshot" ? "📸 Screenshot saved" : INSTALLER.test(name) ? `📦 <b>${esc(short(name))}</b> downloaded. Only run it if you trust where it came from` : `⬇️ <b>${esc(short(name))}</b> downloaded`;
+    const msg = r.kind === "screenshot" ? "Screenshot" : INSTALLER.test(name) ? `<b>${esc(short(name))}</b><br><small>Only run it if you trust where it came from</small>` : `<b>${esc(short(name))}</b>`;
     setTimeout(() => ui.say(msg, { html: true, ms: 8000, key: "desk-fresh", prio: PRIO.normal, buttons: acts }), 600);
   };
 
@@ -124,7 +125,8 @@ export async function wireDesk(c: Ctx) {
     const d = e.payload, name = d.label || (d.kind === "usb" ? "USB drive" : "Drive");
     if (!c.on() || voice.inCall || voice.mode === "quiet") return;
     if (!b.dragging && !b.hidden && b.priority < 3) play("driveIn", {});
-    ui.say(`🔌 <b>${esc(name)}</b> (${d.letter}) plugged in${d.total ? ` · ${gb(d.free)} free of ${gb(d.total)}` : ""}`, {
+    if (!voice.offer("desk-drive")) return;
+    ui.say(`<b>${esc(name)}</b> (${d.letter})${d.total ? `<br><small>${gb(d.free)} free of ${gb(d.total)}</small>` : ""}`, {
       html: true, ms: 10_000, key: "desk-drive", prio: PRIO.normal,
       buttons: [
         { label: "Open", fn: () => open(d.letter + "\\") },
@@ -136,7 +138,7 @@ export async function wireDesk(c: Ctx) {
   async function eject(d: Drive, name: string) {
     ejecting = d.letter;
     ui.say(`Ejecting ${esc(name)}…`, { ms: 12_000, key: "desk-drive" });
-    try { await invoke("drive_eject", { letter: d.letter }); ui.say(`✅ Safe to pull out <b>${esc(name)}</b>`, { html: true, ms: 5000, key: "desk-drive" }); play("driveOut", {}); }
+    try { await invoke("drive_eject", { letter: d.letter }); ui.say(`Safe to pull out <b>${esc(name)}</b>`, { html: true, key: "desk-drive" }); play("driveOut", {}); }
     catch (err) { ui.say(`Couldn't eject ${esc(name)}: ${esc(String(err))}`, { ms: 6000, key: "desk-drive" }); }
     finally { setTimeout(() => (ejecting = ""), 3000); }
   }
@@ -144,22 +146,22 @@ export async function wireDesk(c: Ctx) {
     const d = e.payload;
     if (ejecting === d.letter || !free(3)) return;
     play("driveOut", {});
-    ui.say(`Bye, ${esc(d.label || d.letter)} 👋`, { ms: 2500, key: "desk-drive" });
+
   });
 
   // ---------------------------------------------------------------- Recycle Bin, disk space
   await listen<Bin>("bin-emptied", (e) => {
     if (!free() || !cool("sweep", 60_000)) return;
     play("sweep", {});
-    if (e.payload.bytes > 0) ui.say(`🧹 Bin emptied: ${gb(e.payload.bytes)} back`, { ms: 3500, key: "desk-bin" });
+
   });
   await listen<{ letter: string; free: number; total: number }>("disk-low", async (e) => {
     const k = "disk-low-" + new Date().toDateString();
-    if (!free() || localStorage.getItem(k) || voice.muted("desk-disk")) return;
+    if (!free() || localStorage.getItem(k) || !voice.offer("desk-disk", true)) return;
     localStorage.setItem(k, "1");
     const bin = await invoke<Bin>("bin_info").catch(() => ({ items: 0, bytes: 0 }));
     void b.play("heavyBox", { text: "", label: e.payload.letter }, { force: b.priority < 2 });
-    ui.say(`💾 Your ${e.payload.letter} drive is nearly full: <b>${gb(e.payload.free)}</b> left`, {
+    ui.say(`Your ${e.payload.letter} drive is nearly full: <b>${gb(e.payload.free)}</b> left`, {
       html: true, ms: 14_000, key: "desk-disk", prio: PRIO.normal,
       buttons: [
         ...(bin.bytes > 200 * (1 << 20) ? [{ label: `Empty bin (${gb(bin.bytes)})`, fn: () => void invoke("bin_empty").catch(() => {}) }] : []),
@@ -176,7 +178,7 @@ export async function wireDesk(c: Ctx) {
     setTimeout(() => {
       if (navigator.onLine || !downAt || !free()) return;
       play("netDown", {});
-      ui.say("📡 The internet's gone. I'll tell you when it's back", { ms: 5000, key: "desk-net" });
+      ui.tell("The internet's gone.");
     }, 4000);
   };
   const up = () => {
@@ -185,7 +187,7 @@ export async function wireDesk(c: Ctx) {
     downAt = 0;
     if (!long || !free(3)) return;
     void b.play("celebrate", undefined, { force: b.priority < 2 }).catch(() => {});
-    ui.say("📶 Back online!", { ms: 2500, key: "desk-net" });
+    ui.tell("Back online.");
   };
   window.addEventListener("offline", down);
   window.addEventListener("online", up);
@@ -198,7 +200,8 @@ export async function wireDesk(c: Ctx) {
       capsKeys = caps ? capsKeys + n : 0;
       if (capsKeys < 25 || !free() || voice.muted("desk-caps") || !cool("caps", 10 * 60_000)) return;
       capsKeys = 0;
-      void b.play("holdSign", { text: "CAPS LOCK!", dur: 3.5, say: "Psst: Caps Lock is on" }, { force: b.priority < 2 });
+      void b.play("holdSign", { text: "CAPS LOCK!", dur: 3.5 }, { force: b.priority < 2 });
+      ui.tell("Caps Lock is on.");
     },
   };
 }

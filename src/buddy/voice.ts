@@ -1,20 +1,24 @@
 // Decides whether the buddy may speak up on its own. Rules (from what made Clippy hated
 // and what Desktop Goose users asked for):
-//  • a budget of unprompted bubbles per hour, set by the mode (quiet 0 · work 2 · chill 5)
+//  • a budget of unprompted bubbles per hour, set by the mode (quiet 0 · work 2 · chill 5). It covers
+//    everything he starts himself: chatter, and offers about what you just did (a copy, a download…).
+//    Chatter always leaves one for an offer, and an offer you take up isn't counted
 //  • only at natural breakpoints: never while you're typing or in a call
-//  • a suggestion you wave away twice is muted for good
+//  • closing a bubble only closes it. "Don't show these" (behind its ···) is what stops a kind
 //  • "Quiet for 1 hour" is Quiet mode for a while: only meetings and things waiting for your answer
 // Anything you trigger yourself (clicking, the menu) bypasses all of this.
 import type { Overlay } from "../ui/overlay";
 import type { SayOpts } from "./buddy";
 import type { Memory, Settings } from "../shared/settings";
+import { roomFor } from "./budget";
 
-const BUDGET = { quiet: 0, work: 2, chill: 5 } as const;
 
 interface Pending { key: string; text: string; opts: SayOpts; at: number; onSaid?: () => void; }
 
 export class Voice {
-  private sent: number[] = [];
+  private sent: { at: number; key: string; chat: boolean }[] = [];
+  /** kinds the code checks before speaking: the ones "Don't show these" can stop */
+  private kinds = new Set<string>();
   private pending: Pending[] = [];
   inCall = false;
   idleMs = 0;
@@ -27,15 +31,22 @@ export class Voice {
   }
   get shushed() { return Date.now() < this.s.shhUntil; }
 
-  muted(key: string) { return !!this.mem.muted[key]; }
+  muted(key: string) { this.kinds.add(key); return !!this.mem.muted[key]; }
 
-  /** Spend one unit of the hourly budget, if the rules allow speaking now. */
-  allow(key: string): boolean {
-    if (this.muted(key) || this.inCall) return false;
+  /** Spend one unit of the hourly budget on small talk, if the rules allow speaking now. */
+  allow(key: string): boolean { return this.spend(key, true); }
+
+  /** The same for something you could use: an offer about what you just did, your notes, the brief.
+   *  `matters`: it can't be found out later (a bill's due date, a full disk): it's counted, but a full hour
+   *  doesn't stop it. Quiet mode and calls do. */
+  offer(key: string, matters = false): boolean { return this.spend(key, false, matters); }
+
+  private spend(key: string, chat: boolean, matters = false): boolean {
+    if (this.muted(key) || this.inCall || this.mode === "quiet") return false;
     const now = Date.now();
-    this.sent = this.sent.filter((t) => now - t < 3_600_000);
-    if (this.sent.length >= BUDGET[this.mode]) return false;
-    this.sent.push(now);
+    this.sent = this.sent.filter((s) => now - s.at < 3_600_000);
+    if (!matters && !roomFor(this.sent, this.mode, chat)) return false;
+    this.sent.push({ at: now, key, chat });
     return true;
   }
 
@@ -76,23 +87,20 @@ export class Voice {
     this.ui.say(text, { ...opts, key });
   }
 
-  /** You clicked a bubble away or chose "Not now". Twice → that kind of suggestion stops. */
-  dismissed(key = this.ui.currentKey): boolean {
-    if (!key || key.startsWith("!")) return false;
-    const n = (this.mem.dismissed[key] ?? 0) + 1;
-    this.mem.dismissed[key] = n;
-    let mutedNow = false;
-    if (n >= 2 && !this.mem.muted[key]) {
-      this.mem.muted[key] = true;
-      mutedNow = true;
-    }
+  /** Can this kind be switched off from its own bubble? Not what someone is waiting for (keys with "!"). */
+  canMute(key: string) { return !!key && !key.startsWith("!") && this.kinds.has(key); }
+
+  /** "Don't show these": the only way a kind stops. Settings brings them back (unmuteAll). */
+  mute(key: string) {
+    this.mem.muted[key] = true;
+    this.pending = this.pending.filter((p) => p.key !== key);
     this.save();
-    return mutedNow;
   }
 
-  /** You engaged with a suggestion (Done / clicked the button): reset its dismiss count. */
+  /** You used it (pressed its button): it was worth it, so it doesn't count against the hour. */
   engaged(key: string) {
-    if (this.mem.dismissed[key]) { delete this.mem.dismissed[key]; this.save(); }
+    const i = this.sent.findIndex((s) => s.key === key);
+    if (i >= 0) this.sent.splice(i, 1);
   }
 
   unmuteAll() { this.mem.muted = {}; this.mem.dismissed = {}; this.save(); }
