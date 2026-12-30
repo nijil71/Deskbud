@@ -28,7 +28,7 @@ b.say = (t) => ui.say(t);
 b.start();
 
 // a model shaped like main.ts menuModel(), with state the checks can flip
-const st = { focus: false, keep: true, sound: false, quiet: "", call: false, wait: 0, added: false, clicked: "", typed: "", asks: "" };
+const st = { focus: false, keep: true, sound: false, quiet: "", call: false, wait: 0, added: false, clicked: "", typed: "", asks: "", draft: "" };
 w.st = st;
 const hit = (label: string) => () => { st.clicked = label; };
 const set = (f: () => void) => () => { f(); ui.refreshMenu(); };
@@ -53,7 +53,7 @@ w.model = (): MenuModel => {
       ...(waiting.length ? ["line" as const] : []),
       st.focus ? { label: "Focusing, 18 min left", pose: "focus", fn: hit("Focus controls"), btn: { label: "Stop", aria: "Stop the focus timer", fn: set(() => { st.focus = false; }) } }
         : { label: "Focus timer", pose: "focus", fn: hit("Focus"), btn: { label: "25 min", aria: "25 minutes. Pick another length", opens: "length" } },
-      { label: "Take a note", pose: "note", fn: hit("Note") },
+      { label: "Take a note", pose: "note", opens: "note", fn() {} },
       { label: "Take a screenshot", pose: "camera", fn: hit("Snip") },
       { label: "Copy text from a picture", pose: "words", fn: hit("Copy text") },
       "line",
@@ -64,6 +64,7 @@ w.model = (): MenuModel => {
     foot: [{ label: "Settings", pose: "wrench", fn: hit("Settings") }, { label: "Help", pose: "ask", fn: hit("Help") }, { label: "Hide me", pose: "wave", fn: hit("Hide") }],
     screens: {
       length: { title: "Focus for how long?", rows: [10, 15, 25, 45, 60].map((m) => ({ label: `${m} minutes`, pose: "focus", value: m === 25 ? "last time" : undefined, fn: hit(`${m} min`) })), minutes: { value: 25, fn: (m) => hit(`own ${m} min`)() } },
+      note: { title: "New note", rows: [{ label: "All your notes", value: "6", fn: hit("Notes") }], note: { text: st.draft, typed: (v) => { st.draft = v; }, save: (v) => { st.draft = ""; hit(`note ${v}`)(); } } },
       quiet: { title: "Don't disturb me", rows: [
         { label: "For an hour", small: "I talk again at 4:12 PM", pose: "quiet", fn: hit("hour") },
         { label: "Until tomorrow", small: "I talk again in the morning", pose: "sleep", fn: hit("tomorrow") },

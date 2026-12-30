@@ -18,7 +18,7 @@ runs your focus timer, converts files you drop on him, and has a personality of 
 
 </div>
 
-<p align="center"><b>Free and open source.</b> No account, no tracking, no ads, no subscription. About 3 MB to download.</p>
+<p align="center"><b>Free and open source.</b> No account, no tracking, no ads, no subscription. About 5 MB to download.</p>
 
 ---
 
@@ -106,7 +106,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **Skins.** Default, Night, Color, Neon, Paper, or a pack you drop in the skins folder. Settings → Buddy. [Make a skin →](docs/SKINS.md)
 - **Looks.** Change his hair, glasses, outfit, extras and colours in Settings → Buddy, or switch to Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Drop a character folder or `.zip` there, or press **Import folder** / **Import .zip**. [Make a character →](docs/CHARACTERS.md)
 - **Keyboard, screen readers and less motion.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>J</kbd> takes you to his bubble to answer him without the mouse, screen readers are told what he says, and he can sit still if you'd rather he didn't move about.
-- **Light on your PC.** An installer of about 3 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
+- **Light on your PC.** An installer of about 5 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
 
 **AI helpers (optional, off until you turn them on)**
 

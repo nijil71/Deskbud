@@ -346,6 +346,13 @@ export async function saveNotes(n: Note[]) {
   await s.save();
   await emit("notes-changed", n);
 }
+/** A half-written note: the same one in his menu and on the Notes page. */
+export const NOTE_DRAFT = "deskbud.notedraft";
+export const NOTE_COLOR = "#fff4a8";
+/** A new note, on top of the others as they are now. */
+export async function addNote(text: string) {
+  await saveNotes([{ id: uid(), text, color: NOTE_COLOR, ts: Date.now() }, ...await loadNotes()]);
+}
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 export const today = () => {

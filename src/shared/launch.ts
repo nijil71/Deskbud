@@ -99,6 +99,13 @@ export function menuFits<T extends { label: string; words?: string }>(v: string,
   return all.map((t) => ({ t, s: fit(t) })).filter((x) => x.s).sort((a, b) => b.s - a.s).slice(0, 5).map((x) => x.t);
 }
 
+/** "note call the bank", "take a note: milk": the words to write down, or "" when it isn't one.
+ *  A single word needs the colon ("note pad" is somebody looking for Notepad). */
+export function typedNote(v: string): string {
+  const m = /^(?:(?:take|make|write|add)\s+(?:a\s+)?|new\s+)?note(\s*:\s*|\s+)(\S[\s\S]*)$/i.exec(v.trim());
+  return m && (m[1].includes(":") || /\s/.test(m[2])) ? m[2].trim() : "";
+}
+
 /** Looks like a sum: worth asking Rust to work it out. (A date or a phone number has dashes too, but no
  *  spaces around them.) */
 export const isSum = (v: string) => /\d/.test(v) && !/^\+?\d+(-\d+){2,}$/.test(v) && /[-+*/×÷%^x]|\b(times|plus|minus|percent|divided|squared?|cubed?|root)\b/i.test(v);

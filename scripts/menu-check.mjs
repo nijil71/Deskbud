@@ -186,8 +186,36 @@ try {
   check("…a length that can't be says so, and nothing starts", (await opened()) && /240/.test(await js("document.querySelector('.mlen small')?.textContent ?? ''")));
   await key("Escape"); await key("Escape");
 
-  // --- he acts out the line you point at, silently, and stops when you leave
+  // --- a note, written in the menu
   const now = () => js("JSON.stringify({ a: window.b.actionName, hat: window.b.pose.hat, r: window.b.pose.propR, l: window.b.pose.propL, talk: document.querySelector('.bubble').classList.contains('show') })").then(JSON.parse);
+  const noted = () => js("document.querySelector('.mnote textarea')?.value ?? null");
+  const inNote = () => js("document.activeElement?.matches('.mnote textarea') ?? false");
+  await js("window.open()"); await wait(250);
+  await click(line("Take a note")); await wait(1300);
+  check("Take a note opens a box in the menu, ready to type, and he writes along", (await title()) === "New note" && await inNote() && (await now()).r === "pencil", JSON.stringify(await now()));
+  await shot("menu-note-empty");
+  await key("Enter");
+  check("…an empty note isn't kept", (await opened()) && await inNote());
+  await words("milk and eggs");
+  await js("window.ui.refreshMenu()");
+  check("…letters, spaces and a refresh stay in the box", (await noted()) === "milk and eggs" && await inNote(), await noted());
+  await shot("menu-note");
+  await key("Escape");
+  check("…Esc goes back to its line", (await title()) === "" && (await focused()) === "Take a note", await focused());
+  await js("window.ui.closeMenu(); window.open()"); await wait(250);
+  await click(line("Take a note"));
+  check("…and what you had is still there", (await noted()) === "milk and eggs" && await inNote(), await noted());
+  await key("Enter"); await wait(80);
+  check("…Enter keeps it", (await clicked()) === "note milk and eggs" && !(await opened()), await clicked());
+  await js("window.open()"); await wait(250);
+  await key("ArrowDown"); await key("ArrowDown"); await key("Enter");
+  check("…by keyboard too, empty again", (await inNote()) && (await noted()) === "");
+  await words("ab"); await key("Tab");
+  check("…Tab goes on to Save", await js("document.activeElement?.matches('.mnote button') ?? false"));
+  await key("Enter"); await wait(80);
+  check("…which keeps it as well", (await clicked()) === "note ab" && !(await opened()), await clicked());
+
+  // --- he acts out the line you point at, silently, and stops when you leave
   await js("window.open()"); await wait(300);
   const POSES = [["Focus timer", (p) => p.hat === "headphones"], ["Take a note", (p) => p.r === "pencil"], ["Take a screenshot", (p) => p.hat === "camera"], ["Copy text", (p) => p.r === "picket"], ["Settings", (p) => p.r === "wrench"], ["Help", (p) => p.r === "picket"]];
   const wrong = [];
@@ -241,7 +269,7 @@ try {
   check("Answer by keyboard leaves the keyboard in the box", (await js("JSON.stringify(window.keys)")) === "[true]" && await inBox(), await js("JSON.stringify(window.keys)"));
   const cut = () => js("[...document.querySelectorAll('.menu .r-t b, .menu .now button')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent)");
   const cuts = [...await cut()];
-  for (const s of ["length", "quiet", "more"]) { await js(`window.st.added = true; window.ui.goTo('${s}', false)`); cuts.push(...await cut()); if (await js("document.querySelector('.m-in').scrollHeight > document.querySelector('.m-in').clientHeight + 1")) cuts.push(`${s} scrolls`); }
+  for (const s of ["length", "note", "quiet", "more"]) { await js(`window.st.added = true; window.ui.goTo('${s}', false)`); cuts.push(...await cut()); if (await js("document.querySelector('.m-in').scrollHeight > document.querySelector('.m-in').clientHeight + 1")) cuts.push(`${s} scrolls`); }
   check("no line is cut off, on any screen", !cuts.length, cuts.join(" | "));
   await js("window.ui.closeMenu()");
 
@@ -250,6 +278,7 @@ try {
   await js("document.querySelector('#scene').style.background = '#1b1d22'; window.st.wait = 2; window.st.call = true; window.open()"); await wait(300);
   await hover("Take a screenshot"); await wait(1200); await shot("dark");
   await js("window.st.wait = 0; window.st.call = false; window.ui.goTo('more', false)"); await hover("Background"); await wait(900); await shot("dark-more");
+  await js("window.ui.goTo('note', false)"); await wait(900); await shot("dark-note");
   await js("window.ui.closeMenu()");
   // --- he keeps still with less motion
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });

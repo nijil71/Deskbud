@@ -908,6 +908,7 @@ export class Overlay {
     // you're typing: only what fits is worked out again
     if (this.find.value.trim() && this.view === "main") { this.model = this.build(); this.drawFind(); return; }
     const at = document.activeElement as HTMLElement | null, box = at === this.find;
+    if (at?.matches(".mnote textarea")) return; // you're writing a note: nothing moves under your hands
     // keep the keyboard on the same line across the re-render, and the place you had scrolled to
     const key = at && this.menu.contains(at) ? at.dataset.key : undefined, y = this.menuIn.scrollTop;
     this.render();
@@ -981,7 +982,7 @@ export class Overlay {
   private actOut(pose: PoseId | undefined, wait: number) {
     clearTimeout(this.poseTimer);
     this.poseTimer = window.setTimeout(() => {
-      const p = pose ?? this.model?.rest;
+      const p = pose ?? (this.model?.screens[this.view]?.note ? "note" : this.model?.rest); // he writes along
       if (this.menuOpen && p !== this.acting) this.play(p);
     }, wait);
   }
@@ -1012,6 +1013,8 @@ export class Overlay {
     this.menuIn.scrollTop = 0;
     this.render();
     this.actOut(undefined, 90);
+    const note = this.menu.querySelector<HTMLTextAreaElement>(".mnote textarea");
+    if (note) { note.focus({ preventScroll: true }); return note.setSelectionRange(note.value.length, note.value.length); }
     if (view === "main" && !keys) return this.find.focus({ preventScroll: true });
     if (!keys) return this.menu.focus({ preventScroll: true });
     // from the keyboard: on the first line, or back on the one that brought you there
@@ -1020,7 +1023,7 @@ export class Overlay {
   }
 
   /** Every stop of the keyboard, in order (the small button in a line is reached with →). */
-  private items() { return [...this.menu.querySelectorAll<HTMLElement>('.now button, .mfind input, .r, .mlen input')]; }
+  private items() { return [...this.menu.querySelectorAll<HTMLElement>('.now button, .mfind input, .r, .mlen input, .mnote textarea, .mnote button')]; }
 
   private menuKey(e: KeyboardEvent) {
     const at = document.activeElement as HTMLElement, items = this.items();
@@ -1161,6 +1164,7 @@ export class Overlay {
       back.querySelector(".r-v")?.remove();
       div("mtitle", top).textContent = S.title;
       const body = this.menuBody = div("m-body", inn);
+      if (S.note) { this.noteBox(body, S.note); div("mline", body).setAttribute("role", "separator"); }
       list(body, S.rows);
       if (S.minutes) this.minutes(body, S.minutes);
       return this.placeMenu();
@@ -1196,6 +1200,34 @@ export class Overlay {
     const foot = div("mfoot", body);
     M.foot.forEach((r, k) => this.row(foot, r, `foot${k}`));
     this.placeMenu();
+  }
+
+  /** Write a note right here. Closing the menu keeps what you had. */
+  private noteBox(to: HTMLElement, c: { text: string; typed: (v: string) => void; save: (v: string) => void }) {
+    const f = document.createElement("form");
+    f.className = "mnote";
+    f.innerHTML = `<textarea aria-label="Your note" placeholder="Write it down"></textarea><div><small>Enter saves it</small><button type="submit">Save</button></div>`;
+    to.appendChild(f);
+    const t = f.querySelector("textarea")!;
+    t.value = c.text;
+    t.dataset.key = "note";
+    f.onclick = (k) => k.stopPropagation();
+    t.addEventListener("focus", () => this.pick("note"));
+    t.addEventListener("input", () => c.typed(t.value));
+    t.addEventListener("keydown", (k) => {
+      if (k.isComposing) return k.stopPropagation(); // (Enter picks the word there)
+      if (k.key === "Enter" && !k.shiftKey) { k.preventDefault(); k.stopPropagation(); return f.requestSubmit(); }
+      // ↑ ↓ move through what you wrote, and leave the box at its ends; Tab and Esc are the menu's
+      const out = k.key === "ArrowUp" ? t.selectionEnd === 0 : k.key === "ArrowDown" ? t.selectionStart === t.value.length : k.key === "Tab" || k.key === "Escape";
+      if (!out) k.stopPropagation();
+    });
+    f.onsubmit = (s) => {
+      s.preventDefault();
+      const v = t.value.trim();
+      if (!v) return t.focus();
+      this.closeMenu();
+      c.save(v);
+    };
   }
 
   /** The last line of the lengths: your own, typed. */
@@ -1406,8 +1438,8 @@ export interface MenuModel {
   find?: { rows: (v: string, menu: MenuModel) => MenuRow[]; typed: (v: string) => void; asks?: string };
   main: (MenuRow | "line")[];
   foot: MenuRow[];
-  /** `minutes`: a last line for a length of your own */
-  screens: Record<string, { title: string; rows: (MenuRow | MenuHead)[]; minutes?: { value: number; fn: (min: number) => void } }>;
+  /** `minutes`: a last line for a length of your own. `note`: a box to write in, above the lines */
+  screens: Record<string, { title: string; rows: (MenuRow | MenuHead)[]; minutes?: { value: number; fn: (min: number) => void }; note?: { text: string; typed: (v: string) => void; save: (v: string) => void } }>;
   /** not in the menu, but found by typing */
   also: MenuRow[];
 }
