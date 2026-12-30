@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  AttentionInbox, STUCK_MS, agentLabel, clampBox, fmtWait, inboxFrom, mayAllow, pillSummary, sessionKey, wentTo, type AgentEvent,
+  AttentionInbox, FINISHED_SHOW_MS, FinishedGlance, STUCK_MS, agentLabel, clampBox, fmtWait, inboxFrom, mayAllow, pillSummary, sessionKey, wentTo, type AgentEvent,
 } from "../src/services/agents.ts";
 import { aboutHtml, answerHtml } from "../src/shared/attnrows.ts";
 
@@ -15,6 +15,28 @@ test("session keys keep Claude, Codex and Cursor apart", () => {
   assert.equal(sessionKey({ agent: "codex", session: "a" }), "codex:a");
   assert.equal(sessionKey({ agent: "cursor", project: "Deskbud" }), "cursor:Deskbud");
   assert.equal(agentLabel("claude"), "Claude Code");
+});
+
+test("the pill shows a finished session for a minute at the PC; waiting stays", () => {
+  const evs = [ev({ event: "prompt", session: "fin", ts: t0 }), ev({ event: "stop", session: "fin", ts: t0 + 1000 })];
+  const box = inboxFrom(evs), g = new FinishedGlance();
+  const rows = () => box.rows(t0 + 20 * 60_000), label = () => pillSummary(g.pill(rows()))?.label ?? "";
+  assert.equal(label(), "1 finished");
+  g.tick(rows(), 10 * 60_000, false); // you were away: it's still news
+  assert.equal(label(), "1 finished");
+  g.tick(rows(), FINISHED_SHOW_MS, true);
+  assert.equal(label(), "");
+  assert.equal(rows().length, 1); // the list still has it
+  // it goes on and finishes again: that's new. Looking at the list is enough
+  box.handle(ev({ event: "prompt", session: "fin", ts: t0 + 5000 }));
+  box.handle(ev({ event: "stop", session: "fin", ts: t0 + 9000 }));
+  assert.equal(label(), "1 finished");
+  g.looked(rows());
+  assert.equal(label(), "");
+  // one that waits for you never goes by itself
+  box.handle(ev({ event: "notify", session: "w", ts: t0 + 9000, message: "needs you" }));
+  g.tick(rows(), 60 * 60_000, true);
+  assert.equal(label(), "1 waiting");
 });
 
 test("wait clock uses tabular minutes and seconds", () => {

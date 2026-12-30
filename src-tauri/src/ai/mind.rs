@@ -550,7 +550,7 @@ pub const NOTHING_YET: &str = "I haven't done anything yet. Tell me what you'd l
 /// "I left it as a PDF", "I've sent it", "It's done", "I'll remind you": nothing of the kind happened.
 /// (`p`: plain. What he felt or thought is no claim: "I loved that one".)
 const WILL: &[&str] = &["open", "close", "call", "send", "delete", "set", "remind", "play", "book", "order", "message", "email", "reply", "turn", "start", "add", "move", "search", "write", "save", "print", "rename", "convert", "copy", "cancel", "schedule", "create", "update", "change", "put"];
-fn claims(p: &str) -> bool {
+pub(super) fn claims(p: &str) -> bool {
     // (those that don't end in -ed)
     const DID: &[&str] = &["left", "sent", "made", "put", "did", "done", "wrote", "written", "set", "took", "taken", "ran", "cut", "kept", "found", "shut", "hid", "hidden", "built", "gave", "given", "brought", "told", "began", "begun"];
     const FELT: &[&str] = &["loved", "liked", "enjoyed", "wanted", "hoped", "missed", "wondered", "wished", "laughed", "guessed", "noticed", "learned", "agreed", "expected", "imagined", "used", "need", "feed", "indeed"];
@@ -568,6 +568,10 @@ fn claims(p: &str) -> bool {
             _ => false,
         }
     }) || w[0] == "done" || ["all done", "all set", "it is done", "it has been"].iter().any(|x| p.starts_with(x))
+}
+/// What a model answered in words alone: "I've sent it" isn't said when nothing was.
+pub(super) fn only_words(said: &str, heard: &str) -> String {
+    if claims(&super::callname::plain(said)) && !asks_what_i_did(heard) { NOTHING_YET.into() } else { said.to_string() }
 }
 pub fn fitting(said: &str, heard: &str) -> Fits {
     let p = super::callname::plain(said);
@@ -984,7 +988,8 @@ fn choices(q: &str) -> Vec<String> {
 #[cfg(test)]
 pub fn on_a_test_screen(heard: &str, before: &str) -> Option<Read> {
     *BEFORE.lock().unwrap() = before.split_once(" > ").map(|(y, c)| format!("you \"{y}\" > {c}")).into_iter().collect();
-    *AHEAD.lock().unwrap() = Some((Instant::now(), crate::win::foreground_hwnd(), "front: Brave | Inbox - Gmail\nopen: Brave (YouTube, Docs, Calendar), Teams (General), Notepad (notes.txt), File Explorer (Downloads)\nview: button Compose | link Inbox | link Sent | link Drafts | edit Search mail | button Settings | button Reply | button Forward | button Archive | button Delete | tab Primary | tab Promotions | button Refresh page".into(), Vec::new()));
+    let screen = std::env::var("SCREEN").unwrap_or("front: Brave | Inbox - Gmail\nopen: Brave (YouTube, Docs, Calendar), Teams (General), Notepad (notes.txt), File Explorer (Downloads)\nview: button Compose | link Inbox | link Sent | link Drafts | edit Search mail | button Settings | button Reply | button Forward | button Archive | button Delete | tab Primary | tab Promotions | button Refresh page".into());
+    *AHEAD.lock().unwrap() = Some((Instant::now(), crate::win::foreground_hwnd(), screen, Vec::new()));
     read_or_talk(heard, LEAST)
 }
 

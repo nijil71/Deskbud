@@ -2264,7 +2264,7 @@ fn run(m: &Value, p: &Plan) {
             remember(false, &format!("(showed “{}” on the PC)", p.text));
         }
         "help" => reply_to(m, HELP),
-        _ => reply_to(m, if p.say.is_empty() { HELP } else { &p.say }),
+        _ => reply_to(m, &if p.say.is_empty() { HELP.to_string() } else { super::mind::only_words(&p.say, &p.ask) }),
     }
 }
 
@@ -4254,7 +4254,7 @@ fn carry(ask: &str, p: Plan, unsure: bool) -> Voiced {
         }),
         // (whoever answers this hasn't seen the screen)
         "reply" if !about_him(ask) && (cant(&p.say) || guesses_about_pc(ask, &p.say) || wants_look(ask)) => return doer(),
-        "reply" => Voiced::Say(p.say.clone()),
+        "reply" => Voiced::Say(super::mind::only_words(&p.say, ask)),
         "ask" => Voiced::Say(if p.say.is_empty() { "Can you tell me a bit more?".into() } else { p.say.clone() }),
         "open" => match resolve_open(&p.text) {
             Some((label, target)) => Voiced::Say(Act::Open { label, target }.run()),

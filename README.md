@@ -116,7 +116,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **Talk to him.** Tell him about your day or ask “why is the sky blue?”, and he answers in a sentence or two instead of taking it as an order.
 - **Tools for other apps.** Connect GitHub, Notion or any other MCP server, then ask in your own words. He shows you what he's about to send before a tool changes anything.
 - **A phone assistant** *(experimental)*. Ask your PC for a file, or for anything else, from Telegram.
-- **Deskbud Mind, our own model, on your PC.** One small model (1.3 GB) does all of it, and it reads the situation, not just your words: what's open, what's on screen, what you just asked. Nothing leaves your PC. Or use your own model: a .gguf file, Ollama, LM Studio, or a cloud API with your key. Turn on only the helpers you want. [How it works →](docs/AI.md)
+- **Deskbud Mind, our own model, on your PC.** One small model (1.2 GB) does all of it, and it reads the situation, not just your words: what's open, what's on screen, what you just asked. Nothing leaves your PC. Or use your own model: a .gguf file, Ollama, LM Studio, or a cloud API with your key. Turn on only the helpers you want. [How it works →](docs/AI.md)
 
 **[See every feature in detail →](docs/FEATURES.md)**
 

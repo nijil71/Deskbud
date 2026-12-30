@@ -8,7 +8,7 @@ import { CX, FACE, HIP_Y, NECK } from "../buddy/rig";
 import { collapseAway } from "../panel/micro-ui";
 import {
   wentTo, type Went,
-  AttentionInbox, agentLabel, clampBox, fmtWait, inboxFrom, pillSummary,
+  AttentionInbox, FINISHED_SHOW_MS, FinishedGlance, agentLabel, clampBox, fmtWait, inboxFrom, pillSummary,
   type AgentEvent, type AttentionRow, type PermHint,
 } from "../services/agents";
 import { applyDismissed, dismissEverywhere, onDismissed } from "../services/dismissed";
@@ -30,6 +30,8 @@ interface InboxItem {
 
 export interface AttentionHudOpts {
   openAgents: () => void;
+  /** you're at the PC */
+  here?: () => boolean;
   preview?: boolean;
   seed?: { events: AgentEvent[]; perms: PermHint[] };
 }
@@ -52,6 +54,9 @@ export class AttentionHud {
   /** …or on the button that opens it */
   private overPill = false;
   private stayTimer = 0;
+  /** what finished shows for a minute, not until it's old */
+  private glance = new FinishedGlance();
+  private ticked = Date.now();
 
   constructor(private host: HTMLElement, private ui: Overlay, private buddy: Buddy, private opts: AttentionHudOpts) {
     this.pill = document.createElement("button");
@@ -143,6 +148,7 @@ export class AttentionHud {
     }
     this.box = inboxFrom(this.events, this.perms);
     if (!this.opts.preview) applyDismissed(this.box);
+    this.glance.looked(this.box.rows().filter((r) => Date.now() - r.since > FINISHED_SHOW_MS)); // (from before he started)
     this.paint();
     this.tick = window.setInterval(() => this.paintWaits(), 1000);
   }
@@ -176,7 +182,7 @@ export class AttentionHud {
   /** Follow him every frame: pill beside the head, popover above, both kept on screen. */
   place() {
     const rows = this.box.rows();
-    const sum = pillSummary(rows);
+    const sum = this.open ? pillSummary(rows) : this.pillNow(rows);
     if (this.ui.menuOpen && this.open) { this.shut(); this.keys = false; } // the menu takes its place (and the keyboard), and it doesn't jump back after
     // his slip is about the only one there is: the pill would say the same thing beside it
     const said = !!sum && rows.filter((r) => r.state === sum.state).length === 1 && !this.open && /^!(inbox|claude):/.test(this.ui.bubbleVisible ? this.ui.currentKey : "");
@@ -244,6 +250,8 @@ export class AttentionHud {
     this.pop.style.top = `${Math.round(at.top)}px`;
   }
 
+  private pillNow(rows = this.box.rows()) { return pillSummary(this.glance.pill(rows)); }
+
   toggle() {
     if (this.open) this.close();
     else { this.show(); this.holdKeys(); }
@@ -285,19 +293,21 @@ export class AttentionHud {
   }
 
   close() {
+    if (this.open) this.glance.looked(this.box.rows());
     this.shut();
     if (this.keys) { this.keys = false; this.ui.giveKeys(); }
     this.pop.classList.remove("show");
-    this.pill.classList.toggle("show", !!pillSummary(this.box.rows()) && !this.buddy.hidden && !this.aside);
+    this.pill.classList.toggle("show", !!this.pillNow() && !this.buddy.hidden && !this.aside);
   }
 
   private paint() {
-    const sum = pillSummary(this.box.rows());
-    if (!sum) { this.close(); this.pill.classList.remove("show"); return; }
+    if (!this.box.rows().length) { this.close(); this.pill.classList.remove("show"); return; }
+    if (this.open) this.paintPop();
+    const sum = this.pillNow();
+    if (!sum) { this.pill.classList.remove("show"); this.place(); return; }
     this.pill.dataset.state = sum.state;
     this.pill.innerHTML = `<i class="attn-dot" aria-hidden="true"></i><span>${esc(sum.label)}</span>`;
     this.pill.setAttribute("aria-label", `${sum.label}. Open the attention inbox`);
-    if (this.open) this.paintPop();
     this.place();
   }
 
@@ -337,8 +347,15 @@ export class AttentionHud {
         const went = await invoke<Went | null>("agent_focus", {
           win: Number(b.dataset.win) || 0, project, agent: b.dataset.agent ?? "claude", host: b.dataset.host ?? "",
         }).catch(() => null);
+        // you've gone to look at what it did: off the list. (One that waits stays till you answer it.)
+        const row = b.closest<HTMLElement>(".attn-row");
+        if (went && row?.dataset.state === "finished") {
+          if (this.opts.preview) this.box.dismiss(row.dataset.key!);
+          else dismissEverywhere(this.box, row.dataset.key!);
+        }
         // the list goes and he says where you are: with that window in front already, nothing else would show it worked
         this.close();
+        this.paint();
         this.ui.say(wentTo(went, b.dataset.title || project), { ms: 4000 });
       };
     });
@@ -388,7 +405,10 @@ export class AttentionHud {
   private paintWaits() {
     const now = Date.now();
     this.tickWaits(now);
-    const sig = this.box.rows(now).map((r) => r.state + r.key).join();
+    // (not while the mouse is on the pill, and a sleep of the PC isn't you looking at it)
+    this.glance.tick(this.box.rows(now), Math.min(now - this.ticked, 3000), !this.overPill && (this.opts.here?.() ?? true));
+    this.ticked = now;
+    const sig = this.box.rows(now).map((r) => r.state + r.key).join() + "|" + (this.pillNow()?.label ?? "");
     if (sig !== this.pop.dataset.sig) {
       this.pop.dataset.sig = sig;
       this.paint();

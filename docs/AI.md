@@ -24,7 +24,7 @@ Turning a helper on downloads only what it needs and what isn't on your PC alrea
 | Pack | What it is | Download | Used by |
 |---|---|---|---|
 | The AI engine | [llama.cpp](https://github.com/ggml-org/llama.cpp) b13072, CPU build | 26 MB | Every helper that uses a model |
-| Deskbud Mind | [Our own model](https://huggingface.co/nmnijilkhan/deskbud-mind), trained from [Qwen3.5 2B](https://huggingface.co/Qwen/Qwen3.5-2B), Q4_K_M | 1.3 GB | Every helper that uses a model |
+| Deskbud Mind | [Our own model](https://huggingface.co/nmnijilkhan/deskbud-mind), trained from [Qwen3.5 2B](https://huggingface.co/Qwen/Qwen3.5-2B), Q4_K, and its writing add-on (33 MB) | 1.2 GB | Every helper that uses a model |
 | The picture reader | Qwen3.5 2B vision projector, F16 (Mind's base model's) | 670 MB | Tidy, Find, Phone |
 | The search model | [Qwen3-Embedding 0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF), Q8_0 | 640 MB | Find |
 | Voice | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) b5907 and its `small` model | 500 MB | Phone (voice notes) |
@@ -38,9 +38,9 @@ Everything runs on the CPU, at low priority, so a build or a call always comes f
 
 ## Deskbud Mind
 
-Deskbud Mind is the model behind every helper: one 1.3 GB model instead of a different one per job. We trained it from Qwen3.5 2B for two things only: doing what you ask on your PC, and helping with your writing.
+Deskbud Mind is the model behind every helper: one 1.2 GB model instead of a different one per job. We trained it from Qwen3.5 2B for two things only: doing what you ask on your PC, and helping with your writing.
 
-It reads the whole situation, not just your words: the window in front, the other windows and tabs that are open, the buttons in view, what you asked a moment ago, and what the speech recognition heard (even when it heard you wrong). Then it says what to do, step by step, and Deskbud does it. It writes too: fix, rephrase, polite, shorter, explain, summarise, or whatever you ask in your own words.
+It reads the whole situation, not just your words: the window in front, the other windows and tabs that are open, the buttons in view, what you asked a moment ago, and what the speech recognition heard (even when it heard you wrong). Then it says what to do, step by step, and Deskbud does it. It writes too: fix, rephrase, polite, shorter, explain, summarise, or whatever you ask in your own words. For writing it switches on a small add-on: extra weights trained on writing alone, so learning to write better can't change how it reads your orders.
 
 It was trained on made-up examples, plus public questions about Wikipedia paragraphs ([SQuAD 2.0](https://huggingface.co/datasets/rajpurkar/squad_v2), CC BY-SA 4.0), on free cloud graphics cards. None of anyone's real speech, screens or text is in it. Like any small model it can get things wrong, so Deskbud asks before anything that deletes, sends, pays or turns the PC off, and acts by itself only when Mind is sure. Its page on [Hugging Face](https://huggingface.co/nmnijilkhan/deskbud-mind) has the details. It's Apache-2.0, like its base model.
 

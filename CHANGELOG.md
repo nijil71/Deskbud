@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## 2.1.0 - 2026-12-30
+
 ### Added
 - Type right in his menu. Right-click him, or press Ctrl+Alt+Space anywhere, and type: apps, folders, sites, a sum, the menu's own entries and switches, his other tools, or a whole sentence for him to do. No panel in between. The menu is shorter for it: Phone and Hold my place moved under More, and Launcher left the list (a menu you arranged yourself stays as it was). Pinned apps are still in the panel's Launcher tab.
 - Talk to him, not only at him. "Hey buddy, what time is it, because I have a lot to do today…" gets the time and how much of the day is left, not a call or a reminder. "I just got the job" or "why is the sky blue" gets a short answer. Typed in the Launcher too. The time, day and battery always come from Windows, and orders work as before.
@@ -13,7 +15,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Less motion. Settings → Buddy → How much he moves: on Less he sits still, with no roaming, dancing, games or camera flash, while reminders, meetings and questions still come. It follows Windows' Animation effects unless you choose, so if those are off he now sits still.
 - Name several files in one go: "merge a.pdf, b.pdf and c.pdf". "How big are these" answers for the files you've selected.
 - My day shows where your time went as one bar: click Coding, Browsing or Video to list only those apps. Today's numbers keep counting while you look. Dropped files squish him and pop their format, and a deleted note or clip dissolves into dust.
-- A better Deskbud Mind (round 10). He understands whole sentences, long tasks and automations in your own words much better, and Polite really is polite. It downloads by itself (1.3 GB) after the update; the one you have works until then, and is deleted afterwards.
+- A better Deskbud Mind (round 13). He understands whole sentences, long tasks and automations in your own words much better. He writes better too, and Polite really is polite. It downloads by itself (1.2 GB) after the update; the one you have works until then, and is deleted afterwards.
 - Finds more buttons. In a full window he now sees the button you name even when it's far down the list, and when nothing has that name he picks the one that does it and asks: "I can't see “make it bigger”. Click “Zoom in”?" And with a "don't" anywhere in what you asked ("put four guests, don't book it yet"), he asks before he presses or sends anything.
 - "This" is what you've selected. Select files in File Explorer or on the desktop and say or type "merge these", "make this small enough to email" or "how much is the total in this". No dropping, no file names. "Email this to Anna", "send these photos to Sam on Teams", "move these to Taxes", "print these", "rename this to Final report" and "delete these" work on them, too. He shows what he's about to send to someone, print or delete, and waits for your yes.
 - Catches due dates. A bill, contract, ticket or warranty lands in Downloads, he finds the date that matters and offers to remind you: "invoice.pdf is due on 14 January, in 20 days." Two days before, the day before or that morning, in one click. Or select any PDF, Word file or photo and ask "when is this due?". Read on this PC only; switch it off in Settings → Buddy → Catch due dates.
@@ -53,6 +55,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Built-in characters. Settings → Buddy can switch Default Deskbud for Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Those six are drawn on the live rig, with their own hair, clothes, neck, sleeves and shoes.
 
 ### Fixed
+- He's better at following when you change your mind halfway: "click export, actually no, click zoom in", "set a timer for 3 minutes, sorry, make it 5". Not every wording works yet. And "click garlic, then onions, then carrots" is three clicks, not one long name.
+- "What time is it, I have so much left to do today" gets the time, not the battery or a question about a reminder.
 - "Zoom in", "make it bigger" and "zoom out" work outside browsers too: he presses the app's own zoom button, or uses its zoom keys where he knows them. If only another button looks right, he asks first.
 - When your PC is too low on memory for a whole sentence, his typing box says so before you press Enter, not after.
 - He tells you once when another app already uses one of his shortcuts, with a button to change it. The small menu in Settings shows the typing box too.
@@ -73,6 +77,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - He knows right away when you lock the PC. Behind the lock screen's picture he thought you were still there for two more minutes, so what Claude asked just then never reached your phone.
 - "Send this to my phone" goes to your phone, even if you have a folder with "phone" in its name.
 - He no longer says he did something he didn't. Asked twice to "make it a pdf", he once answered "I left it as a PDF" and had done nothing. And "did you send it?" or "what did you just do?" gets the answer from what he noted. Before, "did you send it" could click Sent.
+- On longer tasks too, "Done" is only said when he really did something. If he can't tell, he says that.
 - When he doesn't understand what you typed, he says so and asks what it's about. Before, he could hand your own words back ("Did you mean “clean this up a bit”?"), ask "What should I do?", or offer files, music or a battery report that had nothing to do with it.
 - When you don't name a button, he asks before he presses one, by its real name: "Click “Save as PDF”?" for "make it a pdf". Before, "put it where it belongs" could press Sent, and he could ask "Click make it a pdf?".
 - His windows load and call only what they need, so a mistake in one can't reach your files or your phone.
@@ -106,6 +111,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Built-in characters have rounded sloping shoulders, short necks under raised collars, Kaito's curved fringe, and Sora's clean hoodie hem with collar headphones. The Character picker shows those live-rig drawings, labels Character and Skin, and centers imported pack thumbnails.
 
 ### Changed
+- "2 finished" no longer sits beside him all day. It shows for a minute while you're at the PC, or until you open the list, and "Go to it" takes a finished session off the list. "1 waiting" stays until you deal with it.
+- One look for everything he shows you: the "1 finished" tab, the list of your agents, the sign when he points something out, and the small labels round him are drawn in the same pen line as his bubble.
+- Your other Claude Code sessions are small clay blocks at his feet now, instead of white smileys that looked like more of him.
 - His bubble is new. What he says is a short line in an ink balloon by his mouth: it takes no clicks, fades when your pointer comes near, and stays only as long as it takes to read. What needs you is a small slip of paper beside his head with one button, and the rest behind "···". What needs no words he just does: a thumbs-up instead of "Copied!".
 - One break about once an hour instead of four reminders on their own clocks. He stretches, drinks and looks far away himself, with no sound and nothing to click. If you had picked your own interval, the shortest one is kept.
 - Everything he brings up himself now shares one hourly limit: offers about copied files, downloads, USB sticks, links and long texts too, not only his chatter. One you use doesn't count.
@@ -122,7 +130,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone is one card for text and files, Launcher's "Pin something" opens when you want it, and the tabs run from your day to your tools. Margins, heights and links are the same on every tab.
 - On a new install, nothing on the welcome's "what should I help with" cards is on until you pick it, and he doesn't start with Windows. Skipping the welcome keeps it that way. Your settings stay as they are if you already use him.
 - Notes you ask him to write down go to the Notes tab, not to Notes.txt in your documents.
-- README, winget manifests and Scoop manifest match the v2.0.0 release (about 3 MB, `nijil71/Deskbud`).
 - The panel is quieter to scan: Settings drops section subtitles and restating hints, Help and News rows are fully clickable, Clipboard and Launcher use one list with hairline dividers, and Hacker News shows story-shaped placeholders while it loads.
 
 ## 2.0.0 - 2026-12-23

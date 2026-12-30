@@ -74,7 +74,10 @@ registerPlace(buddy);
 const ui = new Overlay(stage, buddy);
 /** a little helper beside him for each Claude Code session he isn't acting out himself */
 const helpers = new Helpers(stage, ui);
-const attention = new AttentionHud(stage, ui, buddy, { openAgents: () => openPanel("agents") });
+const attention = new AttentionHud(stage, ui, buddy, {
+  openAgents: () => openPanel("agents"),
+  here: () => !brain.presence.locked && (brain.presence.youIdleMs ?? brain.presence.idleMs) < 60_000,
+});
 // actions speak through here: reactions may be silenced, and carry their suggestion key
 buddy.say = (text, opts = {}) => {
   if (buddy.silent) return;

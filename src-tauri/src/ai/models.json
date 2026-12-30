@@ -20,22 +20,29 @@
     {
       "id": "mind",
       "title": "Deskbud Mind",
-      "source": "Deskbud Mind r10, Q4_K_M (our own, trained from Qwen3.5 2B)",
+      "source": "Deskbud Mind r13, Q4_K with its writing add-on (our own, trained from Qwen3.5 2B)",
       "license": "Apache-2.0",
       "files": [
         {
-          "url": "https://huggingface.co/nmnijilkhan/deskbud-mind/resolve/d04cddf28908f6ae805978fd7f49edc8244a1006/deskbud-mind-r10-Q4_K_M.gguf",
-          "mirror": "https://github.com/nijil71/Deskbud/releases/download/mind-r10/deskbud-mind-r10-Q4_K_M.gguf",
-          "sha256": "a0a33efc131f9b88fa727318f4fc6f7d8f93653800410e5b5468f8dc8c6bd69e",
-          "size": 1285207680,
-          "save": "llm/mind/deskbud-mind-r10.gguf"
-        },
-        {
-          "url": "https://huggingface.co/nmnijilkhan/deskbud-mind/resolve/d04cddf28908f6ae805978fd7f49edc8244a1006/deskbud-mind-r10.json",
-          "mirror": "https://github.com/nijil71/Deskbud/releases/download/mind-r10/deskbud-mind-r10.json",
+          "url": "https://huggingface.co/nmnijilkhan/deskbud-mind/resolve/c07051f6ad012b8ffc7b9c96e61b6596da6654a8/deskbud-mind-r13.json",
+          "mirror": "https://github.com/nijil71/Deskbud/releases/download/mind-r13/deskbud-mind-r13.json",
           "sha256": "2cba0e895480f7b41fee85b0e829ed3590848186efe3b2886f0d7844d440b714",
           "size": 75,
-          "save": "llm/mind/deskbud-mind-r10.json"
+          "save": "llm/mind/deskbud-mind-r13.json"
+        },
+        {
+          "url": "https://huggingface.co/nmnijilkhan/deskbud-mind/resolve/c07051f6ad012b8ffc7b9c96e61b6596da6654a8/deskbud-mind-r13-text.gguf",
+          "mirror": "https://github.com/nijil71/Deskbud/releases/download/mind-r13/deskbud-mind-r13-text.gguf",
+          "sha256": "a5d2ebc6d8cfb4c5e8bdaaab18c75e03953d2b74bafbf0e3495e996a8d0272ca",
+          "size": 33255040,
+          "save": "llm/mind-text/deskbud-mind-r13-text.gguf"
+        },
+        {
+          "url": "https://huggingface.co/nmnijilkhan/deskbud-mind/resolve/c07051f6ad012b8ffc7b9c96e61b6596da6654a8/deskbud-mind-r13.gguf",
+          "mirror": "https://github.com/nijil71/Deskbud/releases/download/mind-r13/deskbud-mind-r13.gguf",
+          "sha256": "7053bb46341bdc938d661a34aecc62a9235696fcc4454984b83cd2cf5c706ec8",
+          "size": 1154094912,
+          "save": "llm/mind/deskbud-mind-r13.gguf"
         }
       ]
     },

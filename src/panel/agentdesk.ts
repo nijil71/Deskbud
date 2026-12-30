@@ -294,6 +294,13 @@ function bindRows(body: HTMLElement, o: AgentDeskOpts, repaint: () => void) {
         win: Number(b.dataset.win) || 0, project, agent: b.dataset.agent ?? "claude", host: b.dataset.host ?? "",
       }).catch(() => null);
       o.toast(wentTo(went, b.dataset.title || project));
+      // you've gone to look at what it did: off the list
+      const row = b.closest<HTMLElement>(".ag-row");
+      if (went && row?.dataset.state === "finished") {
+        if (o.preview) box.dismiss(row.dataset.key!);
+        else dismissEverywhere(box, row.dataset.key!);
+        repaint();
+      }
     };
   });
   body.querySelectorAll<HTMLButtonElement>(".ag-allow, .ag-deny").forEach((b) => {

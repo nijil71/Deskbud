@@ -221,8 +221,53 @@ pub fn only_forbids(text: &str) -> bool {
     let at = w.iter().position(|x| ["don't", "never", "not"].contains(&x.as_str())).unwrap_or(0);
     let rest: Vec<&str> = w[(at + 1).min(w.len())..].iter().map(String::as_str).collect();
     const NOT_ORDERS: &[&str] = &["let", "forget", "worry", "know", "care", "see", "think", "understand", "remember", "mind", "believe", "get", "feel", "tell", "restart", "reboot", "shutdown", "shut"];
-    const GOES_ON: &[&str] = &["just", "only", "instead", "but", "and", "then", "close", "open", "minimize", "mute", "move", "put", "play", "pause", "save", "keep", "turn", "make", "type", "send", "delete", "until", "unless", "if"];
+    const GOES_ON: &[&str] = &["just", "only", "instead", "but", "and", "then", "close", "open", "minimize", "mute", "move", "put", "play", "pause", "save", "keep", "turn", "make", "type", "send", "delete", "click", "press", "until", "unless", "if"];
     w.len() <= 8 && forbids(&w) && rest.first().is_some_and(|v| !NOT_ORDERS.contains(v)) && !rest[1..].iter().any(|x| GOES_ON.contains(x))
+}
+/// "Close Paint and Chrome, no wait, keep Chrome", "3 minutes, sorry, make it 5": you changed your mind
+/// halfway. The rules read a line from its start and would do what you took back.
+pub fn takes_back(text: &str) -> bool {
+    const CUES: &[&str] = &["no wait", "wait no", "actually no", "no actually", "no sorry", "sorry no", "i mean", "i meant", "scratch that", "or rather", "on second thought", "on second thoughts", "sorry make", "actually make", "no make", "no not"];
+    // ("what do I mean by that" is a question)
+    const ASKS: &[&str] = &["do", "did", "what", "if", "know"];
+    let low = text.to_lowercase();
+    // a word of its own between commas: "click soup, no, salad"
+    let alone = [", no, ", ", sorry, ", ", wait, "].iter().any(|c| low.split_once(c).is_some_and(|(a, b)| a.split_whitespace().count() >= 2 && !b.trim().is_empty()));
+    let p = super::callname::plain(text);
+    let w: Vec<&str> = p.split(' ').collect();
+    alone || CUES.iter().any(|c| {
+        let c: Vec<&str> = c.split(' ').collect();
+        w.windows(c.len()).enumerate().any(|(i, x)| x == c && i >= 2 && i + c.len() < w.len() && !(c[0] == "i" && ASKS.contains(&w[i - 1])))
+    })
+}
+/// "Click garlic, then onions, then carrots": more than one thing to press, or one button called all that
+/// ("Save and close"), which only the window can tell.
+pub fn click_list(text: &str) -> bool {
+    let low = text.trim().to_lowercase();
+    ["click ", "press ", "tap ", "hit "].iter().any(|v| low.starts_with(v)) && [" and ", " then ", ", "].iter().any(|j| low.contains(j))
+}
+/// The names in it: "click garlic, then the onions" → garlic, onions.
+pub fn click_names(text: &str) -> Vec<String> {
+    let verb = |t: &str| t.split_once(' ').filter(|(v, _)| ["click", "press", "tap", "hit"].iter().any(|x| v.eq_ignore_ascii_case(x))).map(|(_, r)| r.trim().to_string());
+    let Some(rest) = verb(text.trim().trim_end_matches(['.', '!', '?'])) else { return Vec::new() };
+    let mut w: Vec<String> = vec![String::new()];
+    for x in rest.split_whitespace() {
+        let end = x.ends_with(',');
+        let x = x.trim_end_matches(',');
+        if ["and", "then"].contains(&x.to_ascii_lowercase().as_str()) {
+            w.push(String::new());
+            continue;
+        }
+        let last = w.last_mut().unwrap();
+        if !last.is_empty() {
+            last.push(' ');
+        }
+        last.push_str(x);
+        if end {
+            w.push(String::new());
+        }
+    }
+    w.iter().map(|n| verb(n).unwrap_or_else(|| n.clone())).map(|n| n.strip_prefix("the ").map_or(n.clone(), str::to_string)).filter(|n| !n.trim().is_empty()).collect()
 }
 /// "Don't close it" isn't "close it".
 fn forbids(w: &[String]) -> bool {

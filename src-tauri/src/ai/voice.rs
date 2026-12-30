@@ -931,7 +931,7 @@ fn answer(h: &Heard) -> End {
     // an answer to what he asked
     let sure = h.named || h.near;
     let for_him = h.named || asked;
-    let parts = orders(&h.text);
+    let mut parts = orders(&h.text);
     let all_known = parts.iter().all(|p| quick_known(p));
     screen::heard_mark(h.mark);
     let sees = agent::sees_screen(&h.text);
@@ -1029,12 +1029,28 @@ fn answer(h: &Heard) -> End {
     }
     // ("what can you do", "tell me a joke": his own words, whatever the small model made of it)
     let talk = matches!(&parts[..], [p] if super::look::lists(p).is_some() || matches!(buddycmd::parse(p), Some(buddycmd::Act::Say(_))));
-    if !talk && !(all_known && !to_someone && parts.iter().all(|p| !weak(p)) && h.steps.len() <= parts.len() && h.steps.iter().all(|s| s.slot("which").is_empty())) {
+    // the rules read a line from its start: "click A, no wait, B" and "click A, then B" are Mind's
+    let back = super::mind::on() && super::orders::takes_back(&h.text) && !screen::dictation(&bare_start(&h.text));
+    let mut list = false;
+    if let [p] = &parts[..] {
+        if !back && super::orders::click_list(p) && !one_button(p) {
+            match each_a_button(p) {
+                Some(v) => parts = v,
+                None => list = super::mind::on(),
+            }
+        }
+    }
+    if back || list || !talk && !(all_known && !to_someone && parts.iter().all(|p| !weak(p)) && h.steps.len() <= parts.len() && h.steps.iter().all(|s| s.slot("which").is_empty())) {
         minded = true;
-        if small && !asked && clear(&h.steps) {
+        if small && !asked && !back && clear(&h.steps) {
             log("voice: clear as it is: no need for Deskbud Mind");
         } else if let Some(e) = mind_turn(h) {
             return e;
+        }
+        // (nobody else reads what you took back: never the half you didn't want)
+        if back {
+            log("voice: a changed mind nobody could place: he asks");
+            return lost(&h.text, "I lost track there. Say just what you want now?");
         }
         if small {
             log(&format!("voice: the small model knows it, {} step(s)", h.steps.len()));
@@ -1174,6 +1190,12 @@ fn mind_turn(h: &Heard) -> Option<End> {
     log(&format!("voice: Deskbud Mind read it in {} ms, {:.0}% sure", r.took.as_millis(), r.sure * 100.0));
     agent::keep_words(&format!("  mind ({:.0}%): {}", r.sure * 100.0, r.lines.join(" / ")));
     let (act, slots) = super::mind::parse(&r.lines[0]);
+    // "end" and nothing before it: no answer, however sure. ("What time is it, I have so much left to
+    // do today" got the battery and the open windows from the bigger model, 2026-12-30)
+    if act == "end" {
+        MIND_BLANK.set(true);
+        return told(&h.text).filter(|_| agent::is_question(&asked_and_why(&h.text).0)).map(End::Done);
+    }
     MIND_KNEW.set(knew(r.sure, &act));
     match act.as_str() {
         // not for him: only when it's sure (it's quiet, and wrong is worse than asking)
@@ -2319,6 +2341,17 @@ fn click_there(name: &str, f: &screen::Front) -> Option<End> {
     Some(on_screen(&a, &there, false))
 }
 
+/// "Click save and close": a button in front of you is called exactly that.
+fn one_button(o: &str) -> bool {
+    let name = o.trim().split_once(' ').map_or("", |x| x.1).trim_end_matches(['.', '!', '?']);
+    screen::front().is_some_and(|f| f.remote || super::doer::ui::named(f.hwnd, name).is_some())
+}
+/// "Click garlic, then onions and carrots", and each is a button in front of you: one order for each.
+fn each_a_button(o: &str) -> Option<Vec<String>> {
+    let v = super::orders::click_names(o);
+    let f = screen::front().filter(|f| !f.remote)?;
+    (v.len() >= 2 && v.iter().all(|n| super::doer::ui::named(f.hwnd, n).is_some())).then(|| v.iter().map(|n| format!("click {n}")).collect())
+}
 /// The ones that need no thinking. None: not one of those.
 fn quick(o: &str) -> Option<End> {
     if let Some(end) = back_again(o) {
@@ -2934,6 +2967,25 @@ mod tests {
         crate::odd::each("asked_and_why", &|t: &str| { let _ = asked_and_why(t); let _ = told(t); });
     }
 
+    #[test]
+    fn a_changed_mind_is_minds() {
+        use super::super::orders::{click_list, only_forbids, takes_back};
+        for t in ["close paint and calculator, no wait, keep the calculator", "click export, actually no, click zoom in", "set a timer for 3 minutes, sorry, make it 5",
+            "Set a timer for 3 minutes sorry make it 5", "open paint, no sorry, i meant calculator", "click soup, no, salad", "send it to Anna, I mean Sam", "turn it up, scratch that, mute it"] {
+            assert!(takes_back(t), "{t}");
+        }
+        for t in ["no wait", "wait", "what do I mean by that", "you know what i mean", "open paint and calculator", "remind me to say sorry", "no, make it 5", "sorry", "play sorry by justin bieber", "click no", "search for what does i mean", ""] {
+            assert!(!takes_back(t), "{t}");
+        }
+        assert!(click_list("click garlic, then onions, then carrots") && click_list("Press save and close") && !click_list("click zoom in") && !click_list("open paint and calculator"));
+        let names = |t: &str| super::super::orders::click_names(t).join("|");
+        assert_eq!(names("Click Garlic, then onions, and click carrots."), "Garlic|onions|carrots");
+        assert_eq!(names("press the soup and then the salad"), "soup|salad");
+        assert_eq!((names("click"), names("click and")), (String::new(), String::new()));
+        assert!(only_forbids("don't click export") && !only_forbids("dont click export, click print shopping list"));
+        crate::odd::each("takes_back", &|t: &str| { let _ = (takes_back(t), click_list(t), only_forbids(t), names(t), names(&format!("click {t} and {t}"))); });
+    }
+
     /// What he'd say or do for whole sentences, on a made-up screen: nothing is done. TALK: a file of
     /// `kind|want|said|before`. Needs a Mind: cargo test ... whole_sentences -- --ignored --nocapture
     #[test]
@@ -2947,8 +2999,7 @@ mod tests {
             let c = chat(&r, v[2], true, false);
             let what = match c {
                 Some(c) => format!("SAYS {}", answered(c, &r, v[2]).unwrap_or("(nothing)".into())),
-                None if quick_known(v[2]) => "as before (rules)".into(),
-                None => format!("as before: {} ({:.0}%)", r.lines.join(" // "), r.sure * 100.0),
+                None => format!("as before{}: {} ({:.0}%)", if quick_known(v[2]) { " (rules know it too)" } else { "" }, r.lines.join(" // "), r.sure * 100.0),
             };
             println!("TALK {}\t{first} + {} ms\t{}\t{what}", v[0], t.elapsed().as_millis() - first, v[2]);
         }

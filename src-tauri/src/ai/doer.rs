@@ -347,6 +347,7 @@ fn work(m: &Value, task: &str) {
     // each step run and what came of it, to check a "done" against
     let mut hist: Vec<(String, String)> = Vec::new();
     let mut refused = 0;
+    let mut copied = 0;
     let mut stuck = 0;
     let mut asked_you = 0;
     for n in 1..=MAX_STEPS {
@@ -390,11 +391,28 @@ fn work(m: &Value, task: &str) {
             return;
         }
         log(&format!("doer step {n} ({:.1} s): {tool} {}{}", t.elapsed().as_secs_f32(), super::index::redact(&arg.chars().take(300).collect::<String>()), v["think"].as_str().map(|t| format!("  — {t}")).unwrap_or_default()));
+        // out of the examples in his instructions, not from this task: never run, never said
+        let known = messages[1..].iter().filter(|m| m["role"] == "user").filter_map(|m| m["content"].as_str()).collect::<Vec<_>>().join("\n");
+        if from_examples(&arg, &known) {
+            copied += 1;
+            log("doer: that's out of the examples, not the task");
+            if copied > 2 {
+                let answer = own_up("Done.".into(), &hist);
+                *LAST.lock().unwrap() = Some((Instant::now(), task.to_string(), answer.clone()));
+                progress.finish(&answer);
+                return;
+            }
+            // (his own words aren't kept: he'd take them for something that happened)
+            messages.push(json!({ "role": "assistant", "content": json!({ "tool": tool, "arg": "" }).to_string() }));
+            messages.push(json!({ "role": "user", "content": format!("Result: Not done: that is from the examples, it has nothing to do with this task. The task is only: {task}") }));
+            continue;
+        }
         if tool == "done" {
             let answer = if arg.is_empty() { "Done.".to_string() } else { arg };
-            // a "done" has to match what happened (twice at most, then it's said as it is)
+            // a "done" has to match what happened (sent back twice at most)
+            let wrong = check_done(task, &answer, &hist);
             if refused < 2 {
-                if let Some(why) = check_done(task, &answer, &hist) {
+                if let Some(why) = &wrong {
                     refused += 1;
                     log(&format!("doer: not done: {why}"));
                     messages.push(json!({ "role": "assistant", "content": out }));
@@ -402,6 +420,8 @@ fn work(m: &Value, task: &str) {
                     continue;
                 }
             }
+            // (it still says so: then he owns up, and never passes the claim on)
+            let answer = if makes_up_time(task, &answer, &hist) { own_up("Done.".into(), &hist) } else if wrong.is_some() { own_up(answer, &hist) } else { answer };
             log(&format!("doer done in {:.0} s, {} steps", t0.elapsed().as_secs_f32(), n - 1));
             *LAST.lock().unwrap() = Some((Instant::now(), task.to_string(), answer.clone()));
             progress.finish(&answer);
@@ -519,6 +539,52 @@ fn changed(b: &Shown, a: &Shown) -> Option<String> {
     (!out.is_empty()).then(|| out.join(" "))
 }
 
+/// Steps that only look: after these alone, nothing was done.
+const LOOKS: &[&str] = &["read", "look", "windows", "claude_last", "find_file", "wait", "scroll"];
+/// Names and words that are only in the examples of `instructions`.
+const EXAMPLES: &[&str] = &["invoice-2041", "milk, eggs", "hello there", "custom office templates", "list.txt", "airdopes"];
+/// Round 13 sent "Invoice-2041.pdf" for "did you already send the shopping list" (2026-12-30): there was none.
+/// `known`: the task and everything the steps showed.
+fn from_examples(arg: &str, known: &str) -> bool {
+    let (arg, known) = (arg.to_lowercase(), known.to_lowercase());
+    EXAMPLES.iter().any(|x| arg.contains(x) && !known.contains(x))
+}
+/// "The planner is ready", "It's all set".
+fn says_ready(answer: &str) -> bool {
+    let a = format!(" {} ", super::callname::plain(answer));
+    ["ready", "done", "saved", "sent", "finished", "complete", "sorted", "fixed", "set up", "deleted", "booked", "ordered", "converted", "moved", "renamed", "printed", "copied"].iter().any(|w| ["is", "are", "its", "theyre", "now", "all"].iter().any(|v| a.contains(&format!(" {v} {w} ")))) || a.contains(" all set ")
+}
+/// A clock time out of nowhere: no step showed one.
+fn makes_up_time(task: &str, answer: &str, hist: &[(String, String)]) -> bool {
+    !hist.iter().any(|(_, r)| !failed(r)) && super::mind::fitting(answer, task) == super::mind::Fits::Time
+}
+/// Asked something, or to look: no action needed.
+fn is_question(t: &str) -> bool {
+    t.trim_end().ends_with('?') || ["what", "which", "how", "is ", "are ", "do ", "does ", "did ", "have ", "has ", "where", "who", "when", "can ", "tell", "show", "list", "find", "check", "send", "get "].iter().any(|w| t.starts_with(w))
+}
+fn did_something(hist: &[(String, String)]) -> bool {
+    hist.iter().any(|(tool, r)| !LOOKS.contains(&tool.as_str()) && !failed(r))
+}
+/// "Done: …", "Closed it", "I've sent it".
+fn says_did(answer: &str) -> bool {
+    let a = answer.to_lowercase();
+    a.starts_with("done") || ["opened", "closed", "typed", "saved", "turned", "clicked", "switched", "moved", "renamed", "deleted", "sent", "created"].iter().any(|w| a.split_whitespace().next() == Some(w)) || {
+        // ("it's saved" says how it is, not that he did it: `says_ready`)
+        let p = format!(" {} ", super::callname::plain(answer)).replace(" its ", " it ").replace(" theyre ", " they ");
+        super::mind::claims(p.trim())
+    }
+}
+/// The last word on a task whose "done" doesn't hold up.
+fn own_up(answer: String, hist: &[(String, String)]) -> String {
+    if !says_did(&answer) && !says_ready(&answer) {
+        answer // (no claim in it: what it read or found)
+    } else if did_something(hist) {
+        "I tried, but I can't tell whether it worked. Please have a look.".into()
+    } else {
+        "I couldn't work that one out, and I haven't changed anything.".into()
+    }
+}
+
 /// Why this "done" doesn't match what happened, if it doesn't.
 fn check_done(task: &str, answer: &str, hist: &[(String, String)]) -> Option<String> {
     let t = task.to_lowercase();
@@ -549,8 +615,24 @@ fn check_done(task: &str, answer: &str, hist: &[(String, String)]) -> Option<Str
             }
         }
     }
+    // nothing was even tried, or only looked at: whatever was asked, a "Done" or "I've sent it" is made up.
+    // ("What time is it…" got "Done: a new Notepad tab says “milk, eggs”", out of its own instructions, 2026-12-30.
+    // After a look, "I found 3" is true.)
+    let looked = hist.iter().any(|(_, r)| !failed(r));
+    let found = ["i found", "i've found", "i have found", "i checked", "i've checked", "i looked", "i've looked", "i read", "i've read"].iter().any(|w| a.contains(w));
+    if says_did(answer) && !did_something(hist) && !(looked && found) {
+        return Some("no step has done anything yet, so that isn't true. Do the task first. If it's a question, only answer it.".into());
+    }
+    let question = is_question(&t);
+    // (after a look that's a true answer to a question, not to "send me the report")
+    let asked = question && !["send", "get "].iter().any(|w| t.starts_with(w));
+    if says_ready(answer) && !did_something(hist) && !(looked && asked) {
+        return Some("no step has done anything yet, so you can't say that. Do the task, or say plainly what you couldn't do.".into());
+    }
+    if makes_up_time(task, answer, hist) {
+        return Some("no step showed the time, so don't make one up. Look it up with ps: Get-Date".into());
+    }
     // says it did something when no step did anything (a question needs no action)
-    let question = t.trim_end().ends_with('?') || ["what", "which", "how", "is ", "are ", "do ", "does ", "where", "who", "when", "can ", "tell", "show", "list", "find", "check", "send", "get "].iter().any(|w| t.starts_with(w));
     let claims = a.starts_with("done") || ["i've ", "i have ", "opened", "closed", "typed", "saved", "turned ", "clicked", "switched", "moved", "renamed", "deleted"].iter().any(|w| a.contains(w));
     if claims && !question && !hist.iter().any(|(tool, r)| did(tool) && !failed(r)) {
         return Some("no step has changed anything yet. Do the task first, then say what you did.".into());
@@ -4364,6 +4446,34 @@ mod tests {
         assert!(check_done("how many folders on my desktop", "There are 11.", &h("ps", "11")).is_none());
         assert!(check_done("turn on dark mode", "Done: dark mode is on.", &[]).is_some());
         assert!(check_done("turn on dark mode", "Done: dark mode is on.", &h("pc", "Dark mode is on.")).is_none());
+        // a question is no way round it, nor is only looking
+        let made_up = "Done: a new Notepad tab says “milk, eggs”.";
+        assert!(check_done("what time is it, i have so much left to do today", made_up, &[]).is_some());
+        assert!(check_done("send the report to Anna", "I've sent it to Anna.", &h("find_file", "report.pdf")).is_some());
+        assert!(check_done("find my notes", "Opened your notes.", &h("open", "Not found")).is_some());
+        // answers that are true, or claim nothing
+        assert!(check_done("what time is it", "It's 12:10 PM.", &h("ps", "12:10")).is_none() && check_done("which window is in front", "You're in VS Code.", &h("windows", "1. VS Code")).is_none());
+        assert!(check_done("find my invoices", "I found 3 invoices.", &h("find_file", "a.pdf")).is_none());
+        assert!(check_done("send me the report", "Done: it's on your phone.", &h("send_file", "Sent report.pdf to their phone.")).is_none());
+        assert!(check_done("how many folders on my desktop", "Done: there are 11.", &h("ps", "11")).is_none());
+        // "it's ready" after only looking, and a time out of nowhere
+        assert!(check_done("sort out the planner so it is ready for tonight", "The planner is ready.", &h("find_file", "a\\Planner.cs")).is_some());
+        assert!(check_done("is my report saved", "Yes, it's saved.", &[]).is_some() && check_done("is my report saved", "Yes, it's saved.", &h("find_file", "report.docx (2 min ago)")).is_none());
+        assert!(check_done("send me the report", "It's sent.", &h("find_file", "report.pdf")).is_some());
+        assert!(check_done("sort out the planner", "The planner is ready.", &h("click", "Clicked it.")).is_none());
+        assert!(check_done("thanks, that is all", "There's nothing more to do.", &[]).is_none());
+        assert!(check_done("how long until lunch", "It's 11:00, so an hour.", &[]).is_some() && check_done("how long until lunch", "It's 11:00, so an hour.", &h("ps", "11:00")).is_none());
+        // the examples in his instructions are no task
+        let all = instructions("at your desk").to_lowercase();
+        assert!(EXAMPLES.iter().all(|x| all.contains(x)), "an example changed: update EXAMPLES");
+        assert!(from_examples("C:/x/Invoice-2041.pdf", "did you send the list to anna") && from_examples("notepad > milk, eggs", "is my report saved"));
+        assert!(!from_examples("C:/x/Invoice-2041.pdf", "Result: C:/x/invoice-2041.pdf (84 KB)") && !from_examples("notepad > milk, eggs", "write Milk, eggs in notepad"));
+        // said a third time: he owns up
+        assert!(own_up(made_up.into(), &[]).contains("haven't changed anything") && own_up("Closed it.".into(), &h("keys", "Pressed ctrl+w.")).contains("can't tell"));
+        assert_eq!(own_up("There are 11.".into(), &[]), "There are 11.");
+        use super::super::mind::{only_words, NOTHING_YET};
+        assert!(only_words("I've sent it to Anna.", "send it to anna") == NOTHING_YET && only_words("It's ten past four.", "what time is it") == "It's ten past four.");
+        crate::odd::each("check_done", &|t: &str| { let _ = (from_examples(t, t), says_ready(t), check_done(t, t, &h("read", t)), own_up(t.into(), &h("click", t)), only_words(t, t)); });
     }
 
     /// Strange text never stops him (odd.rs).

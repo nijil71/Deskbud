@@ -134,6 +134,39 @@ export function pillSummary(rows: AttentionRow[]): { state: Attention; count: nu
   return { state, count, label: `${count} ${word}` };
 }
 
+/** How long he shows that a session finished. Always there, nobody would see "1 waiting" come up. */
+export const FINISHED_SHOW_MS = 60_000;
+
+/** Which finished sessions his pill still shows: each for a minute that you're at the PC, or until you've
+ *  looked at the list. (Waiting and stuck ones stay. The list and My day keep them all.) */
+export class FinishedGlance {
+  private shown = new Map<string, { since: number; ms: number }>();
+
+  /** `ms` went by; `here`: with you at the PC. */
+  tick(rows: AttentionRow[], ms: number, here: boolean) {
+    const done = rows.filter((r) => r.state === "finished");
+    for (const k of [...this.shown.keys()]) if (!done.some((r) => r.key === k)) this.shown.delete(k);
+    for (const r of done) {
+      const e = this.shown.get(r.key);
+      const was = e?.since === r.since ? e.ms : 0; // (it finished again: that's new)
+      this.shown.set(r.key, { since: r.since, ms: was + (here ? ms : 0) });
+    }
+  }
+
+  /** You've seen these. */
+  looked(rows: AttentionRow[]) {
+    for (const r of rows) if (r.state === "finished") this.shown.set(r.key, { since: r.since, ms: Infinity });
+  }
+
+  /** The rows the pill counts. */
+  pill(rows: AttentionRow[]) {
+    return rows.filter((r) => {
+      const e = this.shown.get(r.key);
+      return r.state !== "finished" || !e || e.since !== r.since || e.ms < FINISHED_SHOW_MS;
+    });
+  }
+}
+
 /** Keep a floating box inside an area (rig px). */
 export function clampBox(
   left: number, top: number, w: number, h: number,

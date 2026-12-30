@@ -1,4 +1,4 @@
-// Little helpers: one small ink figure beside the buddy for each Claude Code session he isn't acting
+// Little helpers: one small clay figure beside the buddy for each Claude Code session he isn't acting
 // out himself. A helper shows what its session is doing (a tiny icon above its head), jumps with a
 // "!" when that session needs you, cheers when it finishes, and takes you to its window on a click.
 // Four spots at his feet (two each side); a fifth session or more turns the last spot into "+N".
@@ -8,19 +8,19 @@ import { ACT_WORDS } from "../services/claude";
 import { icon } from "../shared/icons";
 
 /** Left edge of each spot in the buddy's box (280 px wide, feet on y 356): nearest first. */
-const SPOTS = [214, 34, 244, 4];
+const SPOTS = [211, 39, 247, 3];
 
 const ICON: Record<Act, string> = {
   think: "dots", read: "book", search: "search", edit: "pencil", plan: "clipboard", web: "globe", agent: "wand",
   test: "flask", build: "hammer", install: "box", git: "branch", run: "terminal", tool: "wrench",
 };
 
+/** A small clay block with arms and four legs: Claude's, not another of him. One outline, drawn as a white
+ *  edge (for dark wallpapers), the ink line, then the clay. */
+const BLOCK = "M5 12H25V17H28.5V22H25V28.5H24V35H21.4V28.5H19.6V35H17V28.5H13V35H10.4V28.5H8.6V35H6V28.5H5V22H1.5V17H5Z";
 const BODY = `<svg class="hb" viewBox="0 0 30 38" aria-hidden="true">
-  <path class="hb-leg" d="M11 30 v6 M19 30 v6"/>
-  <ellipse class="hb-body" cx="15" cy="20" rx="11" ry="11.5"/>
-  <path class="hb-tuft" d="M12 9 q2 -6 5 -1 q1 -4 4 -2"/>
-  <circle class="hb-eye" cx="11" cy="19" r="1.8"/><circle class="hb-eye" cx="19" cy="19" r="1.8"/>
-  <path class="hb-mouth" d="M12.5 24.5 q2.5 2 5 0"/>
+  <path class="hb-edge" d="${BLOCK}"/><path class="hb-line" d="${BLOCK}"/><path class="hb-clay" d="${BLOCK}"/>
+  <path class="hb-eye" d="M9.4 16h2.6v5h-2.6z M18 16h2.6v5H18z"/>
 </svg>`;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);

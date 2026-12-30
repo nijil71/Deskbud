@@ -9,6 +9,8 @@
   --ui-edge: var(--ui-line);   /* the outer edge of what floats over other windows */
   --ui-fill: color-mix(in srgb, var(--ui-ink) 6%, var(--ui-bg));    /* a quiet button, a row under the mouse */
   --ui-fill-2: color-mix(in srgb, var(--ui-ink) 11%, var(--ui-bg));
+  /* the pen line round what he says and holds, and the light rim that keeps it clear of a dark window */
+  --pen: #161313; --pen-halo: #fff; --slip: 13px 11px 14px 12px / 12px 14px 11px 13px;
   font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 /* dark, with the panel's own colours, only with Settings > Basics > Colours on Match Windows (lib.rs
@@ -20,13 +22,12 @@
     --ui-bg: #35343c; --ui-ink: #f5f1ea; --ui-muted: #bbb5ad; --ui-accent: #6aa8f7; --ui-red: #ff8a8e;
     --ui-line: color-mix(in srgb, var(--ui-ink) 24%, var(--ui-bg));
     --ui-edge: color-mix(in srgb, var(--ui-ink) 50%, var(--ui-bg));
-    --float-hair: var(--ui-edge);
+    --float-hair: var(--ui-edge); --pen-halo: var(--ui-edge);
     --float-shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.38);
   }
   .bubble, .menu, .menu-sub, .attn-pop { color-scheme: dark; }
-  html .bubble { --halo: var(--ui-edge); }
-  html.no-outline .bubble { --halo: transparent; }
 }
+html.no-outline { --pen-halo: transparent; }
 html, body {
   margin: 0; padding: 0; overflow: hidden;
   background: transparent; user-select: none; -webkit-user-select: none;
@@ -37,16 +38,15 @@ html, body {
    through it. Anything with a button, or more than a remark's worth to read, is a slip of paper beside his
    head, in the same ink as he is. overlay.ts decides which, and where (--x, --y: its top left corner). */
 .bubble {
-  --x: 140px; --y: 90px; --line: #161313; --halo: #fff; --xr: 0px;
+  --x: 140px; --y: 90px; --line: var(--pen); --halo: var(--pen-halo); --xr: 0px;
   position: absolute; left: 0; top: 0; box-sizing: border-box; width: max-content; max-width: min(var(--w, 248px), var(--room, 272px)); min-width: 44px;
   /* --mz: stays full size when the buddy is made smaller (set from overlay.ts uiZoom) */
   transform: translate(var(--x), var(--y)) scale(var(--mz, 1)); transform-origin: 0 0;
   opacity: 0; pointer-events: none;
-  color: var(--ui-ink); border: 1px solid transparent; border-radius: 13px 11px 14px 12px / 12px 14px 11px 13px;
+  color: var(--ui-ink); border: 1px solid transparent; border-radius: var(--slip);
   padding: 11px calc(14px + var(--xr)) 12px 14px; font-size: 13px; line-height: 1.4; font-weight: 550;
   transition: opacity .12s ease-out;
 }
-.no-outline .bubble { --halo: transparent; }
 .bubble.show { opacity: 1; pointer-events: auto; transition: opacity .09s ease-out; }
 /* while the menu is open: out of the way, and back when it closes */
 .bubble.under-menu { opacity: 0; visibility: hidden; transition: opacity .1s ease-out, visibility 0s .1s; }
@@ -578,9 +578,9 @@ button.shelf-x:focus-visible { outline: 2px solid var(--ui-ink); outline-offset:
 
 /* the box at his feet while the shelf has something: drag it onto any app, or click it */
 .shelf-tag {
-  position: absolute; left: 70px; top: 318px; width: 30px; height: 28px; border-radius: 9px;
-  display: grid; place-items: center; background: var(--ui-bg); color: var(--ui-ink); border: 1px solid var(--ui-edge);
-  box-shadow: 0 2px 8px rgba(0,0,0,.2); cursor: grab; user-select: none;
+  position: absolute; left: 70px; top: 318px; width: 31px; height: 29px; box-sizing: border-box; border-radius: 9px 8px 10px 8px / 8px 10px 8px 9px;
+  display: grid; place-items: center; background: var(--ui-bg); color: var(--ui-ink); border: 2.2px solid var(--pen);
+  box-shadow: 0 0 0 1.6px var(--pen-halo); cursor: grab; user-select: none;
   opacity: 0; transform: scale(.85); pointer-events: none; transition: opacity .2s ease-out, transform .22s cubic-bezier(.3,1.35,.55,1);
 }
 .shelf-tag.show { opacity: 1; transform: scale(1); pointer-events: auto; }
@@ -592,7 +592,7 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
 .shelf-tag.lifted { opacity: .45; cursor: grabbing; }
 .shelf-tag svg { width: 16px; height: 16px; }
 .shelf-tag b {
-  position: absolute; right: -7px; top: -7px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px;
+  position: absolute; right: -9px; top: -9px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; box-shadow: 0 0 0 1.8px var(--pen);
   background: var(--accent, #5aa9e6); color: #fff; font: 700 10px/15px "Segoe UI", system-ui, sans-serif; text-align: center;
 }
 @keyframes tagpop { 0% { transform: scale(.85); } 60% { transform: scale(1.18) rotate(-6deg); } 100% { transform: scale(1); } }
@@ -605,20 +605,20 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
 }
 .helper.show { opacity: 1; transform: none; pointer-events: auto; }
 .helper .hb { position: absolute; left: 0; bottom: 0; width: 30px; height: 38px; overflow: visible; transform-origin: 50% 100%; }
-.hb-body { fill: var(--paper); stroke: var(--ink); stroke-width: 2.4; }
-.hb-leg, .hb-tuft, .hb-mouth { fill: none; stroke: var(--ink); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-.hb-mouth { stroke-width: 1.8; }
+.hb-edge { fill: var(--paper); stroke: var(--paper); stroke-width: 5.4; stroke-linejoin: round; }
+.hb-line { fill: var(--ink); stroke: var(--ink); stroke-width: 3; stroke-linejoin: round; }
+.hb-clay { fill: #d97757; }
 .hb-eye { fill: var(--ink); }
 .h-ic {
   position: absolute; left: 50%; top: -14px; width: 20px; height: 20px; margin-left: -10px; border-radius: 50%;
-  display: grid; place-items: center; background: var(--ui-bg); color: var(--ui-ink); border: 1.8px solid var(--ui-edge);
+  display: grid; place-items: center; background: var(--ui-bg); color: var(--ui-ink); border: 1.8px solid var(--pen); box-shadow: 0 0 0 1.4px var(--pen-halo);
   font: 800 9px/1 "Segoe UI", system-ui, sans-serif;
 }
 .h-ic svg { width: 12px; height: 12px; }
 .h-ic.pop { animation: hpop .4s cubic-bezier(.34,1.56,.64,1); }
 .h-tag {
-  position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); padding: 1px 6px; border-radius: 7px; white-space: nowrap;
-  background: var(--ui-bg); color: var(--ui-ink); border: 1.5px solid var(--ui-edge); font: 700 10px/14px "Segoe UI", system-ui, sans-serif;
+  position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); padding: 1px 7px 2px; border-radius: 8px 7px 9px 7px / 7px 9px 7px 8px; white-space: nowrap;
+  background: var(--ui-bg); color: var(--ui-ink); border: 1.8px solid var(--pen); box-shadow: 0 0 0 1.4px var(--pen-halo); font: 700 10px/14px "Segoe UI", system-ui, sans-serif;
   opacity: 0; transition: opacity .15s; pointer-events: none;
 }
 .helper:hover .h-tag { opacity: 1; }
@@ -626,9 +626,9 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
 /* working: a busy little bob; waiting: jumps with a red "!"; done: a green tick and a hop */
 .helper[data-state="working"] .hb { animation: hbusy 1.1s ease-in-out infinite; }
 .helper[data-state="waiting"] .hb { animation: hjump 1.6s ease-out infinite; }
-.helper[data-state="waiting"] .h-ic { background: var(--t-red); color: #fff; border-color: var(--t-red); }
+.helper[data-state="waiting"] .h-ic { background: var(--t-red); color: #fff; }
 .helper[data-state="done"] .hb { animation: hjump .9s ease-out 2; }
-.helper[data-state="done"] .h-ic { background: var(--t-green); color: #fff; border-color: var(--t-green); }
+.helper[data-state="done"] .h-ic { background: var(--t-green); color: #fff; }
 .helper[data-state="more"] .hb { opacity: .55; }
 .helper[data-state="more"] { cursor: default; }
 @keyframes hbusy { 50% { transform: translateY(-2px) rotate(-4deg); } }
@@ -640,21 +640,21 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
   .chip-tip { transition: opacity .12s; transform: translate(0, -50%); }
 }
 
-/* ---- attention pill + quick inbox on the taskbar buddy ---- */
+/* ---- attention pill + quick inbox on the taskbar buddy: the tab an unanswered question folds to, and a slip ---- */
 /* --mz: full size when he's made smaller, like the menu (attention.ts place) */
 .attn-pill {
   position: absolute; left: 0; top: 0; z-index: 6;
   transform: scale(var(--mz, 1)); transform-origin: 0 0;
-  display: none; align-items: center; justify-content: center; gap: 6px;
-  width: max-content; max-width: none; padding: 6px 12px; border-radius: 999px;
-  border: 1px solid var(--ui-edge); background: var(--ui-bg); color: var(--ui-ink);
-  font: 600 12px/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  white-space: nowrap; box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 4px 12px rgba(0,0,0,.16); cursor: pointer; pointer-events: auto;
+  display: none; align-items: center; justify-content: center; gap: 7px;
+  width: max-content; max-width: none; min-height: 33px; box-sizing: border-box; padding: 2px 12px 3px 11px; border-radius: var(--slip);
+  border: 2.6px solid var(--pen); background: var(--ui-bg); color: var(--ui-ink);
+  font: 650 12.5px/1.2 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  white-space: nowrap; box-shadow: 0 0 0 2px var(--pen-halo); cursor: pointer; pointer-events: auto;
   font-variant-numeric: tabular-nums;
 }
 .attn-pill.show { display: inline-flex; }
 .attn-pill span { white-space: nowrap; }
-.attn-pill .attn-dot { width: 7px; height: 7px; border-radius: 50%; background: #ff4500; flex: none; }
+.attn-pill .attn-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff4500; box-shadow: 0 0 0 1.6px var(--pen); flex: none; }
 .attn-pill[data-state="stuck"] .attn-dot { background: #d97706; }
 .attn-pill[data-state="finished"] .attn-dot { background: var(--t-green); }
 .attn-pill:hover { transform: translateY(-1px) scale(var(--mz, 1)); }
@@ -664,21 +664,22 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
   position: absolute; left: 0; top: 0; z-index: 7;
   transform: scale(var(--mz, 1)); transform-origin: 0 0;
   display: none; width: 328px; max-height: 440px; overflow: auto; scrollbar-width: none;
-  padding: 12px; border-radius: 20px;
-  border: 1px solid var(--float-hair); background: var(--ui-bg); color: var(--ui-ink);
-  box-shadow: var(--float-shadow); pointer-events: auto;
+  padding: 11px; border-radius: var(--slip);
+  border: 2.6px solid var(--pen); background: var(--ui-bg); color: var(--ui-ink);
+  box-shadow: 0 0 0 2px var(--pen-halo); pointer-events: auto;
 }
 .attn-pop.show { display: block; box-sizing: border-box; }
 .attn-head { display: flex; align-items: center; justify-content: space-between; margin: -2px -2px 8px 4px; font-size: 13px; }
-.attn-head b { font-weight: 650; }
+.attn-head b { font-weight: 700; }
 .attn-close { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ui-muted); cursor: pointer; }
 .attn-close:hover { background: var(--ui-fill-2); color: var(--ui-ink); }
-.attn-close .i { width: 14px; height: 14px; }
+.attn-close .i { width: 13px; height: 13px; stroke-width: 2.6; }
 .attn-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .attn-row {
   padding: 10px 12px; border: 0;
-  border-radius: 12px; background: var(--ui-fill);
+  border-radius: 8px; background: var(--ui-fill);
 }
+.attn-row code.perm { background: var(--ui-bg); }
 .attn-top { display: flex; flex-wrap: nowrap; align-items: center; gap: 5px 6px; }
 .attn-tag, .attn-st, .attn-wait { flex: none; white-space: nowrap; }
 .attn-tag { font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px; background: var(--ui-fill-2); }
@@ -694,7 +695,7 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
 .attn-row:focus-visible, .attn-row code.perm:focus-visible, .attn-pop button:focus-visible, .bubble code.perm:focus-visible, .bubble:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 .attn-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .attn-acts button {
-  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; min-height: 28px;
+  font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; min-height: 28px;
   border: 0; background: var(--ui-fill-2); color: var(--ui-ink);
   border-radius: 8px; padding: 4px 11px;
 }
