@@ -1,5 +1,6 @@
 // Core locomotion & physical reactions.
 import type { Buddy, Action } from "../buddy";
+import { posed, type PoseArgs } from "./poses";
 import { arc, bump, clamp, easeInOut, easeOut, env, leave, rand, seg, snapIn, Spring, type Pose } from "../pose";
 import { crouch, gaitPlanted, seatDrop, sitAt, toBrow, tuck } from "./util";
 import { CX } from "../rig";
@@ -86,7 +87,8 @@ export function registerCore(b: Buddy) {
   b.register("idle", idle);
   // Stands still while the right-click menu is open. The menu lives in his window, so if he
   // walked off it would slide away from under your cursor. Outranks walks and hobbies, not alerts.
-  b.register("menuHold", (): Action => ({ ...idle(), name: "menuHold", priority: 3 }));
+  // With a pose he acts out the line you point at (poses.ts), still without going anywhere.
+  b.register("menuHold", (a?: PoseArgs): Action => ({ ...((a && posed(b, a)) || idle()), name: "menuHold", priority: 3 }));
 
   // ------------------------------------------------------------ sit on ledge (taskbar/window)
   // Sitting down is an action of its own, not a slide: a lean forward as counterweight while the

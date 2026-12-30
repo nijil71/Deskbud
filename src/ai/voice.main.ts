@@ -15,14 +15,14 @@ import { Aura } from "../buddy/aura";
 import { standFor } from "../buddy/pointspot";
 import type { Buddy } from "../buddy/buddy";
 import { chime } from "../services/focus";
-import type { Overlay } from "../ui/overlay";
+import type { MenuRow, Overlay } from "../ui/overlay";
 import { Ring } from "../ui/ring";
 
 interface Ctx {
   buddy: Buddy;
   ui: Overlay;
   PRIO: { high?: number; normal: number; you: number };
-  menu: (f: () => { label: string; icon: string; fn: () => void; tip?: string } | null) => void;
+  menu: (f: () => MenuRow | null) => void;
 }
 interface Ear {
   ev: "wake" | "level" | "think" | "listen" | "heard" | "doing" | "done" | "huh" | "ask" | "bye" | "act" | "brief" | "timer" | "loading" | "error" | "point" | "unpoint" | "auto" | "auto_did";
@@ -199,7 +199,7 @@ export function init(ctx: object) {
   let is = { on: false, installed: false };
   void listen<typeof is>("ears:is", (e) => { is = e.payload; c.ui.refreshMenu(); }).then(() => emit("ears:get"));
   c.menu(() => !is.installed ? null : is.on
-    ? { label: "Stop listening", icon: "mic", tip: "Turns my ears and the microphone off", fn: () => void emit("ears:set", { on: false }) }
-    : { label: "Start listening", icon: "mic", tip: `Say “Hey buddy, open Chrome”, or hold ${keysOf("talk")} and talk. Your voice is understood on this PC and never saved`,
+    ? { label: "Listen for “Hey buddy”", words: "voice microphone ears talk stop listening", on: true, fn: () => void emit("ears:set", { on: false }) }
+    : { label: "Listen for “Hey buddy”", words: "voice microphone ears talk start listening", on: false,
         fn: () => { void emit("ears:set", { on: true }); say(`I'm all ears. Say “Hey buddy”, or hold ${keysOf("talk")} and talk. I keep nothing I hear.`, { ms: 8000 }); } });
 }

@@ -119,7 +119,7 @@ export function summary(s: Settings, g: Set<GoalId>, c: Connected): { icon: stri
 export type StepId = "menu" | "drop" | "pet";
 
 export const FIRST_STEPS: { id: StepId; title: string; how: string; done: string }[] = [
-  { id: "menu", title: "Right-click me", how: "Everything I do is in that menu.", done: "That's my menu. Focus, notes, snips and Settings all live there." },
+  { id: "menu", title: "Right-click me", how: "The everyday things are in there. Type for the rest.", done: "That's my menu. Point at a line and I'll show you what it does." },
   { id: "drop", title: "Drop a file on me", how: "Any file from Explorer or your desktop.", done: "Nice catch! I convert, hold and Recycle files, and say who's locking one." },
   { id: "pet", title: "Rub my head", how: "Move the pointer back and forth over my hair.", done: "Hehe. That's how you say thanks 💛" },
 ];

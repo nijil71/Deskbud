@@ -6,7 +6,7 @@ import { icon, iconize, iconizeWords } from "../shared/icons";
 import { keysOf } from "../shared/hotkeys";
 import { CX, HIP_Y, NECK, FACE, W, H } from "../buddy/rig";
 import { HAND_PROPS } from "../buddy/props";
-import { inSafeTriangle, pointInBox, type Box, type Pt, type SubSide } from "../shared/micro";
+import type { PoseId } from "../buddy/anims/poses";
 import { durationInRange, parseDuration, scrollFade } from "../shared/polish";
 import { answerDigit, balloonPath, FOLD_MS, formOf, GLIDE_MS, glideInset, inView, moreLabel, readMs, tabLabel, tuckMs, type Rect, type Tail } from "../shared/bubble";
 import { still } from "../shared/stillness";
@@ -49,7 +49,9 @@ export class Overlay {
   menu: HTMLDivElement;
   private findBox: HTMLDivElement;
   private find: HTMLInputElement;
-  private findList: HTMLDivElement;
+  /** what scrolls in it, and the part that makes way for what you find */
+  private menuIn: HTMLDivElement;
+  private menuBody: HTMLDivElement;
   ring: HTMLDivElement;
   private ringArc: SVGCircleElement;
   private ringText: HTMLDivElement;
@@ -75,12 +77,6 @@ export class Overlay {
   private at = { x: 0, y: 0, moving: false, t: 0 };
   private bh = 0;
   menuOpen = false;
-  private sub!: HTMLDivElement;
-  private subFor: HTMLElement | null = null;
-  private subFrom: Pt = { x: 0, y: 0 };
-  private subSide: SubSide = "right";
-  private subHold = false;
-  private subActs: MenuAct[] = [];
   currentKey = "";   // suggestion key of the visible bubble ("" = you asked for it)
   /** what's on screen now, so it can come back if something more important takes its place */
   private current: Queued | null = null;
@@ -138,47 +134,33 @@ export class Overlay {
     });
 
     this.menu = div("menu");
+    this.menu.setAttribute("role", "menu");
+    this.menu.tabIndex = -1;
+    this.menu.innerHTML = `<svg class="mtail" width="24" height="28" viewBox="0 0 24 28" aria-hidden="true"><path class="mtail-h" d="M3.5 5C9 10.2 14 13 22 15 14 18 9 20.5 3.5 23.7"/><path class="mtail-p" d="M0 3C7 9 13 13 22 15 14 18 7 21 0 26z"/><path class="mtail-l" d="M2 3.5C8 9.5 14 13 22 15 14 18 8 21 2 25"/></svg>`;
+    this.menuIn = div("m-in", this.menu);
+    this.menuBody = div("m-body", this.menuIn);
     host.appendChild(this.menu);
-    this.sub = div("menu-sub");
-    this.sub.setAttribute("role", "menu");
-    this.sub.setAttribute("aria-label", "More");
-    host.appendChild(this.sub);
-    this.sub.addEventListener("pointerenter", () => { this.subHold = true; });
-    this.sub.addEventListener("pointerleave", () => { this.subHold = false; });
-    this.sub.addEventListener("keydown", (e) => this.subKey(e));
-    document.addEventListener("pointermove", (e) => this.guardSub(e));
-    // hover text for the compact list rows: its own element, because the menu scrolls (and would clip it)
-    this.tip = div("mtip");
-    this.tip.setAttribute("role", "tooltip");
-    host.appendChild(this.tip);
-    this.menu.addEventListener("pointerover", (e) => this.tipToward((e.target as Element).closest<HTMLElement>("[data-tip]")));
-    this.menu.addEventListener("pointerleave", () => this.hideTip());
-    // keyboard focus shows the same hint (only when it came from the keyboard)
-    this.menu.addEventListener("focusin", (e) => {
-      const el = e.target as HTMLElement;
-      if (el.matches(":focus-visible")) this.tipToward(el.closest<HTMLElement>("[data-tip]"));
-    });
     this.menu.addEventListener("keydown", (e) => this.menuKey(e));
+    // the mouse is off it: nothing is picked, unless the keyboard is on a line or you're typing
+    this.menu.addEventListener("pointerleave", () => {
+      if (this.find.value.trim()) return;
+      const at = document.activeElement as HTMLElement | null;
+      this.pick(at?.closest?.(".r") && this.menu.contains(at) ? at.closest<HTMLElement>(".r")!.dataset.key! : "", 150);
+    });
     // one box for the menu's whole life: drawing the menu again never loses what you're typing
     this.findBox = div("mfind");
-    this.findBox.innerHTML = `${icon("search")}<input type="text" role="combobox" aria-autocomplete="list" aria-controls="mfound" autocomplete="off" spellcheck="false" maxlength="600">`;
+    this.findBox.innerHTML = `<input type="text" role="combobox" aria-autocomplete="list" aria-controls="mfound" autocomplete="off" spellcheck="false" maxlength="600">`;
     this.find = this.findBox.querySelector("input")!;
-    this.findBox.addEventListener("click", (e) => { e.stopPropagation(); this.find.focus(); });
+    this.findBox.addEventListener("click", (e) => e.stopPropagation());
     this.find.addEventListener("input", () => this.findTyped());
+    this.find.addEventListener("focus", () => { if (!this.find.value.trim()) this.pick(""); });
     this.find.addEventListener("keydown", (e) => this.findKey(e));
-    this.findList = div("mfound");
-    this.findList.id = "mfound";
-    this.findList.setAttribute("role", "listbox");
-    this.findList.setAttribute("aria-label", "What fits");
-    this.findList.addEventListener("scroll", () => this.paintFade(this.findList));
-    // (pressing a row mustn't take the keyboard out of the box)
-    this.findList.addEventListener("pointerdown", (e) => e.preventDefault());
+    // (pressing a row while you type mustn't take the keyboard out of the box)
+    this.menuIn.addEventListener("pointerdown", (e) => { if (this.menuBody.classList.contains("found") && this.menuBody.contains(e.target as Node)) e.preventDefault(); });
     // ways out: Esc, a click anywhere in the window that isn't the menu, or clicking another app
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.menuOpen) this.closeMenu(); });
     window.addEventListener("blur", () => { if (this.menuOpen && this.menuFocused) this.closeMenu(false); });
-    document.addEventListener("pointerdown", (e) => {
-      if (this.menuOpen && !this.menu.contains(e.target as Node) && !this.sub.contains(e.target as Node)) this.closeMenu();
-    }, true);
+    document.addEventListener("pointerdown", (e) => { if (this.menuOpen && !this.menu.contains(e.target as Node)) this.closeMenu(); }, true);
 
     this.ring = div("ring");
     this.ring.innerHTML = `<svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="18" class="ring-bg"/><circle cx="22" cy="22" r="18" class="ring-fg"/></svg>`;
@@ -847,15 +829,13 @@ export class Overlay {
 
   // ------------------------------------------------------------------ right-click menu
   //
-  // Follows the usual context-menu conventions (WAI-ARIA menu pattern, Windows / Apple menu
-  // guidance, NN/g's menu checklist):
-  //   · it takes the keyboard while open and gives it back on close: ↑ ↓ ← → Home End move,
-  //     Enter / Space choose (switches flip and stay open), a letter jumps to the next item
-  //     starting with it, Esc or clicking elsewhere closes;
-  //   · things stay where you expect them: always three tiles, the alerts in their own group
-  //     at the top of the list, switch rows that don't change height when flipped;
-  //   · every item is labelled (no icon-only buttons), items that open something more end in "…",
-  //     and "Hide buddy" sits apart from Settings in the footer.
+  // A short list in plain words that he acts out: point at a line and he shows you what it is. A few lines
+  // open a screen of their own in the same place (never a flyout), and the box finds everything else.
+  // The usual menu conventions still hold (WAI-ARIA menu pattern, Windows / Apple menu guidance):
+  //   · it takes the keyboard while open and gives it back on close: ↑ ↓ Home End Tab move, → opens a screen
+  //     (or goes to the small button in a line), ← goes back, Enter / Space choose, Esc goes back, then closes;
+  //   · switches flip and stay open; what you type goes in the box, wherever you are;
+  //   · one line is picked at a time, whether by the mouse or the keyboard.
 
   private build: (() => MenuModel) | null = null;
   private anchor = { x: CX, y: 200 };
@@ -866,30 +846,47 @@ export class Overlay {
   private cursorRig = { x: -1e9, y: -1e9 };
   /** the menu has the keyboard (so a click in another app closes it, like any menu) */
   private menuFocused = false;
+  /** which screen of it you're on */
+  private view = "main";
+  /** the line that's picked, by its key */
+  private sel = "";
+  /** what each drawn line stands for */
+  private rows = new Map<string, MenuRow>();
+  private poseTimer = 0;
+  /** what he's acting out, and what that was when the menu closed (he can carry on from there) */
+  private acting: PoseId | undefined;
+  shown: PoseId | undefined;
+  /** the menu's bottom edge (rig px): it stays there while its screens differ in height */
+  private menuFoot = 0;
 
   /** Open the menu at `at` (rig px, usually the click point). `build` is re-run by refreshMenu(). */
   openMenu(build: () => MenuModel, at?: { x: number; y: number }) {
     this.build = build;
     this.find.value = "";
     this.findSel = 0;
+    this.view = "main";
+    this.sel = "";
+    this.menuFoot = 0;
     this.bubbleKeys = false; // the menu has the keyboard now
     const p = this.b.pose;
     this.anchor = at ?? { x: CX + p.x, y: HIP_Y + p.y + NECK + FACE };
     if (!this.sticky) this.hideBubble();
     this.pauseHide();
+    this.menuOpen = true;
     this.render();
     this.menu.classList.remove("show");
     void this.menu.offsetWidth; // restart pop animation
     this.menu.classList.add("show");
-    this.menuOpen = true;
-    // the quick buttons beside his head step back while the menu is open: the menu has the same
-    // switches, and when it opens on his left they'd sit on top of it
+    // the quick buttons beside his head step back while the menu is open: when it opens on his left
+    // they'd sit on top of it
     this.chipBox?.classList.add("under-menu");
     // a bubble with buttons steps back too, and its time to answer doesn't run out behind the menu
     this.bubble.classList.add("under-menu");
     clearTimeout(this.hideTimer);
     this.b.held = false;
-    void this.b.play("menuHold", undefined, { force: true }); // stay put while the menu is open…
+    this.acting = undefined;
+    this.shown = undefined;
+    this.play(this.model?.rest); // stay put while the menu is open…
     this.b.held = true; // …whatever else asks for his attention meanwhile
     this.menuOpenedAt = performance.now();
     this.menuEntered = false;
@@ -901,26 +898,23 @@ export class Overlay {
     invoke<boolean>("menu_focus", { take: true }).then((ok) => {
       if (!this.menuOpen) return;
       this.menuFocused = !!ok;
-      if (!ok) return;
-      if (this.find.isConnected) this.find.focus();
-      else this.focusItem(this.items()[0]);
+      if (ok && this.view === "main" && !this.menu.contains(document.activeElement)) this.find.focus({ preventScroll: true });
     }).catch(() => {});
   }
 
-  /** Re-render in place (a toggle flipped, settings changed) without moving or re-animating. */
+  /** Re-render in place (a switch flipped, settings changed) without moving or re-animating. */
   refreshMenu() {
     if (!this.menuOpen || !this.build) return;
     // you're typing: only what fits is worked out again
-    if (this.find.value.trim() && this.findList.isConnected) { this.model = this.build(); this.drawFind(); return; }
-    const box = document.activeElement === this.find;
-    // keep the keyboard on the same item across the re-render
-    const focused = document.activeElement as HTMLElement | null;
-    const key = focused && this.menu.contains(focused) ? focused.dataset.key : undefined;
+    if (this.find.value.trim() && this.view === "main") { this.model = this.build(); this.drawFind(); return; }
+    const at = document.activeElement as HTMLElement | null, box = at === this.find;
+    // keep the keyboard on the same line across the re-render, and the place you had scrolled to
+    const key = at && this.menu.contains(at) ? at.dataset.key : undefined, y = this.menuIn.scrollTop;
     this.render();
-    if (box) { this.find.focus(); return; }
-    // (after Less its own row is gone: More… is where you came from)
-    if (key) this.focusItem(this.menu.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
-      ?? this.menu.querySelector<HTMLElement>(key.startsWith("alert") ? ".ma-more" : ".ml-more") ?? undefined);
+    this.menuIn.scrollTop = y;
+    if (box) this.find.focus({ preventScroll: true });
+    else if (key) (this.items().find((e) => e.dataset.key === key) ?? this.menu).focus({ preventScroll: true });
+    else if (at === this.menu) this.menu.focus({ preventScroll: true });
   }
 
   /** When the menu last closed — lets a second right-click close it instead of re-opening. */
@@ -929,11 +923,10 @@ export class Overlay {
   /** `restore`: give the keyboard back to the window you were in (not when you clicked another app: it has it). */
   closeMenu(restore = true) {
     clearInterval(this.menuTick);
+    clearTimeout(this.poseTimer);
     const wasOpen = this.menuOpen;
     if (wasOpen) this.menuClosedAt = performance.now();
     this.menu.classList.remove("show");
-    this.closeSub();
-    this.hideTip();
     const hadFocus = this.menuFocused;
     this.menuOpen = false;
     this.chipBox?.classList.remove("under-menu");
@@ -942,6 +935,8 @@ export class Overlay {
     this.menuFocused = false;
     this.build = null;
     if (hadFocus && restore) invoke("menu_focus", { take: false }).catch(() => {});
+    this.shown = this.acting;
+    this.acting = undefined;
     this.b.held = false;
     if (this.b.actionName === "menuHold") this.b.stop(); // free to wander again
   }
@@ -956,19 +951,14 @@ export class Overlay {
    *  moving away (or never coming in) closes it instead. */
   private checkMenuLeave() {
     if (!this.menuOpen || this.menuFocused) return;
-    const m = this.menu, c = this.cursorRig, pad = 18;
-    let inside = c.x >= m.offsetLeft - pad && c.x <= m.offsetLeft + m.offsetWidth + pad
-      && c.y >= m.offsetTop - pad && c.y <= m.offsetTop + m.offsetHeight + pad;
-    if (!inside && this.sub.classList.contains("show")) {
-      inside = c.x >= this.sub.offsetLeft - pad && c.x <= this.sub.offsetLeft + this.sub.offsetWidth + pad
-        && c.y >= this.sub.offsetTop - pad && c.y <= this.sub.offsetTop + this.sub.offsetHeight + pad;
-    }
+    const c = this.cursorRig, pad = 18;
+    const r = this.menu.getBoundingClientRect(), h = this.host.getBoundingClientRect(), k = h.width / W || 1;
+    const x0 = (r.left - h.left) / k, x1 = (r.right - h.left) / k, y0 = (r.top - h.top) / k, y1 = (r.bottom - h.top) / k;
+    let inside = c.x >= x0 - pad && c.x <= x1 + pad && c.y >= y0 - pad && c.y <= y1 + pad;
     // beside him: on him, or crossing the gap from him to the menu, counts as inside too
     if (!inside && this.menuSide) {
-      const r = m.getBoundingClientRect(), h = this.host.getBoundingClientRect(), k = h.width / W || 1;
-      const mt = (r.top - h.top) / k, mb = (r.bottom - h.top) / k;
-      const bx = CX + this.b.pose.x, half = Overlay.BODY_HALF + Overlay.MENU_GAP + pad;
-      inside = c.x >= bx - half && c.x <= bx + half && c.y >= Math.min(mt, HIP_Y - 160) - pad && c.y <= Math.max(mb, HIP_Y + 40) + pad;
+      const bx = CX + this.b.pose.x, half = Overlay.REACH + pad;
+      inside = c.x >= bx - half && c.x <= bx + half && c.y >= Math.min(y0, HIP_Y - 160) - pad && c.y <= Math.max(y1, HIP_Y + 40) + pad;
     }
     const now = performance.now();
     if (inside) { this.menuEntered = true; this.menuLeftAt = 0; return; }
@@ -977,105 +967,279 @@ export class Overlay {
     else if (now - this.menuLeftAt > 1200) this.closeMenu();
   }
 
-  /** Every item, in the order the keyboard walks them. */
-  private items() { return [...this.menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')]; }
+  // ---- he acts it out
 
-  private focusItem(el?: HTMLElement) {
-    if (!el) return;
-    for (const it of this.items()) it.tabIndex = it === el ? 0 : -1; // roving tabindex
-    el.focus({ preventScroll: false });
+  private play(pose: PoseId | undefined) {
+    this.acting = pose;
+    // what he holds goes on the side that's clear of the menu
+    const away = this.menuSide === "right" ? -1 : this.menuSide === "left" ? 1 : 0;
+    void this.b.play("menuHold", pose && !still() ? { pose, away } : undefined, { force: true });
   }
 
-  private menuKey(e: KeyboardEvent) {
-    const items = this.items();
-    const i = items.indexOf(document.activeElement as HTMLElement);
-    const go = (k: number) => {
-      e.preventDefault();
-      // the box is one of the stops, between the last item and the first
-      if ((k < 0 || k >= items.length) && this.find.isConnected) return this.find.focus();
-      this.focusItem(items[(k + items.length) % items.length]);
-    };
-    switch (e.key) {
-      case "ArrowDown": case "ArrowRight": return go(i + 1);
-      case "ArrowUp": case "ArrowLeft": return go(i < 0 ? items.length - 1 : i - 1);
-      case "Home": return go(0);
-      case "End": return go(items.length - 1);
-      case "Tab": return go(e.shiftKey ? i - 1 : i + 1); // stays inside the menu
-      case "Enter": case " ":
-        if (i >= 0) { e.preventDefault(); items[i].click(); }
-        return;
-    }
-    // letters go in the box, wherever you are in the menu (it has the keyboard before the letter lands)
-    if ((e.key.length === 1 && /\S/.test(e.key) || e.key === "Backspace") && !e.ctrlKey && !e.altKey && !e.metaKey && this.find.isConnected) this.find.focus();
+  /** The line you're on now (none: he goes back to standing there). A moment later, so running the mouse
+   *  down the list doesn't have him start seven things. */
+  private actOut(pose: PoseId | undefined, wait: number) {
+    clearTimeout(this.poseTimer);
+    this.poseTimer = window.setTimeout(() => {
+      const p = pose ?? this.model?.rest;
+      if (this.menuOpen && p !== this.acting) this.play(p);
+    }, wait);
   }
 
-  /** What you type in the box at the top, and which of its rows is picked. */
-  private findRows: FindRow[] = [];
-  private findSel = 0;
-  private model: MenuModel | null = null;
-
-  private findKey(e: KeyboardEvent) {
-    e.stopPropagation(); // the box keeps its keys
-    if (e.isComposing) return;
-    const n = this.findRows.length, items = this.items(), typed = !!this.find.value.trim();
-    const pick = (k: number) => { e.preventDefault(); if (n) { this.findSel = (k + n) % n; this.drawFind(); } };
-    if (e.key === "Escape") { // first what you typed goes, then the menu
-      e.preventDefault();
-      if (!this.find.value) return this.closeMenu();
-      this.find.value = "";
-      return this.findTyped();
-    }
-    if (e.key === "ArrowDown" || e.key === "Tab" && !e.shiftKey) { if (typed) return pick(this.findSel + 1); e.preventDefault(); return this.focusItem(items[0]); }
-    if (e.key === "ArrowUp" || e.key === "Tab") { if (typed) return pick(this.findSel - 1); e.preventDefault(); return this.focusItem(items[items.length - 1]); }
-    if (e.key === "Enter") { e.preventDefault(); if (typed) this.runFind(this.findRows[this.findSel]); }
+  private pick(key: string, wait = 90) {
+    if (key === this.sel) return;
+    this.sel = key;
+    for (const e of this.menu.querySelectorAll<HTMLElement>(".r")) e.classList.toggle("on", e.dataset.key === key);
+    this.actOut(this.rows.get(key)?.pose, wait);
   }
 
-  private findTyped() {
-    this.findSel = 0;
-    this.hideTip();
-    const v = this.find.value.trim();
-    this.model?.find?.typed(v);
-    if (v) this.drawFind();
-    else if (this.findList.isConnected) this.refreshMenu(); // the menu again, as it is now
-  }
+  // ---- choosing
 
-  private runFind(r?: FindRow) {
-    if (!r?.fn) return;
-    if (r.stays) { r.fn(); this.drawFind(); return; }
+  /** Do what a line says. `keys`: it was chosen from the keyboard, so the keyboard goes along. */
+  private choose(r: MenuRow | undefined, keys: boolean) {
+    if (!r || r.info) return;
+    if (r.opens) return this.goTo(r.opens, keys);
+    if (r.on !== undefined || r.stays) { r.fn(); if (this.find.value.trim()) this.drawFind(); return; }
     this.closeMenu();
     r.fn();
   }
 
+  private goTo(view: string, keys: boolean) {
+    const from = this.view;
+    this.find.value = "";
+    this.view = view;
+    this.sel = "";
+    this.menuIn.scrollTop = 0;
+    this.render();
+    this.actOut(undefined, 90);
+    if (view === "main" && !keys) return this.find.focus({ preventScroll: true });
+    if (!keys) return this.menu.focus({ preventScroll: true });
+    // from the keyboard: on the first line, or back on the one that brought you there
+    const back = view === "main" ? this.items().find((e) => this.rows.get(e.dataset.key ?? "")?.opens === from || this.rows.get(e.dataset.key ?? "")?.btn?.opens === from) : this.items()[1];
+    (back ?? this.items()[0])?.focus();
+  }
+
+  /** Every stop of the keyboard, in order (the small button in a line is reached with →). */
+  private items() { return [...this.menu.querySelectorAll<HTMLElement>('.now button, .mfind input, .r, .mlen input')]; }
+
+  private menuKey(e: KeyboardEvent) {
+    const at = document.activeElement as HTMLElement, items = this.items();
+    const small = at.closest<HTMLElement>(".r") !== at ? at.closest<HTMLElement>(".r") : null; // on a line's small button
+    const i = items.indexOf(small ?? at), row = this.rows.get((small ?? at).dataset?.key ?? "");
+    const go = (k: number) => { e.preventDefault(); items[(k + items.length) % items.length]?.focus(); };
+    const foot = !!at.closest(".mfoot");
+    switch (e.key) {
+      case "ArrowDown": return go(i + 1);
+      case "ArrowUp": return go(i < 0 ? items.length - 1 : i - 1);
+      case "Home": return go(items.findIndex((x) => x.matches(".r")));
+      case "End": return go(items.length - 1);
+      case "Tab": return go(e.shiftKey ? i - 1 : i + 1); // stays inside the menu
+      case "ArrowRight":
+        if (foot) return go(i + 1);
+        e.preventDefault();
+        if (!small && row?.btn) return at.querySelector("button")?.focus();
+        if (row?.opens) this.goTo(row.opens, true);
+        return;
+      case "ArrowLeft":
+        if (foot) return go(i - 1);
+        e.preventDefault();
+        if (small) return small.focus();
+        if (this.view !== "main") this.goTo("main", true);
+        return;
+      case "Escape":
+        e.preventDefault(); e.stopPropagation(); // (the window's own Esc closes the menu)
+        return this.view === "main" ? this.closeMenu() : this.goTo("main", true);
+      case "Enter": case " ":
+        if (at.matches("button, .r")) { e.preventDefault(); at.click(); }
+        return;
+    }
+    // letters go in the box, wherever you are in the menu (it has the keyboard before the letter lands)
+    if ((e.key.length === 1 && /\S/.test(e.key) || e.key === "Backspace") && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if (this.view !== "main") this.goTo("main", false);
+      this.find.focus({ preventScroll: true });
+    }
+  }
+
+  // ---- the box
+
+  private findRows: MenuRow[] = [];
+  private findSel = 0;
+  private model: MenuModel | null = null;
+
+  private findKey(e: KeyboardEvent) {
+    if (e.isComposing) return e.stopPropagation();
+    const typed = !!this.find.value.trim(), n = this.findRows.length;
+    if (e.key === "Escape" && this.find.value) { // first what you typed goes, then the menu
+      e.preventDefault(); e.stopPropagation();
+      this.find.value = "";
+      return this.findTyped();
+    }
+    const step = e.key === "ArrowDown" || e.key === "Tab" && !e.shiftKey ? 1 : e.key === "ArrowUp" || e.key === "Tab" ? -1 : 0;
+    if (typed && step) { e.preventDefault(); e.stopPropagation(); if (n) { this.findSel = (this.findSel + step + n) % n; this.drawFind(); } return; }
+    if (step || e.key === "Escape") return; // the menu's own keys (menuKey)
+    e.stopPropagation(); // the box keeps the rest
+    if (e.key === "Enter") { e.preventDefault(); if (typed) this.choose(this.findRows[this.findSel], true); }
+  }
+
+  private findTyped() {
+    this.findSel = 0;
+    const v = this.find.value.trim();
+    this.model?.find?.typed(v);
+    if (v) this.drawFind();
+    else { this.sel = ""; this.actOut(undefined, 90); this.refreshMenu(); } // the menu again, as it is now
+  }
+
   /** The menu makes way for what fits what you typed. It keeps its size, so nothing jumps while you type. */
   private drawFind() {
-    const M = this.model, body = this.menu.querySelector<HTMLElement>(".m-body"), v = this.find.value.trim();
+    const M = this.model, v = this.find.value.trim(), body = this.menuBody;
     if (!M?.find || !v || !this.menuOpen) return;
-    const list = this.findList;
-    if (body && !body.hidden) {
-      this.closeSub();
-      this.menu.scrollTop = 0;
-      const room = this.menu.clientHeight - body.offsetTop - parseFloat(getComputedStyle(this.menu).paddingBottom);
-      list.style.height = `${Math.round(Math.max(120, Math.min(body.offsetHeight, room)))}px`;
-      body.hidden = true;
-      this.menu.appendChild(list);
-      list.scrollTop = 0;
+    if (!body.classList.contains("found")) {
+      body.style.height = `${body.offsetHeight}px`;
+      body.classList.add("found");
+      body.setAttribute("role", "listbox");
+      body.setAttribute("aria-label", "What fits");
     }
     this.findRows = M.find.rows(v, M);
     this.findSel = Math.min(this.findSel, Math.max(0, this.findRows.length - 1));
-    list.innerHTML = this.findRows.map((r, k) => `<div class="mr${k === this.findSel ? " sel" : ""}${r.fn ? "" : " mr-info"}" role="option" id="mr${k}" aria-selected="${k === this.findSel}">${icon(r.icon)}<span class="mr-t"><b>${esc(r.label)}</b><small>${esc(r.sub)}</small></span></div>`).join("");
-    [...list.children].forEach((el, k) => (el as HTMLElement).onclick = (ev) => { ev.stopPropagation(); this.findSel = k; this.runFind(this.findRows[k]); this.find.focus(); });
-    this.find.setAttribute("aria-activedescendant", `mr${this.findSel}`);
+    body.innerHTML = "";
+    this.findRows.forEach((r, k) => { const e = this.row(body, r, `find${k}`, "option"); e.id = `find${k}`; e.setAttribute("aria-selected", String(k === this.findSel)); });
+    this.find.setAttribute("aria-activedescendant", `find${this.findSel}`);
     this.find.setAttribute("aria-expanded", "true");
-    list.children[this.findSel]?.scrollIntoView({ block: "nearest" });
-    this.paintFade(list);
+    this.sel = "";
+    this.pick(`find${this.findSel}`, 250); // (once you pause: not one pose a letter)
+    body.children[this.findSel]?.scrollIntoView({ block: "nearest" });
+    this.paintFade(body);
   }
 
-  /** Part of the window that's actually on screen and not under the taskbar (rig px). */
+  // ---- drawing
+
+  private row(to: HTMLElement, r: MenuRow, key: string, role = r.on === undefined ? "menuitem" : "menuitemcheckbox") {
+    const e = div(`r${r.waits ? " waits" : ""}${r.info ? " info" : ""}`, to);
+    const value = r.on !== undefined ? (r.on ? "On" : "Off") : r.value;
+    // (meeting titles, questions and file names: text, never markup)
+    e.innerHTML = `<span class="r-t"><b>${esc(r.label)}</b>${r.small ? `<small>${esc(r.small)}</small>` : ""}</span>${value ? `<span class="r-v">${esc(value)}</span>` : ""}${r.opens && !r.btn ? `<span class="r-v" aria-hidden="true">›</span>` : ""}`;
+    e.setAttribute("role", role);
+    e.tabIndex = -1;
+    e.dataset.key = key;
+    e.dataset.label = r.label;
+    if (role === "menuitemcheckbox") e.setAttribute("aria-checked", String(!!r.on));
+    if (r.opens) e.setAttribute("aria-haspopup", "menu");
+    this.rows.set(key, r);
+    // (moved, not just under the pointer: a screen that opens beneath it picks nothing by itself)
+    e.addEventListener("pointermove", () => { this.pick(key); if (role === "option") this.findSel = this.findRows.indexOf(r); });
+    e.addEventListener("focus", () => this.pick(key));
+    e.addEventListener("click", (ev) => { ev.stopPropagation(); this.choose(r, ev.detail === 0); });
+    if (r.btn) {
+      const b = btn("r-b", e, esc(r.btn.label));
+      b.type = "button";
+      b.tabIndex = -1;
+      b.setAttribute("aria-label", r.btn.aria);
+      b.setAttribute("role", "menuitem");
+      b.addEventListener("focus", () => this.pick(key));
+      b.addEventListener("click", (ev) => { ev.stopPropagation(); if (r.btn!.opens) this.goTo(r.btn!.opens, ev.detail === 0); else r.btn!.fn?.(); });
+    }
+    if (key === this.sel) e.classList.add("on");
+    return e;
+  }
+
+  private render() {
+    const M = this.model = this.build!(), inn = this.menuIn;
+    if (this.view !== "main" && !M.screens[this.view]?.rows.length) this.view = "main"; // (nothing waits any more)
+    this.rows.clear();
+    inn.innerHTML = "";
+    this.menu.setAttribute("aria-label", this.view === "main" ? "Deskbud" : M.screens[this.view].title);
+    const list = (to: HTMLElement, rows: (MenuRow | MenuHead | "line")[]) => rows.forEach((r) => {
+      if (r === "line") div("mline", to).setAttribute("role", "separator");
+      else if ("head" in r) div("mhead", to).textContent = r.head;
+      else this.row(to, r, `${this.view} ${r.label.replace(/\d+/g, "#")}`); // (the minutes count down)
+    });
+
+    if (this.view !== "main") {
+      const S = M.screens[this.view], top = div("mtop", inn);
+      const back = this.row(top, { label: "‹ Back", fn() {}, opens: "main" }, "back");
+      back.setAttribute("aria-label", "Back");
+      back.querySelector(".r-v")?.remove();
+      div("mtitle", top).textContent = S.title;
+      const body = this.menuBody = div("m-body", inn);
+      list(body, S.rows);
+      if (S.minutes) this.minutes(body, S.minutes);
+      return this.placeMenu();
+    }
+
+    if (M.card) {
+      const c = div("now", inn);
+      c.setAttribute("role", "group");
+      c.setAttribute("aria-label", M.card.title);
+      c.innerHTML = `<b>${esc(M.card.title)}</b>${M.card.small ? `<small>${esc(M.card.small)}</small>` : ""}`;
+      const acts = div("now-b", c);
+      M.card.acts.forEach((a, k) => {
+        const b = btn("", acts, esc(a.label));
+        b.type = "button"; b.tabIndex = -1; b.dataset.key = `now${k}`; b.dataset.label = a.label;
+        b.setAttribute("role", "menuitem");
+        b.addEventListener("click", (ev) => { ev.stopPropagation(); if (!a.stays) this.closeMenu(); a.fn(); });
+      });
+    }
+    // the box: what you type finds anything, or is something for him to do
+    if (M.find) {
+      if (M.find.asks) div("mfq", inn).textContent = M.find.asks;
+      this.find.placeholder = M.find.asks ? "Your answer" : "Type what you need";
+      this.find.setAttribute("aria-label", M.find.asks || "Type what you need: find anything, or tell him what to do");
+      this.find.setAttribute("aria-expanded", "false");
+      this.find.removeAttribute("aria-activedescendant");
+      inn.appendChild(this.findBox);
+    }
+    const body = this.menuBody = div("m-body", inn);
+    body.id = "mfound";
+    body.addEventListener("scroll", () => { if (body.classList.contains("found")) this.paintFade(body); });
+    list(body, M.main);
+    div("mline", body);
+    const foot = div("mfoot", body);
+    M.foot.forEach((r, k) => this.row(foot, r, `foot${k}`));
+    this.placeMenu();
+  }
+
+  /** The last line of the lengths: your own, typed. */
+  private minutes(to: HTMLElement, c: { value: number; fn: (min: number) => void }) {
+    const f = document.createElement("form");
+    f.className = "mlen";
+    f.noValidate = true;
+    f.innerHTML = `<label>Or <input type="text" inputmode="numeric" maxlength="8" aria-label="Your own length in minutes" placeholder="35"> minutes</label><button type="submit">Start</button>`;
+    to.appendChild(f);
+    const inp = f.querySelector("input")!;
+    inp.dataset.key = "minutes";
+    f.onclick = (k) => k.stopPropagation();
+    inp.addEventListener("focus", () => this.pick("minutes"));
+    // digits and ← → stay in the field; ↑ ↓ and Esc are the menu's
+    inp.addEventListener("keydown", (k) => { if (!["ArrowUp", "ArrowDown", "Tab", "Escape"].includes(k.key)) k.stopPropagation(); });
+    f.onsubmit = (s) => {
+      s.preventDefault();
+      const mins = parseDuration(inp.value);
+      if (!durationInRange(mins, 1, 240)) {
+        inp.focus();
+        f.querySelector("small")?.remove();
+        const w = document.createElement("small"); w.setAttribute("role", "alert"); w.textContent = "1 to 240 minutes"; f.appendChild(w);
+        return;
+      }
+      this.closeMenu();
+      c.fn(Math.round(mins));
+    };
+  }
+
+  private paintFade(el: HTMLElement) {
+    const fade = scrollFade(el.scrollTop, el.clientHeight, el.scrollHeight);
+    el.classList.add("fade-scroll");
+    el.style.setProperty("--fade-t", `${fade.top}px`);
+    el.style.setProperty("--fade-b", `${fade.bottom}px`);
+  }
+
+  // ---- where it goes
+
   /** his window is the whole screen (Smooth movement), not just his own box */
   private winWide() { return this.b.world.winRect.w > W * this.b.world.scale * 1.5; }
   /** how many quick buttons are up, and the space they take beside him (rig px) */
   chipsWide() { return [...this.chipEls.values()].some((c) => c.classList.contains("show")) && !this.chipBox?.classList.contains("flip") ? Overlay.CHIP * this.uiZoom() + 8 : 0; }
 
+  /** Part of the window that's actually on screen and not under the taskbar (rig px). */
   private visibleArea() {
     const w = this.b.world, s = w.scale, o = w.windowOrigin();
     const k = w.monitorAt(w.fx).work;
@@ -1092,313 +1256,7 @@ export class Overlay {
     return v;
   }
 
-  private boxOf(el: HTMLElement): Box {
-    const r = el.getBoundingClientRect();
-    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-  }
-
-  private hookMore(el: HTMLElement, it: MenuAct) {
-    if (!it.more?.length) return;
-    el.addEventListener("pointerenter", (e) => {
-      this.subFrom = { x: e.clientX, y: e.clientY };
-      this.openSub(el, it.more!);
-    });
-    el.addEventListener("pointermove", (e) => { this.subFrom = { x: e.clientX, y: e.clientY }; });
-    el.addEventListener("keydown", (e) => {
-      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-      e.preventDefault();
-      this.openSub(el, it.more!);
-      this.sub.querySelector("button")?.focus();
-    });
-  }
-
-  private openSub(from: HTMLElement, acts: MenuAct[]) {
-    this.subActs = acts;
-    this.subFor = from;
-    this.sub.innerHTML = "";
-    const body = document.createElement("div");
-    body.className = "menu-sub-body fade-scroll";
-    acts.forEach((it, k) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.setAttribute("role", "menuitem");
-      b.tabIndex = -1;
-      b.dataset.label = it.label;
-      b.dataset.key = `sub${k}`;
-      b.innerHTML = `${icon(it.icon)}<span>${esc(it.label)}</span>`;
-      b.onclick = (ev) => { ev.stopPropagation(); this.closeMenu(); it.fn(); };
-      body.appendChild(b);
-    });
-    this.sub.appendChild(body);
-    this.sub.classList.add("show");
-    from.setAttribute("aria-expanded", "true");
-    this.placeSub();
-    this.paintFade(body);
-    body.onscroll = () => this.paintFade(body);
-  }
-
-  private paintFade(el: HTMLElement) {
-    const fade = scrollFade(el.scrollTop, el.clientHeight, el.scrollHeight);
-    el.classList.add("fade-scroll");
-    el.style.setProperty("--fade-t", `${fade.top}px`);
-    el.style.setProperty("--fade-b", `${fade.bottom}px`);
-  }
-
-  private placeSub() {
-    if (!this.subFor) return;
-    const v = this.visibleArea();
-    const host = this.host.getBoundingClientRect();
-    const k = this.host.offsetWidth ? host.width / this.host.offsetWidth : 1;
-    const mr = this.menu.getBoundingClientRect();
-    const ir = this.subFor.getBoundingClientRect();
-    const sw = this.sub.offsetWidth, sh = this.sub.offsetHeight;
-    const menuRight = (mr.right - host.left) / k, menuLeft = (mr.left - host.left) / k;
-    const top = (ir.top - host.top) / k;
-    if (menuRight + 6 + sw <= v.x1) {
-      this.subSide = "right";
-      this.sub.style.left = `${Math.round(menuRight + 6)}px`;
-    } else {
-      this.subSide = "left";
-      this.sub.style.left = `${Math.round(menuLeft - 6 - sw)}px`;
-    }
-    this.sub.style.top = `${Math.round(Math.min(v.y1 - sh, Math.max(v.y0, top)))}px`;
-  }
-
-  private subKey(e: KeyboardEvent) {
-    const items = [...this.sub.querySelectorAll<HTMLButtonElement>("button")];
-    const i = items.indexOf(document.activeElement as HTMLButtonElement);
-    const go = (k: number) => { e.preventDefault(); items[(k + items.length) % items.length]?.focus(); };
-    if (e.key === "ArrowDown") return go(i + 1);
-    if (e.key === "ArrowUp") return go(i < 0 ? items.length - 1 : i - 1);
-    if (e.key === "ArrowLeft" || e.key === "Escape") {
-      e.preventDefault();
-      const back = this.subFor;
-      this.closeSub();
-      if (back) this.focusItem(back);
-      if (e.key === "Escape") this.closeMenu();
-      return;
-    }
-    if ((e.key === "Enter" || e.key === " ") && i >= 0) { e.preventDefault(); items[i].click(); }
-  }
-
-  private closeSub() {
-    this.sub.classList.remove("show");
-    this.sub.innerHTML = "";
-    this.subFor?.setAttribute("aria-expanded", "false");
-    this.subFor = null;
-    this.subHold = false;
-    this.subActs = [];
-  }
-
-  /** Keep the flyout open while the pointer travels the safe triangle toward it. */
-  private guardSub(e: PointerEvent) {
-    if (!this.menuOpen || !this.sub.classList.contains("show") || !this.subFor) return;
-    const p = { x: e.clientX, y: e.clientY };
-    if (pointInBox(p.x, p.y, this.boxOf(this.subFor), 2) || pointInBox(p.x, p.y, this.boxOf(this.sub), 2) || this.subHold) {
-      if (pointInBox(p.x, p.y, this.boxOf(this.subFor), 2)) this.subFrom = p;
-      return;
-    }
-    if (inSafeTriangle(p.x, p.y, this.subFrom, this.boxOf(this.sub), this.subSide)) return;
-    this.closeSub();
-  }
-
-  private render() {
-    const M = this.model = this.build!();
-    let m: HTMLElement = this.menu;
-    this.closeSub();
-    m.innerHTML = "";
-    m.setAttribute("role", "menu");
-    m.setAttribute("aria-label", "Deskbud");
-    const act = (it: MenuAct) => (ev: Event) => { ev.stopPropagation(); this.closeMenu(); it.fn(); };
-    const item = (cls: string, parent: HTMLElement, html: string, label: string, key: string, role = "menuitem") => {
-      const e = btn(cls, parent, html);
-      e.setAttribute("role", role);
-      e.tabIndex = -1;
-      e.dataset.label = label;
-      e.dataset.key = key;
-      return e;
-    };
-    const group = (cls: string, label: string) => { const g = div(cls, m); g.setAttribute("role", "group"); g.setAttribute("aria-label", label); return g; };
-
-    // header: what's going on right now, with its one action (Stop a focus round)
-    const head = div("mh", m);
-    head.innerHTML = `<div class="mh-t"><b>${esc(M.title)}</b><span>${esc(M.status)}</span></div>`;
-    if (M.statusAct) {
-      const e = item("mh-a", head, `${icon(M.statusAct.icon)}<span>${M.statusAct.label}</span>`, M.statusAct.label, "status");
-      e.onclick = act(M.statusAct);
-    }
-
-    // the box: what you type finds anything, or is something for him to do
-    if (M.find) {
-      if (M.find.asks) { const q = div("mfq", m); q.id = "mfq"; q.textContent = M.find.asks; }
-      this.find.placeholder = M.find.asks ? "Your answer" : "What do you need?";
-      this.find.setAttribute("aria-label", M.find.asks || "What do you need? Find anything, or tell him what to do");
-      this.find.setAttribute("aria-expanded", "false");
-      this.find.removeAttribute("aria-activedescendant");
-      m.appendChild(this.findBox);
-    }
-    m = div("m-body", m);
-
-    // big tiles: always three, always in the same place
-    const tiles = group("mt", "Quick actions");
-    M.tiles.forEach((it, k) => {
-      const e = item(`mt-b${it.accent ? " accent" : ""}`, tiles, `${icon(it.icon)}<span>${it.label}</span>${it.hint ? `<small>${it.hint}</small>` : ""}`, it.label, `tile${k}`);
-      e.onclick = act(it);
-    });
-
-    // focus length chips (or +5 min / skip while a round runs): one click, no panel needed
-    if (M.chips.length) {
-      const g = group("mc", "Focus length");
-      M.chips.forEach((c, k) => {
-        const e = item(`mc-b${c.on ? " on" : ""}`, g, `<span>${c.label}</span>`, c.label, `chip${k}`);
-        e.setAttribute("aria-label", c.aria);
-        e.dataset.tip = c.aria;
-        e.onclick = (ev) => { ev.stopPropagation(); this.closeMenu(); c.fn(); };
-      });
-      if (M.custom) this.customChip(g, M.custom, item);
-    }
-
-    // things that want you right now, in their own group so the list below never shifts
-    if (M.alerts.length) {
-      const g = group("ma", "Needs you");
-      M.alerts.forEach((it, k) => {
-        // (meeting titles, questions and repo names: text, never markup)
-        const e = item(`ma-b${it.expands ? " ma-more" : it.collapses ? " ma-more ma-less" : ""}`, g, `${icon(it.icon)}<span>${esc(it.label)}</span>`, it.label, `alert${k}`);
-        if (it.tip) { e.dataset.tip = it.tip; e.setAttribute("aria-description", it.tip); }
-        if (it.expands) { e.setAttribute("aria-expanded", "false"); e.setAttribute("aria-haspopup", "menu"); e.onclick = (ev) => { ev.stopPropagation(); it.fn(); }; this.hookMore(e, it); }
-        else e.onclick = it.collapses ? (ev) => { ev.stopPropagation(); it.fn(); } : act(it);
-      });
-    }
-
-    // everything else, compact: one list, two to a row (groups of an odd size left holes in the middle)
-    const list = group("ml", "More");
-    M.items.forEach((it, k) => {
-      const e = item(`ml-b${it.expands ? " ml-more" : it.collapses ? " ml-less" : ""}`, list, `${icon(it.icon)}<span>${it.label}</span>`, it.label, `item${k}`);
-      if (it.tip) { e.dataset.tip = it.tip; e.setAttribute("aria-description", it.tip); }
-      if (it.expands) { e.setAttribute("aria-expanded", "false"); e.setAttribute("aria-haspopup", "menu"); e.onclick = (ev) => { ev.stopPropagation(); it.fn(); }; this.hookMore(e, it); }
-      else e.onclick = it.collapses ? (ev) => { ev.stopPropagation(); it.fn(); } : act(it);
-    });
-
-    div("msep", m);
-
-    // mode: pick directly instead of cycling blind
-    const seg = group("mseg", "Mode");
-    for (const o of M.seg.options) {
-      const on = o.value === M.seg.value;
-      const e = item(`mseg-b${on ? " on" : ""}`, seg, `${icon(o.icon)}<span>${o.label}</span>`, o.label, `mode-${o.value}`, "menuitemradio");
-      e.setAttribute("aria-checked", String(on));
-      e.onclick = (ev) => { ev.stopPropagation(); if (!on) M.seg.pick(o.value); };
-    }
-
-    // how long, while he's quiet
-    if (M.seg.sub) {
-      const g = group("mc mc-q", "Quiet for how long");
-      for (const o of M.seg.sub) {
-        const e = item(`mc-b${o.on ? " on" : ""}`, g, `<span>${o.label}</span>`, o.label, `sub-${o.label}`, "menuitemradio");
-        e.setAttribute("aria-checked", String(o.on));
-        e.setAttribute("aria-label", o.aria);
-        e.dataset.tip = o.aria;
-        e.onclick = (ev) => { ev.stopPropagation(); if (!o.on) o.fn(); };
-      }
-    }
-
-    // switches stay open so you see them flip; the hint is always there, so rows never jump
-    const sw = group("msw", "Switches");
-    M.toggles.forEach((t, k) => {
-      const e = item(`mq${t.on ? " on" : ""}`, sw, `${icon(t.icon)}<span class="mq-l">${t.short ?? t.label}</span><i class="mq-d" aria-hidden="true"></i>`, t.label, `toggle-${t.label}`, "menuitemcheckbox");
-      e.setAttribute("aria-checked", String(t.on));
-      e.dataset.tip = t.hint;
-      e.setAttribute("aria-description", t.hint);
-      e.onclick = (ev) => { ev.stopPropagation(); t.fn(); };
-    });
-
-    // footer: labelled, with Hide set apart from Settings
-    div("msep", m);
-    const foot = group("mf", "Deskbud");
-    M.footer.forEach((it, k) => {
-      const e = item("mf-b", foot, `${icon(it.icon)}<span>${it.label}</span>`, it.label, `foot${k}`);
-      e.onclick = act(it);
-    });
-
-    this.placeMenu();
-  }
-
-  /** "Custom": becomes a minutes field in place. Enter starts it, Esc puts the chip back. */
-  private customChip(g: HTMLElement, c: NonNullable<MenuModel["custom"]>, item: (cls: string, parent: HTMLElement, html: string, label: string, key: string) => HTMLButtonElement) {
-    const e = item(`mc-b mc-c${c.on ? " on" : ""}`, g, `${icon("pencil")}<span>${c.on ? c.value : "Custom"}</span>`, "Custom", "chip-custom");
-    e.setAttribute("aria-label", c.on ? `Focus for ${c.value} minutes (your own length). Change it` : "Focus for a length you choose");
-    e.dataset.tip = "Your own length, 1 to 240 minutes";
-    e.onclick = (ev) => {
-      ev.stopPropagation();
-      this.hideTip();
-      const f = document.createElement("form");
-      f.className = "mc-f";
-      f.innerHTML = `<input type="text" inputmode="text" required aria-label="Focus length" value="${c.value}" placeholder="25 or 25m"><span aria-hidden="true">min</span><button type="submit" aria-label="Start focus">${icon("play")}</button>`;
-      g.classList.add("typing");
-      e.replaceWith(f);
-      const inp = f.querySelector("input")!;
-      inp.focus(); inp.select();
-      const back = () => { g.classList.remove("typing"); f.replaceWith(e); this.focusItem(e); };
-      // the field keeps its keys: digits and arrows mustn't jump around the menu
-      f.addEventListener("keydown", (k) => {
-        k.stopPropagation();
-        if (k.key === "Escape") { k.preventDefault(); back(); }
-      });
-      f.onclick = (k) => k.stopPropagation();
-      f.onsubmit = (s) => {
-        s.preventDefault();
-        const mins = parseDuration(inp.value);
-        if (!durationInRange(mins, 1, 240)) { inp.setCustomValidity("1 to 240 minutes, like 25, 25m or 1h 30m"); inp.reportValidity(); f.classList.remove("shake"); void f.offsetWidth; f.classList.add("shake"); return; }
-        this.closeMenu();
-        c.fn(Math.round(mins));
-      };
-      inp.oninput = () => inp.setCustomValidity("");
-    };
-  }
-
-  private tip: HTMLDivElement;
-  private tipFor: HTMLElement | null = null;
-  private tipTimer = 0;
-  private tipHiddenAt = 0;
-
-  /** Point the hint at another item: the first waits a moment, neighbours follow at once. */
-  private tipToward(row: HTMLElement | null) {
-    if (row === this.tipFor) return;
-    const warm = this.tip.classList.contains("show") || performance.now() - this.tipHiddenAt < 300;
-    this.hideTip();
-    if (!row) return;
-    this.tipFor = row;
-    if (warm) this.showTip(row);
-    else this.tipTimer = window.setTimeout(() => this.showTip(row), 450);
-  }
-
-  private showTip(row: HTMLElement) {
-    if (!this.menuOpen || !row.isConnected) return;
-    const label = row.dataset.label ?? row.querySelector("span")?.textContent ?? "";
-    this.tip.innerHTML = `<b>${label.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)}</b><span>${row.dataset.tip!.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!)}</span>`;
-    // host coordinates (the host may be scaled with the buddy's size)
-    const h = this.host.getBoundingClientRect(), r = row.getBoundingClientRect();
-    const k = this.host.offsetWidth ? h.width / this.host.offsetWidth : 1;
-    const v = this.visibleArea();
-    const z = this.fitZoom(this.tip.offsetWidth, 0, v);
-    this.tip.style.setProperty("--mz", String(z));
-    const tw = this.tip.offsetWidth * z, th = this.tip.offsetHeight * z;
-    const x = Math.min(v.x1 - tw - 4, Math.max(v.x0 + 4, (r.left - h.left) / k + r.width / k / 2 - tw / 2));
-    const below = (r.bottom - h.top) / k + 6, above = (r.top - h.top) / k - th - 6;
-    const y = below + th <= v.y1 - 4 ? below : Math.max(v.y0 + 4, above);
-    this.tip.style.left = `${Math.round(x)}px`;
-    this.tip.style.top = `${Math.round(y)}px`;
-    this.tip.classList.add("show");
-  }
-
-  private hideTip() {
-    clearTimeout(this.tipTimer);
-    if (this.tip.classList.contains("show")) this.tipHiddenAt = performance.now();
-    this.tipFor = null;
-    this.tip.classList.remove("show");
-  }
-
-  /** The menu and its hints stay full size when the buddy is made smaller (Settings → Size): at 80%
+  /** The menu stays full size when the buddy is made smaller (Settings → Size): at 80%
    *  its 11.5px text came out at 9px and its buttons under 24px. Returns the factor to undo his size. */
   private uiZoom() {
     const k = this.host.offsetWidth ? this.host.getBoundingClientRect().width / this.host.offsetWidth : 1;
@@ -1413,32 +1271,37 @@ export class Overlay {
     return Math.min(this.uiZoom(), Math.max(1, room));
   }
 
-  /** Half his width around his centre (hair and arms), and the gap the menu keeps from him. */
+  /** Half his width around his centre (hair and arms). */
   private static readonly BODY_HALF = 92;
   /** a quick button's size on screen (px): comfortably clickable */
   private static readonly CHIP = 32;
-  private static readonly MENU_GAP = 10;
+  /** From his middle to the menu's edge: half his head, a small gap, and the tail that points at him. */
+  private static readonly REACH = 122;
+  /** the tail's tip is this far above the menu's bottom edge, when nothing is in the way */
+  private static readonly TAIL_UP = 110;
   /** Which side of him the menu opened on (null: over him, there was no room beside him). */
   menuSide: "right" | "left" | null = null;
 
-  /** Beside him, like a context menu: on his right, or his left when the right side has no room,
-   *  top level with his hair, kept on screen. With no room on either side (his window is only his
-   *  own box: Smooth movement off, or crossing screens) it goes over him as before. */
+  /** Beside him, like something he's saying: on his right, or his left when the right side has no room, its
+   *  tail at his face, kept on screen. With no room on either side (his window is only his own box: Smooth
+   *  movement off, or crossing screens) it goes over him, without a tail. */
   private placeMenu() {
     const m = this.menu, v = this.visibleArea(), z = this.fitZoom(m.offsetWidth, 0, v);
     m.style.setProperty("--mz", String(z));
-    m.style.maxHeight = `${Math.round((v.y1 - v.y0) / z)}px`;
+    this.menuIn.style.maxHeight = `${Math.round((v.y1 - v.y0) / z - (m.offsetHeight - this.menuIn.offsetHeight))}px`;
     // on screen it's z times its layout size, scaled about the point it grows from
     const mw = m.offsetWidth * z, mh = m.offsetHeight * z;
-    const p = this.b.pose, bx = CX + p.x, headY = HIP_Y + p.y + NECK + FACE;
-    const right = bx + Overlay.BODY_HALF + Overlay.MENU_GAP, left = bx - Overlay.BODY_HALF - Overlay.MENU_GAP;
+    const bx = CX + this.b.pose.x, headY = HIP_Y + NECK + FACE; // (where his face is once he stands still, not mid-hop)
+    const right = bx + Overlay.REACH, left = bx - Overlay.REACH;
+    // (once it's open it keeps its side: a screen of another height doesn't jump across him)
     this.menuSide = right + mw <= v.x1 ? "right" : left - mw >= v.x0 ? "left" : null;
     let L: number, T: number, ax: number, ay: number;
     if (this.menuSide) {
+      this.menuFoot ||= Math.min(v.y1, headY + Overlay.TAIL_UP * z);
       L = this.menuSide === "right" ? right : left - mw;
-      T = Math.min(v.y1 - mh, Math.max(v.y0, headY - 100));
-      ax = this.menuSide === "right" ? L : L + mw; // grows out of his side
-      ay = Math.min(T + mh, Math.max(T, headY));
+      T = Math.min(v.y1 - mh, Math.max(v.y0, this.menuFoot - mh));
+      ax = this.menuSide === "right" ? L : L + mw; // grows out of its tail
+      ay = Math.min(T + mh - 28 * z, Math.max(T + 28 * z, headY));
     } else {
       L = Math.min(v.x1 - mw, Math.max(v.x0, this.anchor.x - mw / 2));
       T = Math.min(v.y1 - mh, Math.max(v.y0, this.anchor.y - 28));
@@ -1448,6 +1311,8 @@ export class Overlay {
     m.style.left = `${Math.round(L - ox * (1 - z))}px`;
     m.style.top = `${Math.round(T - oy * (1 - z))}px`;
     m.style.transformOrigin = `${Math.round(ox)}px ${Math.round(oy)}px`;
+    m.dataset.side = this.menuSide ?? "";
+    m.style.setProperty("--tail", `${Math.round(oy)}px`);
     if (!this.menuSide && mw > v.x1 - v.x0 + 1) this.stepIn(mw - (v.x1 - v.x0));
   }
 
@@ -1493,7 +1358,6 @@ export class Overlay {
   interactiveRects(): DOMRect[] {
     const rs: DOMRect[] = [];
     if (this.menuOpen) rs.push(this.menu.getBoundingClientRect());
-    if (this.sub.classList.contains("show")) rs.push(this.sub.getBoundingClientRect());
     // a slip takes the mouse; what he says doesn't: you click through it to your work
     if (this.bubbleVisible && this.form === "slip" && !this.current?.opts.fold && !this.menuOpen) {
       const r = this.bubble.getBoundingClientRect(), x = this.bubble.classList.contains("has-more") ? 10 : 2; // (its × sits on the corner)
@@ -1507,39 +1371,45 @@ export class Overlay {
   }
 }
 
-export interface MenuAct { label: string; icon: string; fn: () => void; hint?: string; accent?: boolean; /** hover text for the compact list */ tip?: string;
-  /** opens more of the menu in place ("More…"): the menu stays open */
-  expands?: boolean;
-  /** "Less": puts what More… opened away again, and the menu stays open */
-  collapses?: boolean;
-  /** hover flyout for a More trigger: the items that wait behind it */
-  more?: MenuAct[]; }
-/** What the box in the menu found. No `fn`: it only tells you something. `stays`: the menu stays open. */
-export interface FindRow { icon: string; label: string; sub: string; fn?: () => void; stays?: boolean }
+/** One line of the menu, in plain words. */
+export interface MenuRow {
+  label: string;
+  fn: () => void;
+  /** what he does while you point at it (buddy/anims/poses.ts) */
+  pose?: PoseId;
+  /** a second line, for what the first can't say */
+  small?: string;
+  /** a word on the right: "last time", a count */
+  value?: string;
+  /** a small button in the line: another length, Stop */
+  btn?: { label: string; aria: string; fn?: () => void; opens?: string };
+  /** a switch: On or Off, and the menu stays open */
+  on?: boolean;
+  /** it opens this screen of the menu, instead of doing something */
+  opens?: string;
+  /** the menu stays open */
+  stays?: boolean;
+  /** other words people type for it */
+  words?: string;
+  /** it only tells you something */
+  info?: boolean;
+  /** it's one of the things waiting for you */
+  waits?: boolean;
+}
+export interface MenuHead { head: string }
 export interface MenuModel {
-  title: string;
-  status: string;
+  /** what he does when you point at nothing (focusing with you, say) */
+  rest?: PoseId;
+  /** at the top, only while something is happening right now: a call, a meeting about to start */
+  card?: { title: string; small?: string; acts: { label: string; fn: () => void; stays?: boolean }[] };
   /** the box you type in: what fits (`rows`), told of every change (`typed`), and his question that's still open (`asks`) */
-  find?: { rows: (v: string, menu: MenuModel) => FindRow[]; typed: (v: string) => void; asks?: string };
-  /** the one action that belongs to the status line (e.g. Stop a focus round) */
-  statusAct?: MenuAct;
-  /** always exactly three, so nothing moves */
-  tiles: [MenuAct, MenuAct, MenuAct];
-  /** one row of small chips under the tiles: focus lengths, or +5 min / skip while a round runs.
-   *  Same height either way, so nothing below moves. `aria` is the full spoken label. */
-  chips: { label: string; aria: string; fn: () => void; on?: boolean }[];
-  /** the "Custom" chip: your own length (`on` when it's the current one, not one of the chips) */
-  custom?: { value: number; on: boolean; fn: (min: number) => void };
-  /** things that want you right now (Claude, a question, the shelf…): their own group, first */
-  alerts: MenuAct[];
-  items: MenuAct[];
-  seg: { value: string; options: { value: string; label: string; icon: string }[]; pick: (v: string) => void;
-    /** choices that belong to the picked mode (how long Quiet lasts), in a row under it */
-    sub?: { label: string; aria: string; on: boolean; fn: () => void }[] };
-  /** `hint` is always shown, in both states, so the row never changes height */
-  /** `short`: the tile's label when the full one won't fit (the full one is still read out and shown in the hint) */
-  toggles: { label: string; short?: string; icon: string; on: boolean; fn: () => void; hint: string }[];
-  footer: MenuAct[];
+  find?: { rows: (v: string, menu: MenuModel) => MenuRow[]; typed: (v: string) => void; asks?: string };
+  main: (MenuRow | "line")[];
+  foot: MenuRow[];
+  /** `minutes`: a last line for a length of your own */
+  screens: Record<string, { title: string; rows: (MenuRow | MenuHead)[]; minutes?: { value: number; fn: (min: number) => void } }>;
+  /** not in the menu, but found by typing */
+  also: MenuRow[];
 }
 
 function btn(cls: string, parent: HTMLElement, html: string) {

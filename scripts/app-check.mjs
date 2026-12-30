@@ -92,18 +92,17 @@ try {
 
   // (with no real mouse the menu closes itself after 8 s if never entered, by design)
   report("menu open, nothing pressed: he stays put", await menuStill("idle", "", 7000));
-  const flip = (label) => `document.querySelector('[data-label="${label}"]')?.click();`;
-  report("switching on Background noise in the menu: he stays put", await menuStill("noise", flip("Background noise"), 6000));
-  report("switching it off again: he stays put", await menuStill("noise off", flip("Background noise"), 4000));
-  report("flipping Keep Teams green: he stays put", await menuStill("keep", flip("Keep Teams green"), 4000));
-  report("flipping Pause chatter: he stays put", await menuStill("shh", flip("Pause chatter for 1 hour"), 4000));
-  report("changing mode to Chill: he stays put", await menuStill("chill", `document.querySelector('[data-label="Chill"]')?.click();`, 4000));
-  report("changing mode back to Work: he stays put", await menuStill("work", `document.querySelector('[data-label="Work"]')?.click();`, 4000));
+  const flip = (label) => `A.ui.goTo("more", false); { const l = document.querySelector('.menu [data-label="${label}"]'); if (!l) throw new Error("not in the menu: ${label}"); l.click(); }`;
+  report("switching on Background sound in the menu: he stays put", await menuStill("noise", flip("Background sound"), 6000));
+  report("switching it off again: he stays put", await menuStill("noise off", flip("Background sound"), 4000));
+  report("flipping Keep you green in Teams: he stays put", await menuStill("keep", flip("Keep you green in Teams"), 4000));
+  report("being more playful: he stays put", await menuStill("chill", flip("Be more playful"), 4000));
+  report("…and back: he stays put", await menuStill("work", flip("Be more playful"), 4000));
   // things that happen on their own while the menu is open
   report("a reminder comes due: he stays put (it waits)", await menuStill("remind", "A.brain.remind('water');", 4000));
   report("a forced reaction (e.g. Claude finished): he stays put", await menuStill("celebrate", "b.play('celebrate', undefined, { force: true });", 4000));
   report("a focus round starts: he stays put", await menuStill("focus", "A.brain.focus.cmd('start', 10);", 4000));
-  report("noise switched on during focus: he stays put", await menuStill("noise+focus", flip("Background noise"), 4000));
+  report("noise switched on during focus: he stays put", await menuStill("noise+focus", flip("Background sound"), 4000));
   await js("window.__app.brain.focus.cmd('stop'); window.__app.brain.toggleNoise && window.__app.brain.noise.playing && window.__app.brain.toggleNoise()");
   // and once it closes he's free again
   const after = await js(`(async () => { const A = window.__app; A.ui.openMenu(A.menuModel); await new Promise((r) => setTimeout(r, 300)); A.ui.closeMenu(); await new Promise((r) => setTimeout(r, 200)); const ok = await A.buddy.play("wave", undefined, { force: true }) !== undefined; return { held: A.buddy.held, act: A.buddy.actionName }; })()`);
@@ -174,7 +173,7 @@ try {
     const text = ui.bubble.textContent, buttons = [...ui.bubble.querySelectorAll("button")].map((b) => b.textContent);
     const sign = window.__changes.slice(before).some((c) => c.to === "present") && !window.__changes.slice(before).some((c) => c.to === "holdSign");
     ui.hideBubble();
-    const mm = A.menuModel(), menu = [...mm.alerts.map((a) => a.label), mm.title + " · " + mm.status];
+    const mm = A.menuModel(), menu = [mm.card?.title + " · " + mm.card?.small, ...(mm.card?.acts ?? []).map((a) => a.label)];
     const opened = []; const orig = window.__TAURI_INTERNALS__.invoke;
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => { if (cmd === "shell_open") { opened.push(args.target); return true; } return orig(cmd, args); };
     B.showNextMeeting(); await sleep(100);
@@ -187,7 +186,7 @@ try {
   check("calendar: T-5 bubble names the meeting, with Join", /Design review/.test(cal.text) && /5 minutes/.test(cal.text) && cal.buttons.includes("Join"), `"${cal.text}" [${cal.buttons.join(", ")}]`);
   check("calendar: he shows you the slip, and holds up no sign as well", cal.sign);
   check("calendar: declined meetings are left out", !/Declined/.test(cal.menu.join()), cal.menu.join(" | "));
-  check("calendar: the menu shows the next meeting", cal.menu.some((l) => /^Design review · In [45] min/.test(l)), cal.menu.join(" | "));
+  check("calendar: the menu shows the next meeting", /^Design review · In [45] min/.test(cal.menu[0]) && cal.menu.includes("Join"), cal.menu.join(" | "));
   check("calendar: Join opens the Teams app (msteams:)", cal.opened[0]?.startsWith("msteams:/l/meetup-join/"), cal.opened.join(", "));
   // ---- the tour is a window of its own now (src/welcome): here only that asking for it opens it
   const tr = await js(`(async () => {
@@ -197,18 +196,22 @@ try {
     return asked;
   })()`);
   check("tour: opens the welcome window", tr.length === 1, tr.join());
-  // ---- More… opens the rest of the menu in place, and Less puts it away again
-  const less = await js(`(async () => {
+  // ---- the real menu: short, and everything that isn't on it is found by typing
+  const mn = await js(`(async () => {
     const A = window.__app, ui = A.ui, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const rows = () => document.querySelectorAll(".menu .ml-b").length, el = (q) => document.querySelector(".menu " + q);
+    const labels = () => [...document.querySelectorAll(".menu .r")].map((e) => e.dataset.label);
     ui.openMenu(A.menuModel); await sleep(200);
-    const n = [rows()]; el(".ml-more")?.click(); await sleep(100); n.push(rows());
-    const last = [...document.querySelectorAll(".menu .ml-b")].at(-1)?.dataset.label, more = !!el(".ml-more");
-    el(".ml-less")?.focus(); el(".ml-less")?.click(); await sleep(100); n.push(rows());
-    const r = { n, last, more, open: ui.menuOpen, back: !!el(".ml-more"), focus: document.activeElement?.classList.contains("ml-more") };
-    ui.closeMenu(); return r;
+    const main = labels(); ui.goTo("more", false); await sleep(100); const more = labels(); ui.goTo("main", false);
+    const box = document.querySelector(".mfind input"), found = {};
+    for (const v of ["clipboard", "weather", "nap", "animations", "my day", "writing", "tidy"]) { box.value = v; box.dispatchEvent(new Event("input", { bubbles: true })); await sleep(60); found[v] = labels(); }
+    ui.closeMenu();
+    A.settings.menuLines = ["weather"]; ui.openMenu(A.menuModel); ui.goTo("more", false); await sleep(100); const added = labels(); ui.closeMenu(); A.settings.menuLines = [];
+    return { main, more, found, added };
   })()`);
-  check("menu: Less takes you back to the short list, menu still open", less.n[1] > less.n[0] && less.n[2] === less.n[0] && less.last === "Less" && !less.more && less.back && less.open && less.focus, JSON.stringify(less));
+  check("menu: short, and no line about pasting", mn.main.length >= 9 && mn.main.length <= 12 && !mn.main.some((l) => /paste|clipboard/i.test(l)), mn.main.join(" | "));
+  const want = { clipboard: "Things you copied", weather: "Weather", nap: "Take a nap", animations: "All his animations", "my day": "My day" };
+  check("menu: what isn't on it is found by typing", Object.entries(want).every(([v, l]) => mn.found[v].includes(l)), JSON.stringify(mn.found));
+  check("menu: a line you added in Settings is under Reminders, meetings, more", !mn.more.includes("Weather") && mn.added.includes("Weather"), mn.added.join(" | "));
   // ---- at the edges of the screen everything around him stays on it (his window used to shrink to his box there)
   const edges = await js(`(async () => {
     const A = window.__app, b = A.buddy, w = b.world, ui = A.ui, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -437,19 +440,19 @@ try {
     try {
       for (let i = 0; i < 6 && ui.bubbleVisible; i++) { ui.hideBubble(); await sleep(300); }
       await A.refreshPorts();
-      const items = A.menuModel().items.map((i) => i.label);
+      const items = A.menuModel().also.map((i) => i.label + " " + (i.value ?? ""));
       A.showPorts(); await sleep(100);
       const text = ui.bubble.textContent;
       const at = ui.bubbleBox(), clickable = ui.interactiveRects().some((r) => r.x <= at.x0 + 1 && r.right >= at.x1 - 1); // (the menu is closed)
       ui.bubble.querySelector(".shelf-row span")?.click(); await sleep(50);
       ui.bubble.querySelector("[data-stop]")?.click(); await sleep(150);
       const after = ui.bubble.textContent;
-      const itemsAfter = A.menuModel().items.map((i) => i.label);
+      const itemsAfter = A.menuModel().also.map((i) => i.label + " " + (i.value ?? ""));
       ui.hideBubble();
       return { items, text, clickable, opened, stops, after, itemsAfter };
     } finally { window.__TAURI_INTERNALS__.invoke = orig; await A.refreshPorts(); }
   })()`);
-  check("dev servers: the menu lists them while one runs (not Windows' own)", dv.items.includes("Dev servers · 1"), dv.items.join(" | "));
+  check("dev servers: typing finds them in the menu while one runs (not Windows' own)", dv.items.includes("Dev servers 1"), dv.items.join(" | "));
   check("dev servers: the bubble names it with port and project", /vite \(node\)/.test(dv.text) && /:5173/.test(dv.text) && /shop/.test(dv.text), dv.text);
   check("dev servers: the list is part of his hit box, so Stop can be clicked", dv.clickable);
   check("dev servers: clicking one opens localhost", dv.opened[0] === "http://localhost:5173", dv.opened.join(", "));
@@ -497,18 +500,18 @@ try {
       const text = ui.bubble.textContent, buttons = [...ui.bubble.querySelectorAll("button")].map((b) => b.textContent);
       const sign = window.__changes.slice(before).some((c) => c.to === "present") && !window.__changes.slice(before).some((c) => c.to === "holdSign");
       ui.hideBubble();
-      const menu = A.menuModel().alerts.map((a) => a.label);
+      const menu = A.menuModel().main.filter((a) => a.waits).map((a) => a.label + " " + (a.value ?? ""));
       A.settings.github.on = false;
       await A.github.tick(t0 + 8 * 60_000);
-      const menuOff = A.menuModel().alerts.map((a) => a.label);
+      const menuOff = A.menuModel().main.filter((a) => a.waits).map((a) => a.label + " " + (a.value ?? ""));
       return { asked, quiet, text, buttons, sign, menu, menuOff };
     } finally { window.__TAURI_INTERNALS__.invoke = orig; A.settings.github.on = false; }
   })()`);
   check("github: the first look only sets the starting point", gh.quiet && gh.asked >= 1);
   check("github: a check failing after that is told, with Open", /Checks failed/.test(gh.text) && /#12/.test(gh.text) && gh.buttons.includes("Open"), `"${gh.text}" [${gh.buttons.join(", ")}]`);
   check("github: he shows you the slip, and holds up no sign as well", gh.sign);
-  check("github: the menu shows what's waiting", gh.menu.includes("GitHub · 1"), gh.menu.join(" | "));
-  check("github: switched off, it's gone from the menu", !gh.menuOff.some((l) => l.startsWith("GitHub")), gh.menuOff.join(" | "));
+  check("github: the menu shows what's waiting", gh.menu.includes("Waiting on GitHub 1"), gh.menu.join(" | "));
+  check("github: switched off, it's gone from the menu", !gh.menuOff.some((l) => l.includes("GitHub")), gh.menuOff.join(" | "));
   // ---- Claude asks: answered in Claude Code itself, both kinds of bubble go by themselves
   const cl = await js(`(async () => {
     const A = window.__app, ui = A.ui, sleep = (ms) => new Promise((r) => setTimeout(r, ms));

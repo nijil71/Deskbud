@@ -1,8 +1,7 @@
 // Right-click menu check: opens the real menu (ui/overlay.ts) in headless Edge (no window on your
-// desktop) and drives it with real key events. Checks the things menus are judged on: roles and
-// labels for screen readers, the keyboard model (arrows, Home/End, typeahead, Space on switches,
-// Esc), items that don't move, rows that don't change height, labels that aren't cut off.
-// Saves screenshots for a look.
+// desktop) and drives it with real key and mouse events. Checks the things menus are judged on: how much is
+// on it, roles and labels for screen readers, the keyboard model (arrows, → ←, Home/End, Esc back and out),
+// typing, switches that stay open, what he does for each line, his side and the menu's, light and dark.
 //   npm run menu-check                 → prints results, exit code 1 on any failure
 //   npm run menu-check -- --out dir    → screenshots there (default: <tmp>/deskbud-menu)
 import { createServer } from "vite";
@@ -13,7 +12,7 @@ import { join } from "node:path";
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const OUT = arg("--out", join(tmpdir(), "deskbud-menu"));
-const SCENE = { w: 420, h: 760 };
+const SCENE = { w: 960, h: 880 };
 const EDGE = ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe"].find(existsSync);
 if (!EDGE) { console.error("Microsoft Edge not found"); process.exit(1); }
 
@@ -63,159 +62,200 @@ try {
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: k, windowsVirtualKeyCode: vk });
     await wait(40);
   };
-  const focused = () => js("document.activeElement?.dataset?.label ?? null");
-  const shot = async (name) => {
-    // the preview's window is small: show the whole menu (in the app it has the monitor's height)
-    await js("(() => { const m = document.querySelector('.menu'); m.style.maxHeight = 'none'; m.style.top = '8px'; })()");
-    await wait(50);
+  const focused = () => js("document.activeElement?.closest('[data-label]')?.dataset?.label ?? null");
+  const shot = async (name, whole = true) => {
+    await wait(60);
     const r = await js("(() => { const b = document.querySelector('.menu').getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; })()");
-    const s = await send("Page.captureScreenshot", { format: "png", clip: { x: r.x - 6, y: r.y - 6, width: r.w + 12, height: r.h + 12, scale: 2 } });
+    const s = await send("Page.captureScreenshot", { format: "png", clip: whole ? { x: 110, y: 330, width: SCENE.w - 110, height: SCENE.h - 330, scale: 1 } : { x: r.x - 30, y: r.y - 6, width: r.w + 60, height: r.h + 12, scale: 2 } });
     mkdirSync(OUT, { recursive: true });
     writeFileSync(join(OUT, `${name}.png`), Buffer.from(s.data, "base64"));
   };
+  const mouse = (x, y, type = "mouseMoved", extra = {}) => send("Input.dispatchMouseEvent", { type, x, y, ...extra });
+  const at = (sel) => js(`(() => { const e = ${sel}; if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + Math.min(60, r.width / 2), y: r.top + r.height / 2 }; })()`);
+  const line = (label) => `[...document.querySelectorAll('.menu .r')].find((e) => e.dataset.label.startsWith(${JSON.stringify(label)}))`;
+  const hover = async (label) => { const p = await at(line(label)); if (!p) return false; await mouse(p.x - 2, p.y); await mouse(p.x, p.y); return true; };
+  const click = async (sel) => { const p = await at(sel); await mouse(p.x, p.y); await mouse(p.x, p.y, "mousePressed", { button: "left", clickCount: 1 }); await mouse(p.x, p.y, "mouseReleased", { button: "left", clickCount: 1 }); await wait(80); };
+  const opened = () => js("document.querySelector('.menu').classList.contains('show')");
+  const title = () => js("document.querySelector('.mtitle')?.textContent ?? ''");
+  const clicked = () => js("window.st.clicked");
 
   await send("Emulation.setDeviceMetricsOverride", { width: SCENE.w, height: SCENE.h, deviceScaleFactor: 1, mobile: false });
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
   await send("Page.navigate", { url });
   for (let i = 0; i < 150 && !(await js("!!window.demoReady")); i++) await wait(100);
   await send("Page.bringToFront");
+  await mouse(5, 5);
   await js("window.open()");
   await wait(400);
+  await shot("menu");
 
-  // --- roles and names
+  // --- how much there is, and what it says
+  const labels = await js("[...document.querySelectorAll('.menu .r')].map((e) => e.dataset.label)");
+  check("one short list: nine lines, no icons", labels.length === 9 && !(await js("document.querySelectorAll('.m-in svg, .m-in img').length")), labels.join(", "));
+  check("nothing about pasting what you copied (Windows has Win+V)", !labels.some((l) => /paste|clipboard/i.test(l)));
   const a11y = await js(`(() => {
-    const m = document.querySelector('.menu');
-    const all = [...m.querySelectorAll('button')];
-    const bad = all.filter((b) => !/^menuitem(radio|checkbox)?$/.test(b.getAttribute('role') || '')).map((b) => b.className);
-    const unnamed = all.filter((b) => !(b.textContent || '').trim() && !b.getAttribute('aria-label')).length;
-    const checks = all.filter((b) => /radio|checkbox/.test(b.getAttribute('role'))).every((b) => ['true', 'false'].includes(b.getAttribute('aria-checked')));
-    return { role: m.getAttribute('role'), name: m.getAttribute('aria-label'), bad, unnamed, checks, groups: m.querySelectorAll('[role=group][aria-label]').length };
+    const m = document.querySelector('.menu'), all = [...m.querySelectorAll('.r, button')];
+    return { role: m.getAttribute('role'), name: m.getAttribute('aria-label'), bad: all.filter((b) => !/^menuitem(checkbox)?$/.test(b.getAttribute('role') || '')).length, unnamed: all.filter((b) => !(b.textContent || '').trim()).length, small: all.filter((b) => b.getBoundingClientRect().height < 24).length };
   })()`);
   check("menu has role=menu and a name", a11y.role === "menu" && !!a11y.name, `${a11y.role} "${a11y.name}"`);
-  check("every control is a menuitem / menuitemradio / menuitemcheckbox", a11y.bad.length === 0, a11y.bad.join(", "));
-  check("every control has a visible label", a11y.unnamed === 0, `${a11y.unnamed} unnamed`);
-  check("switches and the mode picker report their state", a11y.checks);
-  check("items are in labelled groups", a11y.groups >= 5, `${a11y.groups} groups`);
+  check("every line is a menu item with a visible name, at least 24 px tall", !a11y.bad && !a11y.unnamed && !a11y.small, JSON.stringify(a11y));
 
   // --- keyboard
   const inBox = () => js("document.activeElement?.matches('.mfind input') ?? false");
   const box = () => js("document.querySelector('.mfind input').value");
   const words = async (t) => { for (const c of t) await key(c); };
-  const rows = () => js("[...document.querySelectorAll('.mfound .mr b')].map((b) => b.textContent)");
-  const picked = () => js("document.querySelector('.mr.sel b')?.textContent ?? null");
-  check("opening puts the keyboard in the box", await inBox());
+  const rows = () => js("[...document.querySelectorAll('.found .r')].map((b) => b.dataset.label)");
+  const picked = () => js("document.querySelector('.r.on')?.dataset.label ?? null");
+  check("opening puts the keyboard in the box, and picks nothing", (await inBox()) && (await picked()) === null);
   await key("ArrowDown");
-  check("↓ from the box goes to the first item", (await focused()) === "Focus", await focused());
+  check("↓ from the box goes to the first line", (await focused()) === "Focus timer" && (await picked()) === "Focus timer", await focused());
   await key("ArrowDown");
-  check("↓ moves to the next item", (await focused()) === "Note", await focused());
+  check("↓ moves on", (await focused()) === "Take a note", await focused());
   await key("End");
-  check("End goes to the last item", (await focused()) === "Hide", await focused());
-  await key("ArrowDown");
+  check("End goes to the last", (await focused()) === "Hide me", await focused());
+  await key("ArrowLeft");
+  check("← moves along the bottom row", (await focused()) === "Help", await focused());
+  await key("End"); await key("ArrowDown");
   check("↓ from the last goes to the box", await inBox());
   await key("ArrowUp");
-  check("↑ from the box goes to the last", (await focused()) === "Hide", await focused());
-  await key("Home");
+  check("↑ from the box goes to the last", (await focused()) === "Hide me", await focused());
+  await key("Home"); await key("ArrowRight");
+  check("→ on Focus timer goes to its length", await js("document.activeElement?.matches('.r-b')"));
+  await key("Enter");
+  check("…Enter opens the lengths, on the first one", (await title()) === "Focus for how long?" && (await focused()) === "10 minutes", await focused());
+  await key("Escape");
+  check("Esc goes back, to the line you came from, and the menu stays open", (await opened()) && (await focused()) === "Focus timer", await focused());
+  await key("End"); await key("ArrowUp"); await key("ArrowUp"); await key("ArrowUp");
+  await key("ArrowRight");
+  check("→ opens a line's screen", (await title()) === "More", `${await title()} · ${await focused()}`);
+  await js(`${line("Keep you green")}.focus()`);
+  const before = await js("window.st.keep");
+  await key(" ");
+  check("Space flips a switch, and you stay on it", (await js("window.st.keep")) !== before && (await opened()) && (await focused()) === "Keep you green in Teams", await focused());
+  await key("ArrowLeft");
+  check("← goes back", (await title()) === "" && (await focused()) === "Reminders, meetings, more", await focused());
   const tall = await js("Math.round(document.querySelector('.menu').getBoundingClientRect().height)");
   await words("we");
-  check("a letter anywhere in the menu goes in the box", (await inBox()) && (await box()) === "we", await box());
-  check("…and what fits takes the menu's place, best first", (await picked()) === "Weather" && !(await js("document.querySelector('.m-body').offsetHeight")), (await rows()).slice(0, 4).join(", "));
+  check("a letter anywhere goes in the box", (await inBox()) && (await box()) === "we", await box());
+  check("…and what fits takes the list's place, best first", (await picked()) === "Weather", (await rows()).slice(0, 4).join(", "));
   check("…without the menu changing size", Math.abs(tall - await js("Math.round(document.querySelector('.menu').getBoundingClientRect().height)")) <= 2);
   await shot("menu-find");
   await key("ArrowDown");
   const second = await picked();
   await key("ArrowUp");
-  check("↓ and ↑ go through the rows, and you can keep typing", second !== "Weather" && (await picked()) === "Weather" && await inBox(), second);
+  check("↓ and ↑ go through them, and you can keep typing", second !== "Weather" && (await picked()) === "Weather" && await inBox(), second);
   await js("window.ui.refreshMenu()"); await wait(60);
   check("the menu being drawn again keeps what you typed", (await box()) === "we" && (await picked()) === "Weather" && await inBox());
   await key("Escape");
-  check("Esc clears the box first, and the menu is back", (await box()) === "" && (await inBox()) && (await js("document.querySelector('.menu').classList.contains('show') && document.querySelector('.m-body').offsetHeight > 0")));
+  check("Esc clears the box first, and the menu is back", (await box()) === "" && (await inBox()) && (await opened()) && (await js("document.querySelectorAll('.menu .r').length")) === 9);
+  await words("water");
+  check("typing finds what's on another screen, by another word for it", (await picked()) === "Drink and stretch reminders", await picked());
+  await key("Escape");
   await words("make this one pdf");
-  check("a sentence is for him", (await picked()) === "make this one pdf", await picked());
-  await shot("menu-sentence");
+  check("a sentence is for him", (await picked()) === "Ask me: “make this one pdf”", await picked());
   await key("Enter"); await wait(60);
-  check("…Enter hands it over and closes the menu", (await js("window.st.clicked")) === "ask: make this one pdf" && !(await js("document.querySelector('.menu').classList.contains('show')")), await js("window.st.clicked"));
+  check("…Enter hands it over and closes the menu", (await clicked()) === "ask: make this one pdf" && !(await opened()), await clicked());
   await js("window.st.asks = 'Which one: report.pdf or <b>invoice</b>.pdf?'; window.open()"); await wait(300);
   check("the box is empty again, and a question of his is above it as text", (await box()) === "" && (await js("document.querySelector('.mfq').textContent")).includes("<b>"));
   await shot("menu-asks");
-  await js("window.st.asks = ''; window.ui.refreshMenu()"); await wait(60);
-  await js("document.querySelector('[data-label=\"Keep Teams green\"]').focus()");
-  const before = await js("window.st.keep");
-  await key(" ");
-  check("Space flips a switch and keeps the menu open", (await js("window.st.keep")) !== before && (await js("document.querySelector('.menu').classList.contains('show')")));
-  check("…and the keyboard stays on that switch", (await focused()) === "Keep Teams green", await focused());
-  await js("document.querySelector('[data-key=\"alert1\"]').focus()");
-  await key("Enter");
-  check("Enter chooses an item and closes the menu", (await js("window.st.clicked")) === "Answer" || (await js("window.st.clicked")) === "Claude · 1 working, 1 needs you" || (await js("window.st.clicked")).length > 0, await js("window.st.clicked"));
-  check("…the menu is closed", !(await js("document.querySelector('.menu').classList.contains('show')")));
-  await js("window.open()"); await wait(300);
+  await js("window.st.asks = ''; window.ui.closeMenu(); window.open()"); await wait(250);
   await key("Escape");
-  check("Esc closes the menu", !(await js("document.querySelector('.menu').classList.contains('show')")));
-  // Custom focus length: the chip becomes a minutes field; digits go into it, Enter starts that length
-  await js("window.open()"); await wait(300);
-  await js("document.querySelector('.mc-c').click()"); await wait(80);
-  const field = await js("document.activeElement?.matches('.mc-f input') ?? false");
-  await key("End"); // must stay in the field, not jump to the menu's last item
-  await js("document.activeElement.select()");
-  await key("3"); await key("5");
-  const typed = await js("document.querySelector('.mc-f input')?.value");
-  await key("Enter"); await wait(80);
-  check("Custom turns into a minutes field with the keyboard in it", field);
-  check("…keys stay in the field (typing 35)", typed === "35", String(typed));
-  check("…Enter starts that length and closes the menu", (await js("window.st.clicked")) === "custom 35 min" && (await js("!document.querySelector('.menu').classList.contains('show')")), await js("window.st.clicked"));
-  await js("window.open()"); await wait(300);
-  await js("document.querySelector('.mc-c').click()"); await wait(80);
-  await key("Escape"); await wait(60);
-  check("…Esc in the field puts the chip back (menu stays open)", await js("!!document.querySelector('.mc-c') && document.querySelector('.menu').classList.contains('show')"));
-  await key("Escape");
+  check("Esc closes the menu", !(await opened()));
 
-  // --- stability and layout
+  // --- the mouse
+  await js("window.open()"); await wait(250);
+  await click(line("Don't disturb me"));
+  check("a click opens a screen in the same place, and picks nothing by itself", (await title()) === "Don't disturb me" && (await opened()), String(await picked()));
+  await shot("menu-quiet");
+  const foot = () => js("Math.round(document.querySelector('.menu').getBoundingClientRect().bottom)");
+  const f1 = await foot();
+  await click(line("‹ Back"));
+  check("…its bottom edge stays where it was, and Back brings the menu back", Math.abs(f1 - await foot()) <= 1 && (await title()) === "", `${f1} / ${await foot()}`);
+  await click(line("Focus timer"));
+  check("one click starts the timer", (await clicked()) === "Focus" && !(await opened()), await clicked());
+  await js("window.open()"); await wait(250);
+  await click("document.querySelector('.r-b')");
+  await shot("menu-length");
+  await click("document.querySelector('.mlen input')");
+  await words("35");
+  await key("Enter"); await wait(80);
+  check("your own length: type it, Enter starts it", (await clicked()) === "own 35 min" && !(await opened()), await clicked());
+  await js("window.open()"); await wait(250);
+  await click("document.querySelector('.r-b')"); await click("document.querySelector('.mlen input')");
+  await words("999"); await key("Enter");
+  check("…a length that can't be says so, and nothing starts", (await opened()) && /240/.test(await js("document.querySelector('.mlen small')?.textContent ?? ''")));
+  await key("Escape"); await key("Escape");
+
+  // --- he acts out the line you point at, silently, and stops when you leave
+  const now = () => js("JSON.stringify({ a: window.b.actionName, hat: window.b.pose.hat, r: window.b.pose.propR, l: window.b.pose.propL, talk: document.querySelector('.bubble').classList.contains('show') })").then(JSON.parse);
   await js("window.open()"); await wait(300);
-  await shot("menu");
-  const layout = async () => js(`(() => {
-    const m = document.querySelector('.menu');
-    const tiles = m.querySelectorAll('.mt-b').length;
-    const rows = [...m.querySelectorAll('.mq')].map((r) => Math.round(r.getBoundingClientRect().height));
-    const clipped = [...m.querySelectorAll('button span, .mrow-l small')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
-    const list = [...m.querySelectorAll('.ml-b')].map((e) => Math.round(e.getBoundingClientRect().left) + ',' + Math.round(e.getBoundingClientRect().top - m.querySelector('.ml').getBoundingClientRect().top));
-    const small = [...m.querySelectorAll('button')].filter((b) => b.getBoundingClientRect().height < 24).map((b) => b.dataset.label);
-    const listTop = Math.round(m.querySelector('.ml').getBoundingClientRect().top - m.getBoundingClientRect().top);
-    const chips = [...m.querySelectorAll('.mc-b')].map((e) => e.dataset.label);
-    const headH = m.querySelector('.mh').getBoundingClientRect().height, chipH = m.querySelector('.mc')?.getBoundingClientRect().height;
-    return { alerts: m.querySelectorAll('.ma-b').length, tiles, rows, clipped, list, listTop, chips, headH, chipH, h: Math.round(m.getBoundingClientRect().height), small };
-  })()`);
-  const off = await layout();
-  await js("window.st.focus = true; window.ui.refreshMenu()"); await wait(100);
-  const on = await layout();
-  await shot("menu-focus-running");
-  check("always three tiles (focus off and on)", off.tiles === 3 && on.tiles === 3, `${off.tiles} / ${on.tiles}`);
+  const POSES = [["Focus timer", (p) => p.hat === "headphones"], ["Take a note", (p) => p.r === "pencil"], ["Take a screenshot", (p) => p.hat === "camera"], ["Copy text", (p) => p.r === "picket"], ["Settings", (p) => p.r === "wrench"], ["Help", (p) => p.r === "picket"]];
+  const wrong = [];
+  for (const [l, ok] of POSES) { await hover(l); await wait(1300); const p = await now(); await shot(`act-${l.split(" ").pop().toLowerCase()}`); if (!ok(p) || p.a !== "menuHold" || p.talk) wrong.push(`${l}: ${JSON.stringify(p)}`); }
+  check("he acts out the line under the mouse, without a word", !wrong.length, wrong.join("; "));
+  for (const l of ["Don't disturb me", "Reminders, meetings", "Hide me"]) { await hover(l); await wait(1300); await shot(`act-${l.split(" ").pop().toLowerCase()}`); }
+  await mouse(5, 5); await wait(700);
+  const gone = await now();
+  check("the mouse leaves: nothing is picked, and he stands there again", (await picked()) === null && !gone.hat && !gone.r && gone.a === "menuHold", JSON.stringify(gone));
+  await click(line("Reminders, meetings"));
+  await shot("menu-more");
+  for (const l of ["Drink and", "Meetings and", "Screenshots you", "Send to", "Remember where", "Keep you", "Background", "Be more"]) { await hover(l); await wait(1500); await shot(`act-more-${l.split(" ").pop().toLowerCase()}`); }
+  await key("Escape"); await key("Escape");
+
+  // --- the menu and he: on either side, tail at his face, and never on top of him
+  const geo = async () => js(`(() => { const m = document.querySelector('.menu').getBoundingClientRect(), t = document.querySelector('.mtail').getBoundingClientRect(), s = document.querySelector('#stage').getBoundingClientRect(), him = s.left + 140 + window.b.pose.x; return { side: window.ui.menuSide, gap: Math.round(m.left > him ? t.left - him : him - t.right), tail: Math.round(t.top + t.height / 2 - s.top), l: Math.round(m.left), r: Math.round(m.right) }; })()`);
+  const sides = [];
+  for (const side of ["right", "left"]) {
+    await js(`document.querySelector('#stage').style.left = '${side === "right" ? 340 : 340}px'; window.room('${side}'); window.open()`); await wait(350);
+    sides.push(await geo());
+    await hover("Copy text"); await wait(1300); await shot(`side-${side}`);
+    await hover("Settings"); await wait(1300); await shot(`side-${side}-settings`);
+    await js("window.ui.closeMenu()"); await mouse(5, 5); await wait(150);
+  }
+  check("it opens on whichever side has room, its tail the same small step from his face", sides[0].side === "right" && sides[1].side === "left" && Math.abs(sides[0].gap - sides[1].gap) <= 2 && sides.every((g) => g.gap >= 90 && g.gap <= 110), JSON.stringify(sides));
+  check("the tail points at his face", sides.every((g) => Math.abs(g.tail - 225) < 30), sides.map((g) => g.tail).join(" / "));
+  await js("document.querySelector('#stage').style.left = '340px'; window.room('right')");
+
+  // --- things that come and go
+  await js("window.st.call = true; window.st.wait = 1; window.st.focus = true; window.st.quiet = 'until 4:12 PM'; window.open()"); await wait(700);
+  await shot("menu-busy");
+  const busy = await js("[...document.querySelectorAll('.menu .r')].map((e) => e.dataset.label)");
+  check("a call, a question, a running round and quiet all show, the question as text", busy.some((l) => l.includes("<b>")) && busy.includes("Focusing, 18 min left") && busy.includes("Quiet until 4:12 PM") && (await js("document.querySelectorAll('.now button').length")) === 2, busy.join(", "));
+  await click("document.querySelector('.now button')");
+  check("muting keeps the menu open", (await clicked()) === "Mute" && await opened());
+  await js("window.st.wait = 4; window.ui.refreshMenu()"); await wait(80);
+  check("more than two that wait fold into one line", (await js("document.querySelectorAll('.r.waits').length")) === 2);
+  await click(line("3 more"));
+  check("…which has them all", (await title()) === "Waiting for you" && (await js("document.querySelectorAll('.menu .r').length")) === 5);
+  await shot("menu-waiting");
+  await js("window.st.wait = 0; window.ui.refreshMenu()"); await wait(80);
+  check("nothing waits any more: you're back in the menu", (await title()) === "" && await opened());
+  await click("document.querySelector('.r-b')");
+  check("Stop ends the round, and the menu stays", (await js("window.st.focus")) === false && await opened());
+  await js("window.st.call = false; window.st.quiet = ''; window.ui.closeMenu()");
+
   // "Answer" pressed with the keyboard opens the menu to type in, and the keyboard stays there
-  await js("window.ui.closeMenu(); window.ui.say('What would you like me to do?', { key: 'voice', prio: 9, ms: 60000, buttons: [{ label: 'Answer', primary: true, fn: window.open }] })"); await wait(500);
+  await js("window.ui.say('What would you like me to do?', { key: 'voice', prio: 9, ms: 60000, buttons: [{ label: 'Answer', primary: true, fn: window.open }] })"); await wait(500);
   await js("window.ui.readBubble()"); await wait(150);
   await js("window.keys.length = 0; document.querySelector('.bubble-btns button').click()"); await wait(400);
   check("Answer by keyboard leaves the keyboard in the box", (await js("JSON.stringify(window.keys)")) === "[true]" && await inBox(), await js("JSON.stringify(window.keys)"));
-  // common tasks are one click from the menu, not a trip to the panel: any usual focus length, and +5 min mid-round
-  check("focus lengths are one click away (10, 15, 25, 45, 60 min, Custom)", ["10", "15", "25", "45", "60", "Custom"].every((l) => off.chips.includes(l)), off.chips.join(", "));
-  check("a running round offers +5 min and a way to the break", on.chips.includes("+5 min") && on.chips.some((l) => /break/i.test(l)), on.chips.join(", "));
-  check("the list doesn't move when a round starts", off.listTop === on.listTop, `${off.listTop} → ${on.listTop} (header ${off.headH} → ${on.headH}, chips ${off.chipH} → ${on.chipH})`);
-  await js("document.querySelector('[data-key=\"alert2\"]').click()"); await wait(80);
-  check("more than three alerts fold to two and \"n more\", which opens the rest in place", on.alerts === 3 && (await js("document.querySelectorAll('.ma-b').length")) === 6 && (await js("document.querySelector('.menu').classList.contains('show')")));
-  await js("window.st.more = false; window.st.focus = false; window.ui.refreshMenu()"); await wait(60);
-  await js("document.querySelector('[data-key=\"mode-quiet\"]').click()"); await wait(80);
-  const quiet = await js("[...document.querySelectorAll('.mc-q .mc-b')].map((b) => b.dataset.label + ' ' + b.getAttribute('aria-checked')).join()");
-  check("Quiet starts with an hour, and offers longer right under it", quiet === "1 hour true,Until tomorrow false,Always false", quiet);
-  await shot("menu-quiet");
-  check("no label is cut off while quiet", (await layout()).clipped.length === 0);
-  await js("document.querySelector('[data-key=\"mode-work\"]').click()"); await wait(80);
-  check("picking another mode ends Quiet", await js("!document.querySelector('.mc-q') && document.querySelector('[data-key=\"mode-work\"]').getAttribute('aria-checked') === 'true'"));
-  await js("window.st.keep = !window.st.keep; window.ui.refreshMenu()"); await wait(100);
-  const flipped = await layout();
-  check("switch rows keep their height when flipped", JSON.stringify(off.rows) === JSON.stringify(flipped.rows), `${off.rows} → ${flipped.rows}`);
-  await js("window.st.alerts = false; window.ui.refreshMenu()"); await wait(100);
-  const noAlerts = await layout();
-  await shot("menu-no-alerts");
-  check("the list doesn't shift when alerts come and go", JSON.stringify(off.list) === JSON.stringify(noAlerts.list));
-  check("no label is cut off", off.clipped.length === 0 && on.clipped.length === 0, [...off.clipped, ...on.clipped].join(" | "));
-  check("every target is at least 24 px tall", off.small.length === 0, off.small.join(", "));
-  console.log(`menu height: ${off.h}px with 6 alerts (folded), ${noAlerts.h}px without alerts`);
+  const cut = () => js("[...document.querySelectorAll('.menu .r-t b, .menu .now button')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent)");
+  const cuts = [...await cut()];
+  for (const s of ["length", "quiet", "more"]) { await js(`window.st.added = true; window.ui.goTo('${s}', false)`); cuts.push(...await cut()); if (await js("document.querySelector('.m-in').scrollHeight > document.querySelector('.m-in').clientHeight + 1")) cuts.push(`${s} scrolls`); }
+  check("no line is cut off, on any screen", !cuts.length, cuts.join(" | "));
+  await js("window.ui.closeMenu()");
+
+  // --- dark
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+  await js("document.querySelector('#scene').style.background = '#1b1d22'; window.st.wait = 2; window.st.call = true; window.open()"); await wait(300);
+  await hover("Take a screenshot"); await wait(1200); await shot("dark");
+  await js("window.st.wait = 0; window.st.call = false; window.ui.goTo('more', false)"); await hover("Background"); await wait(900); await shot("dark-more");
+  await js("window.ui.closeMenu()");
+  // --- he keeps still with less motion
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await js("window.open()"); await wait(250); await hover("Take a screenshot"); await wait(900);
+  check("with less motion he doesn't act things out", !(await now()).hat, JSON.stringify(await now()));
+  console.log(`menu height: ${tall}px`);
   console.log(`screenshots: ${OUT}`);
 } finally {
   await cleanup();

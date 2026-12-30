@@ -30,7 +30,7 @@ export interface BriefIn {
   fact?: { text: string; url: string } | null;
 }
 
-export type BriefAct = "calendar" | "join" | "github" | "loose" | "fact";
+export type BriefAct = "calendar" | "join" | "github" | "loose" | "fact" | "city";
 
 export interface BriefRow { icon: string; text: string; note?: string; act?: BriefAct }
 

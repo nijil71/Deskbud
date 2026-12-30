@@ -1063,7 +1063,13 @@ export class Brain {
 
   /** What's ahead in the rest of your shift, in one bubble. `asked`: from the menu, right now. */
   async showBrief(asked: boolean) {
-    if (this.s.looseEnds.on) await this.checkLoose(false);
+    // you asked: he answers within a second, with what he knows by then. By himself he can take his time
+    const soon = <T>(p: Promise<T>, late: () => T) => (asked ? Promise.race([p.catch(late), new Promise<T>((r) => setTimeout(() => r(late()), 900))]) : p);
+    const [, fact] = await Promise.all([
+      this.s.looseEnds.on ? soon(this.checkLoose(false), () => undefined) : undefined,
+      this.s.briefFact ? soon<BriefIn["fact"]>(this.todaysFact(), () => null) : null,
+      asked ? soon<unknown>(this.refreshWeather(), () => null) : undefined,
+    ]);
     const now = Date.now(), L = shiftLen(this.shift) / 60, since = sinceStart(this.shift);
     // after your shift: the rest of today
     const midnight = new Date(); midnight.setHours(24, 0, 0, 0);
@@ -1080,9 +1086,12 @@ export class Brain {
       // the row has its own icon: drop the emoji in front
       weather: w ? weatherText(w, this.s.weather.unit).replace(/^\S+\s+/, "") : "",
       weatherIcon: w?.kind,
-      fact: this.s.briefFact ? await this.todaysFact() : null,
+      fact,
     };
     const rows = buildBrief(input, clock);
+    // (you asked for the weather too, and he doesn't know where you are)
+    if (asked && this.s.weather.lat == null) rows.push({ icon: "cloud", text: "The weather: which city?", act: "city" });
+    if (asked && !rows.length) rows.push({ icon: "calendar", text: "Nothing more today" });
     const prev = this.s.activity.on ? this.activity.previous() : null;
     const notes = prev ? standup(prev, this.isYesterday(prev.day) ? "Yesterday" : "Last time") : "";
     if (!asked && notes) this.mem.once("standup"); // its button is in the brief: no second bubble for it
@@ -1101,6 +1110,7 @@ export class Brain {
       else if (a === "join" && next) this.joinButton(next).fn();
       else if (a === "github") this.briefHooks?.showGh();
       else if (a === "loose") this.showLoose(true);
+      else if (a === "city") void invoke("open_panel", { tab: "settings:buddy" });
       else if (a === "fact" && input.fact) void invoke("shell_open", { target: input.fact.url });
     };
     if (!asked) this.b.play("coffee", undefined, { force: true });

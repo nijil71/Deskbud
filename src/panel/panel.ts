@@ -28,7 +28,7 @@ import { summarizeWeek, weeksWithData, weekStart, weekDays, addDays, timesheet, 
 import { comicSvg, comicPng } from "../comic/comic";
 import { icon } from "../shared/icons";
 import { BREAK_EVERY } from "../buddy/breaks";
-import { MENU_ITEMS, MENU_DEFAULTS, MENU_FIRST_DEFAULTS, menuPlace, splitMenu, type MenuItemId, type MenuPlace } from "../shared/menu";
+import { MENU_LINES, MENU_WATCH, menuShows } from "../shared/menu";
 import type { Preview } from "./preview";
 import type { FocusState } from "../services/focus";
 import { NOISE_KINDS, type NoiseKind } from "../services/noise";
@@ -273,7 +273,7 @@ async function focus() {
   idle();
   listen<FocusState>("focus-state", (e) => render(e.payload)).then((u) => cleanup.push(u));
   emit("focus-query");
-  // picking a length only picks it; Start is what starts it (the same length as his menu's Focus tile)
+  // picking a length only picks it; Start is what starts it (the same length as his menu's Focus timer)
   const lens = () => {
     const l = [...new Set([10, 15, 25, 45, 60, S.focus.work])].sort((a, b) => a - b);
     $("#presets").innerHTML = l.map((m) => `<button type="button" class="segb${m === S.focus.work ? " on" : ""}" data-m="${m}" role="radio" aria-checked="${m === S.focus.work}">${m} min</button>`).join("");
@@ -377,11 +377,11 @@ function workdayHtml() {
     </section>
     <section class="card">
       <h3>${icon("bookmark")} Your place</h3>
-      <div class="setting"><span class="grow">Hold my place when I'm pulled away${hint("After a call or a break: where you were, and a button back.", "He remembers the window you were working in and the few steps before it, and shows them when you're back from a call of 2 minutes or more, or a break of 10. Right-click → Hold my place leaves yourself a line first. It uses window titles only: no pictures, nothing you type. Chats, mail, private windows, remote desktops and the words you ignore in My day are left out. The steps are kept in memory; while you're away, the window's name and your line are saved on this PC so an update can't lose them.")}</span><label class="switch"><input type="checkbox" id="plc" ${S.place ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Hold my place when I'm pulled away${hint("After a call or a break: where you were, and a button back.", "He remembers the window you were working in and the few steps before it, and shows them when you're back from a call of 2 minutes or more, or a break of 10. Right-click → Reminders, meetings, more → Remember where I am leaves yourself a line first. It uses window titles only: no pictures, nothing you type. Chats, mail, private windows, remote desktops and the words you ignore in My day are left out. The steps are kept in memory; while you're away, the window's name and your line are saved on this PC so an update can't lose them.")}</span><label class="switch"><input type="checkbox" id="plc" ${S.place ? "checked" : ""}><i></i></label></div>
     </section>
     <section class="card">
       <h3>${icon("coffee")} Start-of-day brief</h3>
-      <div class="setting"><span class="grow">Brief me when my day starts${hint("One bubble: meetings, free time, GitHub and unpushed work, weather.", "Early in each working day: the meetings ahead and how long you'll be in calls, your longest free stretch, GitHub things waiting for you, repos with unpushed work, and the weather. Right-click → Today's brief shows it any time.")}</span><label class="switch"><input type="checkbox" id="brf" ${S.brief ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Brief me when my day starts${hint("One bubble: meetings, free time, GitHub and unpushed work, weather.", "Early in each working day: the meetings ahead and how long you'll be in calls, your longest free stretch, GitHub things waiting for you, repos with unpushed work, and the weather. Right-click → Reminders, meetings, more → Meetings and weather shows it any time.")}</span><label class="switch"><input type="checkbox" id="brf" ${S.brief ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">End it with a fun fact${hint("A new one each day, from Wikipedia.", "One of Wikipedia's \"Did you know\" facts, never the same one twice until you've seen them all. They come with the app, so nothing is fetched. Click it to read the article.")}</span><label class="switch"><input type="checkbox" id="brff" ${S.briefFact ? "checked" : ""}><i></i></label></div>
     </section>`;
 }
@@ -1534,7 +1534,7 @@ EXTRA_GROUPS.push(...Object.values(import.meta.glob<{ group?: ExtraGroup }>("../
 const SGROUPS: [string, string, string, string][] = [
   ["basics", "Basics", "gear", "The few things most people change."],
   ["buddy", "Buddy", "faceSmile", "How he looks, and what he gets up to."],
-  ["menu", "Right-click menu", "pointer", "What you get when you right-click him."],
+  ["menu", "Right-click menu", "pointer", "Add the things you use most."],
   ["day", "Work day", "briefcase", "Breaks, meetings and your morning brief."],
   ["focus", "Focus", "headphones", "Fewer distractions while a round runs."],
   ["calls", "Calls", "volume", "Staying Available, and calmer calls."],
@@ -1683,7 +1683,7 @@ async function settings() {
       ${row("Smooth movement", hint("Turn off if walking or climbing looks odd.", "He moves inside a see-through window that covers his screen, instead of the window moving with him."), sw("smv", S.smoothMove))}
       ${row("React to my desktop", hint("He grabs files you copy, catches downloads and screenshots, holds up a USB stick when you plug it in.", "Plus: sweeps up when you empty the Recycle Bin, warns when your drive is nearly full or the internet drops, and points out Caps Lock. Each comes with buttons: zip what you copied, eject the drive, open the download."), sw("desk", S.deskReact))}
       ${row("Catch due dates", hint("A bill, contract or ticket lands in Downloads: he offers to remind you before its date.", "He reads new PDFs and Word files there, on this PC only. You can also select or drop one and ask “when is this due?”"), sw("due", S.dueDates))}
-      ${row("Keep my snips", hint("Your last 24 screenshots and pinned snips stay in Capture Studio, encrypted on this PC.", "Only the ones you take from his menu; Copy text keeps none. Off: they're deleted, Snip only takes the screenshot, and pictures you open in the studio are gone when you close it."), sw("ksn", S.keepSnips))}
+      ${row("Keep my snips", hint("Your last 24 screenshots and pinned snips stay in Capture Studio, encrypted on this PC.", "Only the ones you take from his menu; Copy text keeps none. Off: they're deleted, Take a screenshot does only that, and pictures you open in the studio are gone when you close it."), sw("ksn", S.keepSnips))}
       ${row("Stay on one screen", hint("With more than one monitor, he stays where you put him.", "No wandering over and no following you. Drag him to another screen and he stays there instead."), sw("one", S.oneScreen))}
       ${row("Daily life", hint("He gets bored, curious or tired, and does something about it.", "A coffee by the clock, a book in his favourite spot (where you pet him most), a wander, a visit to your window, a nap. Off: he just picks little things at random."), sw("life", S.life))}
       ${row("Dance to music", hint("Listens to this PC's sound output. Nothing is recorded or sent.", "The beat is analysed in memory only. Never during calls."), sw("dnc", S.dance))}
@@ -2386,64 +2386,29 @@ function bindHotkeys() {
   cleanup.push(() => { stop?.(); void un.then((f) => f()); });
 }
 
-/** Settings → Right-click menu: a small copy of the menu, and where each entry goes in it. */
+/** Settings → Right-click menu: the menu is short on purpose, so this only adds lines to it. */
 function menuEditorHtml() {
-  const choice = (m: (typeof MENU_ITEMS)[number]) => {
-    const opts: [MenuPlace, string][] = "kind" in m ? [["menu", "On"], ["off", "Off"]] : [["menu", "Menu"], ["more", "More"], ["off", "Off"]];
-    return `<span class="seg pick" role="radiogroup" aria-label="${m.label}">${opts.map(([v, l]) => `<label class="segb"><input type="radio" name="mi-${m.id}" value="${v}"><span>${l}</span></label>`).join("")}</span>`;
-  };
-  return `<div class="med">
-      <div class="med-see"><div id="mprev"></div></div>
-      <section class="card med-list">
-        <p class="muted med-p"><b>Menu</b> shows it straight away. <b>More</b> keeps it one click further, so the menu stays short.</p>
-        ${MENU_ITEMS.map((m) => `<div class="setting" data-mi="${m.id}"><span class="ico">${icon(m.icon)}</span><span class="grow">${m.label}</span>${choice(m)}</div>`).join("")}
-        <div class="row-btns"><button class="btn" id="mreset">Back to the usual menu</button></div>
-      </section>
-    </div>`;
+  const sw = (kind: "ml" | "mw", m: { id: string; label: string; hint: string }, on: boolean) =>
+    `<div class="setting"><span class="grow">${m.label}${hint(m.hint)}</span><label class="switch"><input type="checkbox" data-${kind}="${m.id}" ${on ? "checked" : ""}><i></i></label></div>`;
+  return `
+    <section class="card">
+      <h2>Add to his menu</h2>
+      <p class="muted">His menu is short on purpose: right-click him and type “weather” or “clipboard”, and it's there. What you use a lot can have a line of its own, under Reminders, meetings, more.</p>
+      ${MENU_LINES.map((m) => sw("ml", m, S.menuLines.includes(m.id))).join("")}
+    </section>
+    <section class="card">
+      <h2>What he looks out for</h2>
+      ${MENU_WATCH.map((m) => sw("mw", m, menuShows(S.menu, m.id))).join("")}
+    </section>`;
 }
 
 function bindMenuEditor() {
-  // "alert" and "switch" entries have only On and Off
-  const placeOf = (m: (typeof MENU_ITEMS)[number]): MenuPlace => { const p = menuPlace(S, m.id); return p === "more" && "kind" in m ? "menu" : p; };
-  const draw = () => {
-    for (const m of MENU_ITEMS) $<HTMLInputElement>(`input[name="mi-${m.id}"][value="${placeOf(m)}"]`).checked = true;
-    const { first, rest } = splitMenu(MENU_ITEMS.filter((m) => !("kind" in m)), placeOf);
-    const ordered = [...first.filter((m) => placeOf(m) === "menu"), ...first.filter((m) => placeOf(m) === "more")];
-    const it = (m: (typeof MENU_ITEMS)[number]) => `<span class="mp-i ${"live" in m ? "live" : ""}" data-pi="${m.id}">${icon(m.icon)}<em>${m.label}</em></span>`;
-    const on = (id: MenuItemId) => menuPlace(S, id) !== "off";
-    $("#mprev").innerHTML = `<div class="mp" role="img" aria-label="Your menu: ${ordered.map((m) => m.label).join(", ")}${rest.length ? `. Under More: ${rest.map((m) => m.label).join(", ")}` : ""}">
-      <div class="mp-q">${icon("search")}<em>What do you need?</em></div>
-      <div class="mp-t"><span class="ink">${icon("headphones")}Focus</span><span>${icon("note")}Note</span><span>${icon("camera")}Snip</span></div>
-      ${on("claude") ? `<div class="mp-a"><span class="mp-i live" data-pi="claude">${icon("laptop")}<em>Claude · 1 working</em></span></div>` : ""}
-      <div class="mp-l">${ordered.map(it).join("")}${rest.length ? `<span class="mp-i" data-pi-more>${icon("dots")}<em>More (${rest.length})…</em></span>` : ""}</div>
-      <div class="mp-m"><span class="${S.mode === "chill" ? "on" : ""}">Chill</span><span class="${S.mode === "work" ? "on" : ""}">Work</span><span class="${S.mode === "quiet" ? "on" : ""}">Quiet</span></div>
-      <div class="mp-s"><span>Teams green</span>${on("noise") ? `<span data-pi="noise">Noise</span>` : ""}</div>
-      <div class="mp-f"><span>Settings…</span><span>Help…</span><span>Hide</span></div>
-    </div>
-    <p class="muted center">Faded ones only show while there's something in them.</p>`;
-  };
-  /** point at an entry in the small menu while you're on its row */
-  const mark = (id: string | null) => {
-    $$("#mprev .hl").forEach((e) => e.classList.remove("hl"));
-    if (id) (view.querySelector(`#mprev [data-pi="${id}"]`) ?? (menuPlace(S, id as MenuItemId) === "more" ? view.querySelector("#mprev [data-pi-more]") : null))?.classList.add("hl");
-  };
-  $$("[data-mi]").forEach((r) => {
-    const id = r.dataset.mi!;
-    r.onmouseenter = () => mark(id);
-    r.onmouseleave = () => mark(null);
-    r.addEventListener("focusin", () => mark(id));
-    r.addEventListener("focusout", () => mark(null));
-    r.onchange = (e) => {
-      const v = (e.target as HTMLInputElement).value as MenuPlace;
-      S.menu = { ...S.menu, [id]: v !== "off" };
-      if (v !== "off") S.menuFirst = { ...S.menuFirst, [id]: v === "menu" };
-      save(); draw(); mark(id);
-    };
-  });
-  bindHold($<HTMLButtonElement>("#mreset"), () => { S.menu = { ...MENU_DEFAULTS }; S.menuFirst = { ...MENU_FIRST_DEFAULTS }; save(); draw(); toast("Back to the usual menu"); }, "Hold to reset the right-click menu.");
-  // a mode picked under Basics shows in the small menu too
-  $$(".segb[data-mode]").forEach((b) => b.addEventListener("click", draw));
-  draw();
+  $$<HTMLInputElement>("[data-ml]").forEach((c) => (c.onchange = () => {
+    const id = c.dataset.ml!;
+    S.menuLines = c.checked ? [...S.menuLines.filter((x) => x !== id), id] : S.menuLines.filter((x) => x !== id);
+    save();
+  }));
+  $$<HTMLInputElement>("[data-mw]").forEach((c) => (c.onchange = () => { S.menu = { ...S.menu, [c.dataset.mw!]: c.checked }; save(); }));
 }
 
 /** Settings → Text shortcuts: the list, edited in place (saved as you go). */

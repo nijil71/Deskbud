@@ -3,33 +3,8 @@ import assert from "node:assert/strict";
 import {
   HOLD_DRAIN_MS, HOLD_MS, TIP_FIRST_MS, TIP_WARM_MS,
   concentricInner, concentricOuter, holdDown, holdIdle, holdProgress, holdTick, holdUp,
-  inSafeTriangle, keepPill, pillBox, pointInBox, pointInTriangle, tipLeave, tipRestatesLabel, tipShow, tipWait,
+  keepPill, pillBox, tipLeave, tipRestatesLabel, tipShow, tipWait,
 } from "../src/shared/micro.ts";
-
-test("point in triangle: inside, edge, vertex, and outside", () => {
-  assert.equal(pointInTriangle(1, 1, 0, 0, 4, 0, 0, 4), true);
-  assert.equal(pointInTriangle(2, 0, 0, 0, 4, 0, 0, 4), true, "on an edge");
-  assert.equal(pointInTriangle(0, 0, 0, 0, 4, 0, 0, 4), true, "on a vertex");
-  assert.equal(pointInTriangle(3, 3, 0, 0, 4, 0, 0, 4), false);
-  assert.equal(pointInTriangle(1, 1, 0, 0, 0, 0, 0, 0), false, "degenerate");
-});
-
-test("safe triangle: a diagonal path toward a right-hand submenu stays inside", () => {
-  const sub = { left: 100, top: 40, right: 220, bottom: 180 };
-  const from = { x: 80, y: 70 };
-  assert.equal(inSafeTriangle(90, 80, from, sub, "right"), true);
-  assert.equal(inSafeTriangle(90, 20, from, sub, "right"), false, "above the cone");
-  assert.equal(inSafeTriangle(70, 70, from, sub, "right"), false, "back on the parent side");
-  const left = { left: 0, top: 40, right: 80, bottom: 180 };
-  assert.equal(inSafeTriangle(90, 80, { x: 100, y: 70 }, left, "left"), true);
-});
-
-test("point in box respects padding", () => {
-  const box = { left: 10, top: 10, right: 20, bottom: 20 };
-  assert.equal(pointInBox(15, 15, box), true);
-  assert.equal(pointInBox(8, 15, box), false);
-  assert.equal(pointInBox(8, 15, box, 3), true);
-});
 
 test("hold-to-confirm: fills, fires only when full, drains on early release", () => {
   let h = holdIdle();

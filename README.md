@@ -40,7 +40,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 
 **Requirements:** Windows 10 or 11, 64-bit. Nothing else. The installer adds Microsoft WebView2 if your PC is missing it.
 
-**Updating:** it's automatic. When a new version is out, your buddy downloads it, checks it against the release's checksums, and installs it the next time you lock your PC or step away (or right away with right-click → **Update Deskbud**). Your settings and notes are kept. Prefer to do it yourself? Switch off Settings → App → Install updates automatically and he tells you about a new version once, with a **Download** button.
+**Updating:** it's automatic. When a new version is out, your buddy downloads it, checks it against the release's checksums, and installs it the next time you lock your PC or step away (or right away with right-click → **Update me**). Your settings and notes are kept. Prefer to do it yourself? Switch off Settings → App → Install updates automatically and he tells you about a new version once, with a **Download** button.
 
 ## Getting started
 
@@ -48,15 +48,15 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 |---|---|
 | Open the menu | **Right-click** the buddy |
 | Find or do anything | Right-click and just type: an app, a folder, "weather", "12% of 80", or a whole sentence |
-| Find any feature | Right-click → **Help…** (search for "mute", "pdf", "meeting"…) |
+| Find any feature | Right-click → **Help** (search for "mute", "pdf", "meeting"…) |
 | Change settings, notes, reminders | Right-click → **Settings**, or click the tray icon |
 | Pet him | Rub the cursor back and forth over his head |
 | Move him | Drag him. Throw him if you like, he bounces |
 | Get there without the mouse | Press **Ctrl + Alt + Space** anywhere, and type |
 | Merge, shrink, split, resize or convert files | Drop them on him and say how you want them: "merge, under 2 MB" |
-| Copy text from the screen | Right-click → **Copy text**, then select an area |
-| Focus for 10, 15, 45… minutes | **Right-click** → pick a length under the Focus tile |
-| Make him quiet | Right-click → **Quiet**: for an hour, until tomorrow, or always |
+| Copy text from the screen | Right-click → **Copy text from a picture**, then select an area |
+| Focus for 10, 15, 45… minutes | Right-click → **Focus timer**; click the minutes on that line for another length |
+| Make him quiet | Right-click → **Don't disturb me**: for an hour, until tomorrow, or until you say so |
 
 ## What he does
 
@@ -69,7 +69,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **Smoother calls.** During a call he turns down OneDrive, game launchers, builds and other background hogs (Windows' Efficiency mode), and gives them their speed back afterwards. Your music pauses when the call starts and plays again when it ends.
 - **Meeting warnings with a Join button.** He reads your calendar (classic Outlook just works; Google, iCloud and the new Outlook through a calendar link) and tells you 5 minutes and 1 minute before each meeting, with **Join** for Teams, Zoom and Meet links. Or quick-add "14:30 Standup".
 - **He holds your place.** Back from a call or a break, he shows what you were in the middle of, the steps that led there and the line you left yourself, with a button that takes you back.
-- **Start-of-day brief.** When your day starts: the meetings ahead and how long you'll be in calls, your longest free stretch, GitHub things waiting for you and repos with unpushed work, in one bubble. Right-click → **Today's brief** any time.
+- **Start-of-day brief.** When your day starts: the meetings ahead and how long you'll be in calls, your longest free stretch, GitHub things waiting for you and repos with unpushed work, in one bubble. Right-click → **Reminders, meetings, more** → **Meetings and weather** any time.
 - **A shelf for files.** Drop files on him to hold them, then drag them back out onto any folder, email or chat when you need them.
 - **Convert files.** Images, audio, video and documents. The original is never overwritten.
 - **Fill in PDF forms.** Save your details once, then select or drop a form and say "fill this in". He shows you every answer first. Or give him a spreadsheet and get a filled-in copy for every row.
@@ -89,7 +89,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **Watch Claude work.** While Claude Code works he acts it out: a book while it reads files, his laptop while it edits, a hammer for builds, a flask for tests, and a "Your turn" sign when it needs you. Other sessions get a little helper each at his feet; click one to jump to that session.
 - **All your agents in one list.** Claude Code, Codex and Cursor sessions that are waiting for you, stuck or finished, sorted by who has waited longest. **Go to it** opens the right window, or the exact session in the Claude app.
 - **Claude plan usage.** Optional: how much of your Claude 5-hour window and week is left, with a heads-up near the limit.
-- **What's on that port?** Right-click → **Dev servers** lists what's running on which port (vite, next, uvicorn, your debug build…), with **Stop** for the one that's in your way. Or type `3000` in the launcher.
+- **What's on that port?** Right-click him and type **dev servers**: it lists what's running on which port (vite, next, uvicorn, your debug build…), with **Stop** for the one that's in your way. Or type `3000` in the launcher.
 - **GitHub alerts.** Optional: he tells you when your pull request is approved or merged, when checks fail, and when someone asks for your review. Through the GitHub CLI with your own sign-in.
 - **Loose ends.** At the end of the day he lists repos with uncommitted or unpushed work, so nothing is stranded on this PC overnight.
 - **Page me from scripts.** `deskbud --page "Build finished"` makes him hold up a sign; `deskbud --ask "Deploy?"` waits for your answer. Handy for builds, scheduled tasks and AI agents.
@@ -175,7 +175,7 @@ Settings → **My work hours**. The default is Monday–Friday, 09:00–18:00. Y
 
 ### He's too chatty / I'm in a meeting
 
-Right-click → **Quiet** silences him for an hour; the row under it makes that until tomorrow or always. His modes: **Chill** (full personality), **Work** (calm) or **Quiet** (no chatter or reminders; meetings and Claude asking for you still get through). It's in his right-click menu, in Settings, and **Quiet mode** is in the tray. He also goes quiet by himself when your microphone is in use.
+Right-click → **Don't disturb me** silences him for an hour, until tomorrow, or until you say so. His modes: **Chill** (full personality), **Work** (calm) or **Quiet** (no chatter or reminders; meetings and Claude asking for you still get through). It's in his right-click menu, in Settings, and **Quiet mode** is in the tray. He also goes quiet by himself when your microphone is in use.
 
 ### How do I uninstall?
 

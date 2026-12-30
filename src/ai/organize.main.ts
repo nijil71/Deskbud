@@ -4,6 +4,7 @@
 //  • It runs on its own: he thinks while it works, with a small progress bubble (Stop), then holds up
 //    a box and says what he did, with Undo, What moved and Open folder.
 import { emit, listen } from "@tauri-apps/api/event";
+import type { MenuRow } from "../ui/overlay";
 
 type Button = { label: string; fn: () => void; primary?: boolean };
 interface Ctx {
@@ -13,7 +14,7 @@ interface Ctx {
     bubble: HTMLElement; bubbleVisible: boolean; currentKey: string | null;
   };
   PRIO: { high: number; normal: number; you: number };
-  menu: (f: () => { label: string; icon: string; fn: () => void; tip?: string } | null) => void;
+  menu: (f: () => MenuRow | null) => void;
 }
 
 const KEY = "!organize";
@@ -29,9 +30,9 @@ export function init(c: Ctx) {
   let running = false, last = "";
   // closed the bubble? the menu is the way back to it
   c.menu(() => running
-    ? { label: `Tidying ${name}… show progress`, icon: "folder", tip: "Where it's up to, with Stop", fn: () => emit("org:report-open") }
-    : { label: "Tidy a folder…", icon: "folder", tip: "Tidy the folder open in File Explorer. Or right-click any folder → Organise with Deskbud.", fn: () => emit("org:open", {}) });
-  c.menu(() => !running && last ? { label: `What I tidied in ${last}`, icon: "check", tip: "Where every file went, and Undo", fn: () => emit("org:report-open") } : null);
+    ? { label: `Tidying ${name}`, words: "tidy stop progress", waits: true, fn: () => void emit("org:report-open") }
+    : { label: "Tidy a folder", words: "organise organize clean up sort files downloads", fn: () => void emit("org:open", {}) });
+  c.menu(() => !running && last ? { label: `What I tidied in ${last}`, words: "undo tidy organise organize", fn: () => void emit("org:report-open") } : null);
   const say = (text: string) => c.ui.say(text, { ms: 5000, prio: c.PRIO.high, key: "organize" });
 
   const line = (p: { looked: number; total: number; moved: number }) => `<span class="org-n">${p.looked} of ${p.total} looked at${p.moved ? `, ${p.moved} moved` : ""}</span>`;

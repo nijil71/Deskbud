@@ -2,7 +2,7 @@
 import { HOTKEY_DEFAULTS, useHotkeys } from "./hotkeys.ts";
 import type { NewsCfg } from "../services/news";
 import { GUARD_DEFAULTS } from "../services/guard.ts";
-import { MENU_DEFAULTS, shorterMenu, MENU_FIRST_DEFAULTS } from "./menu.ts";
+import { MENU_DEFAULTS, shorterMenu } from "./menu.ts";
 import type { NoiseKind } from "../services/noise.ts";
 import type { WaitSound } from "../services/waitsound.ts";
 import { SNIPPET_DEFAULTS, type Snippet } from "../services/snippets.ts";
@@ -135,10 +135,10 @@ export interface Settings {
   /** look for new releases on GitHub (one small request about twice a day); `auto`: download the
    *  new installer in the background and run it when you step away */
   updates: { check: boolean; auto: boolean };
-  /** right-click menu entries switched on or off, by id (see shared/menu.ts) */
+  /** what he shows in the menu by himself, switched on or off (shared/menu.ts MENU_WATCH) */
   menu: Record<string, boolean>;
-  /** …and which of those show straight away, instead of behind "More…" */
-  menuFirst: Record<string, boolean>;
+  /** lines you added to the menu yourself (MENU_LINES), in no order of their own */
+  menuLines: string[];
   /** the keys for each hotkey, by id (shared/hotkeys.ts); the switches below turn each on or off */
   hotkeys: Record<string, string>;
   /** a hotkey opens the Launcher */
@@ -243,7 +243,7 @@ export const DEFAULTS: Settings = {
   firstSteps: { done: [], off: true, since: 0 },
   updates: { check: true, auto: true },
   menu: { ...MENU_DEFAULTS },
-  menuFirst: { ...MENU_FIRST_DEFAULTS },
+  menuLines: [],
   hotkeys: { ...HOTKEY_DEFAULTS },
   launcherHotkey: true,
   plainPaste: true,

@@ -1,71 +1,43 @@
-// The right-click menu's list section: which entries exist, which are on by default, and which show
-// straight away instead of waiting behind "More…". In the order the menu lists them.
-// Settings → Right-click menu puts each one in the menu, under More, or off (settings.menu[id] and
-// settings.menuFirst[id]).
-// The big tiles (Focus, Note, Snip), the header buttons, the mode picker and the switches are always there;
-// So is the box at the top: typing in it finds all of these, on or off, and everything in the Launcher.
-// "Download copied link" still appears on its own when there is one.
+// The right-click menu is short on purpose: seven everyday things, a few more behind one line, and a box that
+// finds everything else by typing. What's here is that "everything else": found by typing, and in the menu as
+// a line of its own only if you add it (Settings → Right-click menu, settings.menuLines).
 
-/** `kind`: "alert" and "switch" entries have a place of their own in the menu, so they're only on or off.
- *  `live`: only there while it has something to show. */
-export const MENU_ITEMS = [
-  { id: "claude", label: "Claude sessions", icon: "laptop", on: true, kind: "alert", live: true, hint: "While a session is working or needs you" },
-  { id: "ports", label: "Dev servers", icon: "plug", on: true, first: true, live: true, hint: "While one runs: its port, and Stop" },
-  { id: "updates", label: "App updates", icon: "download", on: true, first: true, live: true, hint: "When apps have updates (uses winget)" },
-  { id: "bright", label: "Brightness", icon: "sun", on: true, first: true, live: true, hint: "With a second screen" },
-  { id: "copytext", label: "Copy text", icon: "copy", on: true, first: true, hint: "Copies the text in an area you snip" },
-  { id: "pinsnip", label: "Pin a snip", icon: "monitor", on: true, first: true, hint: "Keeps a snip floating on top" },
-  { id: "studio", label: "Capture Studio", icon: "camera", on: true, first: true, hint: "Your last snips: hide private info, add a background" },
-  { id: "phone", label: "Phone", icon: "phone", on: true, live: true, hint: "Once Telegram is linked under Phone" },
-  { id: "clipboard", label: "Clipboard", icon: "clipboard", on: false, hint: "Your last 30 copies" },
-  { id: "reminders", label: "Reminders", icon: "clock", on: false, hint: "Water, stretch and eye breaks" },
-  { id: "day", label: "My day", icon: "comic", on: true, first: true, hint: "Comic, standup notes, weekly report" },
-  { id: "place", label: "Hold my place", icon: "bookmark", on: true, hint: "Leave yourself a line, and he brings you back" },
-  { id: "brief", label: "Today's brief", icon: "calendar", on: true, hint: "Meetings, free time and loose ends" },
-  { id: "weather", label: "Weather", icon: "cloud", on: true, hint: "The weather in your city" },
-  { id: "news", label: "News", icon: "news", on: true, hint: "A story from Hacker News" },
-  { id: "nap", label: "Nap", icon: "moon", on: true, hint: "He naps until you wake him" },
-  { id: "surprise", label: "Surprise me", icon: "dice", on: true, hint: "A random trick" },
-  { id: "crazy", label: "Go crazy", icon: "zap", on: true, hint: "A random stunt, like a jetpack loop" },
-  { id: "lab", label: "Animations", icon: "film", on: false, hint: "Play any of his animations" },
-  { id: "noise", label: "Background noise", icon: "volume", on: true, kind: "switch", hint: "Brown noise, rain or waves, any time" },
-] as const satisfies readonly { id: string; label: string; icon: string; on: boolean; hint: string; first?: boolean; live?: boolean; kind?: "alert" | "switch" }[];
+/** `live`: only there while it has something to show. `words`: other words people type for it. */
+export const MENU_LINES = [
+  { id: "day", label: "My day", hint: "Your day as a comic, notes for standup, the weekly report", words: "comic diary standup report week" },
+  { id: "clipboard", label: "Things you copied", hint: "Your last 30 copies", words: "clipboard paste history copied link" },
+  { id: "pinsnip", label: "Keep a picture on top", hint: "Take a part of the screen, and it floats over your other windows", words: "pin a snip float always on top" },
+  { id: "bright", label: "Screen brightness", hint: "Every screen, once you have more than one", words: "brightness monitor dim light", live: true },
+  { id: "updates", label: "Updates for your apps", hint: "While an app has a newer version", words: "app updates upgrade winget", live: true },
+  { id: "ports", label: "Dev servers", hint: "While one runs: open it, or stop it", words: "ports localhost", live: true },
+  { id: "weather", label: "Weather", hint: "In your city", words: "rain forecast temperature" },
+  { id: "news", label: "News", hint: "A story from Hacker News", words: "hacker headlines" },
+  { id: "nap", label: "Take a nap", hint: "He sleeps until you wake him", words: "sleep wake up" },
+  { id: "surprise", label: "Do a trick", hint: "He juggles, does magic or something else", words: "surprise me random" },
+  { id: "crazy", label: "Go crazy", hint: "A stunt, like a loop on his jetpack", words: "stunt jetpack fireworks ninja" },
+  { id: "lab", label: "All his animations", hint: "Play any of them", words: "animations moves" },
+] as const satisfies readonly { id: string; label: string; hint: string; words: string; live?: boolean }[];
+export type MenuLineId = (typeof MENU_LINES)[number]["id"];
 
-export type MenuItemId = (typeof MENU_ITEMS)[number]["id"];
-/** where an entry is: in the menu, behind "More…", or nowhere */
-export type MenuPlace = "menu" | "more" | "off";
+/** What he keeps an eye on and shows by himself; each can be switched off (settings.menu). */
+export const MENU_WATCH = [
+  { id: "claude", label: "Claude needs you", hint: "A line at the top of the menu when a Claude Code session waits for you" },
+  { id: "updates", label: "Look for app updates", hint: "He asks winget every 6 hours, and tells you at most once a day" },
+  { id: "ports", label: "Look for dev servers", hint: "A button beside his head while one runs" },
+] as const;
+export type MenuWatchId = (typeof MENU_WATCH)[number]["id"];
+export const MENU_DEFAULTS: Record<string, boolean> = Object.fromEntries(MENU_WATCH.map((m) => [m.id, true]));
 
-export const MENU_DEFAULTS: Record<string, boolean> = Object.fromEntries(MENU_ITEMS.map((m) => [m.id, m.on]));
-export const MENU_FIRST_DEFAULTS: Record<string, boolean> = Object.fromEntries(MENU_ITEMS.map((m) => [m.id, "first" in m]));
+export const menuShows = (menu: Record<string, boolean> | undefined, id: MenuWatchId): boolean => menu?.[id] !== false;
 
-/** What showed straight away before the menu had its box to type in. */
+/** What the menu showed straight away by itself before it got short: not something you picked. */
 const FIRST_BEFORE = ["ports", "updates", "bright", "copytext", "pinsnip", "studio", "phone", "launcher", "day", "place"];
-/** Saved before the box: the Launcher entry goes (the box does that), and a menu you never rearranged gets the
- *  shorter list. One you did stays as you left it. */
-export function shorterMenu(s: { menu?: Record<string, boolean>; menuFirst?: Record<string, boolean> }) {
-  const f = s.menuFirst;
-  if (f && "launcher" in f) {
-    if (Object.keys(f).every((k) => f[k] === FIRST_BEFORE.includes(k))) s.menuFirst = { ...MENU_FIRST_DEFAULTS };
-    else delete f.launcher;
-  }
-  if (s.menu) delete s.menu.launcher;
-}
-
-/** Is this entry switched on? Unknown or missing ids fall back to the catalogue default. */
-export function menuShows(menu: Record<string, boolean> | undefined, id: MenuItemId): boolean {
-  const v = menu?.[id];
-  return typeof v === "boolean" ? v : MENU_DEFAULTS[id];
-}
-
-export function menuPlace(s: { menu?: Record<string, boolean>; menuFirst?: Record<string, boolean> }, id: MenuItemId): MenuPlace {
-  if (!menuShows(s.menu, id)) return "off";
-  const v = s.menuFirst?.[id];
-  return (typeof v === "boolean" ? v : MENU_FIRST_DEFAULTS[id]) ? "menu" : "more";
-}
-
-/** The list as the menu draws it: what shows straight away, and what waits behind "More…". One leftover
- *  isn't worth a "More…" row of its own, so it joins the list. */
-export function splitMenu<T>(list: T[], place: (t: T) => MenuPlace): { first: T[]; rest: T[] } {
-  const first = list.filter((t) => place(t) === "menu"), rest = list.filter((t) => place(t) === "more");
-  return rest.length <= 1 ? { first: [...first, ...rest], rest: [] } : { first, rest };
+/** Saved before the menu got short: a line you moved up into it yourself stays a line of its own, and the
+ *  three things you could switch off stay off. Everything else is found by typing. */
+export function shorterMenu(s: { menu?: Record<string, boolean>; menuFirst?: Record<string, boolean>; menuLines?: string[] }) {
+  const ids = MENU_LINES.map((m) => m.id as string), up = s.menuFirst;
+  if (up) s.menuLines = [...new Set([...(s.menuLines ?? []), ...ids.filter((id) => up[id] === true && s.menu?.[id] !== false && !FIRST_BEFORE.includes(id))])];
+  delete s.menuFirst;
+  s.menuLines = (s.menuLines ?? []).filter((id) => ids.includes(id));
+  s.menu = Object.fromEntries(MENU_WATCH.map((m) => [m.id, menuShows(s.menu, m.id)]));
 }

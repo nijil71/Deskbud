@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { isVideoLink } from "../src/shared/links.ts";
 import { ClaudeWatcher, WaitAlarm, WAIT_SOUND_AFTER, DONE_SHOW_MS, fmtDur, countLabel, type ClaudeEvent } from "../src/services/claude.ts";
-import { MENU_ITEMS, MENU_DEFAULTS, MENU_FIRST_DEFAULTS, menuShows, menuPlace, shorterMenu, splitMenu } from "../src/shared/menu.ts";
+import { MENU_LINES, MENU_WATCH, menuShows, shorterMenu } from "../src/shared/menu.ts";
 import { isSum, launchRows, menuFits } from "../src/shared/launch.ts";
 import { HOTKEYS, comboFrom, takenKeys, takenLine, useHotkeys, withKeys } from "../src/shared/hotkeys.ts";
 import { topLine, type TopInput } from "../src/ui/topline.ts";
+import { POSES } from "../src/buddy/anims/poses.ts";
 
 test("video links: single videos yes, channels/home pages/other sites no", () => {
   for (const u of ["https://www.youtube.com/watch?v=abc", "https://youtu.be/abc", "https://www.youtube.com/shorts/abc",
@@ -67,40 +69,32 @@ test("claude counter: the idle reminder isn't a live session; silent sessions ex
   assert.equal(countLabel({ working: 0, waiting: 2 }), "2 need you");
 });
 
-test("menu: defaults keep today's menu; saved choices win; new entries use their default", () => {
-  const ids = MENU_ITEMS.map((m) => m.id);
-  assert.equal(new Set(ids).size, ids.length, "unique ids");
-  assert.equal(menuShows(undefined, "weather"), true);
-  assert.equal(menuShows(undefined, "clipboard"), false);
-  assert.equal(menuShows({ clipboard: true, weather: false }, "clipboard"), true);
-  assert.equal(menuShows({ clipboard: true, weather: false }, "weather"), false);
-  assert.equal(menuShows({ weather: false }, "lab"), MENU_DEFAULTS.lab, "saved before 'lab' existed");
+test("menu: only what you add gets a line of its own; what he looks out for is on until you say no", () => {
+  for (const l of [MENU_LINES, MENU_WATCH]) assert.equal(new Set(l.map((m) => m.id)).size, l.length, "unique ids");
+  assert.equal(menuShows(undefined, "ports"), true);
+  assert.equal(menuShows({ ports: false }, "ports"), false);
+  assert.equal(menuShows({ ports: false }, "claude"), true, "not saved yet: on");
 });
 
-test("menu: entries go in the menu, under More, or off; a lone leftover doesn't get a More of its own", () => {
-  assert.equal(menuPlace({}, "copytext"), "menu");
-  assert.equal(menuPlace({}, "weather"), "more", "settings saved before places existed keep today's menu");
-  assert.equal(menuPlace({ menu: { weather: true }, menuFirst: { weather: true } }, "weather"), "menu");
-  assert.equal(menuPlace({ menu: { copytext: false }, menuFirst: { copytext: true } }, "copytext"), "off");
-  const at = (p: Record<string, "menu" | "more" | "off">) => splitMenu(Object.keys(p), (k) => p[k]);
-  assert.deepEqual(at({ a: "more", b: "menu", c: "off", d: "more" }), { first: ["b"], rest: ["a", "d"] });
-  assert.deepEqual(at({ a: "more", b: "menu", c: "off" }), { first: ["b", "a"], rest: [] });
-});
-
-test("menu: one you never rearranged gets shorter, one you did stays yours", () => {
-  const before = { ports: true, copytext: true, phone: true, launcher: true, day: true, place: true, weather: false };
-  const usual: any = { menu: { launcher: true, weather: true }, menuFirst: { ...before } };
-  shorterMenu(usual);
-  assert.deepEqual(usual.menuFirst, MENU_FIRST_DEFAULTS);
-  assert.deepEqual(usual.menu, { weather: true });
-  const own: any = { menuFirst: { ...before, weather: true } };
+test("menu: settings from the long menu keep the lines you moved up yourself, and what you switched off", () => {
+  const untouched: any = { menu: { weather: true, launcher: true }, menuFirst: { ports: true, copytext: true, phone: true, day: true, place: true, weather: false } };
+  shorterMenu(untouched);
+  assert.deepEqual(untouched, { menu: { claude: true, updates: true, ports: true }, menuLines: [] });
+  const own: any = { menu: { ports: false, news: false }, menuFirst: { day: true, weather: true, news: true, somethingOld: true } };
   shorterMenu(own);
-  assert.equal(own.menuFirst.weather && own.menuFirst.phone && own.menuFirst.place, true);
-  assert.equal("launcher" in own.menuFirst, false);
-  const now = structuredClone(own.menuFirst); // and only once
+  assert.deepEqual(own, { menu: { claude: true, updates: true, ports: false }, menuLines: ["weather"] });
+  const now = structuredClone(own); // and only once
   shorterMenu(own);
-  assert.deepEqual(own.menuFirst, now);
+  assert.deepEqual(own, now);
+  const added: any = { menuLines: ["news", "gone"] };
+  shorterMenu(added);
+  assert.deepEqual(added.menuLines, ["news"], "a line that no longer exists goes");
   shorterMenu({});
+});
+
+test("menu: every line he acts out is an action he has", () => {
+  const known = readdirSync("src/buddy/anims").map((f) => readFileSync(`src/buddy/anims/${f}`, "utf8")).join("\n");
+  for (const [id, p] of Object.entries(POSES)) assert.match(known, new RegExp(`register\\("${p.play}"`), id);
 });
 
 test("the box in the menu: what fits, and in what order", () => {
@@ -122,6 +116,9 @@ test("the box in the menu: what fits, and in what order", () => {
   assert.deepEqual(fits("teams"), ["Keep Teams green"]);
   assert.deepEqual(fits("copy text"), ["Copy text…"]);
   assert.deepEqual(fits("ew"), [], "letters inside a word aren't what you meant");
+  const words = [{ label: "Don't disturb me", words: "mute silent" }, { label: "Things you copied", words: "clipboard history" }];
+  assert.deepEqual(menuFits("clipboard", words).map((m) => m.label), ["Things you copied"], "by another word for it");
+  assert.deepEqual(menuFits("mute my mic", words), [], "every word has to fit");
   assert.equal(isSum("12% of 80") && !isSum("2026-12-29"), true);
 });
 
@@ -527,19 +524,17 @@ test("hotkeys: texts name the keys you have, and no two start the same", () => {
   assert.equal(withKeys("{{mic}}"), "Ctrl+Alt+M");
 });
 
-test("menu's top line: the one thing worth knowing now", () => {
-  const base: TopInput = { focus: null, inCall: false, micMuted: false, meeting: null, quiet: null, calendar: false, green: true, greeting: "Good morning" };
-  const soon = { title: "Standup", mins: 12, at: "2:00 PM", today: true };
-  const t = (o: Partial<TopInput>) => { const r = topLine({ ...base, ...o }); return `${r.title} | ${r.status}`; };
-  assert.equal(t({}), "Good morning | Keeping you green");
-  assert.equal(t({ calendar: true }), "Good morning | No more meetings today");
-  assert.equal(t({ calendar: true, meeting: { ...soon, mins: 200 } }), "Good morning | Free until 2:00 PM");
-  assert.equal(t({ calendar: true, meeting: { ...soon, mins: 1200, today: false } }), "Good morning | No more meetings today");
-  assert.equal(t({ meeting: soon, quiet: "3:30 PM" }), "Standup | In 12 min, at 2:00 PM");
-  assert.equal(t({ meeting: { ...soon, mins: -2 }, inCall: true }), "You're in a call | Your mic is on");
-  assert.equal(t({ meeting: { ...soon, mins: 5 }, inCall: true }), "Standup | In 5 min, at 2:00 PM");
-  assert.equal(t({ quiet: "" }), "Keeping quiet | Until you say so");
-  assert.equal(t({ focus: { work: true, paused: false, left: "18:42" }, meeting: soon }), "Focusing | 18:42 left");
+test("menu's card: only while something's happening you may want to act on", () => {
+  const base: TopInput = { inCall: false, micMuted: false, meeting: null };
+  const soon = { title: "Standup", mins: 12, at: "2:00 PM" };
+  const t = (o: Partial<TopInput>) => topLine({ ...base, ...o });
+  assert.equal(t({}), null);
+  assert.equal(t({ meeting: { ...soon, mins: 200 } }), null, "hours away: nothing to do about it yet");
+  assert.deepEqual(t({ meeting: soon }), { about: "meeting", title: "Standup", small: "In 12 min, at 2:00 PM" });
+  assert.equal(t({ meeting: { ...soon, mins: -2 } })?.small, "Started at 2:00 PM");
+  assert.equal(t({ meeting: soon, inCall: true })?.about, "call", "the microphone comes first");
+  assert.match(t({ inCall: true, micMuted: true })?.small ?? "", /mic is off/);
+  assert.equal(t({ micMuted: true })?.about, "mic");
 });
 
 test("claude: answering in Claude Code itself takes the request down, other calls running beside it don't", () => {

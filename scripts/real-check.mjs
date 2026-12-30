@@ -198,11 +198,11 @@ try {
     await real({ c: "click", x: b.x, y: b.y, b: "right" }); await sleep(700);
     const open = await main.js("__app.ui.menuOpen");
     check("menu: a right-click on him opens it", open);
-    const m = await main.js(`(() => { const m = document.querySelector("#menu, .menu, [role=menu]"); const r = m.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, scroll: m.scrollHeight - m.clientHeight, items: m.querySelectorAll('[role^="menuitem"]').length, focused: document.activeElement?.dataset?.label ?? "", vh: innerHeight }; })()`);
+    const m = await main.js(`(() => { const m = document.querySelector("#menu, .menu, [role=menu]"); const r = m.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, scroll: m.querySelector(".m-in").scrollHeight - m.querySelector(".m-in").clientHeight, items: m.querySelectorAll('[role^="menuitem"]').length, focused: document.activeElement?.matches(".mfind input") ? "box" : document.activeElement?.dataset?.label ?? "", vh: innerHeight }; })()`);
     await main.shot("menu", { x: m.x - 8, y: m.y - 8, width: m.w + 16, height: m.h + 16 });
     note(`menu: ${m.items} items, ${Math.round(m.w)}×${Math.round(m.h)} css px${m.scroll > 0 ? `, scrolls by ${m.scroll}px` : ""}`);
     check("menu: fits without scrolling", m.scroll <= 0, `${m.scroll}px hidden`);
-    check("menu: takes the keyboard (first item focused)", !!m.focused, m.focused);
+    check("menu: takes the keyboard (you can type right away)", m.focused === "box", m.focused);
     await real({ c: "key", vk: VK.down }); await sleep(150);
     const f2 = await main.js("document.activeElement?.dataset?.label ?? ''");
     check("menu: ↓ moves to the next item", !!f2 && f2 !== m.focused, `${m.focused} → ${f2}`);
@@ -215,14 +215,11 @@ try {
     const a11y = await main.js(AUDIT("#menu, .menu, [role=menu]"));
     for (const k of Object.keys(a11y)) check(`menu a11y: ${k}`, a11y[k].length === 0, a11y[k].slice(0, 4).join(" | "));
 
-    // a hint shows on hover (a real hover, not a synthetic one)
-    const tipSel = await main.js(`(() => { const e = [...document.querySelectorAll("[data-tip]")].find((e) => e.offsetParent); if (!e) return null; e.id ||= "rc-tip"; return "#" + e.id; })()`);
-    if (tipSel) {
-      const at = await elAt(tipSel);
-      await real({ c: "move", x: at.x, y: at.y }); await sleep(900);
-      const tip = await main.js(`[...document.querySelectorAll(".tip, .mtip, [class*=tip]")].some((e) => e.classList.contains("show"))`);
-      check("menu: hovering an item shows its hint", tip);
-    }
+    // he acts out the line under the mouse (a real hover, not a synthetic one)
+    const cam = await elAt('.menu [data-label="Take a screenshot"]');
+    await real({ c: "move", x: cam.x, y: cam.y }); await sleep(1300);
+    check("menu: pointing at a line picks it, and he acts it out", await main.js(`document.querySelector(".menu .r.on")?.dataset.label === "Take a screenshot" && __app.buddy.pose.hat === "camera"`));
+    await main.shot("menu-acts", { x: Math.max(0, m.x - 260), y: m.y - 8, width: m.w + 520, height: m.h + 60 });
 
     await real({ c: "key", vk: VK.esc }); await sleep(400);
     check("menu: Esc closes it", !(await main.js("__app.ui.menuOpen")));
@@ -233,33 +230,34 @@ try {
     check("menu: closing gives the keyboard back to the window you were in", fgAfter !== ours && (fgBefore === ours || fgAfter === fgBefore), `${fgBefore} → ${fgAfter} (Deskbud ${ours})`);
   }
 
-  // ---- 4. a real click on a menu item (Focus 25 min chip), then Stop in the header
+  // ---- 4. a real click on a menu item (Focus timer), then Stop on the same line
   if (want(4)) {
   await settle();
     const b = await body();
     await real({ c: "click", x: b.x, y: b.y, b: "right" }); await sleep(700);
-    const chip = await main.js(`(() => { const e = [...document.querySelectorAll(".mc-b")].find((e) => /25/.test(e.textContent)); if (!e) return null; e.id = "rc-chip"; return "#rc-chip"; })()`);
-    if (!chip) check("focus: the 25 min chip is there", false);
+    const at = await elAt('.menu [data-label="Focus timer"]');
+    if (!at) check("focus: the timer is in the menu", false);
     else {
-      const at = await elAt(chip);
       await real({ c: "click", x: at.x, y: at.y }); await sleep(600);
-      const running = await main.js("__app.brain.focus.running");
-      check("focus: clicking 25 min starts a round", running);
+      check("focus: one click starts a round", await main.js("__app.brain.focus.running"));
       await real({ c: "click", x: (await body()).x, y: (await body()).y, b: "right" }); await sleep(700);
-      const stop = await main.js(`(() => { const e = document.querySelector(".mh-a"); if (!e) return null; e.id = "rc-stop"; return "#rc-stop"; })()`);
       const m = await main.js(`(() => { const m = document.querySelector("[role=menu]"); const r = m.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
       await main.shot("menu-focus-running", { x: m.x - 8, y: m.y - 8, width: m.w + 16, height: m.h + 16 });
-      if (stop) { const s = await elAt(stop); await real({ c: "click", x: s.x, y: s.y }); await sleep(500); }
+      const s = await elAt('.menu .r-b[aria-label="Stop the focus timer"]');
+      if (s) { await real({ c: "click", x: s.x, y: s.y }); await sleep(500); }
       check("focus: Stop in the menu ends it", !(await main.js("__app.brain.focus.running")));
+      await real({ c: "key", vk: VK.esc }); await sleep(300);
     }
     await away();
-    // a length of your own: Custom → type 35 → Enter (real clicks and keys)
+    // a length of your own: the minutes on the line → type 35 → Enter (real clicks and keys)
     await real({ c: "click", x: (await body()).x, y: (await body()).y, b: "right" }); await sleep(700);
-    const cust = await elAt(".mc-c");
-    if (!cust) check("focus: there's a Custom length", false);
+    const cust = await elAt(".menu .r-b");
+    if (!cust) check("focus: the line has its minutes", false);
     else {
       await real({ c: "click", x: cust.x, y: cust.y }); await sleep(300);
-      const field = await main.js("document.activeElement?.matches('.mc-f input') ?? false");
+      const box = await elAt(".menu .mlen input");
+      if (box) { await real({ c: "click", x: box.x, y: box.y }); await sleep(200); }
+      const field = await main.js("document.activeElement?.matches('.mlen input') ?? false");
       const m = await main.js(`(() => { const r = document.querySelector("[role=menu]").getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
       await main.shot("menu-custom", { x: m.x - 8, y: m.y - 8, width: m.w + 16, height: m.h + 16 });
       await real({ c: "vkeys", vks: [0x23] }); // End: stays in the field
@@ -267,7 +265,7 @@ try {
       await real({ c: "type", text: "35" }); await sleep(200);
       await real({ c: "key", vk: VK.enter }); await sleep(600);
       const f = await main.js("({ running: __app.brain.focus.running, left: __app.brain.focus.s.endsAt - Date.now(), work: __app.settings.focus.work })");
-      check("focus: Custom opens a minutes field with the keyboard in it", field);
+      check("focus: the minutes open the lengths, with a field for your own", field);
       check("focus: typing 35 and Enter starts a 35-minute round", f.running && Math.abs(f.left - 35 * 60_000) < 5000, JSON.stringify(f));
       await main.js("__app.brain.focus.cmd('stop')");
     }
@@ -387,7 +385,7 @@ $f.Controls.Add($t); $f.Add_Shown({ $f.Activate(); $t.Focus() }); [void]$f.ShowD
   await settle();
     const b = await body();
     await real({ c: "click", x: b.x, y: b.y, b: "right" }); await sleep(700);
-    await main.js(`(() => { const e = [...document.querySelectorAll(".mf-b")].find((e) => /Settings/.test(e.textContent)); e.id = "rc-settings"; })()`);
+    await main.js(`(() => { const e = document.querySelector('.menu [data-label="Settings"]'); e.id = "rc-settings"; })()`);
     const at = await elAt("#rc-settings");
     await real({ c: "click", x: at.x, y: at.y });
     let panel = null;
@@ -438,8 +436,8 @@ $f.Controls.Add($t); $f.Add_Shown({ $f.Activate(); $t.Focus() }); [void]$f.ShowD
     for (let i = 0; i < 90 && !n; i++) { await sleep(1000); n = await main.js("__app.updates.pending.length"); }
     const err = await main.js("__app.updates.error");
     check("app updates: winget's list arrives", n > 0, err ? `error: ${err}` : `${n} waiting`);
-    const inMenu = await main.js(`JSON.stringify(__app.menuModel()).includes("Updates · ${n}")`).catch(() => false);
-    check("app updates: the menu shows Updates · n", inMenu);
+    const inMenu = await main.js(`__app.menuModel().also.some((l) => l.label === "Updates for your apps" && l.value === "${n}")`).catch(() => false);
+    check("app updates: typing finds them in the menu, with how many", inMenu);
     if (n) {
       await main.js("__app.ui.hideBubble(); __app.showUpdates()"); await sleep(600);
       const rows = await main.js(`[...document.querySelectorAll(".shelf-row.upd")].map((r) => r.textContent)`);
@@ -459,7 +457,7 @@ $f.Controls.Add($t); $f.Add_Shown({ $f.Activate(); $t.Focus() }); [void]$f.ShowD
     const screens = await main.js(`window.__TAURI_INTERNALS__.invoke("screens")`);
     const can = screens.filter((s) => s.level !== null);
     note(`screens: ${screens.map((s) => `${s.name} ${s.level ?? "n/a"}`).join(", ")}`);
-    check("brightness: the menu has Brightness… with a second screen", !(await main.js("__app.brain.multiScreen")) || await main.js(`JSON.stringify(__app.menuModel()).includes("Brightness")`));
+    check("brightness: typing finds it in the menu with a second screen", !(await main.js("__app.brain.multiScreen")) || await main.js(`JSON.stringify(__app.menuModel()).includes("Screen brightness")`));
     await main.js("__app.showBrightness()"); await sleep(1500);
     const sliders = await main.js(`[...document.querySelectorAll(".bri-row input")].map((r) => ({ v: +r.value, name: r.getAttribute("aria-label") }))`);
     check("brightness: one slider per screen that can be set", sliders.length === can.length && sliders.every((s, i) => s.v === can[i].level), JSON.stringify(sliders));
@@ -494,12 +492,6 @@ $f.Controls.Add($t); $f.Add_Shown({ $f.Activate(); $t.Focus() }); [void]$f.ShowD
     check("box window: the menu fits", mi === true, String(mi));
     const m = await main.js(`(() => { const r = document.querySelector(".menu").getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
     await main.shot("box-menu", { x: Math.max(0, m.x - 4), y: Math.max(0, m.y - 4), width: Math.min(winSize[0], m.w + 8), height: Math.min(winSize[1], m.h + 8) });
-    // a hint: point at a row with one (what the mouse would do)
-    await main.js(`(() => { const r = [...document.querySelectorAll(".menu [data-tip]")].at(-1); r.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true })); r.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); r.dispatchEvent(new PointerEvent("pointermove", { bubbles: true })); })()`);
-    await sleep(900);
-    const shown = await main.js(`document.querySelector(".mtip")?.classList.contains("show") ?? false`);
-    if (shown) { const ti = await inside(".mtip"); check("box window: a menu hint fits", ti === true, String(ti)); }
-    else note("hint didn't open from synthetic events (not checked)");
     await main.js("__app.ui.closeMenu()"); await sleep(300);
     await main.js(`__app.ui.say("A long bubble with buttons, to see that it stays inside his box when the window is only that big", { buttons: [{ label: "First button", fn: () => {} }, { label: "Second", fn: () => {} }, { label: "Third", fn: () => {} }] })`);
     await sleep(700);
@@ -593,44 +585,26 @@ $f.Controls.Add($t); $f.Add_Shown({ $f.Activate(); $t.Focus() }); [void]$f.ShowD
     await main.js(`(() => { __app.ui.closeMenu(); const w = __app.buddy.world; w.stageMode = ${smooth0}; w.applyPosition(true); })()`);
   }
 
-  // ---- 17. hints with the menu on his right and on his left: a real hover over a row in each column;
-  //          the hint sits just under (or over) its row, on screen, and is the same either side
+  // ---- 17. the menu on his right and on his left: a real hover, what he holds is on the side that's clear of it
   if (want(17)) {
     await settle();
     const m = (await main.js(`__app.buddy.world.monitors.map((m) => m.work)`))[0];
     const smooth0 = await main.js("__app.buddy.world.stageMode");
-    const seen = {};
     for (const [side, fx] of [["right", m.x + Math.round(m.w / 2)], ["left", m.x + m.w - 25]]) {
       await main.js(`(() => { __app.ui.closeMenu(); const b = __app.buddy, w = b.world; b.stop(); w.stageMode = true; w.fx = ${fx}; w.applyPosition(true); })()`);
       await sleep(1200);
       await main.js(`(() => { __app.ui.openMenu(__app.menuModel); })()`);
       await sleep(700);
-      for (const col of [0, 1]) {
-        const sel = `.menu .ml > [data-tip]:nth-child(${col + 1})`;
-        if (!(await main.js(`!!document.querySelector(${JSON.stringify(sel)})`))) { note(`hint: no row in column ${col + 1}`); continue; }
-        const park = await elAt(".menu .mh"); // off the rows, still on the menu
-        await real({ c: "move", x: park.x, y: park.y }); await sleep(500);
-        const at = await elAt(sel);
-        await real({ c: "move", x: at.x, y: at.y }); await sleep(1000);
-        const w = await win();
-        const r = await main.js(`(() => { const t = document.querySelector(".mtip"), a = t.getBoundingClientRect(), b = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(), mz = t.style.getPropertyValue("--mz");
-          return { show: t.classList.contains("show"), dx: Math.round(a.left + a.width / 2 - (b.left + b.width / 2)), dy: Math.round(a.top - b.bottom), w: Math.round(a.width), h: Math.round(a.height), l: a.left, t: a.top, r: a.right, b: a.bottom, rl: b.left, rt: b.top, rr: b.right, rb: b.bottom, mz, dpr: devicePixelRatio, op: getComputedStyle(t).opacity }; })()`);
-        const sl = Math.round(w.x + r.l * r.dpr), sr = Math.round(w.x + r.r * r.dpr);
-        const ok = r.show && sl >= m.x - 1 && sr <= m.x + m.w + 1 && Math.abs(r.dy) <= 12;
-        seen[`${side}${col}`] = r;
-        check(`hint: menu on his ${side}, column ${col + 1}: shows by its row, on screen`, ok, `shown ${r.show}, opacity ${r.op}, ${r.w}×${r.h}, centre ${r.dx} px from the row's, top ${r.dy} px below it, mz ${r.mz}`);
-        const x0 = Math.min(r.l, r.rl) - 6, y0 = Math.min(r.t, r.rt) - 6;
-        await main.shot(`hint-${side}-${col + 1}`, { x: Math.max(0, x0), y: Math.max(0, y0), width: Math.max(r.r, r.rr) - x0 + 6, height: Math.max(r.b, r.rb) - y0 + 6 });
-      }
-    }
-    for (const col of [0, 1]) {
-      const a = seen[`right${col}`], b = seen[`left${col}`];
-      if (a && b) check(`hint: column ${col + 1} looks the same with the menu on either side`, a.w === b.w && a.h === b.h && a.mz === b.mz && Math.abs(a.dy - b.dy) <= 2 && Math.abs(a.dx - b.dx) <= 2, `right ${a.w}×${a.h} dx ${a.dx} dy ${a.dy} mz ${a.mz} · left ${b.w}×${b.h} dx ${b.dx} dy ${b.dy} mz ${b.mz}`);
+      const at = await elAt('.menu [data-label="Copy text from a picture"]');
+      await real({ c: "move", x: at.x, y: at.y }); await sleep(1400);
+      const r = await main.js(`(() => { const a = document.querySelector(".menu").getBoundingClientRect(); return { side: __app.ui.menuSide, face: __app.buddy.facing, prop: __app.buddy.pose.propR, x: a.left, y: a.top, w: a.width, h: a.height }; })()`);
+      check(`menu on his ${side}: he holds the sign on the other side`, r.side === side && r.prop === "picket" && r.face === (side === "right" ? -1 : 1), JSON.stringify(r));
+      await main.shot(`acts-${side}`, { x: Math.max(0, r.x - 260), y: Math.max(0, r.y - 8), width: r.w + 520, height: r.h + 60 });
     }
     await main.js(`(() => { __app.ui.closeMenu(); const w = __app.buddy.world; w.stageMode = ${smooth0}; w.applyPosition(true); })()`);
   }
 
-  // ---- 18. bubbles take turns by how much they matter; a long command scrolls; the menu's More…
+  // ---- 18. bubbles take turns by how much they matter; a long command scrolls; the menu's other screens
   if (want(18)) {
     await settle();
     // a reminder can't cover something waiting for your answer: it waits, then comes back
@@ -674,30 +648,20 @@ $f.Controls.Add($t); $f.Add_Shown({ $f.Activate(); $t.Focus() }); [void]$f.ShowD
     check("perm: no button is pre-highlighted", await main.js(`!document.querySelector(".bubble-btns button.primary")`));
     await settle();
 
-    // the menu: the rest of the list waits behind More…, which opens in place with a real click
+    // the menu: the rest is behind one line, on a screen of its own, with a real click
     const b = await body();
     await real({ c: "click", x: b.x, y: b.y, b: "right" }); await sleep(700);
-    const n0 = await main.js(`document.querySelectorAll(".menu .ml-b").length`);
     check("menu: the quick buttons beside him step out of the menu's way", await main.js(`(() => { const c = document.querySelector(".chips"); return !c || !c.querySelector(".show") || getComputedStyle(c).visibility === "hidden"; })()`));
-    const more = await elAt(".menu .ml-more");
-    if (!more) note("menu: no More… (every list entry fits, or few are switched on)");
-    else {
-      const h0 = await main.js(`document.querySelector(".menu").getBoundingClientRect().height`);
-      await real({ c: "click", x: more.x, y: more.y }); await sleep(500);
-      const n1 = await main.js(`document.querySelectorAll(".menu .ml-b").length`);
-      const cut = await main.js(`[...document.querySelectorAll(".menu button span")].filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent)`);
-      check("menu: no label is cut off (with live counts like Updates · 18)", cut.length === 0, cut.join(" | "));
-      check("menu: More… opens the rest in place (the menu stays open)", (await main.js("__app.ui.menuOpen")) && n1 > n0 && !(await main.js(`!!document.querySelector(".menu .ml-more")`)), `${n0} → ${n1} rows`);
-      const m = await main.js(`(() => { const r = document.querySelector("[role=menu]").getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
-      note(`menu: ${Math.round(h0)} px tall, ${Math.round(m.h)} px with More… open`);
-      await main.shot("menu-more", { x: m.x - 8, y: m.y - 8, width: m.w + 16, height: m.h + 16 });
-      await real({ c: "key", vk: VK.esc }); await sleep(400);
-      await real({ c: "click", x: b.x, y: b.y, b: "right" }); await sleep(700);
-      check("menu: opens short again next time", await main.js(`!!document.querySelector(".menu .ml-more")`));
-      await real({ c: "key", vk: VK.esc }); await sleep(400);
-    }
-    const seg = await main.js(`[...document.querySelectorAll(".menu .mseg-b")].map((e) => e.dataset.label)`);
-    check("menu: modes read as one scale, Chill · Work · Quiet", JSON.stringify(seg) === JSON.stringify(["Chill", "Work", "Quiet"]), JSON.stringify(seg));
+    const more = await elAt('.menu [data-label="Reminders, meetings, more"]');
+    await real({ c: "click", x: more.x, y: more.y }); await sleep(500);
+    const cut = await main.js(`[...document.querySelectorAll(".menu .r-t b")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent)`);
+    check("menu: no line is cut off", cut.length === 0, cut.join(" | "));
+    check("menu: more opens in the same place", (await main.js("__app.ui.menuOpen")) && (await main.js(`document.querySelector(".mtitle")?.textContent`)) === "More");
+    const m = await main.js(`(() => { const r = document.querySelector("[role=menu]").getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+    await main.shot("menu-more", { x: m.x - 8, y: m.y - 8, width: m.w + 16, height: m.h + 16 });
+    await real({ c: "key", vk: VK.esc }); await sleep(300);
+    check("menu: Esc goes back first", (await main.js("__app.ui.menuOpen")) && !(await main.js(`!!document.querySelector(".mtitle")`)));
+    await real({ c: "key", vk: VK.esc }); await sleep(400);
   }
 
   check("whole run: no script errors in the buddy", main.errors.length === 0, main.errors.slice(0, 3).join(" | "));

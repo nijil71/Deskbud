@@ -86,13 +86,17 @@ export function launchRows(v: string, { pins: pins0, apps, ports, armed, answer,
   return [...(told.open ? [] : of("sum")), ...(first ? ask : []), ...good.map(row), ...of("app"), ...tools.filter(called), ...(first ? [] : ask), ...vague, ...loose.map(row), ...extra.filter((e) => e.kind !== "app" && e.kind !== "sum")] as LaunchRow[];
 }
 
-/** The small line under a row in the menu. */
-export const launchSub = (it: LaunchRow) => it.kind === "web" ? "Opens in your browser" : it.target;
-
-/** The menu's own entries that fit, best first: every word start counts, letters somewhere inside don't. */
-export function menuFits<T extends { label: string }>(v: string, all: T[]): T[] {
-  const name = (t: T) => t.label.replace(/…$/, "").trim();
-  return all.map((t) => ({ t, s: appScore(v, name(t)) })).filter((x) => x.s >= 3).sort((a, b) => b.s - a.s).slice(0, 5).map((x) => x.t);
+/** The menu's own lines that fit, best first: every word start counts, letters somewhere inside don't. By their
+ *  name, or by other words people use for them. */
+export function menuFits<T extends { label: string; words?: string }>(v: string, all: T[]): T[] {
+  const said = v.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const fit = (t: T) => {
+    const s = appScore(v, t.label);
+    if (s >= 3) return s;
+    const has = `${t.label} ${t.words ?? ""}`.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+    return v.length > 1 && said.length && said.every((w) => has.some((x) => x.startsWith(w))) ? 2 : 0;
+  };
+  return all.map((t) => ({ t, s: fit(t) })).filter((x) => x.s).sort((a, b) => b.s - a.s).slice(0, 5).map((x) => x.t);
 }
 
 /** Looks like a sum: worth asking Rust to work it out. (A date or a phone number has dashes too, but no

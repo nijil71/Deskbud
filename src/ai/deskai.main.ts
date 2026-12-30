@@ -5,6 +5,7 @@
 //  • "What's in it?" on the files he grabs (you copied them) or catches (a download or screenshot):
 //    he reads it and says in a sentence what it is.
 import { emit, listen } from "@tauri-apps/api/event";
+import type { MenuRow } from "../ui/overlay";
 import { invoke } from "@tauri-apps/api/core";
 import { fileActs } from "../ui/deskwatch";
 import { icon } from "../shared/icons";
@@ -13,7 +14,7 @@ import { aiHas } from "./aicfg";
 interface Ctx {
   buddy: { play: (name: string, args?: unknown, opts?: { force?: boolean }) => Promise<boolean>; stop: () => void; actionName: string; hidden: boolean };
   ui: { say: (html: string, o?: Record<string, unknown>) => unknown; hideBubble?: () => void; currentKey: string; bubbleVisible: boolean };
-  menu: (f: () => { label: string; icon: string; fn: () => void; tip?: string } | null) => void;
+  menu: (f: () => MenuRow | null) => void;
 }
 interface Hit { path: string; text: string; score: number; sure: boolean; at: number }
 
@@ -119,5 +120,5 @@ export function init(c: Ctx) {
     }
   }
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__ix = { findBox, find };
-  c.menu(() => !aiHas("find") ? null : ({ label: "Find anything…", icon: "search", fn: findBox, tip: "Describe a photo or document and I'll find it (read on this PC)" }));
+  c.menu(() => !aiHas("find") ? null : ({ label: "Find a photo or document", words: "search look for picture file anything", fn: findBox }));
 }

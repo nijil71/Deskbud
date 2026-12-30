@@ -25,19 +25,18 @@ import { describe as describeClip, type Insight } from "./services/insight";
 import { checkForUpdate, startUpdateChecks, updateWaiting } from "./services/update";
 import { setupClaude, countLabel, fmtDur, goToSession, ACT_WORDS, type ClaudeWatcher } from "./services/claude";
 import { setupInbox } from "./services/inbox";
-import { setupPhone, phoneLinked } from "./services/phone";
+import { setupPhone } from "./services/phone";
 import { GitHubWatch } from "./services/ghwatch";
 import { alertText, type GhAlert } from "./services/github";
 import { devServers, portName, portQuery, type Listener } from "./services/ports";
 import { HELP } from "./shared/help";
-import { isSum, launchIcon, launchRows, launchSub, menuFits, type LaunchFrom, type LaunchRow } from "./shared/launch";
+import { isSum, launchRows, menuFits, type LaunchFrom, type LaunchRow } from "./shared/launch";
 import { AppUpdateWatch, appName, type AppUpdate } from "./services/appupdates";
 import { lineAt, parseLrc, pickLyrics, searchQuery, type Lyric } from "./services/lyrics";
 import { addHeard, hoursText, hoursAllowed, recentLevel, LOUD_DB, SAFE_DB, EMPTY as HEAR_EMPTY, type HearState, type Warn } from "./services/hearing";
 import { icon } from "./shared/icons";
 import { chime } from "./services/focus";
-import { NOISE_KINDS } from "./services/noise";
-import { menuShows, menuPlace, splitMenu, type MenuItemId } from "./shared/menu";
+import { MENU_LINES, menuShows, type MenuLineId } from "./shared/menu";
 import { magneticSnapPoint } from "./shared/polish";
 import { flushBeforeQuit, loadSession, onBeforeQuit, saveSession } from "./services/session";
 import { ocrSnip } from "./ui/ocr";
@@ -47,7 +46,7 @@ import { forgetHistory } from "./services/activity";
 import { Brain, type Presence, type SysStats, type Fg, type Media } from "./buddy/brain";
 import { Voice } from "./buddy/voice";
 import { Remember } from "./buddy/memory";
-import { Overlay, PRIO, type FindRow, type MenuModel, type MenuAct } from "./ui/overlay";
+import { Overlay, PRIO, type MenuHead, type MenuModel, type MenuRow } from "./ui/overlay";
 import { W, H, CX, GROUND } from "./buddy/rig";
 import { greetWord } from "./shared/shift";
 import { HOTKEYS, keysOf, takenKeys, takenLine, type HotkeyId } from "./shared/hotkeys";
@@ -255,7 +254,6 @@ svg.addEventListener("contextmenu", (e) => {
   openMenu({ x: (e.clientX - r.left) / sc, y: (e.clientY - r.top) / sc });
 });
 function openMenu(at?: { x: number; y: number }) {
-  menuMore = alertsMore = false; // the menu opens short each time
   found.armed = ""; found.answer = { q: "", text: "" }; found.told.open = "";
   ui.openMenu(menuModel, at);
   quests.mark("menu");
@@ -313,117 +311,178 @@ async function tellTaken() {
 function menuModel(): MenuModel {
   const f = brain.focus;
   // Every action reports failures in a bubble instead of failing silently.
-  const oops = (what: string) => (e: unknown) => { console.error(what, e); ui.say(`Couldn't ${what} 😕`, { ms: 3000 }); };
-  const panel = (tab: string) => () => invoke("open_panel", { tab }).catch(oops(`open ${tab}`));
-  const keepOn = settings.keep.enabled;
-  const shushed = voice.shushed;
-  const asleep = buddy.actionName === "sleep";
-  const snip = () => buddy.play("camera", {
-    // (without kept snips it's just the screenshot, as Windows takes it)
-    then: () => !settings.keepSnips ? invoke<boolean>("shell_open", { target: "ms-screenclip:" })
-      .then((ok) => { if (!ok) oops("open the snipping tool")(null); }).catch(oops("open the snipping tool"))
-      : invoke<{ id: string }>("capture_snip")
-      .then((c) => invoke("open_studio", { id: c.id }))
-      .catch((e) => { if (!/No snip taken/.test(String(e))) oops("open the snipping tool")(e); }),
-  }, { force: true });
+  const oops = (what: string) => (e: unknown) => { console.error(what, e); ui.say(`Couldn't ${what}.`, { ms: 3000 }); };
+  const panel = (tab: string) => () => { invoke("open_panel", { tab }).catch(oops(`open ${tab}`)); };
   const until = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const patch = (fn: (s: Settings) => void, what: string) => { patchSettings(fn).catch(oops(what)); };
 
-  // the one thing worth knowing now, with its button; a meeting shown here isn't repeated below
-  const nm = brain.nextMeeting();
-  const top = topLine({
-    focus: f.running ? { work: f.s.phase === "work", paused: f.s.paused, left: mmss(f.s.paused ? f.s.remaining : f.s.endsAt - Date.now()) } : null,
-    inCall: voice.inCall, micMuted,
-    meeting: nm ? { title: nm.title, mins: Math.round((nm.at - Date.now()) / 60_000), at: until(nm.at), today: new Date(nm.at).toDateString() === new Date().toDateString() } : null,
-    quiet: shushed ? until(settings.shhUntil) + (new Date(settings.shhUntil).toDateString() === new Date().toDateString() ? "" : " tomorrow") : settings.mode === "quiet" ? "" : null,
-    calendar: hasCalendar(), green: keepOn,
-    greeting: settings.userName ? `${greetWord()}, ${settings.userName}` : greetWord(),
-  });
-  const topAct: MenuAct | undefined = top.about === "focus" ? { label: "Stop", icon: "stop", fn: () => f.cmd("stop") }
-    : top.about !== "meeting" ? undefined
-    : nm!.url ? { label: "Join", icon: "external", fn: () => void joinMeeting(nm!.url).then((ok) => { if (!ok) oops("open the meeting link")(null); }) }
-    : { label: "Details", icon: "calendar", fn: () => brain.showNextMeeting() };
+  // ---- the focus timer: a click starts it, with the length you used last
+  const start = (m: number) => { f.cmd("start", m); if (settings.focus.work !== m) patchSettings((s) => { s.focus.work = m; }).catch(() => {}); };
+  const left = `${Math.max(1, Math.ceil((f.s.paused ? f.s.remaining : f.s.endsAt - Date.now()) / 60_000))} min left`;
+  const focus: MenuRow = f.running
+    ? { label: `${f.s.phase !== "work" ? "On a break" : f.s.paused ? "Paused" : "Focusing"}, ${left}`, pose: "focus", words: "focus timer pomodoro pause break", fn: showFocusControls,
+        btn: { label: "Stop", aria: "Stop the focus timer", fn: () => { f.cmd("stop"); ui.refreshMenu(); } } }
+    : { label: "Focus timer", pose: "focus", words: "pomodoro start timer minutes", fn: () => start(settings.focus.work),
+        btn: { label: `${settings.focus.work} min`, aria: `${settings.focus.work} minutes. Pick another length`, opens: "length" } };
+  const lengths: MenuRow[] = [...new Set([10, 15, 25, 45, 60, settings.focus.work])].sort((a, b) => a - b)
+    .map((m) => ({ label: `${m} minutes`, pose: "focus", value: m === settings.focus.work ? "last time" : undefined, fn: () => start(m) }));
 
-  // quiet: for an hour, until the morning, or until you say
+  // ---- quiet: for an hour, until the morning, or until you say
+  const shushed = voice.shushed, quiet = shushed || settings.mode === "quiet";
   const morning = new Date();
   if (morning.getHours() >= 5) morning.setDate(morning.getDate() + 1); // past midnight, "tomorrow" is after you've slept
   morning.setHours(0, settings.keep.startMin, 0, 0);
-  const quietTill = (ms: number) => patchSettings((s) => { if (s.mode === "quiet") s.mode = s.modeBefore ?? "work"; s.shhUntil = ms; }).catch(oops("change quiet time"));
+  const hush = (text: string, fn: (s: Settings) => void) => () => {
+    patch(fn, "change quiet time");
+    void buddy.play("shh", { text }, { force: true });
+  };
+  const till = (ms: number) => (s: Settings) => { if (s.mode === "quiet") s.mode = s.modeBefore ?? "work"; s.shhUntil = ms; };
+  const talk = () => { patch((s) => { if (s.mode === "quiet") s.mode = s.modeBefore ?? "work"; s.shhUntil = 0; }, "change quiet time"); };
+  const quietEnd = !shushed ? "until you say so" : new Date(settings.shhUntil).toDateString() === new Date().toDateString() ? `until ${until(settings.shhUntil)}` : "until tomorrow";
+  const hour = Date.now() + 60 * 60_000;
 
-  // meeting hush: only during a call, and only when it's on in Settings
-  const hushRow = voice.inCall && settings.hush.on && (brain.hushed.length > 0 || brain.hushSkipped);
+  // ---- how he behaves: switches, they stay open so you see them flip
+  const keepOn = settings.keep.enabled, playful = (settings.mode === "quiet" ? settings.modeBefore : settings.mode) === "chill";
+  const switches: MenuRow[] = [
+    { label: "Keep you green in Teams", pose: "thumb", on: keepOn, words: "available online status away", fn: () => patch((s) => { s.keep.enabled = !keepOn; }, "change it") },
+    { label: "Background sound", pose: "music", on: !!brain.noise.playing, words: "noise rain waves brown music", fn: () => { brain.toggleNoise(); ui.refreshMenu(); } },
+    { label: "Be more playful", pose: "party", on: playful, words: "chill work mode fun", fn: () => patch((s) => { const m = playful ? "work" : "chill"; if (s.mode === "quiet") s.modeBefore = m; else s.mode = m; }, "change it") },
+    // only during a call, and only when it's on in Settings
+    ...(voice.inCall && settings.hush.on && (brain.hushed.length > 0 || brain.hushSkipped) ? [{
+      label: "Slow other apps in this call", on: !brain.hushSkipped, words: "meeting hush background", fn: () => { brain.skipHush(!brain.hushSkipped); ui.refreshMenu(); },
+    }] : []),
+    ...extraMenu.flatMap((x) => x() ?? []).filter((r) => r.on !== undefined),
+  ];
 
+  // ---- the lines you added in Settings, and the ones you didn't: those are found by typing
+  const asleep = buddy.actionName === "sleep";
+  const lines: Record<MenuLineId, Omit<MenuRow, "words"> | null> = {
+    day: { label: "My day", pose: "note", fn: panel("day") },
+    clipboard: { label: "Things you copied", pose: "files", fn: panel("clipboard") },
+    pinsnip: { label: "Keep a picture on top", pose: "photo", fn: pinSnip },
+    // only with a second screen: on a laptop alone, Windows' own slider already does this
+    bright: brain.multiScreen ? { label: "Screen brightness", pose: "sun", fn: () => void showBrightness() } : null,
+    updates: updates?.pending.length ? { label: "Updates for your apps", value: String(updates.pending.length), pose: "wrench", fn: () => showUpdates() } : null,
+    ports: devPorts.length ? { label: "Dev servers", value: String(devPorts.length), pose: "wrench", fn: showPorts } : null,
+    weather: { label: "Weather", pose: "sun", fn: () => void brain.showWeather().catch(oops("check the weather")) },
+    news: { label: "News", fn: () => void brain.showNews().catch(oops("get the news")) },
+    nap: asleep ? { label: "Wake up", fn: () => void buddy.play("wakeUp", undefined, { force: true }) } : { label: "Take a nap", pose: "sleep", fn: () => void buddy.play("sleep", { sitting: true }, { force: true }) },
+    surprise: { label: "Do a trick", pose: "juggle", fn: () => void buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }) },
+    crazy: { label: "Go crazy", pose: "party", fn: () => void goCrazy() },
+    lab: { label: "All his animations", pose: "party", fn: panel("lab") },
+  };
+  const line = (id: MenuLineId): MenuRow[] => lines[id] ? [{ ...lines[id], words: MENU_LINES.find((m) => m.id === id)!.words }] : [];
+  const added = MENU_LINES.filter((m) => settings.menuLines.includes(m.id)).flatMap((m) => line(m.id));
+
+  const waiting = menuWaiting();
+  const usage = brain.usageLabel;
   return {
-    title: top.title,
-    status: top.status,
+    rest: f.running && f.s.phase === "work" ? "focus" : undefined,
+    card: menuCard(oops, until),
     find: { rows: findRows, typed: findTyped, asks: found.told.open || undefined },
-    statusAct: topAct,
-    // three tiles, always: the first one follows the focus timer
-    tiles: [
-      !f.running
-        ? { label: "Focus", icon: "headphones", hint: `${settings.focus.work} min`, accent: true, fn: () => f.cmd("start") }
-        : f.s.paused
-          ? { label: "Resume", icon: "play", hint: mmss(f.s.remaining), accent: true, fn: () => f.cmd("resume") }
-          : { label: "Pause", icon: "pause", hint: mmss(f.s.endsAt - Date.now()), accent: true, fn: () => f.cmd("pause") },
-      { label: "Note", icon: "note", fn: panel("notes") },
-      { label: "Snip", icon: "camera", fn: snip },
+    main: [
+      // two that wait still read as "needs you"; more would push the menu's own lines down
+      ...(waiting.length > 2 ? [waiting[0], { label: `${waiting.length - 1} more waiting`, opens: "waiting", fn() {} }] : waiting).map((r) => ({ ...r, waits: true })),
+      ...(waiting.length ? ["line" as const] : []),
+      focus,
+      { label: "Take a note", pose: "note", words: "write remember", fn: panel("notes") },
+      { label: "Take a screenshot", pose: "camera", words: "snip capture photo picture screen", fn: () => snip(oops) },
+      { label: "Copy text from a picture", pose: "words", words: "ocr read words video screen qr", fn: () => void ocrSnip(buddy, ui) },
+      "line",
+      quiet
+        ? { label: `Quiet ${quietEnd}`, pose: "quiet", words: "disturb mute silent talk", opens: "quiet", fn() {}, btn: { label: "Talk again", aria: "Talk again: stop being quiet", fn: talk } }
+        : { label: "Don't disturb me", pose: "quiet", words: "quiet mode mute silent popups shut up do not dnd", opens: "quiet", fn() {} },
+      { label: "Reminders, meetings, more", pose: "juggle", opens: "more", fn() {} },
     ],
-    chips: focusChips(),
-    custom: f.running ? undefined : {
-      value: settings.focus.work, on: !FOCUS_CHIPS.includes(settings.focus.work),
-      fn: (m) => { f.cmd("start", m); if (settings.focus.work !== m) patchSettings((s) => { s.focus.work = m; }).catch(() => {}); },
-    },
-    alerts: menuAlerts(top.about === "meeting"),
-    items: menuItems(panel, oops, asleep),
-    seg: {
-      value: shushed ? "quiet" : settings.mode,
-      // one scale, loudest to quietest (it's also what Do not disturb and Chattiness used to be)
-      options: [
-        { value: "chill", label: "Chill", icon: "leaf" },
-        { value: "work", label: "Work", icon: "briefcase" },
-        { value: "quiet", label: "Quiet", icon: "mute" },
-      ],
-      // Quiet starts with an hour, so he's never silenced for good by accident; the row under it changes how long
-      pick: (v) => v === "quiet" ? quietTill(Date.now() + 60 * 60_000) : brain.setMode(v as Settings["mode"], true).catch(oops("change mode")),
-      sub: shushed || settings.mode === "quiet" ? [
-        { label: "1 hour", aria: "Quiet for 1 hour. Meetings and Claude still get through", on: shushed && settings.shhUntil < morning.getTime(), fn: () => quietTill(Date.now() + 60 * 60_000) },
-        { label: "Until tomorrow", aria: `Quiet until ${until(morning.getTime())} tomorrow. Meetings and Claude still get through`, on: shushed && settings.shhUntil >= morning.getTime(), fn: () => quietTill(morning.getTime()) },
-        { label: "Always", aria: "Quiet until you pick another mode. Meetings and Claude still get through", on: !shushed, fn: () => patchSettings((s) => { if (s.mode !== "quiet") s.modeBefore = s.mode; s.mode = "quiet"; s.shhUntil = 0; }).catch(oops("change mode")) },
-      ] : undefined,
-    },
-    toggles: [
-      {
-        label: "Keep Teams green", short: "Teams green", icon: "dot", on: keepOn,
-        hint: keepOn ? "Nudges input while you're away" : "Teams may show you as Away",
-        fn: () => patchSettings((s) => { s.keep.enabled = !keepOn; }).catch(oops("change keep-alive")),
-      },
-      ...(hushRow ? [{
-        label: "Meeting hush: background apps turned down", short: "Meeting hush", icon: "leaf", on: !brain.hushSkipped,
-        hint: brain.hushSkipped ? "Not during this call" : `${brain.hushed.slice(0, 2).map((e) => e.replace(/\.exe$/i, "")).join(", ")}${brain.hushed.length > 2 ? ` +${brain.hushed.length - 2}` : ""} on low power`,
-        fn: () => { brain.skipHush(!brain.hushSkipped); ui.refreshMenu(); },
-      }] : []),
-      // music we paused for this call: switch off to play it now
-      ...(voice.inCall && brain.callPaused.length ? [{
-        label: "Music paused for the call", short: "Music paused", icon: "music", on: true,
-        hint: `${[...new Set(brain.callPaused)].slice(0, 2).join(", ")} · plays again after`,
-        fn: () => { brain.resumeCallMusic(); ui.refreshMenu(); },
-      }] : []),
-      ...(menuShows(settings.menu, "noise") ? [{
-        label: "Background noise", short: "Noise", icon: "volume", on: !!brain.noise.playing,
-        hint: NOISE_KINDS.find((k) => k.id === settings.noise.sound)?.label ?? "Brown noise", // sound and volume: Focus tab
-        fn: () => { brain.toggleNoise(); ui.refreshMenu(); },
-      }] : []),
-      // only when it matters: you're in a call, or the mic is already muted
-      ...(voice.inCall || micMuted ? [{
-        label: "Mute microphone", short: "Mute mic", icon: "micOff", on: micMuted, hint: settings.micHotkey ? keysOf("mic") : "Every app hears silence",
-        fn: () => { invoke<boolean>("mic_mute", { on: !micMuted }).then((m) => showMic(m, true)).catch(oops("mute the microphone")); },
-      }] : []),
+    foot: [
+      { label: "Settings", pose: "wrench", words: "options change", fn: panel("settings") },
+      { label: "Help", pose: "ask", words: "how guide", fn: panel("help") },
+      { label: "Hide me", pose: "wave", words: "close exit go away quit", fn: () => void sayBye(oops) },
     ],
-    footer: [
-      { label: "Settings…", icon: "gear", fn: panel("settings") },
-      { label: "Help…", icon: "book", fn: panel("help") },
-      { label: "Hide", icon: "eyeOff", fn: () => invoke("set_buddy_visible", { visible: false }).catch(oops("hide")), tip: "Hide your buddy. The tray icon brings him back" },
+    screens: {
+      length: { title: "Focus for how long?", rows: lengths, minutes: { value: settings.focus.work, fn: start } },
+      quiet: { title: "Don't disturb me", rows: [
+        { label: "For an hour", small: `I talk again at ${until(hour)}`, pose: "quiet", fn: hush(`Okay. Quiet until ${until(hour)}, except for meetings.`, till(hour)) },
+        { label: "Until tomorrow", small: "I talk again in the morning", pose: "sleep", fn: hush("Okay. Quiet until tomorrow, except for meetings.", till(morning.getTime())) },
+        { label: "Until I say so", small: "I stay here, but I don't talk", pose: "quiet", fn: hush("Okay. Quiet, except for meetings.", (s) => { if (s.mode !== "quiet") s.modeBefore = s.mode; s.mode = "quiet"; s.shhUntil = 0; }) },
+      ] },
+      more: { title: "More", rows: [
+        { head: "Your day" },
+        { label: "Drink and stretch reminders", pose: "drink", words: "water break health eyes", fn: panel("reminders") },
+        { label: "Meetings and weather", pose: "sun", words: "calendar appointment brief today", fn: () => void brain.showBrief(true) },
+        { head: "Your things" },
+        { label: "Screenshots you took", pose: "photo", words: "capture studio snips pictures blur background", fn: () => { invoke("open_studio", { id: null }).catch(oops("open your screenshots")); } },
+        { label: "Send to my phone", pose: "phone", words: "telegram files link", fn: panel("phone") },
+        ...(settings.place ? [{ label: "Remember where I am", pose: "place" as const, words: "hold my place bookmark back", fn: () => brain.askPlace() }] : []),
+        ...(added.length ? [{ head: "Lines you added" }, ...added] : []),
+        { head: "How I behave" },
+        ...switches,
+      ] },
+      waiting: { title: "Waiting for you", rows: waiting },
+    },
+    also: [
+      ...MENU_LINES.filter((m) => !settings.menuLines.includes(m.id)).flatMap((m) => line(m.id)),
+      ...extraMenu.flatMap((x) => x() ?? []).filter((r) => r.on === undefined && !r.waits),
+      ...(claude && countLabel(claude.counts()) ? [{ label: "Claude sessions", words: "agents working", fn: showClaudeSessions }] : []),
+      ...(usage ? [{ label: usage, words: "claude plan usage limit", fn: () => brain.showUsage() }] : []),
+      ...(brain.loose.length ? [{ label: "Unfinished work in your projects", words: "loose ends git commit push repos", fn: () => void brain.checkLoose(true, true) }] : []),
+      ...(!f.running ? [] : [{ label: "Focus: pause, or 5 more minutes", pose: "focus" as const, fn: showFocusControls }]),
     ],
   };
+}
+
+/** Right now you're in a call, muted, or about to be in a meeting: what you'd want for that, at the top. */
+function menuCard(oops: (what: string) => (e: unknown) => void, until: (ms: number) => string): MenuModel["card"] {
+  const nm = brain.nextMeeting();
+  const top = topLine({ inCall: voice.inCall, micMuted, meeting: nm ? { title: nm.title, mins: Math.round((nm.at - Date.now()) / 60_000), at: until(nm.at) } : null });
+  if (!top) return undefined;
+  const mic = { label: micMuted ? "Turn it on" : "Mute your mic", stays: true, fn: () => { invoke<boolean>("mic_mute", { on: !micMuted }).then((m) => { showMic(m, true); ui.refreshMenu(); }).catch(oops("switch the microphone")); } };
+  const acts = top.about !== "meeting"
+    // (music we paused for this call: play it now)
+    ? [mic, ...(voice.inCall && brain.callPaused.length ? [{ label: "Play music", stays: true, fn: () => { brain.resumeCallMusic(); ui.refreshMenu(); } }] : [])]
+    : [nm!.url ? { label: "Join", fn: () => void joinMeeting(nm!.url).then((ok) => { if (!ok) oops("open the meeting link")(null); }) } : { label: "See it", fn: () => brain.showNextMeeting() }];
+  return { title: top.title, small: top.small, acts };
+}
+
+/** What waits for you, most urgent first. */
+function menuWaiting(): MenuRow[] {
+  const nm = brain.nextMeeting(), mins = nm ? Math.round((nm.at - Date.now()) / 60_000) : 99;
+  const upd = updateWaiting(buddy, ui), asks = claude?.counts().waiting ?? 0;
+  const all: (MenuRow | null | undefined | false | 0 | "")[] = [
+    // (on its own the next meeting is the card)
+    nm && mins <= 60 && (voice.inCall || micMuted) && { label: `${mins <= 0 ? "Now" : `In ${mins} min`}: ${nm.title}`, words: "meeting", fn: () => brain.showNextMeeting() },
+    inbox?.pending() && { label: `Answer: ${inbox.pending()}`, pose: "ask", fn: () => inbox!.reshow() },
+    asks && menuShows(settings.menu, "claude") && { label: asks > 1 ? `Claude: ${asks} need you` : "Claude needs you", pose: "ask", words: "sessions agents", fn: showClaudeSessions },
+    brain.placeHeld && { label: `Back to: ${brain.placeHeld.what || brain.placeHeld.note}`, pose: "place", words: "place", fn: () => brain.showHeldPlace() },
+    shelf.count && { label: "Files I'm holding", value: String(shelf.count), pose: "files", words: "shelf", fn: () => void shelf.show() },
+    github?.todo.length && { label: "Waiting on GitHub", value: String(github.todo.length), words: "pull requests checks", fn: showGitHub },
+    copiedVideo && { label: "Save the video you copied", words: "download youtube mp4 mp3", fn: () => void offerDownload(buddy, ui, copiedVideo) },
+    upd && { label: `Update me to ${upd.version}`, pose: "thumb", words: "deskbud update new version", fn: upd.fn },
+  ];
+  return [...all, ...extraMenu.map((x) => x()).filter((r) => r?.waits)].filter((a): a is MenuRow => !!a);
+}
+
+/** A screenshot, straight into Capture Studio (or, without kept snips, just as Windows takes it). */
+function snip(oops: (what: string) => (e: unknown) => void) {
+  void buddy.play("camera", {
+    at: ui.shown === "camera" ? 0.95 : 0, // he had it up already
+    then: () => !settings.keepSnips ? invoke<boolean>("shell_open", { target: "ms-screenclip:" })
+      .then((ok) => { if (!ok) oops("take a screenshot")(null); }).catch(oops("take a screenshot"))
+      : invoke<{ id: string }>("capture_snip")
+      .then((c) => invoke("open_studio", { id: c.id }))
+      .catch((e) => { if (!/No snip taken/.test(String(e))) oops("take a screenshot")(e); }),
+  }, { force: true });
+}
+
+const BYE = "deskbud.byes";
+/** Hide me: he waves first. How to get him back is said the first few times; after that he's off quicker. */
+async function sayBye(oops: (what: string) => (e: unknown) => void) {
+  const n = Number(localStorage.getItem(BYE) ?? 0), tell = n < 3;
+  localStorage.setItem(BYE, String(n + 1));
+  void buddy.play("wave", undefined, { force: true });
+  if (tell) ui.say("Bye! Click my face by the clock to get me back.", { ms: 2600 });
+  await new Promise((r) => setTimeout(r, tell ? 2600 : 900));
+  await invoke("set_buddy_visible", { visible: false }).catch(oops("hide"));
 }
 
 // ------------------------------------------------------------------ the box in the menu
@@ -454,22 +513,35 @@ function findTyped(v: string) {
   if (isSum(v)) invoke<string | null>("work_out", { q: v }).then((t) => { if (t) { found.answer = { q: v, text: t }; ui.refreshMenu(); } }).catch(() => {});
 }
 
-function findRows(v: string, M: MenuModel): FindRow[] {
+function findRows(v: string, M: MenuModel): MenuRow[] {
   const rows = launchRows(v, { ...found, pins: settings.launcher });
-  // what's in the menu itself, wherever it is in there
-  const flat = (l: MenuAct[]) => l.flatMap((a) => a.expands ? a.more ?? [] : a.collapses ? [] : [a]);
-  const own: (FindRow & { label: string })[] = [
-    ...[...M.tiles, ...flat(M.alerts), ...flat(M.items), ...M.footer].map((a) => ({ icon: a.icon, label: a.label, sub: a.tip ?? a.hint ?? "In his menu", fn: a.fn })),
-    ...M.toggles.map((t) => ({ icon: t.icon, label: t.label, sub: t.on ? "On. Enter turns it off" : "Off. Enter turns it on", fn: t.fn, stays: true })),
-    ...M.seg.options.map((o) => ({ icon: o.icon, label: `${o.label} mode`, sub: o.value === M.seg.value ? "It's on now" : "Enter switches to it", fn: () => { if (o.value !== M.seg.value) void M.seg.pick(o.value); }, stays: true })),
+  // what's in the menu itself, on whichever screen, and what isn't in it until you type
+  const real = (l: (MenuRow | MenuHead | "line")[]) => l.filter((r): r is MenuRow => typeof r === "object" && "fn" in r);
+  const main = real(M.main), shown = new Set(main.map((r) => r.label));
+  const own = [...main, ...M.foot, ...real(M.screens.more.rows), ...real(M.screens.waiting.rows).filter((r) => !shown.has(r.label)), ...M.also].filter((r) => r.opens !== "waiting");
+  const mins = /^(?:focus|timer)\D{0,12}(\d{1,3})\s*(?:m|min|mins|minutes?)?$/i.exec(v)?.[1];
+  const mine = portQuery(v) ? [] : [
+    ...(mins && +mins >= 1 && +mins <= 240 && M.screens.length.minutes ? [{ label: `Focus for ${+mins} minutes`, pose: "focus" as const, fn: () => M.screens.length.minutes!.fn(+mins) }] : []),
+    ...menuFits(v, own),
   ];
-  const mine = portQuery(v) ? [] : menuFits(v, own);
-  const names = new Set(mine.map((r) => r.label.replace(/…$/, "").toLowerCase()));
-  const rest = rows.filter((r) => r.kind !== "tool" || !names.has(r.name.toLowerCase())).map((r) => ({ k: r.kind, row: { icon: launchIcon(r), label: r.name, sub: launchSub(r), fn: r.kind === "info" ? undefined : () => runFound(r), stays: r.kind === "port" } as FindRow }));
+  const names = new Set(mine.map((r) => r.label.toLowerCase()));
+  const rest = rows.filter((r) => r.kind !== "tool" || !names.has(r.name.toLowerCase())).map((r) => ({ k: r.kind, row: launchLine(r) }));
   // a sum, a whole sentence and the answer to his question come before the menu's entries; everything else after
   const at = rest.findIndex((r) => r.k !== "sum" && !(r.k === "ask" && (found.told.open || v.split(/\s+/).length >= 3)));
   const n = at < 0 ? rest.length : at;
   return [...rest.slice(0, n).map((r) => r.row), ...mine, ...rest.slice(n).map((r) => r.row)];
+}
+
+/** Something from the Launcher, as a line of the menu. */
+function launchLine(r: LaunchRow): MenuRow {
+  const t: Omit<MenuRow, "fn"> = r.kind === "ask" ? { label: `${found.told.open ? "Answer" : "Ask me"}: “${r.name}”`, small: found.told.low && !found.told.open ? r.target : undefined, pose: "thumb" }
+    : r.kind === "askoff" ? { label: `Ask me: “${r.name}”`, small: r.target }
+    : r.kind === "app" || r.kind === "pin" ? { label: r.name, value: "Open" }
+    : r.kind === "sum" ? { label: `= ${r.name}`, value: "Copy" }
+    : r.kind === "port" || r.kind === "info" ? { label: r.name, small: r.target }
+    : r.kind === "tool" ? { label: r.name, value: "How" }
+    : { label: r.name };
+  return { ...t, fn: () => runFound(r), info: r.kind === "info", stays: r.kind === "port" };
 }
 
 function runFound(it: LaunchRow) {
@@ -489,110 +561,6 @@ function runFound(it: LaunchRow) {
   if (it.kind === "ask") return void invoke("typed_order", { text: it.name }).catch(sorry);
   if (it.kind === "sum") return void invoke<boolean>("clip_set", { text: it.name }).then((ok) => ok ? ui.say("Copied! 📋", { ms: 2000 }) : sorry("Couldn't copy it"), sorry);
   void invoke<boolean>("shell_open", { target: it.open ?? it.target }).catch(() => false).then((ok) => { if (!ok) sorry("Couldn't open that"); });
-}
-
-/** Under the tiles: start a round of any common length in one click (it becomes the Focus tile's
- *  length too), or, while a round or break runs, add 5 minutes or move on. */
-const FOCUS_CHIPS = [10, 15, 25, 45, 60];
-
-function focusChips(): MenuModel["chips"] {
-  const f = brain.focus;
-  if (!f.running) {
-    return FOCUS_CHIPS.map((m) => ({
-      label: String(m), aria: `Focus for ${m} minutes`, on: m === settings.focus.work,
-      fn: () => {
-        f.cmd("start", m);
-        if (settings.focus.work !== m) patchSettings((s) => { s.focus.work = m; }).catch(() => {});
-      },
-    }));
-  }
-  const brk = f.s.phase !== "work";
-  return [
-    { label: "+5 min", aria: brk ? "Make this break 5 minutes longer" : "Make this round 5 minutes longer", fn: () => { f.cmd("extend", 5); ui.done("5 more minutes"); } },
-    { label: brk ? "Skip break" : "Break now", aria: brk ? "End the break now" : "End this round and start the break", fn: () => f.cmd("skip") },
-  ];
-}
-
-/** Things that want you right now. Their own group at the top of the list, so the rest never moves. */
-function menuAlerts(meetingOnTop: boolean): MenuAct[] {
-  const cc = claude ? countLabel(claude.counts()) : "";
-  const plan = brain.usageLabel;
-  // the next meeting, once it's within the hour (Join from its bubble)
-  const nm = brain.nextMeeting(), nmIn = nm ? Math.round((nm.at - Date.now()) / 60_000) : 0;
-  const upd = updateWaiting(buddy, ui);
-  const all: (MenuAct | null)[] = [
-    nm && nmIn <= 60 && !meetingOnTop ? {
-      label: `${nmIn <= 0 ? "Now" : nmIn < 60 ? `In ${nmIn} min` : "In 1 h"}: ${nm.title.length > 22 ? nm.title.slice(0, 21) + "…" : nm.title}`,
-      icon: "clock", fn: () => brain.showNextMeeting(), tip: nm.url ? "Your next meeting. Click for the Join button" : "Your next meeting",
-    } : null,
-    inbox?.pending() ? { label: `Answer: ${inbox.pending()}`, icon: "chat", fn: () => inbox!.reshow(), tip: "The question that's waiting for you" } : null,
-    cc && menuShows(settings.menu, "claude") ? { label: `Claude · ${cc}`, icon: "laptop", fn: showClaudeSessions, tip: "Which Claude Code sessions are working or waiting for you" } : null,
-    plan ? { label: plan, icon: "zap", fn: () => brain.showUsage(), tip: "Your Claude 5-hour window: when it resets and how much is used" } : null,
-    brain.placeHeld ? { label: `Back to: ${short(brain.placeHeld.what || brain.placeHeld.note, 22)}`, icon: "bookmark", fn: () => brain.showHeldPlace(), tip: "The place I'm holding for you, and your note" } : null,
-    shelf.count ? { label: `Shelf · ${shelf.count}`, icon: "box", fn: () => void shelf.show(), tip: "Files I'm holding for you. Drag them out onto any app" } : null,
-    github?.todo.length ? { label: `GitHub · ${github.todo.length}`, icon: "branch", fn: showGitHub, tip: "Pull requests and checks waiting for you" } : null,
-    brain.loose.length ? { label: `Loose ends · ${brain.loose.length}`, icon: "folder", fn: () => void brain.checkLoose(true, true), tip: "Repos with uncommitted or unpushed work" } : null,
-    copiedVideo ? { label: "Download copied link…", icon: "download", fn: () => void offerDownload(buddy, ui, copiedVideo), tip: "Save the video you copied, as MP4 or MP3" } : null,
-    upd ? { label: `Update Deskbud · v${upd.version}`, icon: "download", fn: upd.fn, tip: upd.tip } : null,
-  ];
-  const list = all.filter((a): a is MenuAct => !!a);
-  if (list.length <= 3) return list;
-  if (alertsMore) return [...list, lessRow(() => { alertsMore = false; })];
-  // more than three stop reading as "needs you": the first two, and the rest a click away
-  const rest = list.slice(2);
-  return [...list.slice(0, 2), {
-    label: `${rest.length} more`, icon: "dots", expands: true, tip: rest.map((a) => a.label.replace(/…$/, "")).join(", "),
-    more: rest, fn: () => { alertsMore = true; ui.refreshMenu(); },
-  }];
-}
-
-const short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
-
-/** The way back from "More…": the last row of what it opened. The menu stays open. */
-const lessRow = (shut: () => void): MenuAct => ({
-  label: "Less", icon: "arrowUp", collapses: true, tip: "Back to the short list", fn: () => { shut(); ui.refreshMenu(); },
-});
-
-/** "More…" was opened (until you press Less, or the menu closes) */
-let menuMore = false;
-/** …and so was "n more" under what needs you */
-let alertsMore = false;
-
-/** The list section: the entries you put in the menu in Settings → Right-click menu, then "More…" with the
- *  ones you put there, so the menu stays short. "…" = opens more. */
-function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (e: unknown) => void, asleep: boolean): MenuAct[] {
-  const all: [MenuItemId, MenuAct][] = [
-    ...(devPorts.length ? [["ports", { label: `Dev servers · ${devPorts.length}`, icon: "plug", fn: showPorts, tip: "What's running on which port. Open it, or stop the one in your way" }]] as [MenuItemId, MenuAct][] : []),
-    ...(updates?.pending.length ? [["updates", { label: `Updates · ${updates.pending.length}`, icon: "download", fn: () => showUpdates(), tip: "Apps with a newer version. Update them from here" }]] as [MenuItemId, MenuAct][] : []),
-    // only with a second screen: on a laptop alone, Windows' own slider already does this
-    ...(brain.multiScreen ? [["bright", { label: "Brightness…", icon: "sun", fn: () => void showBrightness(), tip: "Every screen's brightness, external monitors too" }]] as [MenuItemId, MenuAct][] : []),
-    ["copytext", { label: "Copy text…", icon: "copy", fn: () => void ocrSnip(buddy, ui), tip: "Snip an area and its text (or QR code) goes to your clipboard" }],
-    ["pinsnip", { label: "Pin a snip…", icon: "monitor", fn: pinSnip, tip: `Snip an area and keep it floating on top.${settings.pinHotkey ? ` ${keysOf("pin")} keeps any window on top` : ""}` }],
-    ["studio", { label: "Capture Studio…", icon: "camera", fn: () => invoke("open_studio", { id: null }).catch(oops("open Capture Studio")), tip: "Your last snips. Put one on a nice background, or cover what's private before you share it" }],
-    ...(phoneLinked() ? [["phone", { label: "Phone…", icon: "phone", fn: panel("phone"), tip: "Send text, links and files to your phone, and see what came from it" }]] as [MenuItemId, MenuAct][] : []),
-    ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: `Your last 30 copies.${settings.plainPaste ? ` ${keysOf("paste")} pastes as plain text` : ""}` }],
-    ["reminders", { label: "Reminders…", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns" }],
-    ["day", { label: "My day…", icon: "comic", fn: panel("day"), tip: "Your day as a comic, standup notes and the weekly report" }],
-    ...(settings.place ? [["place", { label: "Hold my place…", icon: "bookmark", fn: () => brain.askPlace(), tip: "Someone needs you? Leave yourself a line, and I'll bring you back here" }]] as [MenuItemId, MenuAct][] : []),
-    ["brief", { label: "Today's brief", icon: "calendar", fn: () => void brain.showBrief(true), tip: "Meetings ahead, your longest free stretch, GitHub and loose ends" }],
-    ["weather", { label: "Weather", icon: "cloud", fn: () => brain.showWeather().catch(oops("check the weather")), tip: "The weather where you are (set your city in Settings)" }],
-    ["news", { label: "News", icon: "news", fn: () => brain.showNews().catch(oops("get the news")), tip: "A story from Hacker News" }],
-    ["nap", { label: asleep ? "Wake up" : "Nap", icon: asleep ? "sun" : "moon", fn: () => asleep ? buddy.play("wakeUp", undefined, { force: true }) : buddy.play("sleep", { sitting: true }, { force: true }), tip: asleep ? "Wake him up" : "He naps until you wake him" }],
-    ["surprise", { label: "Surprise me", icon: "dice", fn: () => buddy.play(["juggle", "music", "magic", "celebrate", "yoyo", "doodle", "news"][(Math.random() * 7) | 0], undefined, { force: true }), tip: "A random trick" }],
-    ["crazy", { label: "Go crazy", icon: "zap", fn: () => void goCrazy(), tip: "A stunt: jetpack, headspin, DVD bounce, zoomies, ninja or fireworks" }],
-    ["lab", { label: "Animations…", icon: "film", fn: panel("lab"), tip: "Play any of his animations" }],
-  ];
-  // what the AI helpers add sits with the entries that show straight away
-  const ai = extraMenu.flatMap((f) => { const it = f(); return it ? [it] : []; });
-  const { first, rest } = splitMenu(all, ([id]) => menuPlace(settings, id));
-  const top = first.filter(([id]) => menuPlace(settings, id) === "menu"), last = first.filter(([id]) => menuPlace(settings, id) !== "menu");
-  const acts = (rows: [MenuItemId, MenuAct][]) => rows.map(([, it]) => it);
-  if (!rest.length) return [...acts(top), ...ai, ...acts(last)];
-  if (menuMore) return [...acts(top), ...ai, ...acts([...last, ...rest]), lessRow(() => { menuMore = false; })];
-  return [...acts(top), ...ai, {
-    label: `More (${rest.length})…`, icon: "dots", expands: true, tip: rest.map(([, it]) => it.label.replace(/…$/, "")).join(", "),
-    more: acts(rest), fn: () => { menuMore = true; ui.refreshMenu(); },
-  }];
 }
 
 /** Right-click → Go crazy (and shaking him): a random stunt, never the same one twice in a row.
@@ -889,7 +857,7 @@ function chipsTick() {
     alt: () => {
       updatesSeen();
       chipsTick();
-      ui.say("Hidden. They're under right-click → Updates", { ms: 3000 });
+      ui.say("Hidden. Type “updates” in my menu to see them.", { ms: 3500 });
     },
   });
 
@@ -1177,7 +1145,7 @@ function helpTry(act: string) {
 
 let insightAt = 0, insightLast = "";
 /** menu items the AI helpers add (src/ai/*.main.ts) */
-const extraMenu: (() => MenuAct | null)[] = [];
+const extraMenu: (() => MenuRow | null)[] = [];
 
 /** You copied a token, timestamp, colour, JSON or encoded text: say what it is, with its buttons. Never in a
  *  call or Quiet mode, never over a bubble that's telling you something else, and not twice for the same copy. */
@@ -1240,7 +1208,7 @@ async function boot() {
   onBeforeQuit(saveNow);
   setInterval(saveNow, 30_000);
   await listen("before-quit", () => void flushBeforeQuit());
-  for (const m of Object.values(import.meta.glob<{ init?: (ctx: object) => void }>("./ai/*.main.ts", { eager: true }))) m.init?.({ buddy, ui, voice, PRIO, settings: () => settings, menu: (f: () => MenuAct | null) => extraMenu.push(f) });
+  for (const m of Object.values(import.meta.glob<{ init?: (ctx: object) => void }>("./ai/*.main.ts", { eager: true }))) m.init?.({ buddy, ui, voice, PRIO, settings: () => settings, menu: (f: () => MenuRow | null) => extraMenu.push(f) });
   brain.activity.on = settings.activity.on; brain.activity.ignore = settings.activity.ignore;
   await brain.activity.load();
   // the panel asks for fresh numbers / to forget a day; the diary lives here, so we do the writing

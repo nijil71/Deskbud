@@ -5,6 +5,7 @@
 //    model to use (Auto picks the biggest that fits in free RAM).
 import { keysOf } from "../shared/hotkeys";
 import { emit, listen } from "@tauri-apps/api/event";
+import type { MenuRow } from "../ui/overlay";
 import { invoke } from "@tauri-apps/api/core";
 import { icon } from "../shared/icons";
 import { dateKey } from "../buddy/diary";
@@ -15,7 +16,7 @@ interface Ctx {
   ui: { say: (html: string, o?: Record<string, unknown>) => unknown; refreshMenu: () => void; currentKey: string; bubbleVisible: boolean };
   voice: { inCall: boolean; mode: string; offer: (key: string) => boolean; mute: (key: string) => void };
   PRIO: { high: number; normal: number; you: number };
-  menu: (f: () => { label: string; icon: string; fn: () => void; tip?: string } | null) => void;
+  menu: (f: () => MenuRow | null) => void;
 }
 
 /** A rewrite pasted over your text (Replace or Ctrl+Alt+F), kept in memory by textfx.rs (last 10). */
@@ -182,8 +183,7 @@ export function init(ctx: object) {
   // ---- right-click → Writing help
   c.menu(() => {
     if (!st || st.state === "missing" || !(aiHas("writing") || aiHas("fix_in_place") || aiHas("autofix"))) return null;
-    const hint = st.state === "ready" ? `ready · ${st.model}` : st.state === "waking" ? "waking up…" : "asleep";
-    return { label: "Writing help…", icon: "pencil", fn: show, tip: `Text model ${hint}. Rewrite, fix and auto-fix` };
+    return { label: "Help with writing", words: "rewrite fix grammar spelling text shorter", fn: show };
   });
 
   function show() {

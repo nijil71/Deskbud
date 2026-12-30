@@ -292,11 +292,12 @@ export function registerWork(b: Buddy) {
   }));
 
   // ------------------------------------------------------------ utilities
-  b.register("camera", (a?: { then?: () => void }): Action => {
+  b.register("camera", (a?: { then?: () => void; /** seconds in: it's up already */ at?: number }): Action => {
     let snapped = false;
     return {
       name: "camera", dur: 2.4, fps: "high", priority: 4,
-      update(b, t, _dt, p) {
+      update(b, t0, _dt, p) {
+        const t = t0 + (a?.at ?? 0);
         // up to his eyes with both hands, a crouch to line it up, click (a kick back), and a pleased look over it
         const k = env(t, 0, 0.36, 1.6, 2.0), k2 = env(t, 0.08, 0.44, 1.62, 2.08), on = k > 0.6;
         p.propR = on ? "" : "camera"; if (on) p.hat = "camera";

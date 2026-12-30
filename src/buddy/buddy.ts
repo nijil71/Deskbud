@@ -182,6 +182,8 @@ export class Buddy {
 
   register(name: string, f: ActionFactory) { this.registry[name] = f; }
   has(name: string) { return !!this.registry[name]; }
+  /** One of his actions, not started: for another one that plays it its own way (anims/poses.ts). */
+  make(name: string, args?: any): Action | null { return this.registry[name]?.(args) ?? null; }
   get actionName() { return this.cur?.a.name ?? ""; }
   get priority() { return this.cur?.a.priority ?? 0; }
 
