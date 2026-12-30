@@ -31,7 +31,7 @@ export function appScore(q: string, name: string) {
 
 /** What the rows are made from. `armed`: the Stop waiting for a second Enter; `answer`: a sum, worked out;
  *  `told`: sentences are understood (Deskbud Mind), and a question of his that's still open. */
-export interface LaunchFrom { pins: App[]; apps: App[]; ports: Listener[]; armed: string; answer: { q: string; text: string }; told: { on: boolean; open: string } }
+export interface LaunchFrom { pins: App[]; apps: App[]; ports: Listener[]; armed: string; answer: { q: string; text: string }; told: { on: boolean; open: string; /** too little memory for a whole sentence now */ low?: boolean } }
 
 export function launchRows(v: string, { pins: pins0, apps, ports, armed, answer, told }: LaunchFrom): LaunchRow[] {
   const pins = pins0.map((it, i) => ({ ...it, i, score: Math.max(fuzzy(v, it.name), fuzzy(v, it.target) * 0.5) }))
@@ -71,7 +71,7 @@ export function launchRows(v: string, { pins: pins0, apps, ports, armed, answer,
   const words = v.split(/\s+/).length;
   // (two letters are the start of a name, unless they answer his question)
   const ask: LaunchRow[] = v && (v.length > 2 || !!told.open) && !/^([a-z]:\\|\\\\|https?:\/\/|www\.)/i.test(v) && (told.on || words >= 3)
-    ? [{ name: v, target: told.on ? (told.open ? "Enter to answer" : "Enter, and I'll do it") : "I can do this with Deskbud Mind: turn it on in Settings", i: -1, kind: told.on ? "ask" : "askoff" }] : [];
+    ? [{ name: v, target: told.on ? (told.open ? "Enter to answer" : told.low ? "Low on memory: only quick things work. Close an app for more" : "Enter, and I'll do it") : "I can do this with Deskbud Mind: turn it on in Settings", i: -1, kind: told.on ? "ask" : "askoff" }] : [];
   // a pin that only has the letters somewhere ("excel" in "Microsoft Teams: …") comes after an app that fits
   const [good, loose] = [pins.filter((p) => !v || p.score >= 2), pins.filter((p) => v && p.score < 2)];
   const row = (p: (typeof pins)[number]) => ({ ...p, kind: "pin" });

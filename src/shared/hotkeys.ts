@@ -28,6 +28,13 @@ export const keyCaps = (keys: string) => keys.split("+").map((k) => `<kbd>${k}</
 /** {{mic}} → Ctrl+Alt+M; {{kbd:mic}} → the same as key caps */
 export const withKeys = (text: string) => text.replace(/\{\{(kbd:)?(\w+)\}\}/g, (m, kbd, id) => (id in now ? (kbd ? keyCaps(now[id]) : now[id]) : m));
 
+/** The keys of his that another app has. */
+export const takenKeys = (all: { id: HotkeyId; state: string }[] | null, keys: (id: HotkeyId) => string) => (all ?? []).filter((s) => s.state === "taken").map((s) => keys(s.id));
+export function takenLine(keys: string[]): string {
+  const l = keys.length > 1 ? `${keys.slice(0, -1).join(", ")} and ${keys[keys.length - 1]}` : keys[0];
+  return `Another app already uses ${l}, so ${keys.length > 1 ? "those don't" : "it doesn't"} reach me. Pick other keys?`;
+}
+
 // ------------------------------------------------------------------ recording new keys
 
 const NAMED: Record<number, string> = { 32: "Space", 33: "PageUp", 34: "PageDown", 35: "End", 36: "Home", 37: "Left", 38: "Up", 39: "Right", 40: "Down", 45: "Insert" };

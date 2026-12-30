@@ -378,10 +378,11 @@ fn typed_order(app: AppHandle, st: St, text: String) -> Result<(), String> {
     }
     ai::voice::typed(&text)
 }
-/// Whether sentences are understood here, and the question of his that's still open.
+/// Whether sentences are understood here, the question of his that's still open, and whether the PC is
+/// too low on memory for whole sentences now.
 #[tauri::command]
-fn typed_state() -> (bool, Option<String>) {
-    (ai::voice::takes_typing(), ai::voice::open_question())
+fn typed_state() -> (bool, Option<String>, bool) {
+    (ai::voice::takes_typing(), ai::voice::open_question(), ai::voice::short_of_memory())
 }
 #[tauri::command]
 fn typing_soon() {

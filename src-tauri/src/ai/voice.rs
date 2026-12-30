@@ -579,6 +579,10 @@ pub(super) const GUESS: f32 = 0.35;
 pub fn takes_typing() -> bool {
     super::aicfg::get().on && super::mind::on()
 }
+/// Deskbud Mind isn't loaded and there's no room to: better said before you press Enter than after.
+pub fn short_of_memory() -> bool {
+    takes_typing() && super::engine::free_ram_mb() < super::mind::ROOM_MB && !super::mind::is_up()
+}
 /// The question he's waiting for an answer to, for the Launcher.
 pub fn open_question() -> Option<String> {
     let w = WAITING.lock().unwrap();
@@ -2435,9 +2439,42 @@ fn quick(o: &str) -> Option<End> {
     Some(web_do(&a))
 }
 
+/// Bigger, smaller or back to normal in an app that isn't a browser: by its own button, else by keys where
+/// those are sure to mean that, else he asks about the button that looks right (in any language).
+fn zoom_here(k: voicecmd::Key) -> Option<End> {
+    use voicecmd::Key::*;
+    let f = screen::front().filter(|f| !f.remote && !f.browser())?;
+    let (names, want, say): (&[&str], _, _) = match k {
+        ZoomIn => (&["zoom in", "increase zoom", "increase zoom level", "zoom +"], "button that zooms in", "Zooming in."),
+        ZoomOut => (&["zoom out", "decrease zoom", "decrease zoom level", "zoom -"], "button that zooms out", "Zooming out."),
+        ZoomReset => (&["reset zoom", "actual size", "zoom to 100%", "zoom to 100", "100%"], "button that resets the zoom", "Back to normal size."),
+        _ => return None,
+    };
+    if super::doer::ui::press_called(f.hwnd, names).is_some() {
+        log("voice: zoomed by the app's own button");
+        return Some(End::Done(say.into()));
+    }
+    if voicecmd::zooms_by_keys(&f.exe) {
+        return None;
+    }
+    Some(match point::nearest(&f, want) {
+        _ if called_off() => End::Off,
+        Some(name) => {
+            let n = name.clone();
+            ask(&format!("Click “{name}”?"), vec![("Yes".into(), Box::new(move || then(on_screen(&screen::Act::Click(n), &f, true)))), ("No".into(), Box::new(|| "OK, I left it.".into()))])
+        }
+        None => End::Huh(format!("I can't find a zoom button in {}.", if f.app.is_empty() { "this window" } else { &f.app })),
+    })
+}
+
 /// voicecmd.rs's work, and the page it opened in front.
 fn web_do(a: &voicecmd::Act) -> End {
     use voicecmd::Act::*;
+    if let Key(k) = a {
+        if let Some(e) = Some(*k).filter(|k| voicecmd::zoom(*k)).and_then(zoom_here) {
+            return e;
+        }
+    }
     let page = matches!(a, Search { .. } | Play { .. } | NoQuery { .. } | Site { .. } | Address { .. } | Browser | Route(_) | Web(_));
     let before = if page { windows() } else { Vec::new() };
     let d = voicecmd::run(a);
@@ -2938,6 +2975,13 @@ mod tests {
         crate::odd::each("says_nothing", &|t: &str| { let _ = (says_nothing(t, t), says_nothing(&format!("Did you mean “{t}”?"), t), wrong_files([t].into_iter(), t)); });
     }
 
+    #[test]
+    fn zooms_only_by_keys_that_mean_it() {
+        assert!(voicecmd::zooms_by_keys("Code.exe") && voicecmd::zooms_by_keys("notepad"));
+        // (Ctrl and = is subscript in Word)
+        assert!(!voicecmd::zooms_by_keys("winword") && !voicecmd::zooms_by_keys("powershell.exe") && !voicecmd::zooms_by_keys(""));
+        assert!(voicecmd::zoom(voicecmd::Key::ZoomReset) && !voicecmd::zoom(voicecmd::Key::CloseTab));
+    }
     #[test]
     fn a_button_you_did_not_name() {
         let l = |t: &str| Some(t.to_string());

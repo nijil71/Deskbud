@@ -1396,13 +1396,22 @@ fn media_now(m: Media) -> Did {
     }
 }
 
+/// Apps where Ctrl with +, - and 0 makes things bigger, smaller and normal again, as in a browser. (Not
+/// everywhere: in Word it writes subscript.)
+pub fn zooms_by_keys(exe: &str) -> bool {
+    ["code", "cursor", "windsurf", "notepad", "windowsterminal", "ms-teams", "slack", "discord", "acrobat", "acrord32", "obsidian", "notion", "figma"].contains(&exe.to_lowercase().trim_end_matches(".exe"))
+}
+pub fn zoom(k: Key) -> bool {
+    matches!(k, Key::ZoomIn | Key::ZoomOut | Key::ZoomReset)
+}
+
 /// The browser in front, if keys may go to it. Err: why not.
-fn may_press() -> Result<(isize, Browser), &'static str> {
+fn may_press(k: Key) -> Result<(isize, Browser), &'static str> {
     let (h, _, exe) = front();
     if win::is_remote_desktop(&exe) {
         return Err("That's a remote desktop, and I don't touch those.");
     }
-    let b = browser_exe(&exe).ok_or("There's no browser in front.")?;
+    let b = browser_exe(&exe).or((zoom(k) && zooms_by_keys(&exe)).then_some("app")).ok_or("There's no browser in front.")?;
     // a remote desktop can run in a tab too
     if win::names_remote_desktop(&title_of(h)) {
         return Err("That looks like a remote desktop, and I don't touch those.");
@@ -1414,7 +1423,7 @@ fn press(k: Key) -> Did {
     const CTRL: u16 = 0x11;
     const SHIFT: u16 = 0x10;
     const ALT: u16 = 0x12;
-    let (h, b) = match may_press() {
+    let (h, b) = match may_press(k) {
         Ok(x) => x,
         // no browser in front: a new tab can still be had
         Err(_) if matches!(k, Key::NewTab | Key::NewWindow) => {
@@ -1453,7 +1462,7 @@ fn press(k: Key) -> Did {
     let mut seq: Vec<_> = keys.iter().map(|v| expand::vk(*v, false)).collect();
     seq.extend(keys.iter().rev().map(|v| expand::vk(*v, true)));
     // looked at again, right before: you may have switched windows
-    if !may_press().is_ok_and(|x| x.0 == h) {
+    if !may_press(k).is_ok_and(|x| x.0 == h) {
         return Did::Cant("The window in front changed, so I left it alone.".into());
     }
     expand::send(&seq);

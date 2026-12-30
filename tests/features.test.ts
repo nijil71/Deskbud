@@ -4,7 +4,7 @@ import { isVideoLink } from "../src/shared/links.ts";
 import { ClaudeWatcher, WaitAlarm, WAIT_SOUND_AFTER, DONE_SHOW_MS, fmtDur, countLabel, type ClaudeEvent } from "../src/services/claude.ts";
 import { MENU_ITEMS, MENU_DEFAULTS, MENU_FIRST_DEFAULTS, menuShows, menuPlace, shorterMenu, splitMenu } from "../src/shared/menu.ts";
 import { isSum, launchRows, menuFits } from "../src/shared/launch.ts";
-import { HOTKEYS, comboFrom, useHotkeys, withKeys } from "../src/shared/hotkeys.ts";
+import { HOTKEYS, comboFrom, takenKeys, takenLine, useHotkeys, withKeys } from "../src/shared/hotkeys.ts";
 import { topLine, type TopInput } from "../src/ui/topline.ts";
 
 test("video links: single videos yes, channels/home pages/other sites no", () => {
@@ -111,6 +111,9 @@ test("the box in the menu: what fits, and in what order", () => {
   assert.equal(kinds("merge the last two pdfs", { told: { on: false, open: "" } }).includes("askoff"), true);
   assert.equal(kinds("12*7", { answer: { q: "12*7", text: "84" } })[0], "sum");
   assert.equal(kinds("gmail", { told: { on: true, open: "Close which?" } })[0], "ask", "his question first");
+  assert.match(launchRows("merge the last two pdfs", { ...from, told: { on: true, open: "", low: true } })[0].target, /^Low on memory/, "said before Enter");
+  assert.deepEqual(takenKeys([{ id: "launcher", state: "taken" }, { id: "mic", state: "on" }], () => "Ctrl+Alt+Space"), ["Ctrl+Alt+Space"]);
+  assert.equal(takenLine(["Ctrl+Alt+J", "Ctrl+Alt+M"]), "Another app already uses Ctrl+Alt+J and Ctrl+Alt+M, so those don't reach me. Pick other keys?");
   assert.equal(kinds("we").includes("ask"), false, "two letters are the start of a name");
   assert.equal(kinds("no", { told: { on: true, open: "Close it?" } })[0], "ask");
   assert.deepEqual(kinds("3000"), ["info", "open"]);

@@ -2453,6 +2453,20 @@ pub(super) mod ui {
         }
         v
     }
+    /// Press the window's own button with one of these names, wherever it is (a status bar counts too).
+    /// Its name; None: there's none to press.
+    pub fn press_called(hwnd: isize, names: &[&str]) -> Option<String> {
+        if super::is_remote_win(hwnd) {
+            return None;
+        }
+        let (a, w) = root(hwnd)?;
+        let all = unsafe { of_type(&a, &w, UIA_ButtonControlTypeId) };
+        names.iter().find_map(|n| {
+            all.iter().find(|e| unsafe {
+                super::super::callname::plain(&nm(e)) == *n && e.CurrentIsEnabled().is_ok_and(|b| b.as_bool()) && !e.CurrentIsOffscreen().is_ok_and(|b| b.as_bool())
+            } && invoke(e)).map(nm)
+        })
+    }
     /// The one control you can press with exactly this name. None: there isn't one, or a few.
     pub fn only(hwnd: isize, name: &str) -> Option<String> {
         if super::is_remote_win(hwnd) {

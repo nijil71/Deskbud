@@ -1405,7 +1405,7 @@ function launcher() {
   let ports: Listener[] = [];
   let armed = "";
   let answer = { q: "", text: "" }; // a sum typed here, worked out
-  let told = { on: false, open: "", loading: false }; // sentences are understood (Deskbud Mind); a question of his that's open
+  let told = { on: false, open: "", low: false, loading: false }; // sentences are understood (Deskbud Mind); a question of his that's open
   void invoke<[string, string][]>("installed_apps").then((l) => {
     if (!l?.length) return;
     apps = l.map(([name, target]) => ({ name, target }));
@@ -1489,9 +1489,9 @@ function launcher() {
     save().then(() => { $<HTMLInputElement>("#pn").value = ""; $<HTMLInputElement>("#pt").value = ""; draw(); toast("Pinned"); });
   };
   draw();
-  void invoke<[boolean, string | null]>("typed_state").then((t) => {
+  void invoke<[boolean, string | null, boolean]>("typed_state").then((t) => {
     if (!t || !q.isConnected) return;
-    told.on = t[0]; told.open = t[1] ?? "";
+    told.on = t[0]; told.open = t[1] ?? ""; told.low = !!t[2];
     if (told.open) { const p = $("#lask"); p.hidden = false; p.textContent = told.open; q.placeholder = "Your answer"; }
     draw();
   }).catch(() => {});
@@ -2412,6 +2412,7 @@ function bindMenuEditor() {
     const it = (m: (typeof MENU_ITEMS)[number]) => `<span class="mp-i ${"live" in m ? "live" : ""}" data-pi="${m.id}">${icon(m.icon)}<em>${m.label}</em></span>`;
     const on = (id: MenuItemId) => menuPlace(S, id) !== "off";
     $("#mprev").innerHTML = `<div class="mp" role="img" aria-label="Your menu: ${ordered.map((m) => m.label).join(", ")}${rest.length ? `. Under More: ${rest.map((m) => m.label).join(", ")}` : ""}">
+      <div class="mp-q">${icon("search")}<em>What do you need?</em></div>
       <div class="mp-t"><span class="ink">${icon("headphones")}Focus</span><span>${icon("note")}Note</span><span>${icon("camera")}Snip</span></div>
       ${on("claude") ? `<div class="mp-a"><span class="mp-i live" data-pi="claude">${icon("laptop")}<em>Claude · 1 working</em></span></div>` : ""}
       <div class="mp-l">${ordered.map(it).join("")}${rest.length ? `<span class="mp-i" data-pi-more>${icon("dots")}<em>More (${rest.length})…</em></span>` : ""}</div>

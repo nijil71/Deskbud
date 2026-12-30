@@ -50,7 +50,7 @@ import { Remember } from "./buddy/memory";
 import { Overlay, PRIO, type FindRow, type MenuModel, type MenuAct } from "./ui/overlay";
 import { W, H, CX, GROUND } from "./buddy/rig";
 import { greetWord } from "./shared/shift";
-import { HOTKEYS, keysOf } from "./shared/hotkeys";
+import { HOTKEYS, keysOf, takenKeys, takenLine, type HotkeyId } from "./shared/hotkeys";
 import { topLine } from "./ui/topline";
 import { joinMeeting } from "./services/calendar";
 import { repairPlan, movingOnPurpose } from "./buddy/repair";
@@ -256,9 +256,9 @@ function openMenu(at?: { x: number; y: number }) {
   found.armed = ""; found.answer = { q: "", text: "" }; found.told.open = "";
   ui.openMenu(menuModel, at);
   quests.mark("menu");
-  invoke<[boolean, string | null]>("typed_state").then((t) => {
+  invoke<[boolean, string | null, boolean]>("typed_state").then((t) => {
     if (!t) return;
-    found.told = { on: t[0], open: t[1] ?? "" };
+    found.told = { on: t[0], open: t[1] ?? "", low: t[2] };
     if (t[0] || t[1]) ui.refreshMenu();
   }).catch(() => {});
 }
@@ -293,6 +293,17 @@ function pushHotkeys(s: Settings) {
   if (sent === hotkeysSent) return;
   hotkeysSent = sent;
   invoke("hotkeys_set", { keys }).catch((e) => console.warn("hotkeys:", e));
+}
+
+const HK_TOLD = "deskbud.hotkeysTold";
+/** Another app took one of his shortcuts first: pressing it does something else, and nothing here would say
+ *  why. Told once for the same keys, when there's a calm moment. */
+async function tellTaken() {
+  const all = await invoke<{ id: HotkeyId; state: string }[] | null>("hotkeys_status").catch(() => null);
+  const keys = takenKeys(all, keysOf), sig = keys.join(" ");
+  if (!sig || localStorage.getItem(HK_TOLD) === sig || ui.bubbleVisible || ui.menuOpen || buddy.hidden || brain.presence.locked || !voice.offer("hotkeys-taken")) return;
+  localStorage.setItem(HK_TOLD, sig);
+  ui.say(takenLine(keys), { key: "hotkeys-taken", buttons: [{ label: "Change it", primary: true, fn: () => openPanel("settings:keys") }] });
 }
 
 /** What the right-click menu shows right now. Re-run on every settings change while it's open. */
@@ -1268,6 +1279,9 @@ async function boot() {
   // Microphone: its hotkey (Rust) or the menu switch toggles it; a poll catches changes made elsewhere.
   await listen<{ on?: boolean; title?: string; error?: string }>("pin-window", (e) => onPinWindow(e.payload));
   await listen("launcher-key", openAsk);
+  // (after the others that start with Windows had their turn; again later, for an app opened since)
+  setTimeout(tellTaken, 90_000);
+  setInterval(tellTaken, 15 * 60_000);
   // the hotkey to his bubble: what's on screen, then what's waiting, then the last thing he said
   await listen("answer-key", () => {
     if (ui.menuOpen) return;

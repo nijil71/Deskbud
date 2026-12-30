@@ -53,6 +53,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Built-in characters. Settings → Buddy can switch Default Deskbud for Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Those six are drawn on the live rig, with their own hair, clothes, neck, sleeves and shoes.
 
 ### Fixed
+- "Zoom in", "make it bigger" and "zoom out" work outside browsers too: he presses the app's own zoom button, or uses its zoom keys where he knows them. If only another button looks right, he asks first.
+- When your PC is too low on memory for a whole sentence, his typing box says so before you press Enter, not after.
+- He tells you once when another app already uses one of his shortcuts, with a button to change it. The small menu in Settings shows the typing box too.
 - Less memory for the AI helpers. Reading your pictures for Find kept about 40 MB more for every picture until you came back; now it stays level. Documents, for Find or Tidy, no longer load the picture reader (about 0.7 GB). And Deskbud Mind leaves memory when it hasn't been used for 10 minutes and he isn't listening, however it was started.
 - With "Hey buddy" off, he often said he didn't get what you asked about a file: Deskbud Mind was stopped before it could answer.
 - “Hey buddy” no longer stays up to 400 MB bigger after a long request: it gives that back half a minute after you're done with him.

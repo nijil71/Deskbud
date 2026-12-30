@@ -209,6 +209,8 @@ fn stop_when_unused() {
     });
 }
 /// Running and answering.
+/// free memory it takes to load it
+pub const ROOM_MB: u64 = 1200;
 pub fn is_up() -> bool {
     SERVER.lock().unwrap().is_some() && engine::healthy(PORT)
 }
@@ -224,7 +226,7 @@ fn up() -> bool {
     let Some(m) = file() else { return false };
     let loading = s.as_mut().is_some_and(|x| matches!(x.0.try_wait(), Ok(None)));
     if !loading {
-        if engine::free_ram_mb() < 1200 {
+        if engine::free_ram_mb() < ROOM_MB {
             super::agent::log("mind: not enough free memory to load it");
             return false;
         }
