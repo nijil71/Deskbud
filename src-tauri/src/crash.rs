@@ -18,7 +18,7 @@ pub fn watch() {
         let at = p.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
         let thread = std::thread::current().name().unwrap_or("a worker").to_string();
         if let Some(f) = file() {
-            let _ = note(&f, &format!("{} v{} {thread} {at}", crate::cc::now_ms() / 1000, env!("CARGO_PKG_VERSION")));
+            let _ = note(&f, &format!("{} v{} {thread} {at}", crate::cc::now_ms() / 1000, crate::VERSION));
         }
         before(p);
     }));

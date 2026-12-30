@@ -159,7 +159,7 @@ svg.addEventListener("pointerdown", async (e) => {
   const [cx, cy] = await invoke<[number, number]>("get_cursor");
   Object.assign(d, { x: cx, y: cy, offX: buddy.world.fx - cx, offY: buddy.world.fy - cy });
   // released while we waited (a quick click on a busy PC): don't lock the screen after the fact
-  if (down === d) buddy.syncHitbox(null, true);
+  if (down === d) buddy.syncHitbox([], true);
 });
 
 // Windows can take the press away without a pointerup: a popup stealing focus, Alt+Tab, Win+L,
@@ -173,7 +173,7 @@ function cancelPress() {
     buddy.world.launch(0, 0);
     buddy.play("airborne", undefined, { force: true });
   }
-  buddy.syncHitbox(ui.interactiveRect(), ui.menuOpen);
+  buddy.syncHitbox(ui.interactiveRects(), ui.menuOpen);
 }
 svg.addEventListener("pointercancel", cancelPress);
 svg.addEventListener("lostpointercapture", () => { if (down) cancelPress(); });
@@ -238,7 +238,7 @@ svg.addEventListener("pointerup", (e) => {
     clickTimer = window.setTimeout(() => {
       clickTimer = 0;
       if (buddy.actionName === "sleep") { buddy.play("wakeUp", undefined, { force: true }); return; }
-      if (ui.bubbleVisible && !ui.asks) { dismissBubble(); return; }
+      if (ui.bubbleVisible && !ui.asks) { ui.hideBubble(); return; }
       brain?.play.touch(wasDown.lx, wasDown.ly); // hair boings, glasses get pushed up, belly giggles…
     }, 260);
   }
@@ -271,18 +271,11 @@ function openAsk() {
 window.addEventListener("open-ask", openAsk);
 document.addEventListener("contextmenu", (e) => e.preventDefault());
 
-/** You waved a bubble away: counts towards muting that kind of suggestion. */
-function dismissBubble() {
-  if (voice?.dismissed()) ui.say("Okay, I won't bring that up again 🤐", { ms: 2200 });
-  else ui.hideBubble();
-}
-ui.bubble.addEventListener("click", (e) => {
-  // one with something to answer closes by its × only: a stray click isn't an answer
-  if ((e.target as HTMLElement).closest("button, input, label, .shelf-row, code") || ui.asks) return;
-  dismissBubble();
-});
-// closed after you'd read it is just closed; waved off at once means "not this again" (twice, and he stops)
-ui.onDismiss = (seen) => { if (seen < 4000) dismissBubble(); else ui.hideBubble(); };
+// closing a bubble only closes it. "Don't show these" (behind its ···) is the one thing that stops a kind
+ui.canMute = (key) => !!voice?.canMute(key);
+ui.onMute = (key) => { voice.mute(key); ui.fold("check", "You won't see these. Settings → Buddy brings them back"); };
+ui.onUse = (key) => voice?.engaged(key);
+buddy.count = (left, secs) => { if (!brain?.focus.running) ui.setRing(left !== null, left ?? 0, left === null ? "" : String(Math.ceil(left * secs)), "break"); };
 
 function greeting() {
   return `${greetWord()}! 👋`;
@@ -501,7 +494,7 @@ function focusChips(): MenuModel["chips"] {
   }
   const brk = f.s.phase !== "work";
   return [
-    { label: "+5 min", aria: brk ? "Make this break 5 minutes longer" : "Make this round 5 minutes longer", fn: () => { f.cmd("extend", 5); ui.say("5 more minutes ⏳", { ms: 1800 }); } },
+    { label: "+5 min", aria: brk ? "Make this break 5 minutes longer" : "Make this round 5 minutes longer", fn: () => { f.cmd("extend", 5); ui.done("5 more minutes"); } },
     { label: brk ? "Skip break" : "Break now", aria: brk ? "End the break now" : "End this round and start the break", fn: () => f.cmd("skip") },
   ];
 }
@@ -899,7 +892,7 @@ function showFocusControls() {
     html: true, ms: 12_000, key: "!focus", prio: PRIO.you, once: true,
     buttons: [
       f.s.paused ? { label: "Resume", primary: true, fn: () => f.cmd("resume") } : { label: "Pause", primary: true, fn: () => f.cmd("pause") },
-      { label: "+5 min", fn: () => { f.cmd("extend", 5); ui.say("5 more minutes ⏳", { ms: 1800 }); } },
+      { label: "+5 min", fn: () => { f.cmd("extend", 5); ui.done("5 more minutes"); } },
       { label: brk ? "Skip break" : "Break now", fn: () => f.cmd("skip") },
       { label: "Stop", fn: () => f.cmd("stop") },
     ],
@@ -1020,7 +1013,6 @@ function tellGitHub(a: GhAlert) {
   const t = alertText(a);
   if (a.kind === "merged" && !still()) buddy.play("headspin", undefined, { force: true }); // merged: a breakdance, on the spot
   else if (t.good) buddy.play("celebrate", undefined, { force: true });
-  else buddy.play("holdSign", { text: t.sign, dur: 3.5 }, { force: true });
   const open = a.url.startsWith("https://github.com/") ? [{ label: "Open", primary: true, fn: () => void invoke("shell_open", { target: a.url }) }] : [];
   ui.say(t.html, { html: true, ms: 20_000, key: `!gh:${a.url}`, prio: PRIO.normal, buttons: [...open, { label: "OK" }] });
 }
@@ -1125,7 +1117,7 @@ buddy.onFrame = (dt) => {
   ui.place();
   attention.place();
   hitAcc += dt;
-  if (hitAcc > 0.1) { hitAcc = 0; buddy.syncHitbox(ui.interactiveRect(), buddy.dragging || !!down || ui.menuOpen); }
+  if (hitAcc > 0.1) { hitAcc = 0; buddy.syncHitbox(ui.interactiveRects(), buddy.dragging || !!down || ui.menuOpen); }
 };
 
 buddy.world.onLand = (impact, surface) => {
@@ -1184,7 +1176,7 @@ function showInsight(i: Insight) {
   if (i.kind === "urlEncoded" && isVideoLink(i.preview)) return;
   const when = (ms: number) => new Date(ms).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
   const v = describeClip(i, now, when);
-  if (!v || voice.muted(v.key)) return;
+  if (!v || !voice.offer(v.key)) return;
   insightAt = now; insightLast = sig;
   const sw = v.swatch ? `<span class="ins-sw" style="background:${v.swatch}"></span>` : "";
   const html = `<div class="ins">${sw || icon(v.icon, "i")}<span><b>${escHtml(v.title)}</b><small>${escHtml(v.note)}</small></span></div>`;
@@ -1195,7 +1187,7 @@ function showInsight(i: Insight) {
       fn: () => {
         const done = "copy" in a ? invoke<boolean>("clip_set", { text: a.copy }).then((ok) => { if (!ok) throw new Error("Couldn't write to the clipboard"); })
           : invoke("clip_transform", { op: a.op });
-        void done.then(() => ui.say(`${"copy" in a ? "Copied" : a.op === "decode" ? "Decoded and copied" : "Done, on your clipboard"} ✓`, { ms: 1800 }))
+        void done.then(() => ui.done("copy" in a ? "Copied" : a.op === "decode" ? "Decoded and copied" : "Done, on your clipboard"))
           .catch((e) => ui.say(escHtml(String(e)), { ms: 3000 }));
       },
     })),
@@ -1361,9 +1353,9 @@ async function boot() {
     const url = e.payload;
     if (!isVideoLink(url)) return;
     copiedVideo = url;
-    if (offeredLinks.has(url) || voice.mode === "quiet" || voice.inCall || voice.muted("dl-offer")) return;
+    if (offeredLinks.has(url)) return;
     offeredLinks.add(url);
-    void offerDownload(buddy, ui, url, { notNow: () => voice.dismissed("dl-offer") });
+    void offerDownload(buddy, ui, url, { may: () => voice.offer("dl-offer") });
   });
   await listen<{ exe: string; title: string }>("fg-app", (e) => brain.onApp(e.payload.exe, e.payload.title));
   await listen<Fg>("fg", (e) => { brain.onForeground(e.payload); tips?.onForeground(e.payload.exe, e.payload.title, brain.category); });

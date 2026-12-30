@@ -117,12 +117,11 @@ tag(1, false);
 
 // asks permission: the bubble with Allow / Deny
 head("Allow or Deny, right from his bubble");
-now("wants to run <b>git push</b>", "he holds up a sign");
+now("wants to run <b>git push</b>", "he shows you the slip");
 line(`<span class="q">?</span> Run <b>git push</b>?`);
-void b.play("holdSign", { text: "Claude!", dur: 4.2 }, { force: true });
-await sleep(300);
-ui.say("🔐 Claude wants to use <b>Bash</b> in <b>api</b><br><small>git push origin feature/retry</small>",
-  { html: true, ms: 0, buttons: [{ label: "Allow", primary: true, fn: () => {} }, { label: "Deny", fn: () => {} }, { label: "In terminal", fn: () => {} }] });
+b.stop(); // (his hands are free for the slip)
+ui.say("Claude wants to use <b>Bash</b> in <b>api</b><code class=\"perm\">git push origin feature/retry</code>",
+  { html: true, ms: 0, buttons: [{ label: "Allow", answer: "yes", fn: () => {} }, { label: "Deny", answer: "no", fn: () => {} }, { label: "In terminal", fn: () => {} }] });
 await sleep(2600);
 document.querySelector<HTMLElement>(".bubble-btns button")?.classList.add("pressed");
 await sleep(350);
@@ -143,7 +142,7 @@ line(`<span class="ok">✓</span> Done in 4m 12s`);
 hs.splice(0, 1); setHelpers(); // a finished helper leaves after a while
 void b.play("celebrate", undefined, { force: true });
 await sleep(400);
-ui.say("✅ Claude finished in <b>api</b>", { html: true, ms: 0, buttons: [{ label: "Go to it", primary: true, fn: () => {} }, { label: "OK", fn: () => {} }] });
+ui.say("Claude finished in <b>api</b>", { html: true, ms: 0, buttons: [{ label: "Go to it", primary: true, fn: () => {} }, { label: "OK", fn: () => {} }] });
 await sleep(3600);
 
 // end card

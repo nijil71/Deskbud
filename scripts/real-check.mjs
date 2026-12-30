@@ -279,9 +279,9 @@ try {
   await settle();
     await main.js(`window.__rc.btn = 0; __app.ui.say("Real click test", { buttons: [{ label: "Yes", fn: () => window.__rc.btn++ }] })`);
     await sleep(500);
-    const at = await elAt(".bubble button, #bubble button");
+    const at = await elAt(".bubble-btns button");
     const downs = await main.js("window.__rc.down");
-    const why = await main.js(`(() => { const b = document.querySelector(".bubble button").getBoundingClientRect(); const u = document.querySelector(".bubble").getBoundingClientRect(); return { btn: [b.left, b.top, b.width, b.height].map(Math.round), bubble: [u.left, u.top, u.width, u.height].map(Math.round), hit: __app.ui.interactiveRect() && [...["x", "y", "width", "height"].map((k) => Math.round(__app.ui.interactiveRect()[k]))], mz: document.querySelector(".bubble").style.getPropertyValue("--mz"), act: __app.buddy.actionName }; })()`).catch((e) => String(e));
+    const why = await main.js(`(() => { const b = document.querySelector(".bubble-btns button").getBoundingClientRect(); const u = document.querySelector(".bubble").getBoundingClientRect(); return { btn: [b.left, b.top, b.width, b.height].map(Math.round), bubble: [u.left, u.top, u.width, u.height].map(Math.round), hit: __app.ui.interactiveRect() && [...["x", "y", "width", "height"].map((k) => Math.round(__app.ui.interactiveRect()[k]))], mz: document.querySelector(".bubble").style.getPropertyValue("--mz"), act: __app.buddy.actionName }; })()`).catch((e) => String(e));
     if (at) { await real({ c: "click", x: at.x, y: at.y }); await sleep(400); }
     const got = await main.js(`window.__rc.down - ${downs}`);
     check("bubble: a button can be clicked", (await main.js("window.__rc.btn")) === 1, `clicked ${JSON.stringify(at)} · pointerdowns ${got} · ${JSON.stringify(why)}`);

@@ -5,7 +5,7 @@ import { GOALS, goalsFrom, applyGoals, daysLabel, hhmm, shiftHours, summary, unt
 /** The parts of Settings the welcome touches, as the defaults have them (shared/settings.ts). */
 const fresh = (): any => ({
   keep: { enabled: true, thresholdS: 210, workHoursOnly: true, days: [false, true, true, true, true, true, false], startMin: 540, endMin: 1080, pauseInCall: true },
-  reminders: { water: { on: true, every: 60 }, stretch: { on: true, every: 50 }, eyes: { on: true, every: 20 }, posture: { on: false, every: 45 } },
+  breakEvery: 60, reminders: { water: { on: true, every: 60 }, stretch: { on: true, every: 50 }, eyes: { on: true, every: 20 }, posture: { on: false, every: 45 } },
   guard: { on: true, list: [] }, hush: { on: true, list: ["OneDrive.exe"] }, callPause: true,
   calendar: { outlook: true, links: [] }, claudeShow: true, github: { on: false }, looseEnds: { on: true, folders: [] },
   brief: true, mode: "work", autostart: true,
@@ -115,7 +115,7 @@ test("the summary says only what's on", () => {
   const lines = summary(s, g, { claude: false, gh: false, outlook: false, autostart: true }).map((l) => l.text);
   assert.match(lines[0], /brief.*Mon–Fri, 09:00–18:00/);
   assert.ok(lines.some((l) => /Teams green/.test(l)));
-  assert.ok(lines.some((l) => l === "Breaks: water every 60 min, eyes every 20, stretch every 50"));
+  assert.ok(lines.some((l) => l === "A break every 60 min: a stretch, some water, a rest for your eyes"));
   assert.ok(!lines.some((l) => /Claude|GitHub|Focus|Meeting/i.test(l)));
   assert.match(lines[lines.length - 1], /Start with Windows/);
   const off = summary(s, g, { claude: false, gh: false, outlook: false, autostart: false }).map((l) => l.text);

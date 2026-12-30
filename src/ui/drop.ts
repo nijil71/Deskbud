@@ -365,7 +365,7 @@ function showTable(b: Buddy, ui: Overlay, paths: string[], ideas: Ideas, a: Tabl
   ui.say(`<b class="ans-top">${esc(a.text)}</b><br><small>${esc(a.how)}</small>${table}${box.html.replace("What do you want to know?", "Anything else?")}`, {
     html: true, ms: 0, prio: PRIO.you, once: true, onShow: box.onShow, onHide: box.onHide,
     buttons: [
-      { label: "Copy", fn: () => { invoke("clip_set", { text }).then(() => ui.say("Copied! 📋", { ms: 2000 }), () => ui.say("Couldn't copy it: another app is using the clipboard", { ms: 3500 })); } },
+      { label: "Copy", fn: () => { invoke("clip_set", { text }).then(() => ui.done("Copied"), () => ui.say("Couldn't copy it: another app is using the clipboard", { ms: 3500 })); } },
       ...(many ? [{ label: "Save as CSV", fn: () => { invoke<string>("table_save", { path: paths[0], answer: a }).then((p) => ui.say(`${ic("check")} <b>${esc(short(baseName(p), 40))}</b>`, { html: true, ms: 8000, prio: PRIO.you, buttons: [{ label: "Open", primary: true, fn: () => open(ui, p) }, { label: "Folder", fn: () => { invoke("reveal_file", { path: p }).catch(() => {}); } }] }), (e) => ui.say(`${esc(String(e))}.`, { html: true, ms: 5000 })); } }] : []),
       { label: "OK" },
     ],
@@ -436,7 +436,7 @@ function explainMissing(ui: Overlay, name: string, tool: string) {
     prio: PRIO.you, once: true,
     buttons: [
       { label: "Install it", primary: true, fn: () => void installTool(ui, tool) },
-      { label: "Copy command", fn: () => { invoke("clip_set", { text: cmd }).then(() => ui.say("Copied! Paste it in a terminal 📋", { ms: 2500 }), () => ui.say(`Couldn't copy it. It's: ${cmd}`, { ms: 0 })); } },
+      { label: "Copy command", fn: () => { invoke("clip_set", { text: cmd }).then(() => ui.say("Copied! Paste it in a terminal 📋"), () => ui.say(`Couldn't copy it. It's: <code>${esc(cmd)}</code>`, { html: true, ms: 60_000 })); } },
       { label: "Later" },
     ],
   });
@@ -456,7 +456,7 @@ async function installTool(ui: Overlay, tool: string) {
       html: true, ms: 0,
       prio: PRIO.you, once: true,
       buttons: [
-        { label: "Copy command", primary: true, fn: () => { invoke("clip_set", { text: cmd }).then(() => ui.say("Copied! Paste it in a terminal 📋", { ms: 2500 }), () => ui.say(`Couldn't copy it. It's: ${cmd}`, { ms: 0 })); } },
+        { label: "Copy command", primary: true, fn: () => { invoke("clip_set", { text: cmd }).then(() => ui.say("Copied! Paste it in a terminal 📋"), () => ui.say(`Couldn't copy it. It's: <code>${esc(cmd)}</code>`, { html: true, ms: 60_000 })); } },
         { label: "OK" },
       ],
     });
@@ -517,18 +517,18 @@ async function runConvert(b: Buddy, ui: Overlay, paths: string[], to: string) {
 // ------------------------------------------------------------------ download (yt-dlp)
 
 /** Offer Video / MP3 for a link: from the menu, or right after you copied one (`auto`). */
-export async function offerDownload(b: Buddy, ui: Overlay, url: string, auto?: { notNow: () => void }) {
+export async function offerDownload(b: Buddy, ui: Overlay, url: string, auto?: { may: () => boolean }) {
   const ok = await invoke<boolean>("ytdlp_available").catch(() => false);
   const name = niceName(url);
   if (!ok) { if (!auto) explainMissing(ui, name, "yt-dlp"); return; }
-  if (auto && ui.bubbleVisible) return; // never push aside something already showing
+  if (auto && (ui.bubbleVisible || !auto.may())) return; // never push aside something already showing
   ui.say(`${ic("film")} Download <b>${esc(short(name, 34))}</b>?`, {
-    html: true, ms: auto ? 9000 : 0,
+    html: true, ms: auto ? 9000 : 0, key: auto ? "dl-offer" : undefined,
     prio: auto ? PRIO.low : PRIO.you, once: true,
     buttons: [
       { label: "Video", primary: true, fn: () => void download(b, ui, url, false) },
       { label: "MP3", fn: () => void download(b, ui, url, true) },
-      { label: auto ? "Not now" : "Cancel", fn: () => auto?.notNow() },
+
     ],
   });
 }
@@ -539,17 +539,17 @@ async function download(b: Buddy, ui: Overlay, url: string, audio: boolean) {
   downloading = true;
   const what = audio ? "MP3" : "video";
   b.play("magic", undefined, { force: true });
-  ui.say(`Downloading the ${what}… ⏳`, { ms: 0 });
+  ui.say(`Downloading the ${what}… ⏳`, { ms: 0, key: "download" });
   let shown = -1;
   const un = await listen<{ pct: number }>("dl-progress", (e) => {
     const p = Math.floor(e.payload.pct);
-    if (p !== shown && p % 5 === 0) { shown = p; ui.say(`Downloading the ${what}… ${p}% ⏳`, { ms: 0 }); }
+    if (p !== shown && p % 5 === 0) { shown = p; ui.say(`Downloading the ${what}… ${p}% ⏳`, { ms: 0, key: "download" }); }
   });
   try {
     const path = await invoke<string>("download_media", { url, audio });
     b.play("celebrate", undefined, { force: true });
-    ui.say(`${ic("download")} Saved to Downloads<br><small>${esc(short(baseName(path), 46))}</small>`, {
-      html: true, ms: 0,
+    ui.say(`<b>${esc(short(baseName(path), 46))}</b>`, {
+      html: true, ms: 0, key: "download",
       prio: PRIO.you, once: true,
       buttons: [
         { label: audio ? "Play" : "Watch", primary: true, fn: () => open(ui, path) },

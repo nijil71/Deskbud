@@ -21,6 +21,7 @@ import { rhythm } from "../services/rhythm";
 import { parseUsage, standing, usageNudge, clock, untilText, looseText, liveEstimate, type Usage, type Repo, type UsageNudge, type Estimate } from "../services/devtools";
 import { summarizeWeek, weekRecap, weekStart, addDays, lastWorkday } from "../services/report";
 import { WorkStateTracker, isHelp, remindMoment, type StateOut } from "./state";
+import { breakParts, tookBreak, type BreakKind } from "./breaks";
 import { PlaceKeeper, goneText, type Back } from "./place";
 import type { Session } from "../services/session";
 import { route, sameMon, type Mon } from "./screens";
@@ -69,11 +70,6 @@ export function categorize(exe: string, title: string): Category {
   return "other";
 }
 
-type RemindKind = "water" | "stretch" | "eyes" | "posture";
-/** Minimum time between two different wellbeing reminders. Same-interval reminders would otherwise
- *  all come due together (four bubbles in a minute, every hour); this spreads them out for good. */
-const REMIND_GAP = 10 * 60_000;
-
 export class Brain {
   focus: Focus;
   weather: Weather | null = null;
@@ -86,13 +82,13 @@ export class Brain {
   private away = false;
   private boredom = 0.3;
   private last: Record<string, number> = {};
-  private remindAt: Record<string, number> = {};
-  /** when each reminder last showed (or the app started): an interval change counts from here */
-  private remindLast: Record<string, number> = {};
-  private remindEvery: Record<string, number> = {};
-  /** when any reminder last showed: two different ones never come within REMIND_GAP */
-  private lastRemindT = 0;
-  private snoozes: Record<string, number> = {};
+  /** when his next break is due */
+  private breakAt = 0;
+  /** when the last one was (or the app started): a new interval in Settings counts from here */
+  private breakLast = 0;
+  private breakEvery = 0;
+  /** a break he took that you haven't joined yet (0: none, or you did) */
+  private breakOpen = 0;
   private fired = new Set<string>();
   private newsAt = Date.now() - 25 * 60_000; // first look ~5 min after start
   private newsGap = 30 * 60_000; // re-rolled each time: 20–40 min
@@ -144,8 +140,8 @@ export class Brain {
   /** background noise: null = automatic (focus rounds, if that's on), true/false = you chose from the menu */
   noise = new Noise();
   private noiseManual: boolean | null = null;
-  /** a reminder that came due, waiting for a natural pause before it shows */
-  private remindHold: { kind: RemindKind; since: number } | null = null;
+  /** since when a break has been due, waiting for a natural pause (0: none is) */
+  private breakHold = 0;
   private lastSwitchT = 0;
   /** the focus round (its end time) we already gave a "break in a minute" heads-up for */
   private headsUpFor = 0;
@@ -191,11 +187,9 @@ export class Brain {
     this.senses.onFeel = (type, now) => this.diary.note(type, now);
     if (import.meta.env.DEV) { (window as any).__life = this.life; (window as any).__senses = this.senses; }
     const now = Date.now();
-    for (const k of Object.keys(s.reminders)) {
-      this.remindAt[k] = now + (s.reminders as any)[k].every * 60_000;
-      this.remindLast[k] = now;
-      this.remindEvery[k] = (s.reminders as any)[k].every;
-    }
+    this.breakLast = now;
+    this.breakEvery = s.breakEvery;
+    this.breakAt = now + s.breakEvery * 60_000;
     this.focus.onPhase = (n, p) => this.onFocusPhase(n, p);
     this.focus.onTick = (st) => {
       if (st.phase === "idle") return this.ui.setRing(false);
@@ -243,11 +237,10 @@ export class Brain {
     if (!s.place) this.place.forget();
     this.focus.cfg = s.focus;
     this.syncNoise();
-    // a reminder's interval changed in Settings: reschedule it now, from when it last showed
-    for (const [k, r] of Object.entries(s.reminders)) {
-      if (this.remindEvery[k] === r.every) continue;
-      this.remindEvery[k] = r.every;
-      this.remindAt[k] = Math.max(Date.now() + 60_000, (this.remindLast[k] ?? Date.now()) + r.every * 60_000);
+    // how often changed in Settings: the next break moves now, counted from the last one
+    if (this.breakEvery !== s.breakEvery) {
+      this.breakEvery = s.breakEvery;
+      this.breakAt = Math.max(Date.now() + 60_000, this.breakLast + s.breakEvery * 60_000);
     }
     // leaving quiet mode: let the idle loop pick something livelier straight away
     if (wasQuiet && this.voice.mode !== "quiet" && this.b.actionName === "quiet") this.b.stop();
@@ -595,6 +588,11 @@ export class Brain {
     if (back) this.placeDue = back;
     this.activity.presence(p.idleMs, p.inCall, p.locked);
     const now = Date.now();
+    if (this.breakOpen && tookBreak(now - this.breakOpen, p.youIdleMs ?? p.idleMs)) {
+      this.breakOpen = 0;
+      this.activity.count("breaks");
+      this.b.mood.nudge(0.08);
+    }
     const nudgedRecently = now - this.lastNudge < 9000;
     if (p.idleMs < 6000 && !nudgedRecently && !p.locked) {
       this.diary.seen(now);
@@ -877,7 +875,7 @@ export class Brain {
     this.senseWork(this.workNow.state);
     this.checkGuard();
     this.syncDance();
-    this.tryRemind(this.workNow);
+    this.tryBreak(this.workNow);
     return this.workNow;
   }
 
@@ -905,9 +903,9 @@ export class Brain {
     }
 
     if (!active || this.voice.mode === "quiet" || this.presence.inCall) {
-      // don't nag an empty chair (or while shushed); push reminders back a little
-      for (const k in this.remindAt) this.remindAt[k] = Math.max(this.remindAt[k], now + 2 * 60_000);
-      this.remindHold = null;
+      // no break for an empty chair (or while shushed): push it back a little
+      this.breakAt = Math.max(this.breakAt, now + 2 * 60_000);
+      this.breakHold = 0;
       return;
     }
 
@@ -917,19 +915,14 @@ export class Brain {
       if (this.b.mood.v < -0.1) this.voice.auto("lonely", pick(["*pokes you* Remember me? 🥺", "Pet me maybe? 👉👈"]));
     }
 
-    // wellbeing reminders (held during focus work — they come in the break). One that comes due
-    // waits for a natural pause (tryRemind, every second); nothing else starts meanwhile.
-    if (this.focus.working) this.remindHold = null;
-    else if (this.remindHold) return;
-    else if (this.b.priority < 2) {
-      const R = this.s.reminders;
-      // the one that's been due longest first; and never two different ones within REMIND_GAP
-      const due = (Object.keys(R) as (keyof typeof R)[]).filter((k) => R[k].on && now >= this.remindAt[k]).sort((a, b) => this.remindAt[a] - this.remindAt[b])[0];
-      if (due && now - this.lastRemindT >= REMIND_GAP) {
-        this.remindHold = { kind: due, since: now };
-        this.tryRemind(this.workNow);
-        return;
-      }
+    // his break, about once an hour (not during focus work: it comes after). Once due it waits for a
+    // natural pause (tryBreak, every second); nothing else starts meanwhile.
+    if (this.focus.working) this.breakHold = 0;
+    else if (this.breakHold) return;
+    else if (this.b.priority < 2 && now >= this.breakAt && breakParts(this.s.reminders).length) {
+      this.breakHold = now;
+      this.tryBreak(this.workNow);
+      return;
     }
 
     if (!this.calm || this.b.priority >= 1) return;
@@ -955,24 +948,24 @@ export class Brain {
     const meal = mealWord(lunchMin);
     // start-of-day brief: once the calendar (and GitHub) have answered, early in a working day
     const briefDue = this.briefDue(d, ph);
-    if (briefDue && this.briefReady(now) && this.voice.allow("brief")) {
+    if (briefDue && this.briefReady(now) && this.voice.offer("brief")) {
       this.mem.once("brief"); this.mem.once("morning");
       void this.showBrief(false);
       return;
     }
     if (ph === "start" && !briefDue && this.mem.once("morning")) { if (this.voice.allow("morning")) this.morning(); return; }
     if (mins >= lunchMin - 5 && mins < lunchMin + 45 && this.mem.once("lunch")) {
-      if (this.voice.allow("lunch")) this.b.play("holdSign", { text: `${meal}? 🍜`, dur: 5, say: this.mem.m.lunchMin != null ? `Your usual ${meal.toLowerCase()} time!` : `Don't skip your ${meal.toLowerCase()}!` });
+      if (this.voice.allow("lunch")) { this.b.play("holdSign", { text: `${meal}? 🍜`, dur: 5 }); this.ui.tell(`${meal} time?`); } // the sign says it
       return;
     }
     // standup notes from your last working day, early in your shift
     if ((ph === "start" || ph === "early") && !briefDue && this.s.activity.on && this.activity.previous() && this.mem.once("standup")) {
-      if (this.voice.allow("standup")) this.offerStandup();
+      if (this.voice.offer("standup")) this.offerStandup();
       return;
     }
     // end of a real day's work: he draws you a comic of it
     if ((ph === "wrap" || ph === "over") && this.s.activity.on && this.activity.day.active >= 2 * 3600 && this.mem.once("comic")) {
-      if (this.voice.allow("comic")) this.offerComic();
+      if (this.voice.offer("comic")) this.offerComic();
       return;
     }
     // last working day of your week: a recap of the week (or the old cheer when there's little to say)
@@ -980,15 +973,11 @@ export class Brain {
       const mon = weekStart(today());
       const recap = this.s.activity.on ? weekRecap(summarizeWeek(mon, this.activity.all), summarizeWeek(addDays(mon, -7), this.activity.all)) : null;
       if (!recap) { this.voice.auto("friday", d.getDay() === 5 ? "Almost weekend! 🎉" : "Last day of your week! 🎉"); return; }
-      if (this.voice.allow("friday")) {
-        this.b.play("holdNote", { text: "Your week ✓" }, { force: true });
-        setTimeout(() => this.voice.say("friday", recap, {
+      if (this.voice.offer("friday")) {
+        this.voice.say("friday", recap, {
           prio: PRIO.low,
-          buttons: [
-            { label: "Show week", primary: true, fn: () => { this.voice.engaged("friday"); invoke("open_panel", { tab: "week" }); } },
-            { label: "Nice" },
-          ],
-        }), 1200);
+          buttons: [{ label: "Show week", primary: true, fn: () => invoke("open_panel", { tab: "week" }) }],
+        });
       }
       return;
     }
@@ -1008,57 +997,46 @@ export class Brain {
     }
   }
 
-  /** Every second while a reminder is due: show it at a good moment, not mid-sentence (see
+  /** Every second while a break is due: start it at a good moment, not mid-sentence (see
    *  remindMoment). Dropped if you leave, go quiet, take a call or start focusing; it comes back
    *  later through the normal schedule. */
-  private tryRemind(w: StateOut | null, now = Date.now()) {
-    const h = this.remindHold;
-    if (!h) return;
-    const R = this.s.reminders;
-    if (!R[h.kind].on || this.focus.working || this.voice.mode === "quiet" || this.presence.inCall || this.away) { this.remindHold = null; return; }
+  private tryBreak(w: StateOut | null, now = Date.now()) {
+    if (!this.breakHold) return;
+    const parts = breakParts(this.s.reminders);
+    if (!parts.length || this.focus.working || this.voice.mode === "quiet" || this.presence.inCall || this.away) { this.breakHold = 0; return; }
     if (this.b.priority >= 2 || this.ui.bubbleVisible || this.ui.menuOpen) return;
-    if (!remindMoment(w, now - h.since, now - this.lastSwitchT)) return;
+    if (!remindMoment(w, now - this.breakHold, now - this.lastSwitchT)) return;
     // a meeting is about to start: the reminder can wait until after it
     const next = this.nextMeeting(now);
     if (next && next.at > now && next.at - now < 4 * 60_000) return;
-    this.remindHold = null;
-    this.remindAt[h.kind] = now + R[h.kind].every * 60_000;
-    this.remindLast[h.kind] = now;
-    this.lastRemindT = now;
-    this.remind(h.kind);
+    this.breakHold = 0;
+    this.breakLast = now;
+    this.breakAt = now + this.s.breakEvery * 60_000;
+    void this.takeBreak(parts);
   }
 
-  remind(kind: RemindKind) {
-    chime();
-    const key = `remind:${kind}`;
-    const snooze = () => {
-      this.snoozes[kind] = (this.snoozes[kind] ?? 0) + 1;
-      if (this.snoozes[kind] >= 2) {
-        // snoozed twice in a row: stop asking about this one for the rest of the day
-        const end = new Date(); end.setHours(28, 0, 0, 0); // 4 in the morning, when nobody is asked
-        this.remindAt[kind] = end.getTime();
-        this.snoozes[kind] = 0;
-        this.ui.say("Got it — I'll leave that one for today 👍", { ms: 2400 });
-      } else {
-        this.remindAt[kind] = Date.now() + 10 * 60_000;
-        this.ui.say("Okay, in 10 minutes ⏰", { ms: 2000 });
-      }
+  /** He takes the break himself, one thing after the other: no sound, no question, nothing to click. The
+   *  first time you see each one he says what it is. Stops if something more important comes along. */
+  async takeBreak(parts: BreakKind[]) {
+    this.breakOpen = Date.now();
+    const ACT: Record<BreakKind, [string, unknown, string]> = {
+      stretch: ["breakTime", undefined, "Stretch with me 🙆"],
+      water: ["drink", undefined, "Water break 💧"],
+      eyes: ["eyeBreak", { secs: 20 }, "Look at something far away with me 👀"],
+      posture: ["posture", undefined, "Sit up tall with me 🪑"],
     };
-    const done = () => {
-      this.snoozes[kind] = 0;
-      this.activity.count("breaks");
-      this.voice.engaged(key);
-      this.b.mood.nudge(0.08);
-      this.mem.interacted();
-      this.b.play("celebrate", { text: pick(["Nice! 🎉", "Proud of you!", "That's the spirit!"]) });
-    };
-    const buttons = [{ label: "Done ✓", primary: true, fn: done }, { label: "Snooze", fn: snooze }];
-    const opts = { buttons, prio: PRIO.low };
-    if (kind === "water") { this.b.play("drink", { text: "Water break! 💧" }, { force: true }); setTimeout(() => this.voice.say(key, "Have a glass of water?", opts), 5200); }
-    if (kind === "stretch") { this.b.play("breakTime", { text: "Stand up & stretch! 🙆" }, { force: true }); setTimeout(() => this.voice.say(key, "Did you stretch?", opts), 5200); }
-    if (kind === "eyes") this.b.play("eyeBreak", { secs: 20 }, { force: true });
-    if (kind === "posture") this.b.play("posture", undefined, { force: true });
+    // (someone who can't see him hears it every time, once for the whole break)
+    this.ui.tell(`He's taking a break: ${parts.map((k) => ({ stretch: "stretching", water: "drinking some water", eyes: "looking far away for 20 seconds", posture: "sitting up straight" })[k]).join(", ")}.`);
+    for (const k of parts) {
+      const [name, args, words] = ACT[k];
+      const played = this.b.play(name, args, { force: true });
+      if (this.mem.once(`break:${k}`, "ever")) this.ui.say(words);
+      if (!(await played) || this.focus.working || this.presence.inCall || this.b.priority >= 2) return;
+    }
   }
+
+  /** One part of a break by itself (Settings → See it). */
+  remind(kind: BreakKind) { void this.takeBreak([kind]); }
 
   private async morning() {
     await this.b.play("coffee", { text: `${greetWord()}${this.s.userName ? ", " + this.s.userName : ""}! Shift's starting ☕${this.weather ? "  " + weatherText(this.weather, this.s.weather.unit) : ""}` });
@@ -1125,7 +1103,7 @@ export class Brain {
       else if (a === "loose") this.showLoose(true);
       else if (a === "fact" && input.fact) void invoke("shell_open", { target: input.fact.url });
     };
-    if (!asked) this.b.play("coffee", { text: `${greetWord()}! ☕` }, { force: true });
+    if (!asked) this.b.play("coffee", undefined, { force: true });
     setTimeout(() => this.voice.say("brief", html, {
       html: true, ms: 0,
       prio: asked ? PRIO.you : PRIO.low, once: asked,
@@ -1139,7 +1117,7 @@ export class Brain {
         // a meeting that's on or about to start: Join comes first
         ...(rows.some((r) => r.act === "join") ? [{ label: "Join", primary: true, fn: () => { this.voice.engaged("brief"); act("join"); } }] : []),
         { label: "Got it", primary: !rows.some((r) => r.act === "join") },
-        ...(notes ? [{ label: "Copy standup", fn: () => { this.voice.engaged("brief"); invoke("clip_set", { text: notes }).then(() => this.ui.say("Standup notes copied 📋", { ms: 2000 }), () => this.ui.say("Another app is using the clipboard. They're in My day too", { ms: 4000 })); } }] : []),
+        ...(notes ? [{ label: "Copy standup", fn: () => { this.voice.engaged("brief"); invoke("clip_set", { text: notes }).then(() => this.ui.done("Standup notes copied"), () => this.ui.say("Another app is using the clipboard. They're in My day too", { ms: 4000 })); } }] : []),
       ],
     }), asked ? 0 : 1600);
   }
@@ -1284,19 +1262,15 @@ export class Brain {
         if (cond && !this.fired.has(k)) { this.fired.add(k); f(); }
       };
       fire("5", mins <= 5 && mins > 1.2, () => {
-        chime();
-        this.b.play("holdSign", { text: "5 min!", dur: 7 }, { force: true });
         this.ui.say(`📅 <b>${escHtml(m.title)}</b> starts in 5 minutes`, { html: true, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), ...(this.s.place ? [{ label: "Hold my place", fn: () => this.askPlace() }] : []), { label: "OK" }] });
       });
       fire("1", mins <= 1.2 && mins > 0, () => {
-        chime();
-        this.b.play("holdSign", { text: "1 min!", dur: 6 }, { force: true });
+        chime(); // the one sound a meeting makes: now you'd be late
         this.ui.say(`📅 <b>${escHtml(m.title)}</b> in 1 minute!`, { html: true, ms: m.url ? 0 : 8000, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: m.url ? [this.joinButton(m), { label: "OK" }] : undefined });
       });
       fire("0", mins <= 0 && mins > -2, () => {
         if (this.presence.inCall) return; // already in it
         if (!m.url) { this.b.play("wave", { text: `"${m.title}" is starting now 🎬` }, { force: true }); return; }
-        this.b.play("wave", undefined, { force: true });
         this.ui.say(`🎬 <b>${escHtml(m.title)}</b> is starting now`, { html: true, ms: 60_000, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), { label: "Skip" }] });
       });
     }
@@ -1340,7 +1314,7 @@ export class Brain {
       if (prev === "work" && ms >= 60_000) this.activity.task(this.focus.s.task ?? "", ms / 1000);
       this.b.mood.nudge(0.1);
       this.ui.setRing(true, 0, "", "break");
-      const brk = () => this.b.play("breakTime", { text: next === "long" ? "Long break! Go for a walk 🚶" : "Break time! Stretch with me 🙆" }, { force: true });
+      const brk = () => this.b.play("breakTime", { text: next === "long" ? "Long break! Go for a walk 🚶" : "" }, { force: true });
       // a finished round earns a high five first, once you've finished your sentence (at most a minute late)
       this.atPause(() => {
         if (this.focus.s.phase !== next) return; // skipped or stopped meanwhile
@@ -1350,10 +1324,10 @@ export class Brain {
       chime("up");
       this.ui.setRing(false);
       this.voice.say("focus-again", "Break's over. Ready for another round?", {
-        onClose: () => { this.voice.dismissed("focus-again"); },
+
         prio: PRIO.focus,
         buttons: [
-          { label: "Start focus", primary: true, fn: () => { this.voice.engaged("focus-again"); this.focus.cmd("start"); } },
+          { label: "Start focus", primary: true, fn: () => this.focus.cmd("start") },
         ],
       });
     } else if (next === "idle") {
@@ -1389,7 +1363,7 @@ export class Brain {
     const now = Date.now();
     if (n.kind === "reset") { this.voice.auto("claude-reset", "Fresh Claude window, full tank again ⚡"); return; }
     const when = `${clock(n.resetsAt)} (in ${untilText(n.resetsAt, now)})`;
-    if (n.kind === "almost") this.b.play("holdSign", { text: `${Math.round(n.pct)}%`, dur: 4 }, { force: true });
+
     this.voice.auto(`claude-${n.kind}`, n.kind === "almost"
       ? `Claude window almost used up: ${Math.round(n.pct)}%. It resets at ${when}.`
       : `You've used ${Math.round(n.pct)}% of your Claude window. It resets at ${when}.`);
@@ -1458,7 +1432,7 @@ export class Brain {
     const rows = this.loose.slice(0, 5).map((r, i) =>
       `<div class="shelf-row" data-i="${i}" title="${esc(r.path)}">${icon("folder", "i ie ie-folder")}<span>${esc(r.name)}<em>${esc(looseText(r))}</em></span></div>`).join("");
     const more = this.loose.length > 5 ? `<small>and ${this.loose.length - 5} more</small>` : "";
-    if (!asked) this.b.play("holdSign", { text: "Loose ends?", dur: 4 }, { force: true });
+
     const list = [...this.loose];
     this.ui.say(`<div class="shelf"><small>${asked ? "Work that's only on this PC" : "Before you go: work that's only on this PC"} · click to open</small>${rows}${more}</div>`, {
       html: true, ms: 0, key: "loose",
@@ -1538,7 +1512,7 @@ export class Brain {
     this.voice.say("focus-heads-up", `Break in ${left}. Finish your thought ✍️`, {
       ms: 9000, prio: PRIO.focus, once: true,
       buttons: [
-        { label: "+5 min", primary: true, fn: () => { this.focus.cmd("extend", 5); this.headsUpFor = this.focus.s.endsAt; this.ui.say("5 more minutes ⏳", { ms: 1800 }); } },
+        { label: "+5 min", primary: true, fn: () => { this.focus.cmd("extend", 5); this.headsUpFor = this.focus.s.endsAt; this.ui.done("5 more minutes"); } },
         { label: "OK" },
       ],
     });
@@ -1609,7 +1583,7 @@ export class Brain {
     const left = Math.max(1, Math.round((this.focus.s.endsAt - Date.now()) / 60_000));
     const task = this.focus.s.task;
     const on = task ? ` on <b>${esc(task)}</b>` : "";
-    this.b.play("holdSign", { text: "Focus!", dur: 4 }, { force: true });
+
     this.ui.say(pick([
       `Psst… <b>${esc(what)}</b>? ${left} min left${on} 🎧`,
       `<b>${esc(what)}</b> will still be there at the break.<br><small>${left} min to go${on}</small>`,
@@ -1647,18 +1621,17 @@ export class Brain {
     const prev = this.activity.previous();
     if (!prev) return;
     const text = standup(prev, this.isYesterday(prev.day) ? "Yesterday" : "Last time");
-    this.b.play("holdNote", { text: "Standup notes ✓" }, { force: true });
-    setTimeout(() => this.voice.say("standup", "I wrote your standup notes from yesterday 📝", {
+    this.voice.say("standup", "I wrote your standup notes from yesterday 📝", {
       prio: PRIO.low,
       buttons: [
-        { label: "Copy", primary: true, fn: () => { invoke("clip_set", { text }).then(() => this.ui.say("Copied! Paste away 📋", { ms: 2000 }), () => this.ui.say("Another app is using the clipboard. They're in My day too", { ms: 4000 })); } },
+        { label: "Copy", primary: true, fn: () => { invoke("clip_set", { text }).then(() => this.ui.done("Copied"), () => this.ui.say("Another app is using the clipboard. They're in My day too")); } },
         { label: "Show", fn: () => invoke("open_panel", { tab: "day" }) },
       ],
-    }), 1200);
+    });
   }
 
   offerComic() {
-    this.b.play("doodle", undefined, { force: true });
+    this.b.play("doodle", { quiet: true }, { force: true });
     setTimeout(() => this.voice.say("comic", "I drew a comic of your day ✏️", {
       prio: PRIO.low,
       buttons: [
@@ -1695,7 +1668,7 @@ export class Brain {
     const big = pickStory(items, seen, this.s.news);
     const st = big ?? randomStory(items, seen);
     if (!st || !this.calm || this.focus.working || this.b.priority >= 1) return;
-    if (!this.voice.allow("news")) return; // over budget → try again next round
+    if (!this.voice.offer("news")) return; // over budget → try again next round
     seen[st.id] = Date.now(); this.mem.save(); this.activity.count("news");
     const kw = matches(st.title, this.s.news.keywords);
     // the bubble pops exactly when he lowers the paper to tell you

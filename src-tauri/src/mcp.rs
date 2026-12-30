@@ -108,7 +108,7 @@ impl Conn {
         });
         let c = Conn { child: Mutex::new(child), stdin, waiting, next: AtomicU64::new(1), gone, said };
         // (the first start of an npx one downloads it)
-        let hi = c.ask("initialize", json!({ "protocolVersion": VERSION, "capabilities": {}, "clientInfo": { "name": "Deskbud", "version": env!("CARGO_PKG_VERSION") } }), Duration::from_secs(120));
+        let hi = c.ask("initialize", json!({ "protocolVersion": VERSION, "capabilities": {}, "clientInfo": { "name": "Deskbud", "version": crate::VERSION } }), Duration::from_secs(120));
         hi.map_err(|e| { let s = c.said.lock().unwrap().lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(200).collect::<String>(); if s.is_empty() { e } else { format!("{e}: {s}") } })?;
         c.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))?;
         Ok(c)

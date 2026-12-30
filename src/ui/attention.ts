@@ -178,7 +178,9 @@ export class AttentionHud {
     const rows = this.box.rows();
     const sum = pillSummary(rows);
     if (this.ui.menuOpen && this.open) { this.shut(); this.keys = false; } // the menu takes its place (and the keyboard), and it doesn't jump back after
-    const hide = !sum || this.buddy.hidden || this.buddy.dragging || (this.aside && !this.keys);
+    // his slip is about the only one there is: the pill would say the same thing beside it
+    const said = !!sum && rows.filter((r) => r.state === sum.state).length === 1 && !this.open && /^!(inbox|claude):/.test(this.ui.bubbleVisible ? this.ui.currentKey : "");
+    const hide = !sum || said || this.buddy.hidden || this.buddy.dragging || (this.aside && !this.keys);
     this.pill.classList.toggle("show", !!sum && !hide && !this.open);
     this.pop.classList.toggle("show", this.open && !!sum && !hide);
     if (!sum) { if (this.open) this.shut(); return; }
@@ -200,7 +202,10 @@ export class AttentionHud {
     let pillLeft = bx + 92 + 8;
     if (pillLeft + pw > area.x1 && bx - 100 - this.ui.chipsWide() - pw >= area.x0) pillLeft = bx - 100 - this.ui.chipsWide() - pw;
     let pillTop = headY - 78;
-    if (this.ui.bubbleVisible) pillTop = Math.min(pillTop, headY - 108);
+    // beside his head is where his bubble goes: the pill sits on top of it, or under it with no room above
+    const box = this.ui.bubbleBox();
+    if (box && pillLeft < box.x1 + 6 && pillLeft + pw > box.x0 - 6 && pillTop < box.y1 + 6 && pillTop + ph > box.y0 - 20)
+      pillTop = box.y0 - 20 - ph >= area.y0 ? box.y0 - 20 - ph : box.y1 + 8;
     const pillAt = clampBox(pillLeft, pillTop, pw, ph, area);
     this.pill.style.left = `${Math.round(pillAt.left)}px`;
     this.pill.style.top = `${Math.round(pillAt.top)}px`;

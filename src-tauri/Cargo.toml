@@ -152,6 +152,22 @@ opt-level = "s"
 [profile.release.package.qoi]
 opt-level = "s"
 
+# Local tests (`npm run test:rust`) and local test installers (`npm run release -- test`): same checks
+# and behaviour switches as release, but no LTO, and only the code that changed is compiled again.
+# Public builds never use it. Don't judge size, memory or speed from it.
+[profile.local]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
+opt-level = "s"
+debug-assertions = false
+overflow-checks = false
+
+[profile.local.package.deskbud]
+opt-level = 1
+codegen-units = 256
+
 [dev-dependencies]
 qrcode = { version = "0.15.0", default-features = false }
 # tests only: drive a real File Explorer drop target without a mouse (win::drag_tests)

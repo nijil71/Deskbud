@@ -142,8 +142,29 @@ const EMOJI: Record<string, string> = {
   "😅": "faceSmile", "🔁": "repeat", "🎵": "music", "🎬": "film", "👍": "thumbsUp", "🐱": "cat", "✨": "star",
   "🔌": "plug", "✏": "pencil", "😴": "faceSleep", "💤": "zzz", "🙂": "faceSmile", "📰": "news", "🔥": "zap",
   "✋": "hand", "📁": "folder", "📄": "paper", "🔗": "link", "🖼": "camera", "🚀": "rocket",
+  "✅": "check", "🔔": "alert", "⏳": "clock", "❓": "chat", "📟": "chat", "🎙": "mic", "🎤": "micVocal", "🔧": "wrench",
+  "🔎": "search", "🔍": "search", "💡": "bulb", "🗑": "trash", "📌": "bookmark", "⬇": "download", "🤷": "faceMeh", "✍": "pencil",
 };
 const EMOJI_RE = /\s?(\p{Extended_Pictographic}|✓)️?(‍\p{Extended_Pictographic}️?)*/gu;
+
+/** The same for a bubble's html: only his own words. A file's name or a message (bold, code, a row) stays as
+ *  it was written, and so does an emoji there's no icon for. */
+export function iconizeWords(root: HTMLElement) {
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), found: Text[] = [];
+  while (walk.nextNode()) {
+    const t = walk.currentNode as Text;
+    if (EMOJI_RE.test(t.data) && !t.parentElement?.closest("b, code, em, q, table, .shelf-row, .nw-t")) found.push(t);
+    EMOJI_RE.lastIndex = 0;
+  }
+  for (const t of found) {
+    const s = document.createElement("span");
+    s.innerHTML = t.data.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]!)).replace(EMOJI_RE, (m) => {
+      const ch = m.trim().replace(/️/g, ""), name = EMOJI[ch] ?? EMOJI[[...ch][0]];
+      return name ? (m.startsWith(" ") ? " " : "") + icon(name, `i ie ie-${name}`) : m;
+    });
+    t.replaceWith(...s.childNodes);
+  }
+}
 
 /** Escape plain text and turn any emoji into matching inline icons. */
 export function iconize(text: string) {

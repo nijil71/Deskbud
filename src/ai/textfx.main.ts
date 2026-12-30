@@ -13,7 +13,7 @@ import { aiHas } from "./aicfg";
 interface Ctx {
   buddy: { play: (name: string, args?: unknown, opts?: { force?: boolean }) => Promise<boolean>; stop: () => void; actionName: string; hidden: boolean };
   ui: { say: (html: string, o?: Record<string, unknown>) => unknown; refreshMenu: () => void; currentKey: string; bubbleVisible: boolean };
-  voice: { inCall: boolean; mode: string };
+  voice: { inCall: boolean; mode: string; offer: (key: string) => boolean; mute: (key: string) => void };
   PRIO: { high: number; normal: number; you: number };
   menu: (f: () => { label: string; icon: string; fn: () => void; tip?: string } | null) => void;
 }
@@ -125,7 +125,7 @@ export function init(ctx: object) {
     } else if (m === "fixed" || m === "done") {
       if (ours()) c.buddy.stop();
       void c.buddy.play("fixGlasses", undefined, { force: true });
-      if (m === "fixed") c.ui.say("Fixed ✓", { ms: 1600, key: "textfx" });
+
     } else if (m === "idle" && ours()) {
       c.buddy.stop();
     }
@@ -145,19 +145,21 @@ export function init(ctx: object) {
   void listen("fx:used", () => {}); // the old "magic" flourish: replaced by the writing above
 
   // ---- you copied an error or a long message: offer to explain or summarise it
-  // "Not now" twice for a kind stops that offer (like the video download offer).
-  const nope: Record<string, number> = JSON.parse(localStorage.getItem("fx-nope") ?? "{}");
+  // (counted with everything else he starts himself; "Don't show these" stops a kind)
+  try { // offers you had waved off for good before that button existed stay off
+    const nope = JSON.parse(localStorage.getItem("fx-nope") ?? "{}") as Record<string, number>;
+    for (const [k, n] of Object.entries(nope)) if (n >= (k === "page" ? 3 : 2)) c.voice.mute(`fx-${k}`);
+    localStorage.removeItem("fx-nope");
+  } catch { /* nothing kept */ }
   let offered = "";
   void listen<string>("clipboard", (e) => {
     const t = e.payload.trim();
     const act = offerFor(t);
-    if (!act || !st || st.state === "missing" || (nope[act] ?? 0) >= 2 || t === offered) return;
-    if (c.voice.mode === "quiet" || c.voice.inCall || c.buddy.hidden || c.ui.bubbleVisible) return;
+    if (!act || !st || st.state === "missing" || t === offered || c.buddy.hidden || c.ui.bubbleVisible || !c.voice.offer(`fx-${act}`)) return;
     offered = t;
     const err = act === "explain";
     c.ui.say(err ? "Copied an error. Want me to explain it?" : "That's a long one. Want the short version?", {
-      key: "fx-offer", ms: 9000, prio: c.PRIO.normal,
-      onClose: () => { nope[act] = (nope[act] ?? 0) + 1; localStorage.setItem("fx-nope", JSON.stringify(nope)); },
+      key: `fx-${act}`, ms: 9000, prio: c.PRIO.normal,
       buttons: [
         { label: err ? "Explain" : "Summarise", primary: true, fn: () => void emit("fx:open-text", { text: t, act }) },
       ],
@@ -165,15 +167,14 @@ export function init(ctx: object) {
   });
 
   // ---- a web page with a lot to read (pagesum.rs, once a page): offer a summary of it
-  // "Not now" three times in a row stops the offer; a summary taken starts the count again.
+
   void listen<{ hwnd: number; title: string }>("fx:page-offer", (e) => {
-    if (!st || st.state === "missing" || (nope.page ?? 0) >= 3) return;
-    if (c.voice.mode === "quiet" || c.voice.inCall || c.buddy.hidden || c.ui.bubbleVisible) return;
+    if (!st || st.state === "missing" || c.buddy.hidden || c.ui.bubbleVisible || !c.voice.offer("fx-page")) return;
     c.ui.say("Lots to read here. Want a summary of this page?", {
       key: "fx-page", ms: 8000, prio: c.PRIO.normal,
-      onClose: () => { nope.page = (nope.page ?? 0) + 1; localStorage.setItem("fx-nope", JSON.stringify(nope)); },
+
       buttons: [
-        { label: "Summarise", primary: true, fn: () => { nope.page = 0; localStorage.setItem("fx-nope", JSON.stringify(nope)); void emit("fx:summarize-page", { hwnd: e.payload.hwnd }); } },
+        { label: "Summarise", primary: true, fn: () => { void emit("fx:summarize-page", { hwnd: e.payload.hwnd }); } },
       ],
     });
   });

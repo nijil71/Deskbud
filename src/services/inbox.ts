@@ -146,12 +146,12 @@ export async function setupInbox(c: Ctx) {
     const from = it.from ? `<small>from ${esc(it.from)}</small><br>` : "";
     if (it.kind === "page") {
       c.chime();
-      c.b.play("holdSign", { text: short(it.text ?? "", 22), dur: 6 }, { force: true });
-      c.ui.say(`📟 ${from}<b>${esc(it.text ?? "")}</b>`, { html: true, ms: 0, key: key(it.id), prio: PRIO.ask, onClose: () => answer(it, "yes"), buttons: [{ label: "Got it", primary: true, fn: () => answer(it, "yes") }] });
+
+      c.ui.say(`${from}<b>${esc(it.text ?? "")}</b>`, { html: true, ms: 0, key: key(it.id), prio: PRIO.ask, onClose: () => answer(it, "yes"), buttons: [{ label: "Got it", primary: true, fn: () => answer(it, "yes") }] });
     } else if (it.kind === "ask") {
       c.chime();
-      c.b.play("holdSign", { text: "Question!", dur: 3 }, { force: true });
-      c.ui.say(`❓ ${from}${esc(it.text ?? "")}`, {
+
+      c.ui.say(`${from}${esc(it.text ?? "")}`, {
         onClose: () => answer(it, "dismiss"), html: true, ms: 0, key: key(it.id), prio: PRIO.ask,
         buttons: [
           { label: it.yes || "Yes", primary: true, fn: () => answer(it, "yes") },
@@ -166,7 +166,7 @@ export async function setupInbox(c: Ctx) {
       }
       c.chime();
       const who = it.agent === "codex" ? "Codex" : it.agent === "cursor" ? "Cursor" : "Claude";
-      c.b.play("holdSign", { text: `${who} asks`, dur: 3 }, { force: true });
+
       const where = it.project ? ` in <b>${esc(it.project)}</b>` : "";
       if (it.questions?.length) return showQuestion(it, where);
       // the whole command, never cut short: the part that matters is often at the end (… && rm -rf x).
@@ -180,7 +180,7 @@ export async function setupInbox(c: Ctx) {
         { label: "Deny", answer: "no" as const, fn: () => decide(it, false) },
         { label: "In terminal", fn: () => answer(it, "dismiss") },
       ];
-      c.ui.say(`🔐 ${who} wants to use <b>${esc(it.tool ?? "a tool")}</b>${where}${detail}${preview}${cut}`, { onClose: () => answer(it, "dismiss"), html: true, ms: 0, key: key(it.id), prio: PRIO.ask, buttons });
+      c.ui.say(`${who} wants to use <b>${esc(it.tool ?? "a tool")}</b>${where}${detail}${preview}${cut}`, { tab: `${who} is waiting`, onClose: () => answer(it, "dismiss"), html: true, ms: 0, key: key(it.id), prio: PRIO.ask, buttons });
     }
   }
 
@@ -193,7 +193,8 @@ export async function setupInbox(c: Ctx) {
     const n = a.questions.length > 1 ? ` <small>${a.said.length + 1} of ${a.questions.length}</small>` : "";
     const about = q.options.filter((o) => o.about).map((o) => `<small class="choice"><b>${esc(o.label)}</b> ${esc(short(o.about!, 110))}</small>`).join("");
     const on = () => { if (a.result) answer(it, a.result as `answers:${string}`); else showQuestion(it, where); };
-    c.ui.say(`❓ Claude asks${where}${n}<br><b>${esc(short(q.ask, 400))}</b>${about}`, {
+    c.ui.say(`Claude asks${where}${n}<br><b>${esc(short(q.ask, 400))}</b>${about}`, {
+      tab: "Claude asks",
       onClose: () => answer(it, "dismiss"), html: true, ms: 0, key: key(it.id), prio: PRIO.ask,
       buttons: [
         ...q.options.map((o, i) => ({ num: i < 9 ? i + 1 : undefined, label: `${a.picked.has(i) ? "✓ " : ""}${short(o.label, 40)}`, fn: () => { a.pick(i); on(); } })),

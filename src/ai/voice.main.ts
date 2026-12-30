@@ -167,8 +167,9 @@ export function init(ctx: object) {
       case "huh": return then("huh", () => { say(e.text || "Sorry, what was that?"); then("listen"); });
       case "ask": return then("listen", () => say(e.text ?? "", {
         ms: e.ms ?? 22_000,
+        // (three or more are numbered, which keeps them all in view: none may hide behind "···")
         // without choices it's a question to answer out loud, or where you typed it
-        buttons: e.typed ? [{ label: "Answer", primary: true, fn: () => window.dispatchEvent(new Event("open-ask")) }] : e.options?.length ? e.options.map((label, i) => ({ label, primary: i === 0, fn: () => { asking = false; void emit("ears:pick", { i }); } })) : undefined,
+        buttons: e.typed ? [{ label: "Answer", primary: true, fn: () => window.dispatchEvent(new Event("open-ask")) }] : e.options?.length ? e.options.map((label, i, all) => ({ label, primary: i === 0, num: all.length > 2 ? i + 1 : undefined, fn: () => { asking = false; void emit("ears:pick", { i }); } })) : undefined,
       }));
       case "bye": return then("bye", bye);
       case "act": return then(undefined, () => perform(e.action ?? ""));

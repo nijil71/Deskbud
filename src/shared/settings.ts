@@ -7,6 +7,7 @@ import type { NoiseKind } from "../services/noise.ts";
 import type { WaitSound } from "../services/waitsound.ts";
 import { SNIPPET_DEFAULTS, type Snippet } from "../services/snippets.ts";
 import { untouched } from "./onboard.ts";
+import { BREAK_DEFAULT, breakEveryFrom } from "../buddy/breaks.ts";
 import { setMotion, type Motion } from "./stillness.ts";
 import { LOOK_DEFAULTS, normalizeLook, type LookCfg } from "./look.ts";
 import { BUILTIN_CHARACTER } from "./characters.ts";
@@ -66,7 +67,10 @@ export interface Settings {
   hideFullscreen: boolean;
   /** invisible in screen shares, recordings and screenshots (still visible on your own screen) */
   hideFromCapture: boolean;
+  /** what his break is made of. (`every` is from when each had its own clock: breakEvery is the one now) */
   reminders: { water: Reminder; stretch: Reminder; eyes: Reminder; posture: Reminder };
+  /** minutes between breaks */
+  breakEvery: number;
   focus: { work: number; short: number; long: number; rounds: number };
   /** Focus tab circular face: dotted radial, sweeping arc, liquid wave, or breathing rings */
   focusFace: FocusFace;
@@ -197,6 +201,7 @@ export const DEFAULTS: Settings = {
     eyes: { on: true, every: 20 },
     posture: { on: false, every: 45 },
   },
+  breakEvery: BREAK_DEFAULT,
   focus: { work: 25, short: 5, long: 15, rounds: 4 },
   focusFace: FOCUS_FACE_DEFAULT,
   focusDialTheme: FOCUS_DIAL_THEME_DEFAULT,
@@ -282,6 +287,7 @@ export function migrate(v: Settings, raw: any): Settings {
   const o = v as any;
   if (raw?.dnd === true && v.mode !== "quiet") { v.modeBefore = v.mode; v.mode = "quiet"; }
   delete o.dnd; delete o.chatter;
+  if (raw?.reminders && raw.breakEvery === undefined) v.breakEvery = breakEveryFrom(raw.reminders);
   if (typeof v.skin !== "string" || !v.skin.trim()) v.skin = "ink";
   else v.skin = v.skin.trim().toLowerCase();
   if (typeof v.character !== "string" || !v.character.trim()) v.character = BUILTIN_CHARACTER;

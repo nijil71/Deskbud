@@ -1,7 +1,7 @@
 // "Did you know": a tip about a feature, at the moment it would help. Rules:
 //  • each tip once, ever; at most one tip a day; none on the first day (that's what the welcome and the first steps are for)
 //  • spoken through Voice (hourly budget, natural pauses, never in calls or Quiet mode)
-//  • waving tips away twice mutes them all (Voice's usual rule, key "tips")
+//  • "Don't show these" on one stops them all (Voice's usual rule, key "tips")
 //  • only for things you haven't found yourself (each trigger checks)
 import { keysOf } from "../shared/hotkeys.ts";
 import { PRIO } from "../ui/prio.ts";

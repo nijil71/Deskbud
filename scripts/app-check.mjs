@@ -109,26 +109,25 @@ try {
   const after = await js(`(async () => { const A = window.__app; A.ui.openMenu(A.menuModel); await new Promise((r) => setTimeout(r, 300)); A.ui.closeMenu(); await new Promise((r) => setTimeout(r, 200)); const ok = await A.buddy.play("wave", undefined, { force: true }) !== undefined; return { held: A.buddy.held, act: A.buddy.actionName }; })()`);
   check("after the menu closes he moves freely again", !after.held && after.act !== "menuHold", `held=${after.held}, action=${after.act}`);
 
-  // ---- reminders: fast-forward 4 hours of a working day and count what actually shows
-  // Every reminder set to every 60 min. Time is simulated (Date.now is shifted), in 20 s steps,
-  // like the real scheduler; you're at the desk typing a little, with a 30 min break at 2:00.
+  // ---- breaks: fast-forward 4 hours of a working day and count the ones he takes
+  // One an hour. Time is simulated (Date.now is shifted), in 20 s steps, like the real scheduler;
+  // you're at the desk typing a little, with a 30 min break of your own at 2:00.
   const day = await js(`(async () => {
     const A = window.__app, B = A.brain, b = A.buddy, ui = A.ui;
     const realNow = Date.now.bind(Date); let off = 0; Date.now = () => realNow() + off;
     const R = A.settings.reminders;
-    for (const k of Object.keys(R)) { R[k].on = true; R[k].every = 60; }
-    A.settings.mode = "work"; A.settings.chatter = "quiet";
+    for (const k of Object.keys(R)) R[k].on = true;
+    A.settings.breakEvery = 60; A.settings.mode = "work"; A.settings.chatter = "quiet";
     A.settings.calendar.outlook = true; // (off on a new install until you pick it; the calendar check below reads it)
     B.setSettings(A.settings);
-    // start the schedule fresh, as at launch
-    for (const k of Object.keys(R)) B.remindAt[k] = Date.now() + 60 * 60_000;
-    const shown = []; const looks = [];
-    const remind = B.remind.bind(B);
-    B.remind = (k) => { shown.push({ k, min: Math.round(off / 60_000) }); return remind(k); };
+    B.breakLast = Date.now(); B.breakAt = Date.now() + 60 * 60_000; // start the schedule fresh, as at launch
+    const shown = [], looks = [];
+    const take = B.takeBreak.bind(B);
+    B.takeBreak = (parts) => { shown.push({ parts, min: Math.round(off / 60_000) }); return take(parts); };
     const LOOK = new Set(["drink", "breakTime", "eyeBreak", "posture", "coffee"]);
     const seen = window.__changes.length;
     const STEP = 20_000, END = 4 * 3600_000;
-    let lastInput = 0;
+    let lastInput = 0, asked = 0;
     for (off = 0; off < END; off += STEP) {
       const min = off / 60_000;
       const away = min >= 120 && min < 150;
@@ -136,34 +135,26 @@ try {
       B.onPresence({ idleMs: off - lastInput, locked: false, fullscreen: false, inCall: false, keepalive: true, inHours: true });
       B.tick();
       for (let s = 0; s < 20; s++) B.workTick(); // the 1 s timer, 20 times per step
+      if (shown.length && ui.bubbleVisible && ui.asks && /water|stretch|sit up|far away/i.test(ui.bubble.textContent)) asked++;
       // you click away bubbles and he finishes what he's doing (as the real minutes would)
       ui.hideBubble(); if (b.priority >= 2) b.stop();
     }
-    for (const c of window.__changes.slice(seen)) if (LOOK.has(c.to)) looks.push({ to: c.to, how: c.how, stack: c.stack.split(" ← ").slice(1, 3).join(" ← ") });
-    // change one interval in Settings: it should apply now, counted from when it last showed
-    const lastEyes = Math.max(...shown.filter((x) => x.k === "eyes").map((x) => x.min));
-    const S2 = structuredClone(A.settings); S2.reminders.eyes.every = 90; B.setSettings(S2);
-    const eyesNext = Math.round((B.remindAt.eyes - realNow()) / 60_000);
-    Date.now = realNow;
-    return { shown, looks, lastEyes, eyesNext, now: Math.round(off / 60_000) };
+    for (const c of window.__changes.slice(seen)) if (LOOK.has(c.to)) looks.push({ to: c.to, stack: c.stack });
+    // how often changed in Settings: it should apply now, counted from the last one
+    const last = Math.max(...shown.map((x) => x.min));
+    const S2 = structuredClone(A.settings); S2.breakEvery = 90; B.setSettings(S2);
+    const next = Math.round((B.breakAt - realNow()) / 60_000);
+    B.takeBreak = take; Date.now = realNow;
+    return { shown, looks, last, next, asked };
   })()`);
-  const per = {};
-  for (const s of day.shown) (per[s.k] ??= []).push(s.min);
-  console.log("    reminders shown (minute of the day):", JSON.stringify(per));
-  for (const [k, mins] of Object.entries(per)) {
-    const gaps = mins.slice(1).map((m, i) => m - mins[i]);
-    check(`${k}: no more often than every 60 min`, gaps.every((g) => g >= 58), `at ${mins.join(", ")}`);
-  }
-  const all = day.shown.map((x) => x.min).sort((a, b) => a - b);
-  const close = all.slice(1).filter((m, i) => m - all[i] < 10);
-  check("two different reminders are never within 10 minutes", close.length === 0, `times ${all.join(", ")}`);
-  check("changing an interval in Settings applies right away", Math.abs(day.eyesNext - (day.lastEyes + 90)) <= 1, `eyes last at ${day.lastEyes}, next at ${day.eyesNext} (expected ${day.lastEyes + 90})`);
-  check("4 hours with every reminder at 60 min: at most 4 of each", Object.values(per).every((m) => m.length <= 4), Object.entries(per).map(([k, m]) => `${k} ${m.length}`).join(", "));
-  // after a 30 min break, overdue reminders shouldn't all fire at once on your return
-  const back = day.shown.filter((s) => s.min >= 150 && s.min < 160);
-  check("coming back from a break: not a burst of reminders", back.length <= 1, back.map((s) => `${s.k}@${s.min}`).join(", "));
-  const extra = day.looks.filter((l) => !/Brain\.remind|remind \(/.test(l.stack));
-  check("no reminder-looking animations outside real reminders", extra.length === 0, [...new Set(extra.map((l) => `${l.to} via ${l.stack}`))].slice(0, 4).join(" | "));
+  const mins = day.shown.map((x) => x.min);
+  check("breaks: one an hour, never closer together", mins.length >= 2 && mins.length <= 4 && mins.slice(1).every((m, i) => m - mins[i] >= 58), `at ${mins.join(", ")}`);
+  check("breaks: each is everything that's switched on, in one go", day.shown.every((x) => x.parts.join() === "posture,stretch,water,eyes"), day.shown[0]?.parts.join());
+  check("breaks: he never asks about one", day.asked === 0, `${day.asked} with buttons`);
+  check("breaks: how often applies right away", Math.abs(day.next - (day.last + 90)) <= 1, `last at ${day.last}, next at ${day.next}`);
+  check("breaks: none while you're away, and no burst when you're back", !mins.some((m) => m > 121 && m < 150) && mins.filter((m) => m >= 150 && m < 160).length <= 1, mins.join(", "));
+  const extra = day.looks.filter((l) => !/takeBreak/.test(l.stack));
+  check("breaks: he doesn't act one out at any other time", extra.length === 0, [...new Set(extra.map((l) => `${l.to} via ${l.stack}`))].slice(0, 4).join(" | "));
   // ---- calendar: a Teams meeting from Outlook 4½ minutes away gets the T-5 sign with Join, and the menu names it
   const cal = await js(`(async () => {
     const A = window.__app, B = A.brain, ui = A.ui;
@@ -181,7 +172,7 @@ try {
     B.tick();
     await sleep(300);
     const text = ui.bubble.textContent, buttons = [...ui.bubble.querySelectorAll("button")].map((b) => b.textContent);
-    const sign = window.__changes.slice(before).some((c) => c.to === "holdSign");
+    const sign = window.__changes.slice(before).some((c) => c.to === "present") && !window.__changes.slice(before).some((c) => c.to === "holdSign");
     ui.hideBubble();
     const mm = A.menuModel(), menu = [...mm.alerts.map((a) => a.label), mm.title + " · " + mm.status];
     const opened = []; const orig = window.__TAURI_INTERNALS__.invoke;
@@ -194,7 +185,7 @@ try {
     return { text, buttons, sign, menu, opened, sources: B.calendar.sources };
   })()`);
   check("calendar: T-5 bubble names the meeting, with Join", /Design review/.test(cal.text) && /5 minutes/.test(cal.text) && cal.buttons.includes("Join"), `"${cal.text}" [${cal.buttons.join(", ")}]`);
-  check("calendar: he holds up the sign", cal.sign);
+  check("calendar: he shows you the slip, and holds up no sign as well", cal.sign);
   check("calendar: declined meetings are left out", !/Declined/.test(cal.menu.join()), cal.menu.join(" | "));
   check("calendar: the menu shows the next meeting", cal.menu.some((l) => /^Design review · In [45] min/.test(l)), cal.menu.join(" | "));
   check("calendar: Join opens the Teams app (msteams:)", cal.opened[0]?.startsWith("msteams:/l/meetup-join/"), cal.opened.join(", "));
@@ -245,6 +236,40 @@ try {
     return { seen, off };
   })()`);
   check("screen edges: bubbles, menu and buttons all stay on the screen", edges.seen >= 12 && !edges.off.length, edges.off.join("; ") || `${edges.seen} measured`);
+  // ---- his bubble: what he says takes no clicks and goes by itself, what he holds waits for you
+  const bub = await js(`(async () => {
+    const A = window.__app, ui = A.ui, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), clear = () => { ui.queue = []; ui.hideBubble(); };
+    const hits = () => { const b = ui.bubbleBox(); return ui.interactiveRects().some((r) => r.x <= b.x0 + 2 && r.right >= b.x1 - 2 && r.y <= b.y0 + 2 && r.bottom >= b.y1 - 2); };
+    A.buddy.stop(); clear(); await sleep(200);
+    ui.say("Just a thought about nothing"); await sleep(250);
+    const talk = { hit: hits(), form: ui.form };
+    // the pointer near it: it fades, and its clock runs on
+    const b = ui.bubbleBox(), due = ui.hideAt;
+    ui.cursorRig = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }; ui.place(); talk.shy = ui.bubble.classList.contains("shy"); talk.clock = ui.hideAt === due;
+    ui.cursorRig = { x: -1e9, y: -1e9 }; ui.place(); talk.back = !ui.bubble.classList.contains("shy");
+    clear(); await sleep(150);
+    // a slip: one button, the rest behind the dots; the first line stays where it was
+    const was = { can: ui.canMute, mute: ui.onMute }; let muted = "";
+    ui.canMute = (key) => key === "t-slip"; ui.onMute = (key) => { muted = key; };
+    ui.say("<b>report.pdf</b>", { html: true, key: "t-slip", buttons: [{ label: "Open", fn() {} }, { label: "Show in folder", fn() {} }] }); await sleep(300);
+    const vis = () => [...ui.bubble.querySelectorAll("button")].filter((x) => x.offsetParent && !x.matches(".bubble-x")).map((x) => x.textContent);
+    const slip = { hit: hits(), shown: vis(), top: ui.bubble.getBoundingClientRect().top };
+    ui.bubble.querySelector(".bubble-dots").click(); await sleep(350);
+    slip.open = vis(); slip.moved = Math.abs(ui.bubble.getBoundingClientRect().top - slip.top);
+    [...ui.bubble.querySelectorAll("button")].find((x) => /Don.t show these/.test(x.textContent))?.click(); await sleep(50); slip.muted = muted;
+    ui.canMute = was.can; ui.onMute = was.mute; clear(); await sleep(150);
+    // nobody answers: it folds to a tab, and comes back whole
+    ui.say("Claude wants to use <b>Bash</b><code class='perm'>npm run build</code>", { html: true, ms: 0, key: "!t-perm", tab: "Claude is waiting", buttons: [{ label: "Allow", answer: "yes", fn() {} }, { label: "Deny", answer: "no", fn() {} }, { label: "In terminal", fn() {} }] }); await sleep(300);
+    const perm = { shown: vis(), primary: !!ui.bubble.querySelector(".primary") };
+    ui.tuck(); await sleep(250); perm.tab = vis(); perm.still = ui.bubbleVisible && ui.asks;
+    ui.say("Something small"); await sleep(50); perm.kept = ui.currentKey === "!t-perm"; ui.queue = [];
+    ui.bubble.querySelector(".bubble-tab").click(); await sleep(250); perm.back = vis();
+    clear();
+    return { talk, slip, perm };
+  })()`);
+  check("bubble: a remark takes no clicks, fades near the pointer and keeps its time", bub.talk.form === "talk" && !bub.talk.hit && bub.talk.shy && bub.talk.clock && bub.talk.back, JSON.stringify(bub.talk));
+  check("bubble: a slip shows one button, and the rest under it without moving", bub.slip.hit && bub.slip.shown.join() === "Open,···" && bub.slip.open.length === 4 && bub.slip.moved < 1.5 && bub.slip.muted === "t-slip", JSON.stringify(bub.slip));
+  check("bubble: a permission shows Allow and Deny alike, folds to a tab and comes back", bub.perm.shown.join() === "Allow,Deny,···" && !bub.perm.primary && bub.perm.tab.join() === "Claude is waiting" && bub.perm.still && bub.perm.kept && bub.perm.back.join() === "Allow,Deny,···", JSON.stringify(bub.perm));
   // ---- Claude waiting sounds: they start, keep playing, and stop cleanly (muted Edge)
   const snd = await js(`(async () => {
     const m = await import(location.origin + "/src/services/waitsound.ts");
@@ -415,7 +440,7 @@ try {
       const items = A.menuModel().items.map((i) => i.label);
       A.showPorts(); await sleep(100);
       const text = ui.bubble.textContent;
-      const clickable = !!ui.interactiveRect(); // only a bubble in his hit box takes clicks (the menu is closed)
+      const at = ui.bubbleBox(), clickable = ui.interactiveRects().some((r) => r.x <= at.x0 + 1 && r.right >= at.x1 - 1); // (the menu is closed)
       ui.bubble.querySelector(".shelf-row span")?.click(); await sleep(50);
       ui.bubble.querySelector("[data-stop]")?.click(); await sleep(150);
       const after = ui.bubble.textContent;
@@ -470,7 +495,7 @@ try {
       await A.github.tick(t0 + 4 * 60_000);
       await sleep(150);
       const text = ui.bubble.textContent, buttons = [...ui.bubble.querySelectorAll("button")].map((b) => b.textContent);
-      const sign = window.__changes.slice(before).some((c) => c.to === "holdSign");
+      const sign = window.__changes.slice(before).some((c) => c.to === "present") && !window.__changes.slice(before).some((c) => c.to === "holdSign");
       ui.hideBubble();
       const menu = A.menuModel().alerts.map((a) => a.label);
       A.settings.github.on = false;
@@ -481,7 +506,7 @@ try {
   })()`);
   check("github: the first look only sets the starting point", gh.quiet && gh.asked >= 1);
   check("github: a check failing after that is told, with Open", /Checks failed/.test(gh.text) && /#12/.test(gh.text) && gh.buttons.includes("Open"), `"${gh.text}" [${gh.buttons.join(", ")}]`);
-  check("github: he holds up the sign", gh.sign);
+  check("github: he shows you the slip, and holds up no sign as well", gh.sign);
   check("github: the menu shows what's waiting", gh.menu.includes("GitHub · 1"), gh.menu.join(" | "));
   check("github: switched off, it's gone from the menu", !gh.menuOff.some((l) => l.startsWith("GitHub")), gh.menuOff.join(" | "));
   // ---- Claude asks: answered in Claude Code itself, both kinds of bubble go by themselves

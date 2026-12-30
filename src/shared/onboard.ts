@@ -103,8 +103,8 @@ export function summary(s: Settings, g: Set<GoalId>, c: Connected): { icon: stri
   if (s.brief) out.push({ icon: "sun", text: `A short brief when your day starts (${hours})` });
   if (g.has("green")) out.push({ icon: "dot", text: "Keep Teams green when you step away, in those hours" });
   if (g.has("care")) {
-    const r = s.reminders, parts = [r.water.on && `water every ${r.water.every} min`, r.eyes.on && `eyes every ${r.eyes.every}`, r.stretch.on && `stretch every ${r.stretch.every}`].filter(Boolean);
-    out.push({ icon: "droplet", text: `Breaks: ${parts.join(", ")}` });
+    const r = s.reminders, parts = [r.stretch.on && "a stretch", r.water.on && "some water", r.eyes.on && "a rest for your eyes"].filter(Boolean);
+    out.push({ icon: "droplet", text: `A break every ${s.breakEvery} min: ${parts.join(", ")}` });
   }
   if (g.has("focus")) out.push({ icon: "headphones", text: "Focus rounds from my menu, and a nudge if you drift" });
   if (g.has("calls")) out.push({ icon: "calendar", text: c.outlook ? "Meeting heads-ups from Outlook, and music paused for calls" : "Music paused for calls; add meetings from my menu" });

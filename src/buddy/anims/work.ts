@@ -72,7 +72,7 @@ export function registerWork(b: Buddy) {
         p.aL1 = -40 + clap * 10; p.aR1 = -40 + clap * 10; p.aL2 = -50; p.aR2 = -50;
         if (k > 0.6) { p.aL1 = 8; p.aL2 = 6; thumbsUp(p); }
         p.eyeMode = "happy"; p.mouth = "smile";
-        if (st < dt * 1.5) { b.fx.burst("dust", CX, GROUND - 60, 4, 40); b.say?.("Still green ✓", { ms: 1800 }); }
+        if (st < dt * 1.5) { b.fx.burst("dust", CX, GROUND - 60, 4, 40); }
         if (k >= 1) return true;
       },
       exit() { if (!pushed) invoke("do_nudge").catch(() => {}); },
@@ -94,7 +94,7 @@ export function registerWork(b: Buddy) {
 
   b.register("breakTime", (a?: { text?: string }): Action => ({
     name: "breakTime", dur: 5, fps: "high", priority: 3,
-    enter(b) { b.say?.(a?.text ?? "Break time! Stretch with me 🙆", { ms: 4600 }); },
+    enter(b) { if (a?.text) b.say?.(a.text); },
     update(_b, t, _dt, p) {
       // follow along: up, over to one side and hold, over to the other and hold, tall on tiptoe, and down.
       // The hips lead each lean, the chest and the head come after.
@@ -115,7 +115,7 @@ export function registerWork(b: Buddy) {
   // ------------------------------------------------------------ wellbeing reminders
   b.register("drink", (a?: { text?: string }): Action => ({
     name: "drink", dur: 5, fps: "mid", priority: 3,
-    enter(b) { b.say?.(a?.text ?? "Water break! 💧", { ms: 4800 }); },
+    enter(b) { if (a?.text) b.say?.(a.text); },
     update(b, t, dt, p) {
       p.propR = "bottle";
       // key poses: the bottle snaps up to the mouth and holds; the head tips back a beat after the hand;
@@ -140,7 +140,7 @@ export function registerWork(b: Buddy) {
     const secs = a?.secs ?? 20;
     return {
       name: "eyeBreak", dur: secs + 2, fps: "idle", priority: 3, noLook: true,
-      enter(b) { b.say?.(`👀 20-20-20: look ~6 m away for ${secs}s`, { ms: 3500 }); },
+
       update(b, t, dt, p) {
         // both hands bring the binoculars up over his glasses; then he scans in looks that stop and hold
         // (something over there… and there), leaning in a little when he finds something
@@ -152,15 +152,17 @@ export function registerWork(b: Buddy) {
         const at = spots[(n + 3) % 4] + (spots[n % 4] - spots[(n + 3) % 4]) * u, found = env(t % 2.6, 1.2, 1.4, 2.0, 2.3);
         p.lookX = at * 0.6 * k; p.head = at * 6 * k; p.torso = (at * 3 + 3 * found) * k; p.lookY = -0.15 * k;
         p.mouth = found > 0.4 && on ? "smile" : "o";
-        if (Math.floor(t) !== Math.floor(t - dt) && t > 3 && t < secs) b.say?.(`${Math.ceil(secs - t)}…`, { ms: 1100 });
-        if (t > secs && t - dt <= secs) b.say?.("Eyes refreshed ✨", { ms: 1800 });
+        // the seconds left run down on a small ring beside him, not in words
+        b.count?.(on && t < secs ? 1 - t / secs : null, secs);
+        if (once(t, dt, secs + 1.4)) for (const s of [-1, 1]) b.fx.emit("spark2", CX + s * 94, 200, { vx: s * 14, vy: -20, life: 0.6, s: 0.8 });
       },
+      exit(b) { b.count?.(null, secs); },
     };
   });
 
   b.register("posture", (): Action => ({
     name: "posture", dur: 4, fps: "mid", priority: 3,
-    enter(b) { b.say?.("Posture check! Sit tall 🪑", { ms: 3600 }); },
+
     update(_b, t, _dt, p) {
       // slouch (sinks in and holds), sit up tall with a stretch that recoils, then a thumbs-up a beat later
       const slouch = env(t, 0, 0.35, 0.8, 1.05);
@@ -173,9 +175,36 @@ export function registerWork(b: Buddy) {
     },
   }));
 
-  b.register("holdSign", (a: { text: string; dur?: number; say?: string }): Action => ({
+  // ------------------------------------------------------------ receipts, and the slip he holds out to you
+  /** "Got it, done": a nod and a thumbs-up, instead of a bubble that says "Copied!" */
+  b.register("gotIt", (): Action => ({
+    name: "gotIt", dur: 1.25, fps: "mid", priority: 2, blend: 0.12,
+    update(_b, t, _dt, p) {
+      // the thumb snaps up and holds; the nod comes a beat after it, once
+      const thumb = env(t, 0.02, 0.16, 0.92, 1.2), nod = env(t, 0.2, 0.3, 0.36, 0.56);
+      thumbsUp(p, thumb);
+      p.head = 7 * nod; p.headY = 2 * nod; p.sy = 1 + 0.02 * thumb - 0.02 * nod; p.sx = 1 / Math.sqrt(p.sy);
+      p.eyeMode = "happy"; p.mouth = "smile";
+    },
+  }));
+
+  /** A slip of paper turned up beside his head: he puts his hand to it, looks at it, then at you. */
+  b.register("present", (a?: { side?: () => number }): Action => ({
+    name: "present", dur: 1.9, fps: "mid", priority: 2, blend: 0.12, noLook: true,
+    update(b, t, _dt, p) {
+      const at = a?.side?.() ?? 1, side = (at || 1) * Math.sign(b.facing || 1);
+      const k = env(t, 0.02, 0.24, 1.45, 1.85), look = env(t, 0.0, 0.1, 0.72, 0.84);
+      holdBeside(p, side > 0 ? "R" : "L", k);
+      p.lookX = 0.5 * side * look; p.pupilX = 0.9 * side * look; p.pupilY = -0.2 * look;
+      p.head = 4 * side * k - 3 * side * env(t, 0.78, 0.9, 1.4, 1.7); // then a small tilt: "see?"
+      p.sy = 1 + 0.02 * env(t, 0.02, 0.2, 0.3, 0.5); p.sx = 1 / Math.sqrt(p.sy);
+      p.eyeMode = "normal"; p.mouth = t > 0.8 ? "smile" : "o";
+    },
+  }));
+
+  b.register("holdSign", (a: { text: string; dur?: number }): Action => ({
     name: "holdSign", dur: a.dur ?? 6, fps: "mid", priority: 4,
-    enter(b) { b.rig.setSceneText(a.text); if (a.say) b.say?.(a.say, { ms: (a.dur ?? 6) * 1000 }); },
+    enter(b) { b.rig.setSceneText(a.text); },
     update(b, t, _dt, p) {
       b.rig.setSceneText(a.text);
       const k = picket(p, t, a.dur ?? 6);
@@ -246,7 +275,7 @@ export function registerWork(b: Buddy) {
 
   b.register("charging", (): Action => ({
     name: "charging", dur: 2.6, fps: "high", priority: 3,
-    enter(b) { b.say?.("⚡ Charging! Ahh, that's better.", { ms: 2400 }); },
+
     update(b, t, dt, p) {
       // a jolt runs up him (stiff, hair on end), two hops that aren't twins, then he flexes, full of beans
       if (once(t, dt, 0.06)) { b.rig.impulse("hair", 1.4); for (const s of [-1, 1]) b.fx.burst("spark2", CX + s * 92, 230, 4, 130); }

@@ -344,12 +344,12 @@ export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {
     if (r.kind === "done") {
       // a long one (10 min or more) earns fireworks: he stays on the spot, so "Go to it" stays put too
       c.b.play((r.dur ?? 0) >= 10 * 60_000 ? "fireworks" : "celebrate", undefined, { force: true });
-      c.ui.say(`✅ ${who} finished${where}<br><small>took ${fmtDur(r.dur ?? 0)}</small>`, { onClose: () => alarm.ack(key), html: true, ms: 12_000, key: `!claude:${key}`, prio: PRIO.low, buttons: go.length ? go : undefined });
+      c.ui.say(`${who} finished${where}<br><small>took ${fmtDur(r.dur ?? 0)}</small>`, { onClose: () => alarm.ack(key), html: true, ms: 12_000, key: `!claude:${key}`, prio: PRIO.low, buttons: go.length ? go : undefined });
     } else {
       needs.set(key, 0);
-      c.b.play("holdSign", { text: `${who}!`, dur: 3.5 }, { force: true });
+
       const msg = e.message && !/waiting for your input/i.test(e.message) ? `<br><small>${esc(e.message.slice(0, 120))}</small>` : "";
-      c.ui.say(`🔔 ${who} needs you${where}${msg}`, { onClose: () => alarm.ack(key), html: true, ms: 0, key: `!claude:${key}`, prio: PRIO.ask, buttons: go.length ? go : [{ label: "OK", primary: true, fn: () => alarm.ack(key) }] });
+      c.ui.say(`${who} needs you${where}${msg}`, { tab: `${who} needs you`, onClose: () => alarm.ack(key), html: true, ms: 0, key: `!claude:${key}`, prio: PRIO.ask, buttons: go.length ? go : [{ label: "OK", primary: true, fn: () => alarm.ack(key) }] });
     }
   });
   // the waiting sound: checked every 2 s
