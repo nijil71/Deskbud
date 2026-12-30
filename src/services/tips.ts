@@ -89,6 +89,6 @@ export class Tips {
   /** every few minutes, while you're around: general tips for features nobody stumbles on */
   onIdleMoment(days: number) {
     if (days >= 3 && !this.hooks.settings().firstSteps.done.includes("drop")) this.offer("drop", "Drop a file on me: I can convert it, keep it on my shelf until you drag it into another app, or tell you which program is locking it.");
-    if (days >= 5 && this.hooks.settings().launcherHotkey) this.offer("launcher", `<b>${keysOf("launcher")}</b> opens my launcher from anywhere: apps, folders, sites and Windows settings.`);
+    if (days >= 5 && this.hooks.settings().launcherHotkey) this.offer("launcher", `<b>${keysOf("launcher")}</b> opens my menu, ready to type: apps, folders, sites, or anything I can do.`);
   }
 }

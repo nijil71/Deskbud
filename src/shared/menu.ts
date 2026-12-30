@@ -3,6 +3,7 @@
 // Settings → Right-click menu puts each one in the menu, under More, or off (settings.menu[id] and
 // settings.menuFirst[id]).
 // The big tiles (Focus, Note, Snip), the header buttons, the mode picker and the switches are always there;
+// So is the box at the top: typing in it finds all of these, on or off, and everything in the Launcher.
 // "Download copied link" still appears on its own when there is one.
 
 /** `kind`: "alert" and "switch" entries have a place of their own in the menu, so they're only on or off.
@@ -15,12 +16,11 @@ export const MENU_ITEMS = [
   { id: "copytext", label: "Copy text", icon: "copy", on: true, first: true, hint: "Copies the text in an area you snip" },
   { id: "pinsnip", label: "Pin a snip", icon: "monitor", on: true, first: true, hint: "Keeps a snip floating on top" },
   { id: "studio", label: "Capture Studio", icon: "camera", on: true, first: true, hint: "Your last snips: hide private info, add a background" },
-  { id: "phone", label: "Phone", icon: "phone", on: true, first: true, live: true, hint: "Once Telegram is linked under Phone" },
+  { id: "phone", label: "Phone", icon: "phone", on: true, live: true, hint: "Once Telegram is linked under Phone" },
   { id: "clipboard", label: "Clipboard", icon: "clipboard", on: false, hint: "Your last 30 copies" },
-  { id: "launcher", label: "Launcher", icon: "rocket", on: true, first: true, hint: "Open apps, folders and sites" },
   { id: "reminders", label: "Reminders", icon: "clock", on: false, hint: "Water, stretch and eye breaks" },
   { id: "day", label: "My day", icon: "comic", on: true, first: true, hint: "Comic, standup notes, weekly report" },
-  { id: "place", label: "Hold my place", icon: "bookmark", on: true, first: true, hint: "Leave yourself a line, and he brings you back" },
+  { id: "place", label: "Hold my place", icon: "bookmark", on: true, hint: "Leave yourself a line, and he brings you back" },
   { id: "brief", label: "Today's brief", icon: "calendar", on: true, hint: "Meetings, free time and loose ends" },
   { id: "weather", label: "Weather", icon: "cloud", on: true, hint: "The weather in your city" },
   { id: "news", label: "News", icon: "news", on: true, hint: "A story from Hacker News" },
@@ -37,6 +37,19 @@ export type MenuPlace = "menu" | "more" | "off";
 
 export const MENU_DEFAULTS: Record<string, boolean> = Object.fromEntries(MENU_ITEMS.map((m) => [m.id, m.on]));
 export const MENU_FIRST_DEFAULTS: Record<string, boolean> = Object.fromEntries(MENU_ITEMS.map((m) => [m.id, "first" in m]));
+
+/** What showed straight away before the menu had its box to type in. */
+const FIRST_BEFORE = ["ports", "updates", "bright", "copytext", "pinsnip", "studio", "phone", "launcher", "day", "place"];
+/** Saved before the box: the Launcher entry goes (the box does that), and a menu you never rearranged gets the
+ *  shorter list. One you did stays as you left it. */
+export function shorterMenu(s: { menu?: Record<string, boolean>; menuFirst?: Record<string, boolean> }) {
+  const f = s.menuFirst;
+  if (f && "launcher" in f) {
+    if (Object.keys(f).every((k) => f[k] === FIRST_BEFORE.includes(k))) s.menuFirst = { ...MENU_FIRST_DEFAULTS };
+    else delete f.launcher;
+  }
+  if (s.menu) delete s.menu.launcher;
+}
 
 /** Is this entry switched on? Unknown or missing ids fall back to the catalogue default. */
 export function menuShows(menu: Record<string, boolean> | undefined, id: MenuItemId): boolean {

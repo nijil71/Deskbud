@@ -33,6 +33,7 @@ import type { FocusState } from "../services/focus";
 import { NOISE_KINDS, type NoiseKind } from "../services/noise";
 import { linkName, type CalState } from "../services/calendar";
 import { HELP, searchHelp } from "../shared/help";
+import { launchIcon, launchRows, isSum, type App, type LaunchRow } from "../shared/launch";
 import { abbrProblem, hiddenShortcuts } from "../services/snippets";
 import { devServers, portName, portQuery, type Listener } from "../services/ports";
 import { weekKey } from "../services/hearing";
@@ -1391,32 +1392,9 @@ function news() {
 
 // ------------------------------------------------------------------ Launcher
 
-function fuzzy(q: string, s: string) {
-  q = q.toLowerCase(); s = s.toLowerCase();
-  if (!q) return 1;
-  if (s.startsWith(q)) return 3;
-  if (s.includes(q)) return 2;
-  let i = 0;
-  for (const ch of s) if (ch === q[i]) i++;
-  return i === q.length ? 1 : 0;
-}
-
 /** Every app on the Start menu (name, target), kept from last time so the first letters already find
  *  them: asking Windows takes a second or two. */
-let apps: { name: string; target: string }[] = (() => { try { return JSON.parse(localStorage.getItem("deskbud.apps") ?? "[]"); } catch { return []; } })();
-/** How well an app's name fits: the start, the start of a word, its initials ("vsc"), or anywhere in it. */
-function appScore(q: string, name: string) {
-  q = q.toLowerCase(); const s = name.toLowerCase(), words = s.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  if (s === q) return 5;
-  if (s.startsWith(q)) return 4;
-  if (s.includes(" " + q)) return 3;
-  if (q.length > 1 && words.map((w) => w[0]).join("").startsWith(q)) return 2.5;
-  if (q.length > 1 && s.includes(q)) return 2;
-  return q.split(/\s+/).length > 1 && q.split(/\s+/).every((p) => words.some((w) => w.startsWith(p))) ? 1.5 : 0;
-}
-
-type LaunchRow = { name: string; target: string; i: number; kind: string; l?: Listener; open?: string; id?: string };
-
+let apps: App[] = (() => { try { return JSON.parse(localStorage.getItem("deskbud.apps") ?? "[]"); } catch { return []; } })();
 function launcher() {
   let sel = 0;
   // programs on ports, for "3000" / "port 3000" / "ports"; armed = the Stop waiting for a second Enter
@@ -1441,64 +1419,14 @@ function launcher() {
       <div class="row gap"><input id="pn" placeholder="Name" style="width:34%"><input id="pt" class="grow" placeholder="Path, app.exe, URL or shell:…"><button class="btn primary" id="padd">Pin</button></div>
     </section>`;
   const q = $<HTMLInputElement>("#lq");
-  const results = () => {
-    const v = q.value.trim();
-    const pins = S.launcher.map((it, i) => ({ ...it, i, score: Math.max(fuzzy(v, it.name), fuzzy(v, it.target) * 0.5) }))
-      .filter((x) => x.score > 0).sort((a, b) => b.score - a.score);
-    const extra: LaunchRow[] = [];
-    // he asked you something: what you type is the answer
-    const pq = portQuery(v);
-    if (pq) {
-      const on = ports.filter((l) => l.port === pq);
-      for (const l of on) {
-        const key = `${l.pid}:${l.port}`;
-        extra.push(l.keep
-          ? { name: `Port ${pq}: ${portName(l)}`, target: `Can't stop it from here: ${l.keep}`, i: -1, kind: "info", l }
-          : { name: armed === key ? `Press Enter again to stop ${portName(l)}` : `Stop ${portName(l)} on port ${pq}`, target: [l.project, `process ${l.pid}`].filter(Boolean).join(" · "), i: -1, kind: "port", l });
-      }
-      if (!on.length) extra.push({ name: `Nothing is using port ${pq}`, target: "It's free", i: -1, kind: "info" });
-      extra.push({ name: `Open localhost:${pq}`, target: `http://localhost:${pq}`, i: -1, kind: "open" });
-      return extra;
-    }
-    if (/^ports?$/i.test(v)) {
-      const dev = devServers(ports);
-      for (const l of dev) extra.push({ name: `Open localhost:${l.port} · ${portName(l)}`, target: `http://localhost:${l.port}`, i: -1, kind: "open" });
-      if (!dev.length) extra.push({ name: "No dev servers running", target: "Type a port number to see what's on it", i: -1, kind: "info" });
-      return extra;
-    }
-    if (v) {
-      if (answer.q === v && answer.text) extra.push({ name: answer.text, target: "Enter copies the answer", i: -1, kind: "sum" });
-      const have = new Set(pins.map((p) => p.name.toLowerCase()));
-      const found = apps.map((a) => ({ ...a, score: appScore(v, a.name) })).filter((a) => a.score > 0 && !have.has(a.name.toLowerCase()))
-        .sort((a, b) => b.score - a.score || a.name.length - b.name.length).slice(0, 6);
-      for (const a of found) extra.push({ name: a.name, target: "App", i: -1, kind: "app", open: a.target });
-      const looksPath = /^([a-z]:\\|\\\\|https?:\/\/|www\.|[a-z-]+:|.+\.(exe|lnk|bat|cmd|msc)$)/i.test(v);
-      if (looksPath) extra.push({ name: `Open ${v}`, target: /^www\./i.test(v) ? `https://${v}` : v, i: -1, kind: "open" });
-      extra.push({ name: `Search the web for “${v}”`, target: `https://www.bing.com/search?q=${encodeURIComponent(v)}`, i: -1, kind: "web" });
-    }
-    // a sentence is for him; a word or two may be, once nothing by that name fits
-    const words = v.split(/\s+/).length;
-    const ask: LaunchRow[] = v && !/^([a-z]:\\|\\\\|https?:\/\/|www\.)/i.test(v) && (told.on || words >= 3)
-      ? [{ name: v, target: told.on ? (told.open ? "Enter to answer" : "Enter, and I'll do it") : "I can do this with Deskbud Mind: turn it on in Settings", i: -1, kind: told.on ? "ask" : "askoff" }] : [];
-    // a pin that only has the letters somewhere ("excel" in "Microsoft Teams: …") comes after an app that fits
-    const [good, loose] = [pins.filter((p) => !v || p.score >= 2), pins.filter((p) => v && p.score < 2)];
-    const row = (p: (typeof pins)[number]) => ({ ...p, kind: "pin" });
-    const of = (...k: string[]) => extra.filter((e) => k.includes(e.kind ?? ""));
-    const named = good.some((p) => p.name.toLowerCase() === v.toLowerCase());
-    // (his question first: "Gmail" is the answer to "Close which?", not an app to open)
-    const first = told.on && (!!told.open || words >= 3 && !named);
-    // his own tools: one called that comes with the apps, the rest after what he could do himself
-    const tools: LaunchRow[] = (v ? searchHelp(v) : []).slice(0, 8).map((h) => ({ name: h.title, target: withKeys(h.how), i: -1, kind: "tool", id: h.id }));
-    const called = (r: LaunchRow) => r.name.toLowerCase().includes(v.toLowerCase());
-    return [...(told.open ? [] : of("sum")), ...(first ? ask : []), ...good.map(row), ...of("app"), ...tools.filter(called), ...(first ? [] : ask), ...tools.filter((r) => !called(r)), ...loose.map(row), ...extra.filter((e) => e.kind !== "app" && e.kind !== "sum")] as LaunchRow[];
-  };
+  const results = () => launchRows(q.value.trim(), { pins: S.launcher, apps, ports, armed, answer, told });
   const draw = () => {
     if (!q.isConnected) return;
     const r = results();
     sel = Math.min(sel, Math.max(0, r.length - 1));
     $("#ll").innerHTML = r.map((it, k) => `
       <li class="${k === sel ? "sel" : ""}" data-k="${k}" tabindex="-1">
-        <span class="ico">${icon(it.kind === "ask" || it.kind === "askoff" ? "wand" : it.kind === "sum" ? "calculator" : it.kind === "app" ? "zap" : it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : it.kind === "tool" ? (HELP.find((h) => h.id === it.id)?.icon ?? "zap") : iconFor(it.target))}</span>
+        <span class="ico">${icon(launchIcon(it))}</span>
         <span class="grow"><b>${esc(it.name)}</b><small>${esc(it.target)}</small></span>
         ${it.kind === "pin" ? `<button class="mini" data-unpin="${it.i}" title="Unpin">${icon("x")}</button>` : `<kbd>${icon("enter")}</kbd>`}
       </li>`).join("") || `<li class="empty">Nothing pinned matches.</li>`;
@@ -1540,8 +1468,7 @@ function launcher() {
     const v = q.value.trim();
     // its model takes a moment to load: it can while you finish the sentence
     if (told.on && !told.loading && v.split(/\s+/).length >= 3) { told.loading = true; void invoke("typing_soon").catch(() => {}); }
-    // (a date or a phone number has dashes too, but no spaces around them)
-    if (/\d/.test(v) && !/^\+?\d+(-\d+){2,}$/.test(v) && /[-+*/×÷%^x]|\b(times|plus|minus|percent|divided|squared?|cubed?|root)\b/i.test(v))
+    if (isSum(v))
       void invoke<string | null>("work_out", { q: v }).then((t) => { if (q.value.trim() === v && t) { answer = { q: v, text: t }; sel = 0; draw(); } }).catch(() => {});
   };
   q.onkeydown = (e) => {
@@ -1566,17 +1493,6 @@ function launcher() {
   }).catch(() => {});
   cleanup.push(bindScrollFade($("#ll")));
   setTimeout(() => startIn(q), 30);
-}
-
-function iconFor(t: string) {
-  if (/^https?:/i.test(t)) return "globe";
-  if (/^ms-settings:/i.test(t)) return "gear";
-  if (/^msteams:/i.test(t)) return "chat";
-  if (/^shell:|\\$|^[a-z]:\\[^.]*$/i.test(t)) return "folder";
-  if (/calc/i.test(t)) return "calculator";
-  if (/notepad/i.test(t)) return "note";
-  if (/screenclip/i.test(t)) return "camera";
-  return "zap";
 }
 
 // ------------------------------------------------------------------ Settings

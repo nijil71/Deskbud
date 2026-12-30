@@ -4,7 +4,7 @@
 
 # Deskbud
 
-**A hand-drawn little buddy who lives on your Windows taskbar.** Built with **Rust** and **Tauri 2**, with **49 tools** and a **Claude Code** companion.
+**A hand-drawn little buddy who lives on your Windows taskbar.** Built with **Rust** and **Tauri 2**, with **more than 50 tools** and a **Claude Code** companion.
 
 He keeps you showing as Available while you grab a coffee, reminds you to drink water and rest your eyes,<br>
 runs your focus timer, converts files you drop on him, and has a personality of his own.
@@ -47,11 +47,12 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 | To… | Do this |
 |---|---|
 | Open the menu | **Right-click** the buddy |
+| Find or do anything | Right-click and just type: an app, a folder, "weather", "12% of 80", or a whole sentence |
 | Find any feature | Right-click → **Help…** (search for "mute", "pdf", "meeting"…) |
 | Change settings, notes, reminders | Right-click → **Settings**, or click the tray icon |
 | Pet him | Rub the cursor back and forth over his head |
 | Move him | Drag him. Throw him if you like, he bounces |
-| Search apps, folders, the web | Press **Ctrl + Alt + Space** anywhere |
+| Get there without the mouse | Press **Ctrl + Alt + Space** anywhere, and type |
 | Merge, shrink, split, resize or convert files | Drop them on him and say how you want them: "merge, under 2 MB" |
 | Copy text from the screen | Right-click → **Copy text**, then select an area |
 | Focus for 10, 15, 45… minutes | **Right-click** → pick a length under the Focus tile |
@@ -71,6 +72,10 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **Start-of-day brief.** When your day starts: the meetings ahead and how long you'll be in calls, your longest free stretch, GitHub things waiting for you and repos with unpushed work, in one bubble. Right-click → **Today's brief** any time.
 - **A shelf for files.** Drop files on him to hold them, then drag them back out onto any folder, email or chat when you need them.
 - **Convert files.** Images, audio, video and documents. The original is never overwritten.
+- **Fill in PDF forms.** Save your details once, then select or drop a form and say "fill this in". He shows you every answer first. Or give him a spreadsheet and get a filled-in copy for every row.
+- **Ask a spreadsheet.** Drop a CSV or Excel file on him and ask "total amount by month" or "how much did I spend on food in March". The sums are done in code, never guessed, and he says which rows he used.
+- **Automations.** "When my call ends, unmute the sound", "every weekday at 9, open Outlook and Teams", "when a PDF downloads, move it to Documents". He shows what he understood, and it runs only once you say yes.
+- **Catches due dates.** A bill, contract or ticket lands in Downloads, and he offers to remind you before it's due.
 - **Copy text from anything.** Select an area of the screen and its text goes to your clipboard. Works offline.
 - **Capture Studio.** Mark up your last snips with arrows, text and numbered steps, crop them, put them on a nice background, and cover passwords, keys and emails before you share them. All on this PC.
 - **Save videos.** Copy a YouTube, Vimeo, X, Instagram, TikTok or Reddit link and he offers to save the video or an MP3.
@@ -80,8 +85,9 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **Weekly time reports.** Hours per day, what you worked on, calls and focus rounds, compared with last week. Copy a timesheet as a table or save it as CSV. All from a private diary that never leaves your PC.
 - **Keep things in view.** Ctrl+Alt+T keeps any window on top, and **Pin a screenshot** floats a snip above everything.
 - **"Who's using this file?"** Drop a file that won't delete or save, and he names the program holding it and can ask it to close.
-- **Claude Code.** Optional: he tells you when a long [Claude Code](https://claude.com/claude-code) task finishes, and can show its permission requests in his bubble so you can **Allow** or **Deny** without going back to the terminal.
+- **Claude Code.** Optional: he tells you when a long [Claude Code](https://claude.com/claude-code) task finishes, and can show its permission requests in his bubble so you can **Allow** or **Deny**, or answer its questions, without going back to the terminal.
 - **Watch Claude work.** While Claude Code works he acts it out: a book while it reads files, his laptop while it edits, a hammer for builds, a flask for tests, and a "Your turn" sign when it needs you. Other sessions get a little helper each at his feet; click one to jump to that session.
+- **All your agents in one list.** Claude Code, Codex and Cursor sessions that are waiting for you, stuck or finished, sorted by who has waited longest. **Go to it** opens the right window, or the exact session in the Claude app.
 - **Claude plan usage.** Optional: how much of your Claude 5-hour window and week is left, with a heads-up near the limit.
 - **What's on that port?** Right-click → **Dev servers** lists what's running on which port (vite, next, uvicorn, your debug build…), with **Stop** for the one that's in your way. Or type `3000` in the launcher.
 - **GitHub alerts.** Optional: he tells you when your pull request is approved or merged, when checks fail, and when someone asks for your review. Through the GitHub CLI with your own sign-in.
@@ -99,13 +105,16 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **A personality.** Hobbies, moods and outfits. Blinks, breathes and watches your cursor.
 - **Skins.** Default, Night, Color, Neon, Paper, or a pack you drop in the skins folder. Settings → Buddy. [Make a skin →](docs/SKINS.md)
 - **Looks.** Change his hair, glasses, outfit, extras and colours in Settings → Buddy, or switch to Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Drop a character folder or `.zip` there, or press **Import folder** / **Import .zip**. [Make a character →](docs/CHARACTERS.md)
+- **Keyboard, screen readers and less motion.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>J</kbd> takes you to his bubble to answer him without the mouse, screen readers are told what he says, and he can sit still if you'd rather he didn't move about.
 - **Light on your PC.** An installer of about 5 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
 
 **AI helpers (optional, off until you turn them on)**
 
 - **Writing help anywhere.** Select text and press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>R</kbd> to rephrase it, make it polite or shorter, or explain it. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> fixes the spelling and grammar of whatever you're typing.
 - **Tidy folders and find anything.** Files are sorted by what's in them, and you can search your documents and pictures by their contents.
-- **“Hey buddy”** *(experimental)*. Say what you want, in your own words: open an app, search, type, play a video, set a timer. He sees what's on your screen, so “close this” and “where's the save button?” just work.
+- **“Hey buddy”** *(experimental)*. Say what you want, in your own words: open an app, search, type, play a video, set a timer. He sees what's on your screen, so “close this” and “where's the save button?” just work. No microphone? Right-click him and type the same sentence.
+- **Talk to him.** Tell him about your day or ask “why is the sky blue?”, and he answers in a sentence or two instead of taking it as an order.
+- **Tools for other apps.** Connect GitHub, Notion or any other MCP server, then ask in your own words. He shows you what he's about to send before a tool changes anything.
 - **A phone assistant** *(experimental)*. Ask your PC for a file, or for anything else, from Telegram.
 - **Deskbud Mind, our own model, on your PC.** One small model (1.3 GB) does all of it, and it reads the situation, not just your words: what's open, what's on screen, what you just asked. Nothing leaves your PC. Or use your own model: a .gguf file, Ollama, LM Studio, or a cloud API with your key. Turn on only the helpers you want. [How it works →](docs/AI.md)
 

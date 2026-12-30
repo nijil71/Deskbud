@@ -3,7 +3,7 @@
 // names one writes {{id}} and goes through withKeys(), so it always says the keys you really have.
 
 export const HOTKEYS = [
-  { id: "launcher", keys: "Ctrl+Alt+Space", label: "Open the Launcher", hint: "Apps, folders, sites and ports, from anywhere." },
+  { id: "launcher", keys: "Ctrl+Alt+Space", label: "Ask or find anything", hint: "The box in his menu: apps, folders, sites, his own tools, or something for him to do." },
   { id: "mic", keys: "Ctrl+Alt+M", label: "Mute my microphone", hint: "In every app. A red tag shows next to your buddy while it's muted." },
   { id: "pin", keys: "Ctrl+Alt+T", label: "Keep a window on top", hint: "Handy for a call, a calculator or notes. Press again to let go." },
   { id: "paste", keys: "Ctrl+Alt+V", label: "Paste as plain text", hint: "Without fonts, colours or links." },

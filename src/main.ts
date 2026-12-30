@@ -28,7 +28,9 @@ import { setupInbox } from "./services/inbox";
 import { setupPhone, phoneLinked } from "./services/phone";
 import { GitHubWatch } from "./services/ghwatch";
 import { alertText, type GhAlert } from "./services/github";
-import { devServers, portName, type Listener } from "./services/ports";
+import { devServers, portName, portQuery, type Listener } from "./services/ports";
+import { HELP } from "./shared/help";
+import { isSum, launchIcon, launchRows, launchSub, menuFits, type LaunchFrom, type LaunchRow } from "./shared/launch";
 import { AppUpdateWatch, appName, type AppUpdate } from "./services/appupdates";
 import { lineAt, parseLrc, pickLyrics, searchQuery, type Lyric } from "./services/lyrics";
 import { addHeard, hoursText, hoursAllowed, recentLevel, LOUD_DB, SAFE_DB, EMPTY as HEAR_EMPTY, type HearState, type Warn } from "./services/hearing";
@@ -45,7 +47,7 @@ import { forgetHistory } from "./services/activity";
 import { Brain, type Presence, type SysStats, type Fg, type Media } from "./buddy/brain";
 import { Voice } from "./buddy/voice";
 import { Remember } from "./buddy/memory";
-import { Overlay, PRIO, type MenuModel, type MenuAct } from "./ui/overlay";
+import { Overlay, PRIO, type FindRow, type MenuModel, type MenuAct } from "./ui/overlay";
 import { W, H, CX, GROUND } from "./buddy/rig";
 import { greetWord } from "./shared/shift";
 import { HOTKEYS, keysOf } from "./shared/hotkeys";
@@ -244,13 +246,29 @@ svg.addEventListener("pointerup", (e) => {
 
 svg.addEventListener("contextmenu", (e) => {
   e.preventDefault();
-  menuMore = alertsMore = false; // the menu opens short each time
   // right-click again = close (the pointerdown just before this may already have closed it)
   if (ui.menuOpen || performance.now() - ui.menuClosedAt < 300) { ui.closeMenu(); return; }
   const r = stage.getBoundingClientRect(), sc = r.width / W || 1;
-  ui.openMenu(menuModel, { x: (e.clientX - r.left) / sc, y: (e.clientY - r.top) / sc });
-  quests.mark("menu");
+  openMenu({ x: (e.clientX - r.left) / sc, y: (e.clientY - r.top) / sc });
 });
+function openMenu(at?: { x: number; y: number }) {
+  menuMore = alertsMore = false; // the menu opens short each time
+  found.armed = ""; found.answer = { q: "", text: "" }; found.told.open = "";
+  ui.openMenu(menuModel, at);
+  quests.mark("menu");
+  invoke<[boolean, string | null]>("typed_state").then((t) => {
+    if (!t) return;
+    found.told = { on: t[0], open: t[1] ?? "" };
+    if (t[0] || t[1]) ui.refreshMenu();
+  }).catch(() => {});
+}
+/** The shortcut, or "Answer" on a question he asked about something you typed: the menu, ready to type in. */
+function openAsk() {
+  if (ui.menuOpen) { ui.closeMenu(); return; }
+  if (buddy.hidden) { openPanel("launcher"); return; }
+  openMenu();
+}
+window.addEventListener("open-ask", openAsk);
 document.addEventListener("contextmenu", (e) => e.preventDefault());
 
 /** You waved a bubble away: counts towards muting that kind of suggestion. */
@@ -330,6 +348,7 @@ function menuModel(): MenuModel {
   return {
     title: top.title,
     status: top.status,
+    find: { rows: findRows, typed: findTyped, asks: found.told.open || undefined },
     statusAct: topAct,
     // three tiles, always: the first one follows the focus timer
     tiles: [
@@ -398,6 +417,71 @@ function menuModel(): MenuModel {
       { label: "Hide", icon: "eyeOff", fn: () => invoke("set_buddy_visible", { visible: false }).catch(oops("hide")), tip: "Hide your buddy. The tray icon brings him back" },
     ],
   };
+}
+
+// ------------------------------------------------------------------ the box in the menu
+
+/** What the box goes through. The apps are kept from last time (the panel's Launcher shares the list):
+ *  asking Windows takes a second or two. */
+const found: LaunchFrom & { loading: boolean; appsAt: number } = {
+  pins: [], ports: [], armed: "", answer: { q: "", text: "" }, told: { on: false, open: "" }, loading: false, appsAt: -Infinity,
+  apps: (() => { try { return JSON.parse(localStorage.getItem("deskbud.apps") ?? "[]"); } catch { return []; } })(),
+};
+const loadPorts = () => invoke<Listener[]>("ports_list").then((p) => { found.ports = p; ui.refreshMenu(); }).catch(() => {});
+
+function findTyped(v: string) {
+  found.armed = "";
+  if (!v) { found.loading = false; return; }
+  if (performance.now() - found.appsAt > 10 * 60_000) {
+    found.appsAt = performance.now();
+    invoke<[string, string][]>("installed_apps").then((l) => {
+      if (!l?.length) return;
+      found.apps = l.map(([name, target]) => ({ name, target }));
+      localStorage.setItem("deskbud.apps", JSON.stringify(found.apps));
+      ui.refreshMenu();
+    }).catch(() => {});
+  }
+  if (portQuery(v) || /^ports?$/i.test(v)) void loadPorts();
+  // its model takes a moment to load: it can while you finish the sentence
+  if (found.told.on && !found.loading && v.split(/\s+/).length >= 3) { found.loading = true; void invoke("typing_soon").catch(() => {}); }
+  if (isSum(v)) invoke<string | null>("work_out", { q: v }).then((t) => { if (t) { found.answer = { q: v, text: t }; ui.refreshMenu(); } }).catch(() => {});
+}
+
+function findRows(v: string, M: MenuModel): FindRow[] {
+  const rows = launchRows(v, { ...found, pins: settings.launcher });
+  // what's in the menu itself, wherever it is in there
+  const flat = (l: MenuAct[]) => l.flatMap((a) => a.expands ? a.more ?? [] : a.collapses ? [] : [a]);
+  const own: (FindRow & { label: string })[] = [
+    ...[...M.tiles, ...flat(M.alerts), ...flat(M.items), ...M.footer].map((a) => ({ icon: a.icon, label: a.label, sub: a.tip ?? a.hint ?? "In his menu", fn: a.fn })),
+    ...M.toggles.map((t) => ({ icon: t.icon, label: t.label, sub: t.on ? "On. Enter turns it off" : "Off. Enter turns it on", fn: t.fn, stays: true })),
+    ...M.seg.options.map((o) => ({ icon: o.icon, label: `${o.label} mode`, sub: o.value === M.seg.value ? "It's on now" : "Enter switches to it", fn: () => { if (o.value !== M.seg.value) void M.seg.pick(o.value); }, stays: true })),
+  ];
+  const mine = portQuery(v) ? [] : menuFits(v, own);
+  const names = new Set(mine.map((r) => r.label.replace(/…$/, "").toLowerCase()));
+  const rest = rows.filter((r) => r.kind !== "tool" || !names.has(r.name.toLowerCase())).map((r) => ({ k: r.kind, row: { icon: launchIcon(r), label: r.name, sub: launchSub(r), fn: r.kind === "info" ? undefined : () => runFound(r), stays: r.kind === "port" } as FindRow }));
+  // a sum, a whole sentence and the answer to his question come before the menu's entries; everything else after
+  const at = rest.findIndex((r) => r.k !== "sum" && !(r.k === "ask" && (found.told.open || v.split(/\s+/).length >= 3)));
+  const n = at < 0 ? rest.length : at;
+  return [...rest.slice(0, n).map((r) => r.row), ...mine, ...rest.slice(n).map((r) => r.row)];
+}
+
+function runFound(it: LaunchRow) {
+  const sorry = (e: unknown) => ui.say(escHtml(String(e)), { ms: 3500 });
+  if (it.kind === "tool") {
+    const t = HELP.find((h) => h.id === it.id)?.try;
+    return t && "act" in t ? helpTry(t.act) : openPanel(t && "tab" in t ? t.tab : "help");
+  }
+  if (it.kind === "port" && it.l) {
+    const l = it.l, key = `${l.pid}:${l.port}`;
+    if (found.armed !== key) { found.armed = key; return; } // stopping takes a second Enter (or click)
+    found.armed = "";
+    invoke<string>("port_stop", { pid: l.pid, port: l.port }).then((t) => ui.say(escHtml(t), { ms: 3000 }), sorry).finally(loadPorts);
+    return;
+  }
+  if (it.kind === "askoff") return openPanel("settings:ai");
+  if (it.kind === "ask") return void invoke("typed_order", { text: it.name }).catch(sorry);
+  if (it.kind === "sum") return void invoke<boolean>("clip_set", { text: it.name }).then((ok) => ok ? ui.say("Copied! 📋", { ms: 2000 }) : sorry("Couldn't copy it"), sorry);
+  void invoke<boolean>("shell_open", { target: it.open ?? it.target }).catch(() => false).then((ok) => { if (!ok) sorry("Couldn't open that"); });
 }
 
 /** Under the tiles: start a round of any common length in one click (it becomes the Focus tile's
@@ -480,7 +564,6 @@ function menuItems(panel: (tab: string) => () => void, oops: (what: string) => (
     ["studio", { label: "Capture Studio…", icon: "camera", fn: () => invoke("open_studio", { id: null }).catch(oops("open Capture Studio")), tip: "Your last snips. Put one on a nice background, or cover what's private before you share it" }],
     ...(phoneLinked() ? [["phone", { label: "Phone…", icon: "phone", fn: panel("phone"), tip: "Send text, links and files to your phone, and see what came from it" }]] as [MenuItemId, MenuAct][] : []),
     ["clipboard", { label: "Clipboard…", icon: "clipboard", fn: panel("clipboard"), tip: `Your last 30 copies.${settings.plainPaste ? ` ${keysOf("paste")} pastes as plain text` : ""}` }],
-    ["launcher", { label: "Launcher…", icon: "rocket", fn: panel("launcher"), tip: `Open apps, folders and sites.${settings.launcherHotkey ? ` ${keysOf("launcher")} from anywhere` : ""}` }],
     ["reminders", { label: "Reminders…", icon: "clock", fn: panel("reminders"), tip: "Water, stretch and eye breaks, and meeting countdowns" }],
     ["day", { label: "My day…", icon: "comic", fn: panel("day"), tip: "Your day as a comic, standup notes and the weekly report" }],
     ...(settings.place ? [["place", { label: "Hold my place…", icon: "bookmark", fn: () => brain.askPlace(), tip: "Someone needs you? Leave yourself a line, and I'll bring you back here" }]] as [MenuItemId, MenuAct][] : []),
@@ -1192,6 +1275,7 @@ async function boot() {
   await soon(brain.calendar.start(), "calendar");
   // Microphone: its hotkey (Rust) or the menu switch toggles it; a poll catches changes made elsewhere.
   await listen<{ on?: boolean; title?: string; error?: string }>("pin-window", (e) => onPinWindow(e.payload));
+  await listen("launcher-key", openAsk);
   // the hotkey to his bubble: what's on screen, then what's waiting, then the last thing he said
   await listen("answer-key", () => {
     if (ui.menuOpen) return;

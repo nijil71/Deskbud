@@ -10,6 +10,7 @@ w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => (cmd === "menu_
 const { Buddy } = await import("../buddy/buddy");
 const { registerCore } = await import("../buddy/anims/core");
 const { Overlay } = await import("../ui/overlay");
+const { launchIcon, launchRows, launchSub, menuFits } = await import("../shared/launch");
 await import("../style.css");
 
 const b = new Buddy(document.getElementById("stage")!);
@@ -19,13 +20,18 @@ const ui = new Overlay(document.getElementById("stage")!, b);
 b.start();
 
 // a model shaped like main.ts menuModel(), with state the checks can flip
-const st = { more: false, focus: false, keep: true, shh: false, mode: "work", alerts: true, clicked: "" };
+const st = { more: false, focus: false, keep: true, shh: false, mode: "work", alerts: true, clicked: "", typed: "", asks: "" };
 const hit = (label: string) => () => { st.clicked = label; };
 w.st = st;
 /** like main.ts menuAlerts(): more than three, and the rest wait behind "n more" */
 const fold = (l: any[]) => st.more || l.length <= 3 ? l : [...l.slice(0, 2), { label: `${l.length - 2} more`, icon: "dots", expands: true, tip: "The rest", more: l.slice(2), fn: () => { st.more = true; ui.refreshMenu(); } }];
 const quiet = (hour: boolean) => () => { st.shh = hour; if (!hour) st.mode = "quiet"; else if (st.mode === "quiet") st.mode = "work"; ui.refreshMenu(); };
 w.model = () => ({
+  find: { typed: (v: string) => { st.typed = v; }, asks: st.asks || undefined, rows: (v: string, M: any) => [
+    ...menuFits(v, [...M.tiles, ...M.items, ...M.footer].filter((a: any) => !a.expands).map((a: any) => ({ icon: a.icon, label: a.label, sub: a.tip ?? "In his menu", fn: a.fn }))),
+    ...launchRows(v, { pins: [{ name: "Downloads", target: "shell:Downloads" }], apps: [{ name: "Google Chrome", target: "chrome" }, { name: "Notepad", target: "notepad" }, { name: "Word", target: "word" }], ports: [], armed: "", answer: { q: "12% of 80", text: "9.6" }, told: { on: true, open: "" } })
+      .map((r) => ({ icon: launchIcon(r), label: r.name, sub: launchSub(r), fn: hit(`${r.kind}: ${r.name}`) })),
+  ] },
   title: "Good morning",
   status: st.focus ? "Focus on · 18:42" : "Keeping you green",
   statusAct: st.focus ? { label: "Stop", icon: "stop", fn: hit("Stop") } : undefined,
@@ -46,7 +52,6 @@ w.model = () => ({
     { label: "Copy text…", icon: "copy", fn: hit("Copy text"), tip: "Snip an area and its text goes to your clipboard" },
     { label: "Pin a snip…", icon: "monitor", fn: hit("Pin"), tip: "Keep a snip on top" },
     { label: "Clipboard…", icon: "clipboard", fn: hit("Clipboard"), tip: "Last 30 copies" },
-    { label: "Launcher…", icon: "rocket", fn: hit("Launcher"), tip: "Open anything" },
     { label: "Reminders…", icon: "clock", fn: hit("Reminders"), tip: "Breaks and meetings" },
     { label: "My day…", icon: "comic", fn: hit("My day"), tip: "Comic and standup" },
     { label: "Weather", icon: "cloud", fn: hit("Weather"), tip: "Weather" },

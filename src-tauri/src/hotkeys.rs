@@ -261,6 +261,8 @@ pub fn start(app: AppHandle) {
 fn pressed(app: &AppHandle, id: &str) {
     let a = app.clone();
     match id {
+        // the box in his menu, or the panel's Launcher while he's hidden
+        "launcher" if app.state::<std::sync::Arc<crate::Shared>>().visible.load(Ordering::Relaxed) => drop(app.emit_to("main", "launcher-key", ())),
         "launcher" => drop(app.run_on_main_thread(move || crate::open_panel_inner(&a, "launcher"))),
         "answer" => drop(app.emit_to("main", "answer-key", ())),
         "pin" => drop(app.run_on_main_thread(move || crate::toggle_pin_foreground(&a))),

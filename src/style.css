@@ -161,6 +161,24 @@ html, body {
 .menu button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
 .menu .i { width: 15px; height: 15px; flex: none; color: var(--ui-muted); }
 
+/* the box at the top, and what fits what you type (it takes the menu's place, at the same height) */
+.menu .m-body { display: flex; flex-direction: column; gap: inherit; }
+.menu .m-body[hidden] { display: none; }
+.menu .mfq { font-size: var(--fs-3); font-weight: 600; line-height: 1.35; padding: 0 4px; overflow-wrap: anywhere; max-height: 4.1em; overflow: hidden; }
+.menu .mfind { display: flex; align-items: center; gap: 8px; flex: none; height: 38px; box-sizing: border-box; padding: 0 11px; border-radius: 11px; background: var(--m-soft); box-shadow: inset 0 0 0 1px var(--m-line); cursor: text; }
+.menu .mfind:focus-within { background: var(--ui-bg); box-shadow: inset 0 0 0 1.5px var(--ui-ink); }
+.menu .mfind input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; padding: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; font-weight: 500; user-select: text; -webkit-user-select: text; }
+.menu .mfind input::placeholder { color: var(--ui-muted); opacity: 1; }
+.menu .mfound { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; flex: none; display: flex; flex-direction: column; gap: 1px; }
+.menu .mr { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 9px; cursor: pointer; flex: none; min-height: 42px; box-sizing: border-box; }
+.menu .mr:hover { background: var(--m-soft); }
+.menu .mr.sel { background: var(--m-hover); }
+.menu .mr.sel .i { color: var(--ui-ink); }
+.menu .mr-info { cursor: default; }
+.menu .mr-t { min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.menu .mr-t b { font-size: var(--fs-3); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu .mr-t small { font-size: var(--fs-2); font-weight: 500; color: var(--ui-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 /* header */
 .menu .mh { display: flex; align-items: center; gap: 6px; padding: 2px 2px 2px 4px; height: 36px; box-sizing: border-box; flex: none; } /* fixed: the Stop button mustn't move the menu */
 .menu .mh-t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }

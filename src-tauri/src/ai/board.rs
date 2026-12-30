@@ -394,6 +394,13 @@ pub fn whereabouts(hwnd: isize, words: &str) -> Option<(Rect, String)> {
     meant(&v, words).map(|(i, _)| (v[i].rect, v[i].name.clone()))
 }
 
+/// The name of the one in view that has these words in it. Nothing is opened to look for it.
+pub fn in_view(hwnd: isize, words: &str) -> Option<String> {
+    let v = view(hwnd).ok()?;
+    let usable: Vec<&Item> = v.iter().filter(|i| i.usable() && !i.password).collect();
+    super::point::best(&usable.iter().map(|i| (i.kind, i.name.as_str())).collect::<Vec<_>>(), &super::point::telling(words)).map(|k| usable[k].name.clone())
+}
+
 /// The one these words mean: in view, or behind a menu he has seen open before (then it's opened first).
 /// true: that's surely the one.
 pub fn find(hwnd: isize, exe: &str, words: &str) -> Option<(Vec<Item>, usize, bool)> {

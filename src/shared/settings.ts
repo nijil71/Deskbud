@@ -2,7 +2,7 @@
 import { HOTKEY_DEFAULTS, useHotkeys } from "./hotkeys.ts";
 import type { NewsCfg } from "../services/news";
 import { GUARD_DEFAULTS } from "../services/guard.ts";
-import { MENU_DEFAULTS, MENU_FIRST_DEFAULTS } from "./menu.ts";
+import { MENU_DEFAULTS, shorterMenu, MENU_FIRST_DEFAULTS } from "./menu.ts";
 import type { NoiseKind } from "../services/noise.ts";
 import type { WaitSound } from "../services/waitsound.ts";
 import { SNIPPET_DEFAULTS, type Snippet } from "../services/snippets.ts";
@@ -286,6 +286,7 @@ export function migrate(v: Settings, raw: any): Settings {
   else v.skin = v.skin.trim().toLowerCase();
   if (typeof v.character !== "string" || !v.character.trim()) v.character = BUILTIN_CHARACTER;
   else v.character = v.character.trim().toLowerCase();
+  shorterMenu(v);
   v.look = normalizeLook(v.look);
   v.focusFace = normalizeFocusFace(v.focusFace);
   v.focusDialTheme = normalizeFocusDialTheme(v.focusDialTheme);

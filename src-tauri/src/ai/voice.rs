@@ -663,7 +663,7 @@ fn lost(text: &str, huh: &str) -> End {
     }
     let q = format!("search google for {}", text.trim_end_matches(['.', '?', '!']));
     let first = text.to_string();
-    let end = ask("I'm not sure what you mean. Can you tell me a bit more?", vec![
+    let end = ask("I'm not sure what you mean. Tell me a bit more, like which file or app it's about?", vec![
         ("Tell you more".into(), Box::new(move || {
             let q = super::mind::MORE;
             then(ask_for(q, Wait::Fill(Box::new(move |more| match super::mind::answer_to(&first, &more, q) {
@@ -1037,8 +1037,9 @@ fn answer(h: &Heard) -> End {
             return run_steps(h.steps.clone(), Vec::new(), 0);
         }
         if least >= NEARLY {
-            if let Some(q) = asking(&h.steps) {
-                let (steps, text, gen) = (h.steps.clone(), h.text.clone(), h.gen);
+            let mut steps = h.steps.clone();
+            if let Some(q) = real_button(&mut steps, &h.text).and_then(|_| asking(&steps)) {
+                let (text, gen) = (h.text.clone(), h.gen);
                 return ask(&q, vec![
                     ("Yes".into(), Box::new(move || then(run_steps(steps, Vec::new(), 0)))),
                     // then it was something else: the big model works it out
@@ -1055,6 +1056,17 @@ fn answer(h: &Heard) -> End {
                 return ask(&format!("Click “{name}”?"), vec![("Yes".into(), Box::new(move || then(on_screen(&screen::Act::Click(n), &f, true)))), ("No".into(), Box::new(|| "OK, I left it.".into()))]);
             }
             return on_screen(&screen::Act::Click(name), &f, false);
+        }
+    }
+    // "make it a pdf", and nobody knew how: a button in front of you may be for that. He only ever asks
+    if minded && !all_known && by_hand() && may_be_a_button(&h.text) {
+        if let Some((f, name)) = screen::front().filter(|f| !f.remote).and_then(|f| point::nearest(&f, bare(&h.text).trim_end_matches(['.', '!'])).map(|n| (f, n))) {
+            if called_off() {
+                return End::Off;
+            }
+            log("voice: nobody knew, but a button may do it: he asks");
+            let n = name.clone();
+            return ask(&format!("Click “{name}”?"), vec![("Yes".into(), Box::new(move || then(on_screen(&screen::Act::Click(n), &f, true)))), ("No".into(), Box::new(|| "OK, I left it.".into()))]);
         }
     }
     // a few words that aren't an order or a question ("up and crown"): heard wrong. The model can't
@@ -1083,9 +1095,16 @@ fn answer(h: &Heard) -> End {
                 if small {
                     return run_steps(h.steps.clone(), Vec::new(), 0);
                 }
+                if by_hand() && no_idea(&h.text, MIND_BLANK.get()) {
+                    return lost(&h.text, "");
+                }
                 return later(h.text.clone(), h.gen, !MIND_KNEW.get());
             }
             None if i == 0 && small => return run_steps(h.steps.clone(), Vec::new(), 0),
+            None if i == 0 && minded && by_hand() && !MIND_KNEW.get() && no_idea(&h.text, MIND_BLANK.get()) => {
+                log("voice: nothing he can do with that: he asks");
+                return lost(&h.text, "");
+            }
             // (what came before it is done already)
             None => return later(if i == 0 { h.text.clone() } else { parts[i..].join(" and ") }, h.gen, !MIND_KNEW.get()),
         }
@@ -1103,6 +1122,8 @@ const MIND_SURE: f32 = 0.8;
 thread_local! {
     /// Deskbud Mind made sense of what's being answered now, even if it leaves the doing to others.
     static MIND_KNEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// It read what you typed and had nothing to do for it, only something to say that wasn't true or no use.
+    static MIND_BLANK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// "put flight in the search box" → "search": the box you named, at the end of what you said.
@@ -1123,6 +1144,7 @@ fn knew(sure: f32, act: &str) -> bool {
 /// nearly sure of is asked, and None leaves the rest to the order model, the rules and the big model.
 fn mind_turn(h: &Heard) -> Option<End> {
     MIND_KNEW.set(false);
+    MIND_BLANK.set(false);
     // it only knows the names of what's open: this takes eyes (agent::by_voice)
     if agent::told_to_look(&h.text) && super::aicfg::has(super::aicfg::Feature::Phone) {
         return None;
@@ -1143,6 +1165,7 @@ fn mind_turn(h: &Heard) -> Option<End> {
             return Some(End::Off);
         }
     }
+    MIND_BLANK.set(super::mind::parse(&r.lines[0]).0 == "say");
     let r = Some(r).filter(super::mind::worth_asking)?;
     log(&format!("voice: Deskbud Mind read it in {} ms, {:.0}% sure", r.took.as_millis(), r.sure * 100.0));
     agent::keep_words(&format!("  mind ({:.0}%): {}", r.sure * 100.0, r.lines.join(" / ")));
@@ -1236,9 +1259,10 @@ fn mind_turn(h: &Heard) -> Option<End> {
             _ => None,
         };
     }
+    let ask_first = real_button(&mut steps, &h.text)?;
     show(json!({ "ev": "heard", "text": h.text }));
     long::begin(&h.text);
-    if !steps.iter().any(long::risky_click) && steps.iter().all(|s| r.sure >= if tasks::harmless(s) { NEARLY } else { MIND_SURE }) {
+    if !ask_first && !steps.iter().any(long::risky_click) && steps.iter().all(|s| r.sure >= if tasks::harmless(s) { NEARLY } else { MIND_SURE }) {
         log(&format!("voice: Deskbud Mind does it, {} step(s)", steps.len()));
         return Some(run_steps(steps, Vec::new(), 0));
     }
@@ -1458,6 +1482,73 @@ fn answers(w: &Wait, h: &Heard) -> bool {
         Wait::Query(_) => ["web", "play", "search", "open", "find", "type"].contains(&i),
         Wait::Pick(_) => i == "pick" || h.text.split_whitespace().count() <= 3,
         _ => true,
+    }
+}
+/// A short order about what's in front of you ("make it a pdf", "clean this up"), not a question.
+fn may_be_a_button(text: &str) -> bool {
+    let p = plain(text);
+    let mut w = p.split(' ');
+    (2..=8).contains(&p.split(' ').count()) && w.any(|x| ["it", "this", "that", "these", "here"].contains(&x)) && !agent::is_question(text)
+}
+/// Nobody knew what to do with this order, so the bigger model wouldn't either: it always picks something
+/// ("clean this up a bit" got the battery and the open windows). `blank`: Deskbud Mind had nothing for it.
+/// A question, something to look for, or a remark ("I'm so tired today") does go on to it.
+fn no_idea(text: &str, blank: bool) -> bool {
+    let p = plain(text);
+    let first = p.split(' ').next().unwrap_or("");
+    let remark = ["i", "im", "ive", "id", "ill", "we", "were", "you", "youre", "my", "our", "your", "the", "a", "an", "it", "its", "he", "she", "they", "that", "thats", "this", "there", "theres", "so", "well", "no", "yes", "not", "just", "today"].contains(&first);
+    !p.is_empty() && !remark && !looks_for(&p) && !agent::is_question(text) && (blank || may_be_a_button(text))
+}
+/// Looking for a file. ("put it where it belongs" isn't; "where's that report" is)
+fn looks_for(plain: &str) -> bool {
+    plain.starts_with("where ") || plain.split(' ').any(|w| ["open", "find", "show", "wheres", "which", "get", "look", "search", "pull", "bring", "send", "file", "files", "document", "documents", "doc", "photo", "photos", "picture", "pictures", "folder"].contains(&w))
+}
+/// The button a click is about, when he worked that out himself.
+#[derive(Debug, PartialEq)]
+enum Button {
+    /// you named it: it's looked for and pressed as before
+    Yours,
+    /// you didn't: by its real name, and only after a yes
+    His(String),
+    /// nothing in front of you is for that
+    Nowhere,
+}
+/// `named`: its name is in what you said. `whole`: that's all you said ("make it a pdf" is no name).
+/// `there`: what it's really called. `near`: the one that does it (Deskbud Mind looks, 1 to 2 s).
+fn button(named: bool, whole: bool, there: Option<String>, near: impl FnOnce() -> Option<String>) -> Button {
+    match there {
+        Some(_) if named => Button::Yours,
+        Some(l) => Button::His(l),
+        None => match near() {
+            Some(l) => Button::His(l),
+            // (words he can only read off the screen: `screen::click` does that)
+            None if named && !whole => Button::Yours,
+            None => Button::Nowhere,
+        },
+    }
+}
+/// "Put it where it belongs" isn't an order to press Sent, however sure Deskbud Mind is, and "Click make it a
+/// pdf?" is no question. One click on its own gets the button's real name. true: he has to ask first.
+/// None: there's no such button. (In a longer task he finds his own way: long.rs asks before what costs.)
+fn real_button(steps: &mut [Step], said: &str) -> Option<bool> {
+    let [s] = steps else { return Some(false) };
+    if s.intent != "click" || screen::claims(&bare(said)) {
+        return Some(false);
+    }
+    let Some(f) = screen::front().filter(|f| !f.remote) else { return Some(false) };
+    let q = s.slot("q").to_string();
+    let there = if q.is_empty() { None } else { super::doer::ui::named(f.hwnd, &q).and_then(super::doer::ui::mark_label).or_else(|| super::board::in_view(f.hwnd, &q)) };
+    let whole = plain(&q).split(' ').count() > 2 && plain(said).ends_with(&plain(&q));
+    match button(agent::names_it(said, &q), whole, there.filter(|l| !l.trim().is_empty()), || point::nearest(&f, if q.is_empty() { said } else { &q })) {
+        Button::Yours => Some(false),
+        Button::His(l) => {
+            let l = l.lines().next().unwrap_or_default().trim().to_string();
+            log("voice: a button you didn't name: he asks");
+            s.slots.retain(|x| x.0 != "q");
+            s.slots.push(("q".into(), l));
+            Some(true)
+        }
+        Button::Nowhere => None,
     }
 }
 /// The question in front of it, or None: he wouldn't know how to put it.
@@ -2585,11 +2676,37 @@ fn out_of_nowhere(q: &str, text: &str) -> bool {
     let Some((name, ext)) = name.rsplit_once('.').filter(|x| (2..=5).contains(&x.1.chars().count()) && !x.1.contains(' ')) else { return false };
     let (name, text) = (plain(name), plain(text));
     let end = |w: &str| w.trim_end_matches('s').to_string();
-    !text.split(' ').filter(|w| w.chars().count() > 2 || w.chars().all(|c| c.is_ascii_digit())).any(|w| name.contains(&end(w)) || end(w) == ext.to_lowercase())
+    !text.split(' ').filter(|w| w.chars().count() > 2 || w.chars().all(|c| c.is_ascii_digit())).any(|w| name.contains(&end(w)) || end(w) == ext.to_lowercase() && looks_for(&text))
+}
+/// A reply that gives you nothing: your own words back ("Did you mean “clean this up a bit”?"), a question
+/// with nothing in it ("What should I do?"), or the music when you said nothing about sound.
+fn says_nothing(reply: &str, text: &str) -> bool {
+    let q = reply.split_once("”. ").map_or(reply, |x| x.1).trim();
+    if !q.ends_with('?') {
+        return false;
+    }
+    let (said, asks) = (plain(text), plain(q));
+    let has = |t: &str, any: &[&str]| t.split(' ').any(|w| any.contains(&w));
+    if q.split_once('“').and_then(|x| x.1.split_once('”')).is_some_and(|x| plain(x.0) == said) {
+        return true;
+    }
+    const NOTHING: [&str; 38] = ["what", "should", "i", "do", "would", "you", "like", "me", "to", "can", "could", "tell", "a", "bit", "more", "about", "it", "that", "this", "with", "want", "need", "is", "the", "how", "help", "please", "mean", "exactly", "for", "your", "task", "be", "done", "did", "in", "sure", "which"];
+    if asks.split(' ').all(|w| NOTHING.contains(&w)) {
+        return true;
+    }
+    const SOUND: [&str; 34] = ["play", "playing", "pause", "resume", "music", "song", "songs", "track", "tune", "video", "movie", "podcast", "sound", "sounds", "audio", "volume", "loud", "louder", "quiet", "quieter", "noise", "noisy", "silence", "mute", "unmute", "skip", "next", "previous", "back", "hear", "listen", "shut", "spotify", "youtube"];
+    ["play or pause what", "skip to the next track", "go back a track", "mute or unmute the sound", "turn the volume"].iter().any(|m| asks.starts_with(m)) && !has(&said, &SOUND)
+}
+/// "Which one should I open?" over files that have nothing to do with what you typed, when it wasn't a file you wanted.
+fn wrong_files<'a>(mut names: impl Iterator<Item = &'a str>, text: &str) -> bool {
+    !looks_for(&plain(text)) && names.all(|n| out_of_nowhere(&format!("Open {n}?"), text))
 }
 /// What the model made of it.
 fn came(v: Voiced, text: &str) -> End {
     match v {
+        Voiced::Say(t) if by_hand() && says_nothing(&t, text) => lost(text, ""),
+        Voiced::Check(q, _) if by_hand() && says_nothing(&q, text) => lost(text, ""),
+        Voiced::Pick(q, v) if by_hand() && q.starts_with("Which one should I open") && wrong_files(v.iter().map(|x| x.0.as_str()), text) => lost(text, ""),
         // his own words back: it doesn't know. The web does
         Voiced::Say(t) if plain(&t) == plain(text) => {
             let web = voicecmd::parse(text, &voicecmd::ctx(None)).filter(|_| agent::is_question(text));
@@ -2798,6 +2915,49 @@ mod tests {
             };
             println!("TALK {}\t{first} + {} ms\t{}\t{what}", v[0], t.elapsed().as_millis() - first, v[2]);
         }
+    }
+
+    #[test]
+    fn a_reply_that_says_nothing() {
+        // (all of these were real answers)
+        assert!(says_nothing("What should I do?", "make it a pdf"));
+        assert!(says_nothing("I heard “clean this up a bit”. Did you mean “clean this up a bit”?", "clean this up a bit"));
+        assert!(says_nothing("I heard “finish the report i started”. Play or pause what's on?", "finish the report i started"));
+        assert!(says_nothing("Can you tell me a bit more about what you need?", "sort it"));
+        assert!(!says_nothing("Play or pause what's on?", "stop the music") && !says_nothing("Turn the volume down?", "it's too loud in here"));
+        assert!(!says_nothing("Set the brightness to 40%?", "make it easier on my eyes") && !says_nothing("Which folder should the photos go in?", "put them away"));
+        assert!(!says_nothing("Did you mean “close this window”?", "get rid of this") && !says_nothing("It's ten past four.", "what time is it"));
+        // "make it a pdf" isn't asking for one of your PDFs
+        assert!(out_of_nowhere("Open CrystalReport.pdf?", "make it a pdf") && !out_of_nowhere("Open Scan 12.pdf?", "get me the pdf"));
+        // the bigger model isn't asked to guess
+        assert!(no_idea("clean this up a bit", false) && no_idea("finish the report i started", true) && no_idea("put it where it belongs", true));
+        assert!(!no_idea("i'm so tired today", true) && !no_idea("what is this", true) && !no_idea("find my lease", true) && !no_idea("finish the report i started", false) && !no_idea("", true));
+        let v = ["report.test.ts", "reporting.py"];
+        assert!(wrong_files(v.into_iter(), "put it where it belongs"));
+        assert!(!wrong_files(v.into_iter(), "finish the report") && !wrong_files(v.into_iter(), "open that thing from monday") && !wrong_files(v.into_iter(), "where is that thing"));
+        crate::odd::each("says_nothing", &|t: &str| { let _ = (says_nothing(t, t), says_nothing(&format!("Did you mean “{t}”?"), t), wrong_files([t].into_iter(), t)); });
+    }
+
+    #[test]
+    fn a_button_you_did_not_name() {
+        let l = |t: &str| Some(t.to_string());
+        let no = || -> Option<String> { panic!("no need to look") };
+        // "press save": there it is
+        assert_eq!(button(true, false, l("Save (Ctrl+S)"), no), Button::Yours);
+        // "put it where it belongs" → Sent; "make it a pdf" → Save as PDF
+        assert_eq!(button(false, false, l("Sent"), no), Button::His("Sent".into()));
+        assert_eq!(button(true, true, None, || l("Export")), Button::His("Export".into()));
+        // nothing for that: never "Click make it a pdf?"
+        assert_eq!(button(true, true, None, || None), Button::Nowhere);
+        assert_eq!(button(false, false, None, || None), Button::Nowhere);
+        // named, but only written on the screen
+        assert_eq!(button(true, false, None, || None), Button::Yours);
+        assert!(may_be_a_button("make it a pdf") && may_be_a_button("clean this up a bit"));
+        assert!(!may_be_a_button("what is this") && !may_be_a_button("play some jazz") && !may_be_a_button("this"));
+        // (an order to click goes on as it was, and so does a longer task)
+        let click = |q: &str| Step { said: String::new(), intent: "click".into(), slots: vec![("q".into(), q.into())], sure: 0.95 };
+        assert_eq!(real_button(&mut [click("Export")], "press export"), Some(false));
+        assert_eq!(real_button(&mut [click("Reserve"), click("Next")], "book it for four"), Some(false));
     }
 
     #[test]

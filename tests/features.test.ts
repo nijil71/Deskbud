@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isVideoLink } from "../src/shared/links.ts";
 import { ClaudeWatcher, WaitAlarm, WAIT_SOUND_AFTER, DONE_SHOW_MS, fmtDur, countLabel, type ClaudeEvent } from "../src/services/claude.ts";
-import { MENU_ITEMS, MENU_DEFAULTS, menuShows, menuPlace, splitMenu } from "../src/shared/menu.ts";
+import { MENU_ITEMS, MENU_DEFAULTS, MENU_FIRST_DEFAULTS, menuShows, menuPlace, shorterMenu, splitMenu } from "../src/shared/menu.ts";
+import { isSum, launchRows, menuFits } from "../src/shared/launch.ts";
 import { HOTKEYS, comboFrom, useHotkeys, withKeys } from "../src/shared/hotkeys.ts";
 import { topLine, type TopInput } from "../src/ui/topline.ts";
 
@@ -84,6 +85,41 @@ test("menu: entries go in the menu, under More, or off; a lone leftover doesn't 
   const at = (p: Record<string, "menu" | "more" | "off">) => splitMenu(Object.keys(p), (k) => p[k]);
   assert.deepEqual(at({ a: "more", b: "menu", c: "off", d: "more" }), { first: ["b"], rest: ["a", "d"] });
   assert.deepEqual(at({ a: "more", b: "menu", c: "off" }), { first: ["b", "a"], rest: [] });
+});
+
+test("menu: one you never rearranged gets shorter, one you did stays yours", () => {
+  const before = { ports: true, copytext: true, phone: true, launcher: true, day: true, place: true, weather: false };
+  const usual: any = { menu: { launcher: true, weather: true }, menuFirst: { ...before } };
+  shorterMenu(usual);
+  assert.deepEqual(usual.menuFirst, MENU_FIRST_DEFAULTS);
+  assert.deepEqual(usual.menu, { weather: true });
+  const own: any = { menuFirst: { ...before, weather: true } };
+  shorterMenu(own);
+  assert.equal(own.menuFirst.weather && own.menuFirst.phone && own.menuFirst.place, true);
+  assert.equal("launcher" in own.menuFirst, false);
+  const now = structuredClone(own.menuFirst); // and only once
+  shorterMenu(own);
+  assert.deepEqual(own.menuFirst, now);
+  shorterMenu({});
+});
+
+test("the box in the menu: what fits, and in what order", () => {
+  const from = { pins: [{ name: "Gmail", target: "https://mail.google.com" }], apps: [{ name: "Google Chrome", target: "chrome" }, { name: "Notepad", target: "notepad" }], ports: [], armed: "", answer: { q: "", text: "" }, told: { on: true, open: "" } };
+  const kinds = (v: string, f: object = {}) => launchRows(v, { ...from, ...f }).map((r) => r.kind);
+  assert.equal(launchRows("chrome", from)[0].name, "Google Chrome");
+  assert.equal(kinds("merge the last two pdfs")[0], "ask");
+  assert.equal(kinds("merge the last two pdfs", { told: { on: false, open: "" } }).includes("askoff"), true);
+  assert.equal(kinds("12*7", { answer: { q: "12*7", text: "84" } })[0], "sum");
+  assert.equal(kinds("gmail", { told: { on: true, open: "Close which?" } })[0], "ask", "his question first");
+  assert.equal(kinds("we").includes("ask"), false, "two letters are the start of a name");
+  assert.equal(kinds("no", { told: { on: true, open: "Close it?" } })[0], "ask");
+  assert.deepEqual(kinds("3000"), ["info", "open"]);
+  const menu = ["Weather", "News", "Copy text…", "Keep Teams green", "Snip"].map((label) => ({ label }));
+  const fits = (v: string) => menuFits(v, menu).map((m) => m.label);
+  assert.deepEqual(fits("teams"), ["Keep Teams green"]);
+  assert.deepEqual(fits("copy text"), ["Copy text…"]);
+  assert.deepEqual(fits("ew"), [], "letters inside a word aren't what you meant");
+  assert.equal(isSum("12% of 80") && !isSum("2026-12-29"), true);
 });
 
 test("durations read nicely", () => {

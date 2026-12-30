@@ -34,6 +34,9 @@ export class Overlay {
   private bubbleBack: HTMLDivElement;
   private bubbleMore: HTMLDivElement;
   menu: HTMLDivElement;
+  private findBox: HTMLDivElement;
+  private find: HTMLInputElement;
+  private findList: HTMLDivElement;
   ring: HTMLDivElement;
   private ringArc: SVGCircleElement;
   private ringText: HTMLDivElement;
@@ -131,6 +134,20 @@ export class Overlay {
       if (el.matches(":focus-visible")) this.tipToward(el.closest<HTMLElement>("[data-tip]"));
     });
     this.menu.addEventListener("keydown", (e) => this.menuKey(e));
+    // one box for the menu's whole life: drawing the menu again never loses what you're typing
+    this.findBox = div("mfind");
+    this.findBox.innerHTML = `${icon("search")}<input type="text" role="combobox" aria-autocomplete="list" aria-controls="mfound" autocomplete="off" spellcheck="false" maxlength="600">`;
+    this.find = this.findBox.querySelector("input")!;
+    this.findBox.addEventListener("click", (e) => { e.stopPropagation(); this.find.focus(); });
+    this.find.addEventListener("input", () => this.findTyped());
+    this.find.addEventListener("keydown", (e) => this.findKey(e));
+    this.findList = div("mfound");
+    this.findList.id = "mfound";
+    this.findList.setAttribute("role", "listbox");
+    this.findList.setAttribute("aria-label", "What fits");
+    this.findList.addEventListener("scroll", () => this.paintFade(this.findList));
+    // (pressing a row mustn't take the keyboard out of the box)
+    this.findList.addEventListener("pointerdown", (e) => e.preventDefault());
     // ways out: Esc, a click anywhere in the window that isn't the menu, or clicking another app
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && this.menuOpen) this.closeMenu(); });
     window.addEventListener("blur", () => { if (this.menuOpen && this.menuFocused) this.closeMenu(false); });
@@ -604,11 +621,12 @@ export class Overlay {
   private cursorRig = { x: -1e9, y: -1e9 };
   /** the menu has the keyboard (so a click in another app closes it, like any menu) */
   private menuFocused = false;
-  private typed = { s: "", at: 0 };
 
   /** Open the menu at `at` (rig px, usually the click point). `build` is re-run by refreshMenu(). */
   openMenu(build: () => MenuModel, at?: { x: number; y: number }) {
     this.build = build;
+    this.find.value = "";
+    this.findSel = 0;
     this.bubbleKeys = false; // the menu has the keyboard now
     const p = this.b.pose;
     this.anchor = at ?? { x: CX + p.x, y: HIP_Y + p.y + NECK + FACE };
@@ -637,17 +655,23 @@ export class Overlay {
     invoke<boolean>("menu_focus", { take: true }).then((ok) => {
       if (!this.menuOpen) return;
       this.menuFocused = !!ok;
-      if (ok) this.focusItem(this.items()[0]);
+      if (!ok) return;
+      if (this.find.isConnected) this.find.focus();
+      else this.focusItem(this.items()[0]);
     }).catch(() => {});
   }
 
   /** Re-render in place (a toggle flipped, settings changed) without moving or re-animating. */
   refreshMenu() {
     if (!this.menuOpen || !this.build) return;
+    // you're typing: only what fits is worked out again
+    if (this.find.value.trim() && this.findList.isConnected) { this.model = this.build(); this.drawFind(); return; }
+    const box = document.activeElement === this.find;
     // keep the keyboard on the same item across the re-render
     const focused = document.activeElement as HTMLElement | null;
     const key = focused && this.menu.contains(focused) ? focused.dataset.key : undefined;
     this.render();
+    if (box) { this.find.focus(); return; }
     // (after Less its own row is gone: More… is where you came from)
     if (key) this.focusItem(this.menu.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
       ?? this.menu.querySelector<HTMLElement>(key.startsWith("alert") ? ".ma-more" : ".ml-more") ?? undefined);
@@ -719,7 +743,12 @@ export class Overlay {
   private menuKey(e: KeyboardEvent) {
     const items = this.items();
     const i = items.indexOf(document.activeElement as HTMLElement);
-    const go = (k: number) => { e.preventDefault(); this.typed.s = ""; this.focusItem(items[(k + items.length) % items.length]); };
+    const go = (k: number) => {
+      e.preventDefault();
+      // the box is one of the stops, between the last item and the first
+      if ((k < 0 || k >= items.length) && this.find.isConnected) return this.find.focus();
+      this.focusItem(items[(k + items.length) % items.length]);
+    };
     switch (e.key) {
       case "ArrowDown": case "ArrowRight": return go(i + 1);
       case "ArrowUp": case "ArrowLeft": return go(i < 0 ? items.length - 1 : i - 1);
@@ -730,18 +759,69 @@ export class Overlay {
         if (i >= 0) { e.preventDefault(); items[i].click(); }
         return;
     }
-    // typeahead: letters jump to the next item starting with them (typing quickly extends the word)
-    if (e.key.length === 1 && /\S/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      const now = performance.now();
-      this.typed = { s: (now - this.typed.at < 700 ? this.typed.s : "") + e.key.toLowerCase(), at: now };
-      const label = (el: HTMLElement) => (el.dataset.label ?? "").toLowerCase();
-      // the same letter again cycles through the items starting with it; different letters spell a word
-      const q = /^(.)\1+$/.test(this.typed.s) ? this.typed.s[0] : this.typed.s; // "ww" = w again
-      const from = q.length > 1 ? i : i + 1; // spelling a word may keep the current item
-      const order = [...items.slice(from), ...items.slice(0, from)];
-      const hit = order.find((el) => label(el).startsWith(q));
-      if (hit) { e.preventDefault(); this.focusItem(hit); }
+    // letters go in the box, wherever you are in the menu (it has the keyboard before the letter lands)
+    if ((e.key.length === 1 && /\S/.test(e.key) || e.key === "Backspace") && !e.ctrlKey && !e.altKey && !e.metaKey && this.find.isConnected) this.find.focus();
+  }
+
+  /** What you type in the box at the top, and which of its rows is picked. */
+  private findRows: FindRow[] = [];
+  private findSel = 0;
+  private model: MenuModel | null = null;
+
+  private findKey(e: KeyboardEvent) {
+    e.stopPropagation(); // the box keeps its keys
+    if (e.isComposing) return;
+    const n = this.findRows.length, items = this.items(), typed = !!this.find.value.trim();
+    const pick = (k: number) => { e.preventDefault(); if (n) { this.findSel = (k + n) % n; this.drawFind(); } };
+    if (e.key === "Escape") { // first what you typed goes, then the menu
+      e.preventDefault();
+      if (!this.find.value) return this.closeMenu();
+      this.find.value = "";
+      return this.findTyped();
     }
+    if (e.key === "ArrowDown" || e.key === "Tab" && !e.shiftKey) { if (typed) return pick(this.findSel + 1); e.preventDefault(); return this.focusItem(items[0]); }
+    if (e.key === "ArrowUp" || e.key === "Tab") { if (typed) return pick(this.findSel - 1); e.preventDefault(); return this.focusItem(items[items.length - 1]); }
+    if (e.key === "Enter") { e.preventDefault(); if (typed) this.runFind(this.findRows[this.findSel]); }
+  }
+
+  private findTyped() {
+    this.findSel = 0;
+    this.hideTip();
+    const v = this.find.value.trim();
+    this.model?.find?.typed(v);
+    if (v) this.drawFind();
+    else if (this.findList.isConnected) this.refreshMenu(); // the menu again, as it is now
+  }
+
+  private runFind(r?: FindRow) {
+    if (!r?.fn) return;
+    if (r.stays) { r.fn(); this.drawFind(); return; }
+    this.closeMenu();
+    r.fn();
+  }
+
+  /** The menu makes way for what fits what you typed. It keeps its size, so nothing jumps while you type. */
+  private drawFind() {
+    const M = this.model, body = this.menu.querySelector<HTMLElement>(".m-body"), v = this.find.value.trim();
+    if (!M?.find || !v || !this.menuOpen) return;
+    const list = this.findList;
+    if (body && !body.hidden) {
+      this.closeSub();
+      this.menu.scrollTop = 0;
+      const room = this.menu.clientHeight - body.offsetTop - parseFloat(getComputedStyle(this.menu).paddingBottom);
+      list.style.height = `${Math.round(Math.max(120, Math.min(body.offsetHeight, room)))}px`;
+      body.hidden = true;
+      this.menu.appendChild(list);
+      list.scrollTop = 0;
+    }
+    this.findRows = M.find.rows(v, M);
+    this.findSel = Math.min(this.findSel, Math.max(0, this.findRows.length - 1));
+    list.innerHTML = this.findRows.map((r, k) => `<div class="mr${k === this.findSel ? " sel" : ""}${r.fn ? "" : " mr-info"}" role="option" id="mr${k}" aria-selected="${k === this.findSel}">${icon(r.icon)}<span class="mr-t"><b>${esc(r.label)}</b><small>${esc(r.sub)}</small></span></div>`).join("");
+    [...list.children].forEach((el, k) => (el as HTMLElement).onclick = (ev) => { ev.stopPropagation(); this.findSel = k; this.runFind(this.findRows[k]); this.find.focus(); });
+    this.find.setAttribute("aria-activedescendant", `mr${this.findSel}`);
+    this.find.setAttribute("aria-expanded", "true");
+    list.children[this.findSel]?.scrollIntoView({ block: "nearest" });
+    this.paintFade(list);
   }
 
   /** Part of the window that's actually on screen and not under the taskbar (rig px). */
@@ -877,8 +957,8 @@ export class Overlay {
   }
 
   private render() {
-    const M = this.build!();
-    const m = this.menu;
+    const M = this.model = this.build!();
+    let m: HTMLElement = this.menu;
     this.closeSub();
     m.innerHTML = "";
     m.setAttribute("role", "menu");
@@ -901,6 +981,17 @@ export class Overlay {
       const e = item("mh-a", head, `${icon(M.statusAct.icon)}<span>${M.statusAct.label}</span>`, M.statusAct.label, "status");
       e.onclick = act(M.statusAct);
     }
+
+    // the box: what you type finds anything, or is something for him to do
+    if (M.find) {
+      if (M.find.asks) { const q = div("mfq", m); q.id = "mfq"; q.textContent = M.find.asks; }
+      this.find.placeholder = M.find.asks ? "Your answer" : "What do you need?";
+      this.find.setAttribute("aria-label", M.find.asks || "What do you need? Find anything, or tell him what to do");
+      this.find.setAttribute("aria-expanded", "false");
+      this.find.removeAttribute("aria-activedescendant");
+      m.appendChild(this.findBox);
+    }
+    m = div("m-body", m);
 
     // big tiles: always three, always in the same place
     const tiles = group("mt", "Quick actions");
@@ -1180,9 +1271,13 @@ export interface MenuAct { label: string; icon: string; fn: () => void; hint?: s
   collapses?: boolean;
   /** hover flyout for a More trigger: the items that wait behind it */
   more?: MenuAct[]; }
+/** What the box in the menu found. No `fn`: it only tells you something. `stays`: the menu stays open. */
+export interface FindRow { icon: string; label: string; sub: string; fn?: () => void; stays?: boolean }
 export interface MenuModel {
   title: string;
   status: string;
+  /** the box you type in: what fits (`rows`), told of every change (`typed`), and his question that's still open (`asks`) */
+  find?: { rows: (v: string, menu: MenuModel) => FindRow[]; typed: (v: string) => void; asks?: string };
   /** the one action that belongs to the status line (e.g. Stop a focus round) */
   statusAct?: MenuAct;
   /** always exactly three, so nothing moves */

@@ -168,7 +168,7 @@ export function init(ctx: object) {
       case "ask": return then("listen", () => say(e.text ?? "", {
         ms: e.ms ?? 22_000,
         // without choices it's a question to answer out loud, or where you typed it
-        buttons: e.typed ? [{ label: "Answer", primary: true, fn: () => void invoke("open_panel", { tab: "launcher" }) }] : e.options?.length ? e.options.map((label, i) => ({ label, primary: i === 0, fn: () => { asking = false; void emit("ears:pick", { i }); } })) : undefined,
+        buttons: e.typed ? [{ label: "Answer", primary: true, fn: () => window.dispatchEvent(new Event("open-ask")) }] : e.options?.length ? e.options.map((label, i) => ({ label, primary: i === 0, fn: () => { asking = false; void emit("ears:pick", { i }); } })) : undefined,
       }));
       case "bye": return then("bye", bye);
       case "act": return then(undefined, () => perform(e.action ?? ""));

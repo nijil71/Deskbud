@@ -1178,7 +1178,7 @@ fn open_now(m: &Value, what: Opens, screen: usize) {
 }
 
 /// A click is on something you named: a guess at another button isn't what you asked for.
-fn names_it(said: &str, q: &str) -> bool {
+pub(super) fn names_it(said: &str, q: &str) -> bool {
     let words = |t: &str| super::callname::plain(t).split(' ').filter(|w| w.len() > 1).map(String::from).collect::<Vec<_>>();
     let s = words(said);
     let q = words(q);
