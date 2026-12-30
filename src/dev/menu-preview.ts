@@ -5,7 +5,8 @@ import "./tauri-stub";
 const w = window as any;
 // the menu asks the host for the keyboard; here the page always has it
 const real = w.__TAURI_INTERNALS__.invoke;
-w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => (cmd === "menu_focus" ? true : real(cmd, args));
+w.keys = []; // who has the keyboard, in order: true = he took it, false = given back
+w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => (cmd === "menu_focus" ? (w.keys.push(args.take), true) : real(cmd, args));
 
 const { Buddy } = await import("../buddy/buddy");
 const { registerCore } = await import("../buddy/anims/core");

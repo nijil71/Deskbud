@@ -304,7 +304,7 @@ export class Overlay {
   private announce(opts: SayOpts) {
     clearTimeout(this.liveTimer);
     if (opts.key === "♪") return; // a song's words, line after line
-    const labels = [...this.bubble.querySelectorAll(".bubble-btns button:not(.bubble-dots), .bubble-rest button")].map((b) => b.textContent?.trim()).filter(Boolean);
+    const labels = [...this.bubble.querySelectorAll(".bubble-btns button:not(.bubble-dots), .bubble-rest button")].map((b) => (b.querySelector("kbd") ? b.textContent?.replace(/^\s*\d/, "") : b.textContent)?.trim()).filter(Boolean);
     const said = this.bubbleText.innerText.trim();
     const more = this.waiting ? ` ${this.waiting} more waiting.` : "";
     this.tell(`${said}${labels.length ? `${/[.!?…]$/.test(said) ? "" : "."} ${labels.join(", ")}. ${keysOf("answer")} to answer.` : ""}${more}`);
@@ -637,7 +637,8 @@ export class Overlay {
         if (!keys) return;
         // his next question is up already: stay with it
         if (this.bubbleVisible && this.sticky) { this.bubbleKeys = true; this.bubble.focus({ preventScroll: true }); }
-        else this.giveKeys();
+        // ("Answer" opened the menu to type in: the keyboard is the menu's now)
+        else if (!this.menuOpen) this.giveKeys();
       };
       (seen.includes(i) ? this.bubbleBtns : this.bubbleRest).appendChild(e);
     }

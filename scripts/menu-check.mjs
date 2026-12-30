@@ -187,6 +187,11 @@ try {
   const on = await layout();
   await shot("menu-focus-running");
   check("always three tiles (focus off and on)", off.tiles === 3 && on.tiles === 3, `${off.tiles} / ${on.tiles}`);
+  // "Answer" pressed with the keyboard opens the menu to type in, and the keyboard stays there
+  await js("window.ui.closeMenu(); window.ui.say('What would you like me to do?', { key: 'voice', prio: 9, ms: 60000, buttons: [{ label: 'Answer', primary: true, fn: window.open }] })"); await wait(500);
+  await js("window.ui.readBubble()"); await wait(150);
+  await js("window.keys.length = 0; document.querySelector('.bubble-btns button').click()"); await wait(400);
+  check("Answer by keyboard leaves the keyboard in the box", (await js("JSON.stringify(window.keys)")) === "[true]" && await inBox(), await js("JSON.stringify(window.keys)"));
   // common tasks are one click from the menu, not a trip to the panel: any usual focus length, and +5 min mid-round
   check("focus lengths are one click away (10, 15, 25, 45, 60 min, Custom)", ["10", "15", "25", "45", "60", "Custom"].every((l) => off.chips.includes(l)), off.chips.join(", "));
   check("a running round offers +5 min and a way to the break", on.chips.includes("+5 min") && on.chips.some((l) => /break/i.test(l)), on.chips.join(", "));
