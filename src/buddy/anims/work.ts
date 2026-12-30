@@ -216,7 +216,7 @@ export function registerWork(b: Buddy) {
 
   b.register("holdNote", (a: { text: string }): Action => ({
     name: "holdNote", dur: 6, fps: "mid", priority: 3,
-    enter(b) { b.say?.(`📝 ${a.text}`, { ms: 6000 }); },
+    enter(b) { b.say?.(a.text, { ms: 6000 }); },
     update(_b, t, _dt, p) {
       p.propR = "paper";
       const k = easeOutBack(seg(t, 0, 0.5));
@@ -228,7 +228,7 @@ export function registerWork(b: Buddy) {
   // ------------------------------------------------------------ system awareness
   b.register("sweaty", (a?: { cpu?: number }): Action => ({
     name: "sweaty", dur: 6, fps: "mid", priority: 2,
-    enter(b) { b.say?.(`Phew, CPU at ${Math.round(a?.cpu ?? 90)}%… 🥵`, { ms: 3200 }); },
+    enter(b) { b.say?.(`Phew, CPU at ${Math.round(a?.cpu ?? 90)}%…`, { ms: 3200 }); },
     update(b, t, dt, p) {
       p.propR = "fan";
       p.aR1 = 70 + Math.sin(t * 16) * 10; p.aR2 = 80;
@@ -243,7 +243,7 @@ export function registerWork(b: Buddy) {
 
   b.register("heavyBox", (a?: { mem?: number; text?: string; label?: string }): Action => ({
     name: "heavyBox", dur: 6, fps: "mid", priority: 2, scene: "box",
-    enter(b) { if (a?.text !== "") b.say?.(a?.text ?? `Memory at ${a?.mem ?? 90}%! This is heavy 📦`, { ms: 3200 }); },
+    enter(b) { if (a?.text !== "") b.say?.(a?.text ?? `Memory at ${a?.mem ?? 90}%! This is heavy`, { ms: 3200 }); },
     update(b, t, dt, p) {
       // the box's label: RAM, or the full drive's letter; never mirrored when he faces left
       const lab = b.rig.svg.querySelector<SVGTextElement>(".box-label");
@@ -258,7 +258,7 @@ export function registerWork(b: Buddy) {
 
   b.register("lowBattery", (a?: { pct?: number }): Action => ({
     name: "lowBattery", dur: 6, fps: "mid", priority: 3,
-    enter(b) { b.say?.(`Battery ${a?.pct ?? 15}%… plug me in? 🔌`, { ms: 4000 }); },
+    enter(b) { b.say?.(`Battery ${a?.pct ?? 15}%… plug me in?`, { ms: 4000 }); },
     update(_b, t, _dt, p) {
       // running down: he droops, nods off, jerks awake, droops again… then holds up the plug, hopefully
       const k = easeInOut(seg(t, 0, 0.8)), plug = env(t, 2.7, 3.0, 5.5, 5.9), ask = env(t, 3.9, 4.1, 4.7, 5.0);
@@ -345,7 +345,7 @@ export function registerWork(b: Buddy) {
         p.rot = -from * 4 * hit; p.head = 5 * hit; p.sy = 1 - 0.03 * hit;
         if (t >= 0.7 && reach > 0.4) p.propR = "paper";
         p.mouth = t > 0.7 ? "smile" : "o";
-        if (once(t, dt, 0.7) && a?.text) b.say?.(`📋 ${a.text}`, { ms: 1800 });
+        if (once(t, dt, 0.7) && a?.text) b.say?.(a.text, { ms: 1800 });
       },
       exit() { paper?.remove(); },
     };

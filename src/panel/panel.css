@@ -340,6 +340,7 @@ input.bad, textarea.bad { border-color: var(--red-ink); }
 .setting .ico .i { width: 18px; height: 18px; }
 .launch .ico { display: inline-flex; justify-content: center; color: var(--muted); }
 .launch .ico .i { width: 18px; height: 18px; }
+.launch .ico img { width: 24px; height: 24px; display: block; }
 .btn .i { width: 14px; height: 14px; margin-right: 3px; vertical-align: -2px; }
 .mini .i { width: 14px; height: 14px; vertical-align: -3px; }
 .chip .i { width: 14px; height: 14px; margin-right: 5px; vertical-align: -2.5px; opacity: .85; }
@@ -850,3 +851,48 @@ button.rt-leg { cursor: pointer; }
   .dust-cv { display: none !important; }
   .rt-seg.on { transform: none; }
 }
+
+/* ---- his window: the pages in plain words down the left, him under them, the page on the right ---- */
+.brand { font-weight: 700; }
+nav button.on, .sj.on { background: transparent; color: var(--ink); font-weight: 800; }
+.tab-pill, .sj-pill { border: 0; border-radius: 9px; background: color-mix(in srgb, var(--ink) 9%, transparent); box-shadow: none; }
+/* the page is the paper: no cards floating on it, a line between its parts */
+.card { background: none; border: 0; border-radius: 0; box-shadow: none; padding: 4px 0 18px; margin: 0; }
+.card + .card { padding-top: 20px; border-top: 1px solid var(--hair-2); }
+.day-cols > .card { padding: 4px 0 20px; border-top: 0; }
+.clips, .launch { background: transparent; border: 0; border-radius: 0; }
+#him { display: none; }
+.sback { flex: none; align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; padding: 7px 10px 7px 6px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+.sback .i { width: 14px; height: 14px; }
+.sback:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+.sback:focus-visible, nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.in-settings > nav { display: none; }
+
+@media (min-width: 641px) {
+  .shell { position: relative; grid-template-columns: 196px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  header { grid-column: 1 / -1; padding: 10px 12px 8px 26px; }
+  nav { grid-area: 2 / 1; flex-direction: column; justify-content: flex-start; gap: 0; padding: 2px 12px 8px 14px; overflow: hidden auto; }
+  nav button { flex: none; display: block; width: 100%; max-width: none; min-height: 33px; padding: 0 12px; border-radius: 9px; color: var(--ink); font-size: var(--fs-4); text-align: left; white-space: nowrap; }
+  nav button:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+  nav button.apart { min-height: 29px; color: var(--muted); font-size: var(--fs-3); }
+  nav button:not(.apart) + .apart { margin-top: 12px; }
+  nav button.apart:hover, nav button.apart.on { color: var(--ink); }
+  main { grid-area: 2 / 2; }
+  main:not(.two) { padding: 4px max(12px, calc((100% - 680px) / 2)) 22px; }
+  main[data-tab="focus"] { padding-top: 34px; }
+  .in-settings > main { grid-column: 1 / -1; }
+  .sset { grid-template-columns: 196px minmax(0, 1fr); }
+  .snav { gap: 6px; padding: 0 12px 8px 14px; }
+  .sj { min-height: 33px; padding: 0 12px; color: var(--ink); font-size: var(--fs-4); }
+  .sbody { padding: 4px 26px 22px 12px; }
+  .sg-h { margin: 0 0 12px; }
+  #him { display: block; position: absolute; left: 0; bottom: 0; width: 196px; height: 260px; pointer-events: none; opacity: 0; transform: translateY(16px); transition: opacity .14s ease-out, transform .14s ease-out; }
+  #him.in { opacity: 1; transform: none; transition: opacity .16s ease-out .06s, transform .24s var(--ease-out) .06s; }
+}
+/* a narrow window: the words go along the top, and he stays on the taskbar */
+@media (max-width: 640px) {
+  nav { justify-content: flex-start; gap: 0; padding: 0 12px 8px; }
+  nav button { flex: none; display: block; max-width: none; padding: 7px 11px; font-size: var(--fs-3); white-space: nowrap; }
+  .sset { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { #him, #him.in { transform: none; transition: opacity .14s; } }

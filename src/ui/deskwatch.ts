@@ -74,7 +74,7 @@ export async function wireDesk(c: Ctx) {
 
   async function zip(paths: string[]) {
     b.play("think", undefined, { force: true }).catch(() => {});
-    ui.say("Zipping… 🗜️", { ms: 30_000, key: "desk-zip" });
+    ui.say("Zipping…", { ms: 30_000, key: "desk-zip" });
     try {
       const out = await invoke<string>("zip_files", { paths });
       b.stop();
@@ -82,7 +82,7 @@ export async function wireDesk(c: Ctx) {
       ui.say(`Zipped into <b>${esc(base(out))}</b>`, { html: true, ms: 8000, key: "desk-zip", buttons: [{ label: "Show it", fn: () => reveal(out) }, { label: "Hold it", fn: () => void shelf.add([{ path: out, dir: false }]) }] });
     } catch (err) {
       b.stop();
-      ui.say(`Couldn't zip that: ${esc(String(err))} 😕`, { ms: 4000, key: "desk-zip" });
+      ui.say(`Couldn't zip that: ${esc(String(err))}`, { ms: 4000, key: "desk-zip" });
     }
   }
 

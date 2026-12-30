@@ -1,10 +1,10 @@
 // "Hey buddy", his side (loaded by main.ts from src/ai/*.main.ts). voice.rs listens and does what you
 // ask; this plays the conversation and says how it went.
-//  • Called, he lights up (buddy/aura.ts) and stays lit for as long as he's listening: the light on
-//    means "talk", the light off means "call me". He stays after each thing he does.
-//  • If what you asked for is something he does himself (dance, the weather), he does it lit up, and
+//  • Called, he gets an outline (buddy/aura.ts) for as long as he's listening: with it he means
+//    "talk", without it "call me". He stays after each thing he does.
+//  • If what you asked for is something he does himself (dance, the weather), he keeps the outline on, and
 //    then he's listening again.
-//  • A sentence typed in the Launcher goes the same way, without the light: nobody is listening.
+//  • A sentence typed in the Launcher goes the same way, without the outline: nobody is listening.
 //  • Right-click → Start listening: the microphone's switch.
 import { keysOf } from "../shared/hotkeys";
 import { invoke } from "@tauri-apps/api/core";
@@ -143,7 +143,7 @@ export function init(ctx: object) {
     }, 120);
   }
 
-  /** Something he does himself. It has the stage; the light stays on. */
+  /** Something he does himself. It has the stage; the outline stays on. */
   function perform(action: string) {
     aside = Date.now() + 20_000;
     if (b.actionName === "voice") b.stop();

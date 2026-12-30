@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - A new right-click menu. It was too much at once, so now it's one short list in plain words: Focus timer, Take a note, Take a screenshot, Copy text from a picture, Don't disturb me, and Reminders, meetings, more. Point at a line and he acts it out, so you see what it is before you pick it. A call, a meeting about to start and whatever waits for you come first. Settings → Right-click menu gives anything else you use a lot a line of its own; lines you had moved up yourself are kept.
+- "Hey buddy" looks like him now: an ink outline while he listens, with little strokes when you speak, instead of a rainbow glow.
+- He sounds like himself: no more pep talk or emoji. His own lines are about what he sees, does and remembers down on your taskbar.
+- What you pinned shows each app's own icon, and says "App", "Folder" or "Settings" instead of the address Windows uses for it.
+- His window has him in it. Page names in plain words instead of a row of icons, and he stands under them and acts out the page you're on. While you use it he leaves the taskbar, and he's back when you're done or something needs him.
+- Shorter explanations in Help and Settings. What he reads, sends or saves is still always said.
+- Capture Studio starts with a plain paper background instead of a coloured glow. A look you chose yourself stays.
 - Type right in his menu. Right-click him, or press Ctrl+Alt+Space anywhere, and type: apps, folders, sites, a sum, everything he can do (also what isn't in the menu), or a whole sentence for him to do. No panel in between. Pinned apps are still in the panel's Launcher tab.
 - Talk to him, not only at him. "Hey buddy, what time is it, because I have a lot to do today…" gets the time and how much of the day is left, not a call or a reminder. "I just got the job" or "why is the sky blue" gets a short answer. Typed in the Launcher too. The time, day and battery always come from Windows, and orders work as before.
 - His bubble shows what's waiting behind it: the edges of the others, and how many. It glides to its new size when what's in it changes, and Allow or Deny folds it into one line that says what you chose ("Allowed: npm run build"). With the keyboard in it (Ctrl+Alt+J), 1, 2, 3 pick an answer to Claude's question. Allow and Deny have no number: that stays a choice you make on purpose.

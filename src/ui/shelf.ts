@@ -208,7 +208,7 @@ export class Shelf {
           return;
         }
         if (row.dataset.i === "all") return;
-        invoke<boolean>("shell_open", { target: pick()[0] }).then((ok) => { if (!ok) this.ui.say("Couldn't open that 😕", { ms: 2500 }); });
+        invoke<boolean>("shell_open", { target: pick()[0] }).then((ok) => { if (!ok) this.ui.say("Couldn't open that", { ms: 2500 }); });
       });
     });
   }
@@ -234,7 +234,7 @@ export class Shelf {
       try {
         const dropped = await invoke<boolean>("shelf_drag", { paths: ps });
         // over before you could have moved anywhere: the drag never really started
-        if (!dropped && performance.now() - t0 < 250) this.ui.say("Hmm, the drag didn't take. Press and drag a little slower? 🤔", { ms: 3500 });
+        if (!dropped && performance.now() - t0 < 250) this.ui.say("Hmm, the drag didn't take. Press and drag a little slower?", { ms: 3500 });
         if (dropped) {
           await this.done(ps);
           this.b.play("celebrate", undefined, { force: true });
@@ -243,7 +243,7 @@ export class Shelf {
           }
         }
       } catch (err) {
-        this.ui.say(`${esc(String(err))} 😕`, { html: true, ms: 3000 });
+        this.ui.say(esc(String(err)), { html: true, ms: 3000 });
         await this.prune();
       } finally { el.classList.remove("lifted"); dragging = false; }
     });

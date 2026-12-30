@@ -268,7 +268,7 @@ export function registerCrazy(b: Buddy) {
           cornered = t;
           b.fx.burst("confetti", CX, GROUND - C, 22, 260);
           b.fx.ring("star", CX, GROUND - C, 10, 180, 1.1);
-          b.say?.(pick(["THE CORNER!! 📀", "IT HIT THE CORNER!!", "Corner! Everybody saw that, right?"]), { ms: 3000 });
+          b.say?.(pick(["THE CORNER!!", "IT HIT THE CORNER!!", "Corner! Everybody saw that, right?"]), { ms: 3000 });
         }
         if (cornered >= 0) { p.eyeMode = "happy"; p.blush = 0.6; }
         // done: after the corner (a beat to enjoy it), or out of time → uncurl and fall
@@ -366,7 +366,7 @@ export function registerCrazy(b: Buddy) {
           return;
         }
         // finale: a bow
-        if (done < 0) { done = t; b.say?.(pick(["Ninja vanish 🥷", "You saw nothing.", "…was I ever here?"]), { ms: 2400 }); }
+        if (done < 0) { done = t; b.say?.(pick(["Ninja vanish", "You saw nothing.", "…was I ever here?"]), { ms: 2400 }); }
         const k = bump(seg(t - done, 0.2, 1.6));
         p.torso = 30 * k; p.head = 14 * k; p.aL1 = 8 - 30 * k; p.aR1 = 8 - 30 * k; p.aL2 = -60 * k; p.aR2 = -60 * k;
         p.eyeMode = k > 0.4 ? "closed" : "normal";
@@ -473,7 +473,7 @@ export function registerCrazy(b: Buddy) {
           for (const dy of [-10, 6, 22]) b.fx.emit("zip", hx + f * 6, hy + dy, { vx: f * 160, vy: -60, life: 0.2, s: 0.8, s1: 1.2 });
           b.rig.impulse("hair", 1.4);
           a?.onRelease?.();
-          if (a?.text !== "") b.say?.(a?.text ?? "YEET! 🗑️", { ms: 2200 });
+          if (a?.text !== "") b.say?.(a?.text ?? "YEET!", { ms: 2200 });
         }
         p.propR = thrown ? "" : prop;
         const lunge = Math.max(whip, 0) * follow;

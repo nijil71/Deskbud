@@ -262,7 +262,7 @@ export function registerLife(b: Buddy) {
   // and his idle hobbies don't cut in
   b.register("doodle", (a?: { dur?: number; quiet?: boolean }): Action => ({
     name: "doodle", dur: a?.dur ?? 9, fps: "mid", priority: a?.quiet ? 3 : 1, noLook: true, blend: 0.4,
-    enter(b) { if (!a?.quiet) setTimeout(() => b.actionName === "doodle" && b.say?.(pick(["Drew you a cat. 🐱", "Masterpiece. ✏️", "It's abstract.", "Modern art!"]), { ms: 2600 }), 7600); },
+    enter(b) { if (!a?.quiet) setTimeout(() => b.actionName === "doodle" && b.say?.(pick(["Drew you a cat.", "Masterpiece.", "It's abstract.", "Modern art!"]), { ms: 2600 }), 7600); },
     update(_b, t, _dt, p) {
       sit(p, t, 0.3);
       const show = !a?.quiet && t > 7.4;
@@ -399,7 +399,7 @@ export function registerLife(b: Buddy) {
 
   b.register("shh", (a?: { text?: string }): Action => ({
     name: "shh", dur: 3, fps: "mid", priority: 2,
-    enter(b) { if (a?.text !== "") b.say?.(a?.text ?? "Shh… you're in a call 🤫", { ms: 2800 }); },
+    enter(b) { if (a?.text !== "") b.say?.(a?.text ?? "Shh… you're in a call", { ms: 2800 }); },
     update(_b, t, _dt, p) {
       const k = easeOutBack(seg(t, 0, 0.4)) * (1 - easeInOut(seg(t, 2.5, 3)));
       handToMouth(p, "R", k);

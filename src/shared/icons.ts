@@ -122,6 +122,11 @@ const P: Record<string, string> = {
   crop: '<path d="M7 2v13a2 2 0 0 0 2 2h13M2 7h13a2 2 0 0 1 2 2v13"/>',
   undo: '<path d="M8 5L4 9l4 4"/><path d="M4 9h10a5.5 5.5 0 0 1 0 11h-4"/>',
   redo: '<path d="M16 5l4 4-4 4"/><path d="M20 9H10a5.5 5.5 0 0 0 0 11h4"/>',
+  // this, then that; how full; keys; a window (a program with no picture of its own)
+  then: '<circle cx="5.5" cy="6.5" r="2.7"/><path d="M5.5 9.2V13a4 4 0 0 0 4 4h4M11 14l3 3-3 3"/><rect x="16" y="14" width="5.5" height="6" rx="1.5"/>',
+  gauge: '<path d="M4.5 18a9 9 0 1 1 15 0"/><path d="M12 14l4-5"/><circle cx="12" cy="14" r="1.2" fill="currentColor"/>',
+  keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>',
+  program: '<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 9h18M6 6.8h.01M8.5 6.8h.01"/>',
   dots: '<path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="3.2"/>',
   alert: '<path d="M12 5v9M12 18.5h.01" stroke-width="3"/>',
 };

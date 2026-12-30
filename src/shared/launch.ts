@@ -104,7 +104,7 @@ export function menuFits<T extends { label: string; words?: string }>(v: string,
 export const isSum = (v: string) => /\d/.test(v) && !/^\+?\d+(-\d+){2,}$/.test(v) && /[-+*/×÷%^x]|\b(times|plus|minus|percent|divided|squared?|cubed?|root)\b/i.test(v);
 
 export function launchIcon(it: LaunchRow): string {
-  return it.kind === "ask" || it.kind === "askoff" ? "wand" : it.kind === "sum" ? "calculator" : it.kind === "app" ? "zap" : it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : it.kind === "tool" ? (HELP.find((h) => h.id === it.id)?.icon ?? "zap") : iconFor(it.target);
+  return it.kind === "ask" || it.kind === "askoff" ? "wand" : it.kind === "sum" ? "calculator" : it.kind === "app" ? "program" : it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : it.kind === "tool" ? (HELP.find((h) => h.id === it.id)?.icon ?? "program") : iconFor(it.target);
 }
 function iconFor(t: string) {
   if (/^https?:/i.test(t)) return "globe";
@@ -114,5 +114,21 @@ function iconFor(t: string) {
   if (/calc/i.test(t)) return "calculator";
   if (/notepad/i.test(t)) return "note";
   if (/screenclip/i.test(t)) return "camera";
-  return "zap";
+  return "program";
 }
+
+/** The small line under a row, in words: what it is, never the address Windows knows it by
+ *  ("shell:Downloads"). A path or a site is shown, since that's how you'd know it. */
+export function launchNote(it: LaunchRow): string {
+  if (it.kind === "web") return "In your browser";
+  if (it.kind !== "pin") return it.target;
+  const t = it.target.trim();
+  if (/^https?:/i.test(t)) { try { return new URL(t).hostname.replace(/^www\./, ""); } catch { return t; } }
+  if (/^ms-settings:/i.test(t)) return "Settings";
+  if (/^shell:(?!appsfolder)/i.test(t)) return "Folder";
+  if (/^[a-z]:\\|^\\\\/i.test(t)) return t;
+  return "App";
+}
+/** What Windows has a picture for: apps, files and folders. (A site shows a globe; a network path could
+ *  keep him waiting.) */
+export const picturedBy = (it: LaunchRow) => (it.kind === "app" ? it.open ?? "" : it.kind === "pin" && !/^(https?:|\\\\)/i.test(it.target) ? it.target : "");

@@ -39,7 +39,7 @@ const BG: Record<string, string> = {
 if (BG[q.get("bg") ?? ""]) document.body.style.setProperty("background", BG[q.get("bg")!], "important");
 const cw = view[2] * cell, ch = view[3] * cell;
 let uid = 0;
-/** The light behind him, copied while it's still in the canvas (same task it was drawn in). */
+/** The outline behind him (aura.ts), copied while it's still in the canvas (same task it was drawn in). */
 const snapGlow = (live: HTMLElement) => {
   const from = live.querySelector("canvas");
   if (!from || from.style.display === "none") return null;

@@ -627,3 +627,7 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
 @media (prefers-color-scheme: dark) {
   .attn-st.waiting { color: #ffa27a; } .attn-st.stuck { color: #f0c14b; } .attn-st.finished { color: #6fd394; }
 }
+
+/* he's in his own window (ui/inwindow.ts): nothing of him shows here */
+body { transition: opacity .14s ease-out; }
+body.in-window { opacity: 0; }

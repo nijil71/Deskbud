@@ -293,13 +293,13 @@ export function goToSession(ui: Overlay, win: number, host?: string) {
   if (host) {
     invoke<Went | null>("agent_focus", { win, project: "", agent: "claude", host })
       .then((w) => { if (!w?.opened) ui.say(wentTo(w, ""), { ms: 2800 }); })
-      .catch(() => ui.say("Couldn't switch to it 😕", { ms: 2500 }));
+      .catch(() => ui.say("Couldn't switch to it", { ms: 2500 }));
     return;
   }
-  if (!win) { ui.say("I don't know which window that session is in 🤔", { ms: 2800 }); return; }
+  if (!win) { ui.say("I don't know which window that session is in", { ms: 2800 }); return; }
   invoke<boolean>("window_focus", { id: win }).then((ok) => {
-    if (!ok) ui.say("That window seems to be gone 🤔", { ms: 2800 });
-  }).catch(() => ui.say("Couldn't switch to it 😕", { ms: 2500 }));
+    if (!ok) ui.say("That window seems to be gone", { ms: 2800 });
+  }).catch(() => ui.say("Couldn't switch to it", { ms: 2500 }));
 }
 
 export async function setupClaude(c: Ctx): Promise<ClaudeWatcher> {

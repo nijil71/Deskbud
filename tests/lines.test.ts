@@ -94,6 +94,7 @@ test("line data: known facts only, a chance for every concept, short, no duplica
     assert.ok(l.c in CHANCE, `no CHANCE for concept "${l.c}"`);
     assert.ok(l.t.length <= 80, `too long for a bubble: ${l.t}`);
     assert.ok(!seen.has(l.t), `duplicate: ${l.t}`);
+    assert.ok(!/\p{Extended_Pictographic}/u.test(l.t), `no emoji in his lines: ${l.t}`);
     seen.add(l.t);
   }
 });
@@ -117,5 +118,5 @@ test("over a day of chatter, specific lines get their turn but generic ones stil
   }
   assert.equal(new Set(said).size, said.length, "never the same line twice in a day");
   assert.equal(said.length, 30, `ran dry after ${said.length}`);
-  assert.ok(said.includes("Happy Friday 🎉"));
+  assert.ok(said.includes("It's Friday. I've already put my book away."));
 });

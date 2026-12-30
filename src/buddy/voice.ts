@@ -29,6 +29,8 @@ export class Voice {
     if (Date.now() < this.s.shhUntil) return "quiet";
     return this.s.mode;
   }
+  /** he's in his own window with you: small talk doesn't fetch him out of it (main.ts sets this) */
+  inWindow = () => false;
   get shushed() { return Date.now() < this.s.shhUntil; }
 
   muted(key: string) { this.kinds.add(key); return !!this.mem.muted[key]; }
@@ -42,7 +44,7 @@ export class Voice {
   offer(key: string, matters = false): boolean { return this.spend(key, false, matters); }
 
   private spend(key: string, chat: boolean, matters = false): boolean {
-    if (this.muted(key) || this.inCall || this.mode === "quiet") return false;
+    if (this.muted(key) || this.inCall || this.mode === "quiet" || (chat && this.inWindow() && !key.startsWith("!"))) return false;
     const now = Date.now();
     this.sent = this.sent.filter((s) => now - s.at < 3_600_000);
     if (!matters && !roomFor(this.sent, this.mode, chat)) return false;
@@ -52,7 +54,7 @@ export class Voice {
 
   /** Is a non-verbal reaction OK (animation only)? Looser than allow(): no budget. */
   mayReact(key: string) {
-    return this.mode !== "quiet" && !this.inCall && !this.muted(key);
+    return this.mode !== "quiet" && !this.inCall && !this.muted(key) && (!this.inWindow() || key.startsWith("!"));
   }
 
   /** Queue an unprompted line; it's spoken at the next natural pause (if still allowed). */
@@ -69,7 +71,7 @@ export class Voice {
   flush() {
     const now = Date.now();
     this.pending = this.pending.filter((p) => now - p.at < 10 * 60_000); // stale chatter is dropped
-    if (!this.pending.length || this.ui.bubbleVisible || this.inCall) return;
+    if (!this.pending.length || this.ui.bubbleVisible || this.inCall || this.inWindow()) return;
     // natural breakpoint: you've paused for a moment (not mid-typing) but are still around
     if (this.idleMs < 2500 || this.idleMs > 10 * 60_000) return;
     const p = this.pending[0];

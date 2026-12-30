@@ -1,9 +1,15 @@
-// Settings → Buddy: the real buddy, wearing what you pick as you pick it. Loaded only when that section
-// opens (panel.ts imports it on demand), and his loop stops when you leave it.
+// The real buddy in a box of the panel: Settings → Buddy, wearing what you pick as you pick it, and the
+// window's own corner (him.ts). Loaded on demand, and his loop stops while he can't be seen.
 import "../buddy/rig.css";
 import { Buddy } from "../buddy/buddy";
 import { registerCore } from "../buddy/anims/core";
 import { registerPlay } from "../buddy/anims/play";
+import { registerWork } from "../buddy/anims/work";
+import { registerLife } from "../buddy/anims/life";
+import { registerDesk } from "../buddy/anims/desk";
+import { registerPlace } from "../buddy/anims/place";
+import type { PoseId } from "../buddy/anims/poses";
+import { still } from "../shared/stillness";
 import { CX, GROUND } from "../buddy/rig";
 import { type Settings } from "../shared/settings";
 import { resolveSkin } from "../shared/skins";
@@ -18,6 +24,10 @@ const K = 0.62;
 export interface Preview {
   /** draw him with this look; `react`: what he does about it */
   look: (l: Look, react?: "skin" | "hat" | "size") => void;
+  /** hold this pose (standing, with less motion) */
+  act: (pose: PoseId) => void;
+  /** how big he is drawn, and how far his feet are from the box's bottom edge */
+  fit: (k: number, floor: number) => void;
   /** run only while he can be seen */
   show: (on: boolean) => void;
   destroy: () => void;
@@ -29,13 +39,13 @@ export function mountPreview(box: HTMLElement): Preview {
   stage.id = "stage";
   box.appendChild(stage);
   const b = new Buddy(stage);
-  registerCore(b); registerPlay(b);
+  registerCore(b); registerPlay(b); registerWork(b); registerLife(b); registerDesk(b); registerPlace(b);
   b.silent = true;
-  let size = 1, at = { x: 0, y: 0 };
+  let size = 1, base = K, floor = 20, at = { x: 0, y: 0 };
 
   const place = () => {
-    const k = K * size;
-    at = { x: box.clientWidth / 2 - CX * k, y: box.clientHeight - 20 - GROUND * k };
+    const k = base * size;
+    at = { x: box.clientWidth / 2 - CX * k, y: box.clientHeight - floor - GROUND * k };
     stage.style.transform = `translate(${at.x}px, ${at.y}px) scale(${k})`;
     b.world.size = k;
   };
@@ -44,7 +54,7 @@ export function mountPreview(box: HTMLElement): Preview {
 
   /** his eyes follow the pointer, like on the taskbar */
   const eyes = (e: MouseEvent) => {
-    const dpr = window.devicePixelRatio || 1, k = K * size, r = box.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1, k = base * size, r = box.getBoundingClientRect();
     const left = e.screenX - e.clientX + r.left, top = e.screenY - e.clientY + r.top;
     b.world.fx = (left + at.x + CX * k) * dpr;
     b.world.fy = (top + at.y + GROUND * k) * dpr;
@@ -70,6 +80,8 @@ export function mountPreview(box: HTMLElement): Preview {
       else if (react === "size") void b.play("hop", undefined, { force: true });
       b.wake();
     },
+    act: (pose) => void b.play("menuHold", still() ? undefined : { pose, away: 1 }, { force: true }),
+    fit: (k, f) => { base = k; floor = f; place(); },
     show: (on) => b.setHidden(!on),
     destroy: () => { b.setHidden(true); ro.disconnect(); document.removeEventListener("mousemove", eyes); stage.remove(); },
   };

@@ -177,8 +177,8 @@ export function weekRecap(w: WeekSum, prev?: WeekSum): string | null {
   let line = parts[0] + "." + (extra.length ? ` ${extra.join(", ").replace(/^./, (c) => c.toUpperCase())}.` : "");
   if (prev && prev.active >= 4 * 3600) {
     const d = (w.active - prev.active) / prev.active;
-    if (d <= -0.15) line += " Lighter than last week 🌿";
-    else if (d >= 0.15) line += " Busier than last week 💪";
+    if (d <= -0.15) line += " Lighter than last week.";
+    else if (d >= 0.15) line += " Busier than last week.";
   }
   return line;
 }

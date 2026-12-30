@@ -1,4 +1,4 @@
-// "Hey buddy": his body during a conversation (the light around him is buddy/aura.ts). He perks up,
+// "Hey buddy": his body during a conversation (the outline round him is buddy/aura.ts). He perks up,
 // listens with his head tilted, looks up to think, nods when it's done, and then he's listening
 // again: one action holds the whole conversation and only "bye" ends it.
 //

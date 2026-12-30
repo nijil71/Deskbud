@@ -2,6 +2,7 @@
 import "./style.css";
 import { invoke } from "@tauri-apps/api/core";
 import { still } from "./shared/stillness";
+import { InWindow } from "./ui/inwindow";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Buddy } from "./buddy/buddy";
@@ -102,6 +103,8 @@ let devPorts: Listener[] = [];
 const mem = new Remember();
 /** first steps after the welcome window: right-click him, drop a file, rub his head (ui/quests.ts) */
 const quests = new Quests(buddy, ui, () => settings);
+/** only one of him: while his window has him, he isn't here */
+const inWindow = new InWindow(buddy, ui, () => brain?.presence.locked ?? false);
 
 // ------------------------------------------------------------------ appearance
 
@@ -279,7 +282,7 @@ ui.onUse = (key) => voice?.engaged(key);
 buddy.count = (left, secs) => { if (!brain?.focus.running) ui.setRing(left !== null, left ?? 0, left === null ? "" : String(Math.ceil(left * secs)), "break"); };
 
 function greeting() {
-  return `${greetWord()}! 👋`;
+  return `${greetWord()}!`;
 }
 
 const mmss = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return `${(s / 60) | 0}:${String(s % 60).padStart(2, "0")}`; };
@@ -487,7 +490,7 @@ async function sayBye(oops: (what: string) => (e: unknown) => void) {
 
 // ------------------------------------------------------------------ the box in the menu
 
-/** What the box goes through. The apps are kept from last time (the panel's Launcher shares the list):
+/** What the box goes through. The apps are kept from last time (the panel's own box shares the list):
  *  asking Windows takes a second or two. */
 const found: LaunchFrom & { loading: boolean; appsAt: number } = {
   pins: [], ports: [], armed: "", answer: { q: "", text: "" }, told: { on: false, open: "" }, loading: false, appsAt: -Infinity,
@@ -559,7 +562,7 @@ function runFound(it: LaunchRow) {
   }
   if (it.kind === "askoff") return openPanel("settings:ai");
   if (it.kind === "ask") return void invoke("typed_order", { text: it.name }).catch(sorry);
-  if (it.kind === "sum") return void invoke<boolean>("clip_set", { text: it.name }).then((ok) => ok ? ui.say("Copied! 📋", { ms: 2000 }) : sorry("Couldn't copy it"), sorry);
+  if (it.kind === "sum") return void invoke<boolean>("clip_set", { text: it.name }).then((ok) => ok ? ui.say("Copied!", { ms: 2000 }) : sorry("Couldn't copy it"), sorry);
   void invoke<boolean>("shell_open", { target: it.open ?? it.target }).catch(() => false).then((ok) => { if (!ok) sorry("Couldn't open that"); });
 }
 
@@ -569,8 +572,8 @@ let lastStunt = "";
 const STUNT_NAMES = new Set([...STUNTS.map((s) => s.name), "yeet"]);
 const STUNT_LINES: Record<string, string[]> = {
   rocket: ["Nailed it.", "Ten out of ten landing.", "Did you see that?!"],
-  headspin: ["🕺", "Still got it.", "Dizzy… worth it."],
-  fireworks: ["Just because! 🎆", "Ooooh. Aaaah.", "Happy random Tuesday! 🎆"],
+  headspin: ["Still got it.", "Dizzy… worth it."],
+  fireworks: ["I had some left over.", "Ooooh. Aaaah.", "No reason."],
 };
 function goCrazy(only?: string) {
   const ok = STUNTS.filter((s) => s.name !== lastStunt && (!buddy.stayingPut || !s.moves));
@@ -598,7 +601,7 @@ function showPorts() {
   const list = devPorts.slice(0, 6);
   const rows = list.map((l, i) =>
     `<div class="shelf-row" data-i="${i}" title="Open http://localhost:${l.port}">${icon("plug", "i ie")}<span>${escHtml(portName(l))}<em>:${l.port}${l.project ? ` · ${escHtml(l.project)}` : ""}${l.local ? "" : " · open to your network"}</em></span><button class="port-stop" data-stop="${i}" title="Stop ${escHtml(portName(l))}">Stop</button></div>`).join("");
-  const more = devPorts.length > 6 ? `<small>and ${devPorts.length - 6} more (type a port in the launcher)</small>` : "";
+  const more = devPorts.length > 6 ? `<small>and ${devPorts.length - 6} more (right-click me and type a port)</small>` : "";
   // wired each time it's on screen (it may wait its turn, or come back after something more important)
   const wire = (el: HTMLElement) => {
     // a bubble with buttons is part of his hit box, so the rows and Stop can be clicked
@@ -619,7 +622,7 @@ async function stopPort(l: Listener) {
     const said = await invoke<string>("port_stop", { pid: l.pid, port: l.port });
     ui.say(`${escHtml(said)}. Port ${l.port} is free`, { ms: 3000 });
   } catch (e) {
-    ui.say(`${escHtml(String(e))} 😕`, { ms: 3500 });
+    ui.say(escHtml(String(e)), { ms: 3500 });
   }
   await refreshPorts();
 }
@@ -631,8 +634,8 @@ let updating = false;
 /** Right-click → App updates: each app with its versions. Update one, skip a version, or update all. */
 function showUpdates(page = 0) {
   const list = updates?.pending ?? [];
-  if (!list.length) { ui.say(updates?.error ? `Couldn't check for updates: ${escHtml(updates.error)} 😕` : "All your apps are up to date ✨", { ms: 3000 }); return; }
-  if (updating) { ui.say("I'm already updating. One thing at a time 🔧", { ms: 2500 }); return; }
+  if (!list.length) { ui.say(updates?.error ? `Couldn't check for updates: ${escHtml(updates.error)}` : "All your apps are up to date", { ms: 3000 }); return; }
+  if (updating) { ui.say("I'm already updating. One thing at a time.", { ms: 2500 }); return; }
   updatesSeen(); // the button beside him has done its job
   const PER = 4, pages = Math.ceil(list.length / PER);
   page = Math.max(0, Math.min(page, pages - 1));
@@ -687,7 +690,7 @@ function updHtml() {
   const pct = p?.pct ?? null;
   const words = !p ? "Starting…" : `${STAGE[p.stage]}${pct !== null ? ` · ${pct}%` : "…"}${p.size ? ` · ${escHtml(p.size)}` : ""}`;
   // no number (checking, or an installer that doesn't say): the bar slides instead
-  return `Updating <b>${escHtml(updNow)}</b>${updOf ? ` <small>(${updOf})</small>` : ""} 🔧`
+  return `Updating <b>${escHtml(updNow)}</b>${updOf ? ` <small>(${updOf})</small>` : ""}`
     + `<div class="upd-prog${pct === null ? " busy" : ""}"><i style="transform:scaleX(${(pct ?? 0) / 100})"></i></div><small class="upd-stage">${words}</small>`;
 }
 
@@ -740,7 +743,7 @@ async function runUpdates(list: AppUpdate[]) {
     updNow = ""; updOf = ""; updState = null; updProgress = "";
   }
   if (ok) buddy.play("celebrate", undefined, { force: true });
-  const head = ok ? `Updated ${ok === 1 && list.length === 1 ? escHtml(appName(list[0])) : `${ok} app${ok === 1 ? "" : "s"}`} ✨` : "That didn't work 😕";
+  const head = ok ? `Updated ${ok === 1 && list.length === 1 ? escHtml(appName(list[0])) : `${ok} app${ok === 1 ? "" : "s"}`}` : "That didn't work";
   ui.say(failed.length ? `${head}<br><small>${failed.join("<br>")}</small>` : head, { html: true, ms: failed.length ? 9000 : 3500 });
   updates?.soon(Date.now() + 60_000);
 }
@@ -768,7 +771,7 @@ function sendBright(id: string, level: number) {
     while (q.want !== null) {
       const v = q.want;
       q.want = null;
-      await invoke("screen_brightness", { id, level: v }).catch((e) => ui.say(`${escHtml(String(e))} 😕`, { ms: 3000 }));
+      await invoke("screen_brightness", { id, level: v }).catch((e) => ui.say(escHtml(String(e)), { ms: 3000 }));
     }
     q.busy = false;
   })();
@@ -822,7 +825,7 @@ function chipsTick() {
   ui.setChip("mic", !ok || !(voice.inCall || micMuted) ? null : {
     icon: micMuted ? "micOff" : "mic", alert: micMuted, on: micMuted, tip: micMuted ? "Unmute mic" : "Mute mic",
     label: micMuted ? "Your mic is muted. Click to unmute" : `Mute your mic${settings.micHotkey ? ` (${keysOf("mic")})` : ""}`,
-    fn: () => { invoke<boolean>("mic_mute", { on: !micMuted }).then((m) => showMic(m, true)).catch((e) => ui.say(`Couldn't change the microphone: ${escHtml(String(e))} 😕`, { html: true, ms: 3500 })); },
+    fn: () => { invoke<boolean>("mic_mute", { on: !micMuted }).then((m) => showMic(m, true)).catch((e) => ui.say(`Couldn't change the microphone: ${escHtml(String(e))}`, { html: true, ms: 3500 })); },
   });
 
   // a song: sing along on / off
@@ -885,10 +888,10 @@ function showFocusControls() {
 function showHearing() {
   const lvl = recentLevel(hear);
   const pct = Math.round(hear.dose * 100);
-  ui.say(`About ${Math.round(lvl.db)} dB right now 🎧<br><small>This week: ${hoursText(hear.secs / 3600)} of headphones, ${pct}% of the safe amount${lvl.db > SAFE_DB ? `. At this level it lasts ${hoursText(hoursAllowed(lvl.db))}` : ""}.</small>`, {
+  ui.say(`About ${Math.round(lvl.db)} dB right now<br><small>This week: ${hoursText(hear.secs / 3600)} of headphones, ${pct}% of the safe amount${lvl.db > SAFE_DB ? `. At this level it lasts ${hoursText(hoursAllowed(lvl.db))}` : ""}.</small>`, {
     html: true, ms: 15_000, key: "!hearing", prio: PRIO.you, once: true,
     buttons: [{ label: "Turn it down", primary: true, fn: () => {
-      invoke<number>("hearing_turn_down", { by: 0.15 }).then((v) => ui.say(`Turned down to ${Math.round(v * 100)}% 🎧`, { ms: 2500 })).catch((e) => ui.say(`${escHtml(String(e))} 😕`, { ms: 3000 }));
+      invoke<number>("hearing_turn_down", { by: 0.15 }).then((v) => ui.say(`Turned down to ${Math.round(v * 100)}%`, { ms: 2500 })).catch((e) => ui.say(escHtml(String(e)), { ms: 3000 }));
     } }, { label: "OK" }],
   });
 }
@@ -903,7 +906,7 @@ function singChip(show: boolean) {
       patchSettings((s) => { s.singAlong = on; }).then(() => {
         settings.singAlong = on; // the settings-changed event follows; flip the button now
         if (!on) { if (ui.currentKey === "♪") ui.hideBubble(); ui.say("OK, I'll just listen 🎧", { ms: 2000 }); }
-        else ui.say("Let's sing! 🎤<br><small>Words from LRCLIB (it gets the song's title and artist)</small>", { html: true, ms: 3500 });
+        else ui.say("Let's sing!<br><small>Words from LRCLIB (it gets the song's title and artist)</small>", { html: true, ms: 3500 });
         chipsTick();
       }).catch(() => {});
     },
@@ -980,12 +983,12 @@ async function hearTick() {
 
 function tellHearing(w: Warn) {
   const text = w.kind === "week"
-    ? "Your ears have had a week's worth of loud headphone sound 🎧<br><small>The WHO's safe amount is 80 dB for 40 hours a week. Keep it quieter until Monday?</small>"
-    : `That's loud for headphones 🎧<br><small>About ${w.db} dB: at this level a week's safe listening is used up in ${hoursText(w.hours)}.</small>`;
+    ? "Your ears have had a week's worth of loud headphone sound<br><small>The WHO's safe amount is 80 dB for 40 hours a week. Keep it quieter until Monday?</small>"
+    : `That's loud for headphones<br><small>About ${w.db} dB: at this level a week's safe listening is used up in ${hoursText(w.hours)}.</small>`;
   ui.say(text, {
     html: true, ms: 30_000, key: "!hearing-warn", prio: PRIO.low,
     buttons: [{ label: "Turn it down", primary: true, fn: () => {
-      invoke<number>("hearing_turn_down", { by: 0.15 }).then((v) => ui.say(`Turned down to ${Math.round(v * 100)}% 🎧`, { ms: 2500 })).catch((e) => ui.say(`${escHtml(String(e))} 😕`, { ms: 3000 }));
+      invoke<number>("hearing_turn_down", { by: 0.15 }).then((v) => ui.say(`Turned down to ${Math.round(v * 100)}%`, { ms: 2500 })).catch((e) => ui.say(escHtml(String(e)), { ms: 3000 }));
     } }, { label: "OK" }],
   });
 }
@@ -1002,7 +1005,7 @@ function tellGitHub(a: GhAlert) {
 /** Right-click → GitHub · n: what's waiting for you, click one to open it. */
 function showGitHub() {
   const todo = github?.todo ?? [];
-  if (!todo.length) { ui.say("Nothing waiting for you on GitHub ✨", { ms: 2500 }); return; }
+  if (!todo.length) { ui.say("Nothing waiting for you on GitHub", { ms: 2500 }); return; }
   const list = todo.slice(0, 6);
   const rows = list.map((t, i) => `<div class="shelf-row" data-i="${i}" title="${escHtml(t.url)}">${icon(t.icon, "i ie")}<span>${escHtml(t.text)}<em>${escHtml(t.note)}</em></span></div>`).join("");
   const more = todo.length > 6 ? `<small>and ${todo.length - 6} more</small>` : "";
@@ -1017,9 +1020,9 @@ function showGitHub() {
 
 /** Snip an area of the screen; it opens as a small window floating above everything. */
 function pinSnip() {
-  ui.say("Snip what you want to keep in view ✂️", { ms: 5000 }); // Esc in the overlay just times out quietly
+  ui.say("Snip what you want to keep in view", { ms: 5000 }); // Esc in the overlay just times out quietly
   invoke("pin_snip").then(() => ui.hideBubble()).catch((e) => {
-    if (!/No snip taken/.test(String(e))) ui.say(`${String(e)} 😕`, { ms: 3500 });
+    if (!/No snip taken/.test(String(e))) ui.say(String(e), { ms: 3500 });
   });
 }
 
@@ -1028,9 +1031,9 @@ function onPinWindow(p: { on?: boolean; title?: string; error?: string }) {
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
   const t = p.title ?? "";
   const name = `<b>${esc(t.length > 36 ? t.slice(0, 35) + "…" : t)}</b>`;
-  if (p.error === "none") ui.say(`Click the window you want on top, then press ${keysOf("pin")} 📌`, { ms: 3500 });
-  else if (p.error) ui.say(`Windows won't let me pin ${name}. It's probably running as administrator 😕`, { html: true, ms: 4500 });
-  else ui.say(p.on ? `📌 ${name} stays on top<br><small>${keysOf("pin")} again to let it go</small>` : `${name} is back to normal`, { html: true, ms: p.on ? 3200 : 2200 });
+  if (p.error === "none") ui.say(`Click the window you want on top, then press ${keysOf("pin")}`, { ms: 3500 });
+  else if (p.error) ui.say(`Windows won't let me pin ${name}. It's probably running as administrator.`, { html: true, ms: 4500 });
+  else ui.say(p.on ? `${name} stays on top<br><small>${keysOf("pin")} again to let it go</small>` : `${name} is back to normal`, { html: true, ms: p.on ? 3200 : 2200 });
 }
 
 /** Which Claude Code sessions are working or waiting, and for how long. */
@@ -1056,7 +1059,7 @@ function showMic(muted: boolean, react: boolean) {
   ui.refreshMenu();
   if (!react) return;
   if (muted) buddy.play("shh", undefined, { force: true });
-  ui.say(muted ? "🎙️ Mic muted" : "🎙️ Mic on", { ms: 1600 });
+  ui.say(muted ? "Mic muted" : "Mic on", { ms: 1600 });
 }
 
 // ------------------------------------------------------------------ per-frame glue
@@ -1135,7 +1138,7 @@ function helpTry(act: string) {
   if (act === "noise") { brain.toggleNoise(); return ui.refreshMenu(); }
   if (act === "weather") return void brain.showWeather();
   if (act === "brief") return void brain.showBrief(true);
-  if (act === "focus") return brain.focus.running ? ui.say("A focus round is already running 🎧", { ms: 2500 }) : brain.focus.cmd("start", 25);
+  if (act === "focus") return brain.focus.running ? ui.say("A focus round is already running", { ms: 2500 }) : brain.focus.cmd("start", 25);
   if (act === "news") return void brain.showNews().catch(() => ui.say("Couldn't get the news just now", { ms: 2500 }));
   if (act === "nap") return void buddy.play("sleep", { sitting: true }, { force: true });
   if (act === "crazy") return void goCrazy();
@@ -1201,6 +1204,7 @@ async function boot() {
   await mem.load();
   const gap = mem.startSession();
   voice = new Voice(ui, settings, mem.m, mem.save);
+  voice.inWindow = () => buddy.inWindow;
   brain = new Brain(buddy, ui, settings, mem, voice);
   // Short-term memory: pick up where we left off before a restart/update, and keep saving it.
   brain.restoreSession(await loadSession().catch(() => null));
@@ -1263,7 +1267,7 @@ async function boot() {
     void ui.readBubble();
   });
   await listen<{ muted?: boolean; error?: string }>("mic-mute", (e) => {
-    if (e.payload.error) { ui.say(`Couldn't mute: ${e.payload.error} 😕`, { ms: 3000 }); return; }
+    if (e.payload.error) { ui.say(`Couldn't mute: ${e.payload.error}`, { ms: 3000 }); return; }
     showMic(!!e.payload.muted, true);
   });
   setInterval(() => { invoke<boolean | null>("mic_muted").then((m) => { if (m !== null && m !== micMuted) showMic(m, false); }).catch(() => {}); }, 4000);
@@ -1376,7 +1380,7 @@ async function boot() {
   };
   await listen<boolean>("keepalive-toggled", (e) => {
     patchSettings((s) => { s.keep.enabled = e.payload; });
-    ui.say(e.payload ? "Keep Teams green: on. I'll keep you green 🟢" : "Keep Teams green: off. Teams may show Away.", { ms: 2600 });
+    ui.say(e.payload ? "Keep Teams green: on. I'll keep you green." : "Keep Teams green: off. Teams may show Away.", { ms: 2600 });
   });
   await listen<string>("tray", (e) => {
     if (e.payload === "summon") {
@@ -1392,11 +1396,12 @@ async function boot() {
     if (e.payload === "update") void checkForUpdate(buddy, ui, true);
     if (e.payload === "tour") void tour();
   });
-  await listen<string>("help-try", (e) => helpTry(e.payload));
+  await inWindow.start();
+  await listen<string>("help-try", (e) => { inWindow.stay(8000); helpTry(e.payload); });
   // the welcome window closed: on the first run, the first steps on the taskbar begin
   await listen<{ first: boolean; skipped: boolean }>("welcome-done", (e) => {
     if (e.payload.first) setTimeout(() => void quests.intro(), 900);
-    else if (!e.payload.skipped) { void buddy.play("hop"); ui.say("Saved! I'm all yours 👋", { ms: 3000 }); }
+    else if (!e.payload.skipped) { void buddy.play("hop"); ui.say("Saved! I'm all yours.", { ms: 3000 }); }
   });
   tips = new Tips(voice, mem, {
     settings: () => settings, panel: openPanel, hasCalendar,
@@ -1404,6 +1409,7 @@ async function boot() {
   });
   setInterval(() => { if (!brain.isAway && !voice.inCall) tips?.onIdleMoment(mem.m.daysTogether); }, 10 * 60_000);
   await listen<{ action: string; args?: any }>("lab-play", (e) => {
+    inWindow.stay(8000); // you want to see it
     const { action, args } = e.payload;
     if (action === "__say") return ui.say(args, { ms: 3000 });
     if (action === "__weather") return brain.showWeather();

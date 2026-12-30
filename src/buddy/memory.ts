@@ -54,14 +54,14 @@ export class Remember {
     const n = name ? ` ${name}` : "";
     const tod = greetWord();
     const dow = new Date().getDay();
-    if (gapMs <= 0) return `Hi${n}! I'm your desk buddy 👋`;
-    if (gapMs < 2 * 3_600_000) return pick([`Back already${n}? 😄`, `Oh hi again${n}!`]);
+    if (gapMs <= 0) return `Hi${n}! I'm your desk buddy`;
+    if (gapMs < 2 * 3_600_000) return pick([`Back already${n}?`, `Oh hi again${n}!`]);
     const days = Math.floor(gapMs / DAY);
-    if (days >= 14) return `${tod}${n}! It's been ${days} days… I kept your desk warm 🥺`;
+    if (days >= 14) return `${tod}${n}! It's been ${days} days… I kept your desk warm`;
     if (days >= 2) return `${tod}${n}! You were gone ${days} days — I missed you!`;
-    if (dow === 1) return `${tod}${n}. Monday again… coffee first? ☕`;
-    if (dow === 5) return `${tod}${n}! Happy Friday 🎉`;
-    return pick([`${tod}${n}! 👋`, `${tod}${n}! Good to see you.`, `${tod}${n}! Ready for today?`]);
+    if (dow === 1) return `${tod}${n}. Monday again… coffee first?`;
+    if (dow === 5) return `${tod}${n}! Happy Friday`;
+    return pick([`${tod}${n}!`, `${tod}${n}! Good to see you.`, `${tod}${n}! Ready for today?`]);
   }
 
   /** Once-per-key guard. scope "day" re-arms daily, "ever" fires once. */

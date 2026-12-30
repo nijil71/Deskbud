@@ -137,11 +137,11 @@ async function pin(ui: Overlay, name: string, target: string) {
     dup = s.launcher.some((i) => i.target.toLowerCase() === target.toLowerCase());
     if (!dup) s.launcher.push({ name: short(name, 40), target });
   });
-  ui.say(dup ? "Already in your launcher 👍" : `Pinned! Press ${keysOf("launcher")} to launch it 🚀`, { ms: 3000 });
+  ui.say(dup ? "That's pinned already." : `Pinned. Press ${keysOf("launcher")} and type its name.`, { ms: 3000 });
 }
 
 const open = (ui: Overlay, target: string) =>
-  invoke<boolean>("shell_open", { target }).then((ok) => { if (!ok) ui.say("Couldn't open that 😕", { ms: 2500 }); }).catch(() => ui.say("Couldn't open that 😕", { ms: 2500 }));
+  invoke<boolean>("shell_open", { target }).then((ok) => { if (!ok) ui.say("Couldn't open that", { ms: 2500 }); }).catch(() => ui.say("Couldn't open that", { ms: 2500 }));
 
 function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Locker[] = [], phone = false, ideas: Ideas | null = null) {
   // a file some program has open: say who, and offer to sort it out
@@ -156,8 +156,8 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
   // folders can't go (Telegram takes files); the host says so if one is among several
   const phoneBtn = phone && d.paths.length && d.kind !== "folder" ? [btn("To phone", () => void sendFilesToPhone(b, ui, d.paths))] : [];
   // a file someone has open can't be recycled anyway, so no Yeet while it's in use
-  const yeetBtn = d.paths.length && !lockers.length ? [btn("Yeet 🗑️", () => yeet(b, ui, d))] : [];
-  const fileBtns = (name: string) => d.path ? [...lockBtn, btn("Pin to launcher", () => pin(ui, name, d.path!), !lockBtn.length && !ideas), btn("Open", () => open(ui, d.path!)), ...holdBtn, ...phoneBtn, ...(ideas ? [] : convertBtn), ...yeetBtn] : [];
+  const yeetBtn = d.paths.length && !lockers.length ? [btn("Yeet", () => yeet(b, ui, d))] : [];
+  const fileBtns = (name: string) => d.path ? [...lockBtn, btn("Pin it", () => pin(ui, name, d.path!), !lockBtn.length && !ideas), btn("Open", () => open(ui, d.path!)), ...holdBtn, ...phoneBtn, ...(ideas ? [] : convertBtn), ...yeetBtn] : [];
   const box = ideas ? jobBox(b, ui, d.paths, ideas, "", convertBtn[0]?.fn) : null;
   const say = (html: string, buttons: ReturnType<typeof btn>[], ms = 9000) => ui.say(html + (box?.html ?? ""), { html: true, prio: PRIO.you, once: true, buttons: buttons.length ? buttons : undefined, ms: buttons.length ? 0 : ms, onShow: box?.onShow, onHide: box?.onHide });
 
@@ -174,8 +174,8 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
       // pictures: pin it on screen instead of to the launcher
       const imgBtns = d.path ? [
         ...lockBtn,
-        btn("Pin to screen", () => { invoke("pin_image", { path: d.path }).catch((e) => ui.say(`${esc(String(e))} 😕`, { html: true, ms: 3500 })); }, !lockBtn.length),
-        btn("Open in Studio", () => { invoke<{ id: string }>("capture_add_path", { path: d.path }).then((c) => invoke("open_studio", { id: c.id })).catch((e) => ui.say(`${esc(String(e))} 😕`, { html: true, ms: 3500 })); }),
+        btn("Pin to screen", () => { invoke("pin_image", { path: d.path }).catch((e) => ui.say(esc(String(e)), { html: true, ms: 3500 })); }, !lockBtn.length),
+        btn("Open in Studio", () => { invoke<{ id: string }>("capture_add_path", { path: d.path }).then((c) => invoke("open_studio", { id: c.id })).catch((e) => ui.say(esc(String(e)), { html: true, ms: 3500 })); }),
         btn("Open", () => open(ui, d.path!)), ...holdBtn, ...phoneBtn, ...convertBtn, btn("Copy text", () => void ocrFile(b, ui, d.path!)), ...yeetBtn,
       ] : [];
       say(`${pick(["Ooh, nice picture!", "Look what you gave me!", "Framing this one!"])} ${ic("camera")}<br><small>${esc(short(d.name, 34))} · ${fmtBytes(d.size ?? 0)}</small>${more}`, imgBtns);
@@ -199,7 +199,7 @@ function react(b: Buddy, ui: Overlay, d: Dropped, targets: Targets, lockers: Loc
     }
     case "link": {
       b.play("holdUp", { prop: "link", dur: 3 }, { force: true });
-      const linkBtns = [btn("Save to launcher", () => pin(ui, d.name, d.url!), true), btn("Open", () => open(ui, d.url!)),
+      const linkBtns = [btn("Pin it", () => pin(ui, d.name, d.url!), true), btn("Open", () => open(ui, d.url!)),
         ...(phone ? [btn("To phone", () => void sendNoteToPhone(b, ui, d.url!))] : [])];
       if (isVideoLink(d.url!)) {
         invoke<boolean>("ytdlp_available").catch(() => false).then((ok) => say(
@@ -235,8 +235,8 @@ function yeet(b: Buddy, ui: Overlay, d: Dropped) {
     prop, text: "",
     onRelease: () => {
       invoke<number>("recycle_files", { paths: d.paths })
-        .then((k) => ui.say(`YEET! 🗑️<br><small>${k === 1 ? esc(short(d.name, 30)) + " is" : `${k} items are`} in the Recycle Bin if you miss ${k === 1 ? "it" : "them"}</small>`, { html: true, ms: 4000 }))
-        .catch((e) => ui.say(`${esc(String(e))} 😕`, { html: true, ms: 3500 }));
+        .then((k) => ui.say(`YEET!<br><small>${k === 1 ? esc(short(d.name, 30)) + " is" : `${k} items are`} in the Recycle Bin if you miss ${k === 1 ? "it" : "them"}</small>`, { html: true, ms: 4000 }))
+        .catch((e) => ui.say(esc(String(e)), { html: true, ms: 3500 }));
     },
   }, { force: true });
 }
@@ -262,7 +262,7 @@ function showLockers(ui: Overlay, d: Dropped, lockers: Locker[]) {
     html: true, ms: 0,
     prio: PRIO.you, once: true,
     buttons: [
-      { label: `Switch to ${short(l.name, 18)}`, primary: true, fn: () => { invoke<boolean>("app_focus", { pid: l.pid }).then((ok) => { if (!ok) ui.say("It has no window I can show 😕", { ms: 3000 }); }); } },
+      { label: `Switch to ${short(l.name, 18)}`, primary: true, fn: () => { invoke<boolean>("app_focus", { pid: l.pid }).then((ok) => { if (!ok) ui.say("It has no window I can show", { ms: 3000 }); }); } },
       { label: closable.length > 1 ? "Ask them to close" : `Ask ${short(closable[0].name, 16)} to close`, fn: () => void askClose(ui, d, closable) },
     ],
   });
@@ -270,11 +270,11 @@ function showLockers(ui: Overlay, d: Dropped, lockers: Locker[]) {
 
 async function askClose(ui: Overlay, d: Dropped, lockers: Locker[]) {
   const asked = (await Promise.all(lockers.map((l) => invoke<number>("app_close", { pid: l.pid }).catch(() => 0)))).reduce((a, b) => a + b, 0);
-  if (!asked) { ui.say("It has no window to close. It may be a background app 😕", { ms: 4000 }); return; }
-  ui.say("Asked it to close… ⏳", { ms: 3000 });
+  if (!asked) { ui.say("It has no window to close. It may be a background app.", { ms: 4000 }); return; }
+  ui.say("Asked it to close…", { ms: 3000 });
   await new Promise((r) => setTimeout(r, 2500));
   const still = await invoke<Locker[]>("file_lockers", { paths: d.paths.slice(0, 50) }).catch(() => [] as Locker[]);
-  ui.say(still.length ? `Still open. ${esc(still[0].name)} may be asking you to save ✋` : `${ic("check")} <b>${esc(short(d.name, 30))}</b> is free now`, { html: true, ms: 4500 });
+  ui.say(still.length ? `Still open. ${esc(still[0].name)} may be asking you to save.` : `${ic("check")} <b>${esc(short(d.name, 30))}</b> is free now`, { html: true, ms: 4500 });
 }
 
 // ------------------------------------------------------------------ "drop it, say it"
@@ -313,7 +313,7 @@ function jobBox(b: Buddy, ui: Overlay, paths: string[], ideas: Ideas, text = "",
 
 /** Work out what the line asks for. Known wordings are done at once; what the model made of it, he asks about first. */
 async function sayJob(b: Buddy, ui: Overlay, paths: string[], text: string, ideas: Ideas) {
-  const wait = setTimeout(() => ui.say("Let me think about that… 🤔", { ms: 0, prio: PRIO.you, once: true }), 400);
+  const wait = setTimeout(() => ui.say("Let me think about that…", { ms: 0, prio: PRIO.you, once: true }), 400);
   if (ideas.table) {
     // a question first; "to PDF, under 2 MB" works on a spreadsheet, too
     const ask = (model: boolean) => invoke<TableAnswer>("table_ask", { path: paths[0], question: text, model }).catch((e) => String(e));
@@ -376,16 +376,16 @@ function showTable(b: Buddy, ui: Overlay, paths: string[], ideas: Ideas, a: Tabl
 const mb = (n: number) => (n < 1e6 ? `${Math.ceil(n / 1000)} KB` : `${(Math.ceil(n / 1e5) / 10).toFixed(1)} MB`);
 
 async function runJob(b: Buddy, ui: Overlay, paths: string[], want: unknown) {
-  if (converting) { ui.say("Hang on, I'm still on the last one ⏳", { ms: 2500 }); return; }
+  if (converting) { ui.say("Hang on, I'm still on the last one.", { ms: 2500 }); return; }
   converting = true;
   b.play("magic", undefined, { force: true });
   // (most are done before you could read it)
-  const wait = setTimeout(() => ui.say("Working on it… ✨", { ms: 0, prio: PRIO.you, once: true, buttons: [{ label: "Stop", fn: () => void invoke("file_stop").catch(() => {}) }] }), 500);
+  const wait = setTimeout(() => ui.say("Working on it…", { ms: 0, prio: PRIO.you, once: true, buttons: [{ label: "Stop", fn: () => void invoke("file_stop").catch(() => {}) }] }), 500);
   let o: JobOut;
   try { o = await invoke<JobOut>("file_do", { paths, want }); }
   catch (e) {
     const why = String(e);
-    if (why === "stopped") { ui.say("Stopped. Nothing was changed 👍", { ms: 3000 }); return; }
+    if (why === "stopped") { ui.say("Stopped. Nothing was changed.", { ms: 3000 }); return; }
     if (why.startsWith("need:")) { explainMissing(ui, baseName(paths[0]), why.slice(5)); return; }
     b.play("poke", { kind: "startle" }, { force: true });
     ui.say(`${esc(why)}.`, { html: true, ms: 9000, prio: PRIO.you });
@@ -436,7 +436,7 @@ function explainMissing(ui: Overlay, name: string, tool: string) {
     prio: PRIO.you, once: true,
     buttons: [
       { label: "Install it", primary: true, fn: () => void installTool(ui, tool) },
-      { label: "Copy command", fn: () => { invoke("clip_set", { text: cmd }).then(() => ui.say("Copied! Paste it in a terminal 📋"), () => ui.say(`Couldn't copy it. It's: <code>${esc(cmd)}</code>`, { html: true, ms: 60_000 })); } },
+      { label: "Copy command", fn: () => { invoke("clip_set", { text: cmd }).then(() => ui.say("Copied! Paste it in a terminal."), () => ui.say(`Couldn't copy it. It's: <code>${esc(cmd)}</code>`, { html: true, ms: 60_000 })); } },
       { label: "Later" },
     ],
   });
@@ -444,19 +444,19 @@ function explainMissing(ui: Overlay, name: string, tool: string) {
 
 let installing = false;
 async function installTool(ui: Overlay, tool: string) {
-  if (installing) { ui.say("Hang on, I'm still installing ⏳", { ms: 2500 }); return; }
+  if (installing) { ui.say("Hang on, I'm still installing", { ms: 2500 }); return; }
   installing = true;
-  ui.say(`Installing <b>${esc(tool)}</b>… ⏳<br><small>This can take a minute. I'll tell you when it's ready.</small>`, { html: true, ms: 0 });
+  ui.say(`Installing <b>${esc(tool)}</b>…<br><small>This can take a minute. I'll tell you when it's ready.</small>`, { html: true, ms: 0 });
   try {
     await invoke("install_tool", { tool });
     ui.say(`${ic("faceSmile")} <b>${esc(tool)}</b> is ready! Try that again.`, { html: true, ms: 6000 });
   } catch (e) {
     const cmd = INSTALL[tool] ?? "";
-    ui.say(`Couldn't install ${esc(tool)} 😕<br><small>${esc(short(String(e), 140))}</small>`, {
+    ui.say(`Couldn't install ${esc(tool)}<br><small>${esc(short(String(e), 140))}</small>`, {
       html: true, ms: 0,
       prio: PRIO.you, once: true,
       buttons: [
-        { label: "Copy command", primary: true, fn: () => { invoke("clip_set", { text: cmd }).then(() => ui.say("Copied! Paste it in a terminal 📋"), () => ui.say(`Couldn't copy it. It's: <code>${esc(cmd)}</code>`, { html: true, ms: 60_000 })); } },
+        { label: "Copy command", primary: true, fn: () => { invoke("clip_set", { text: cmd }).then(() => ui.say("Copied! Paste it in a terminal."), () => ui.say(`Couldn't copy it. It's: <code>${esc(cmd)}</code>`, { html: true, ms: 60_000 })); } },
         { label: "OK" },
       ],
     });
@@ -480,7 +480,7 @@ function offerConvert(b: Buddy, ui: Overlay, d: Dropped, formats: string[]) {
 
 let converting = false;
 async function runConvert(b: Buddy, ui: Overlay, paths: string[], to: string) {
-  if (converting) { ui.say("Hang on, I'm still converting the last one ⏳", { ms: 2500 }); return; }
+  if (converting) { ui.say("Hang on, I'm still converting the last one", { ms: 2500 }); return; }
   converting = true;
   const label = to.toUpperCase();
   b.play("magic", undefined, { force: true });
@@ -488,7 +488,7 @@ async function runConvert(b: Buddy, ui: Overlay, paths: string[], to: string) {
   const failed: string[] = [];
   try {
     for (const [i, p] of paths.entries()) {
-      ui.say(`Converting to ${label}${paths.length > 1 ? ` (${i + 1}/${paths.length})` : ""}… ✨`, { ms: 0 });
+      ui.say(`Converting to ${label}${paths.length > 1 ? ` (${i + 1}/${paths.length})` : ""}…`, { ms: 0 });
       try { done.push(await invoke<string>("convert_file", { path: p, to })); }
       catch (e) { failed.push(String(e)); }
     }
@@ -496,7 +496,7 @@ async function runConvert(b: Buddy, ui: Overlay, paths: string[], to: string) {
 
   if (!done.length) {
     b.play("poke", { kind: "startle" }, { force: true });
-    ui.say(`Couldn't convert that 😕<br><small>${esc(short(failed[0] ?? "", 120))}</small>`, { html: true, ms: 6000 });
+    ui.say(`Couldn't convert that<br><small>${esc(short(failed[0] ?? "", 120))}</small>`, { html: true, ms: 6000 });
     return;
   }
   const last = done[done.length - 1];
@@ -535,15 +535,15 @@ export async function offerDownload(b: Buddy, ui: Overlay, url: string, auto?: {
 
 let downloading = false;
 async function download(b: Buddy, ui: Overlay, url: string, audio: boolean) {
-  if (downloading) { ui.say("One download at a time — still on the last one ⏳", { ms: 2500 }); return; }
+  if (downloading) { ui.say("One at a time. I'm still on the last one.", { ms: 2500 }); return; }
   downloading = true;
   const what = audio ? "MP3" : "video";
   b.play("magic", undefined, { force: true });
-  ui.say(`Downloading the ${what}… ⏳`, { ms: 0, key: "download" });
+  ui.say(`Downloading the ${what}…`, { ms: 0, key: "download" });
   let shown = -1;
   const un = await listen<{ pct: number }>("dl-progress", (e) => {
     const p = Math.floor(e.payload.pct);
-    if (p !== shown && p % 5 === 0) { shown = p; ui.say(`Downloading the ${what}… ${p}% ⏳`, { ms: 0, key: "download" }); }
+    if (p !== shown && p % 5 === 0) { shown = p; ui.say(`Downloading the ${what}… ${p}%`, { ms: 0, key: "download" }); }
   });
   try {
     const path = await invoke<string>("download_media", { url, audio });
@@ -558,7 +558,7 @@ async function download(b: Buddy, ui: Overlay, url: string, audio: boolean) {
       ],
     });
   } catch (e) {
-    ui.say(`Couldn't download that 😕<br><small>${esc(short(String(e), 140))}</small>`, { html: true, ms: 7000 });
+    ui.say(`Couldn't download that<br><small>${esc(short(String(e), 140))}</small>`, { html: true, ms: 7000 });
   } finally { un(); downloading = false; }
 }
 

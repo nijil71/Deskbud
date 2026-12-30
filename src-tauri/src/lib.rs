@@ -36,6 +36,7 @@ mod pdf;
 mod pin;
 mod capture;
 mod ports;
+mod appicon;
 mod apps;
 mod bright;
 mod hearing;
@@ -361,6 +362,12 @@ fn clip_set(st: St, text: String) -> Result<bool, String> {
 #[tauri::command]
 async fn installed_apps() -> Vec<(String, String)> {
     tauri::async_runtime::spawn_blocking(ai::launcher_apps).await.unwrap_or_default()
+}
+
+/// The Launcher's pictures: what opens it → its own icon, as Windows shows it (appicon.rs).
+#[tauri::command]
+async fn app_icons(targets: Vec<String>) -> std::collections::HashMap<String, String> {
+    tauri::async_runtime::spawn_blocking(move || appicon::of(targets)).await.unwrap_or_default()
 }
 
 /// A sum typed in the Launcher ("12*7", "15% of 80"), worked out; none when it isn't one.
@@ -1641,8 +1648,17 @@ fn open_panel_inner(app: &AppHandle, tab: &str) {
             .always_on_top(false)
             .visible(false)
             .build();
-        if let Err(e) = res {
-            eprintln!("panel: {e}");
+        match res {
+            // closed with him in it: he's back on the taskbar at once (the page is gone before it can say so)
+            Ok(w) => {
+                let app = app.clone();
+                w.on_window_event(move |e| {
+                    if matches!(e, tauri::WindowEvent::Destroyed) {
+                        let _ = app.emit("him-here", false);
+                    }
+                });
+            }
+            Err(e) => eprintln!("panel: {e}"),
         }
         OPENING.store(false, Ordering::SeqCst);
     });
@@ -1940,7 +1956,7 @@ fn build_tray(app: &AppHandle, st: &Arc<Shared>) -> tauri::Result<()> {
             &MenuItem::with_id(app, "reminders", "Reminders", true, None::<&str>)?,
             &MenuItem::with_id(app, "notes", "Notes", true, None::<&str>)?,
             &MenuItem::with_id(app, "clipboard", "Clipboard history", true, None::<&str>)?,
-            &MenuItem::with_id(app, "launcher", "Launcher", true, None::<&str>)?,
+            &MenuItem::with_id(app, "launcher", "Ask or find anything", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &hide,
             &dnd,
@@ -1982,6 +1998,8 @@ fn build_tray(app: &AppHandle, st: &Arc<Shared>) -> tauri::Result<()> {
                 "dnd" | "shh" | "update" => {
                     let _ = app.emit("tray", id);
                 }
+                // the box in his menu; hidden, he has no menu to open
+                "launcher" if st2.visible.load(Ordering::Relaxed) => drop(app.emit_to("main", "launcher-key", ())),
                 "focus" | "reminders" | "notes" | "clipboard" | "launcher" | "settings" | "help" | "lab" => {
                     open_panel_inner(app, id)
                 }
@@ -2041,6 +2059,7 @@ pub fn run() {
             focus_me,
             set_colours,
             installed_apps,
+            app_icons,
             work_out,
             typed_order,
             typed_state,

@@ -432,7 +432,7 @@ export class Brain {
       [0.35 * hobby, () => ["magic"]],
       // mimic your work: a little laptop session while you code / write
       [cat === "code" || cat === "office" || cat === "terminal" ? 1.4 : 0, () => ["focus", { dur: rand(12, 25) }]],
-      [0.5, () => ["think", { text: glum ? "*sigh*" : pick(["Hmm…", "What was I doing?", "🤔", "Big thoughts…"]) }]],
+      [0.5, () => ["think", { text: glum ? "*sigh*" : pick(["Hmm…", "What was I doing?", "Where did I put my book?"]) }]],
       [ph === "mid" || ph === "wrap" || late ? 1.2 - e : 0.15, () => ["yawn"]],
       [0.5, () => ["stretch"]],
       [ph === "start" ? 0.9 : 0.25, () => ["coffee"]],
@@ -561,18 +561,18 @@ export class Brain {
   async setMode(m: Settings["mode"], quiet = false) {
     await patchSettings((s) => { s.mode = m; s.shhUntil = 0; });
     if (quiet) return;
-    const text = { work: "Work mode: calm and quiet-ish 💼", chill: "Chill mode: full personality! 🎈", quiet: "Quiet mode: I'll just sit here 🤐" }[m];
+    const text = { work: "Work mode: calm and quiet-ish", chill: "Chill mode: full personality!", quiet: "Quiet mode: I'll just sit here" }[m];
     this.ui.say(text, { ms: 2400 });
   }
 
   async shh(minutes = 60, quiet = false) {
     await patchSettings((s) => { s.shhUntil = Date.now() + minutes * 60_000; });
-    this.b.play("shh", quiet ? { text: "" } : { text: `🤐 Quiet for ${minutes === 60 ? "an hour" : minutes + " min"}. Meetings and Claude still get through.` }, { force: true });
+    this.b.play("shh", quiet ? { text: "" } : { text: `Quiet for ${minutes === 60 ? "an hour" : minutes + " min"}. Meetings and Claude still get through.` }, { force: true });
   }
 
   async unshh(quiet = false) {
     await patchSettings((s) => { s.shhUntil = 0; });
-    this.b.play("wave", quiet ? {} : { text: "I'm back! 👋" }, { force: true });
+    this.b.play("wave", quiet ? {} : { text: "I'm back!" }, { force: true });
   }
 
   // ------------------------------------------------------------------ events from Rust
@@ -727,7 +727,7 @@ export class Brain {
     this.activity.song(m.title);
     if (!was && this.b.priority < 1 && this.voice.mayReact("music")) this.b.stop(); // start bopping
     if (plays >= 4 && this.mem.once(`repeat:${m.title}`)) {
-      this.voice.auto("repeat", `"${m.title}" again? That's ${plays} times today 🔁`);
+      this.voice.auto("repeat", `"${m.title}" again? That's ${plays} times today`);
     } else if (Math.random() < 0.35) {
       this.voice.auto("song", `🎵 ${m.title}${m.artist ? " — " + m.artist : ""}`);
     }
@@ -912,7 +912,7 @@ export class Brain {
     // feeling ignored? (active at the desk but no interaction for 3h) — gentle, never guilt
     if (now - this.mem.m.lastInteract > 3 * 3_600_000 && this.cooldown("lonely-drift", 3_600_000)) {
       this.b.mood.nudge(-0.06);
-      if (this.b.mood.v < -0.1) this.voice.auto("lonely", pick(["*pokes you* Remember me? 🥺", "Pet me maybe? 👉👈"]));
+      if (this.b.mood.v < -0.1) this.voice.auto("lonely", pick(["*pokes you* Remember me?", "My hair's very tidy today. Too tidy."]));
     }
 
     // his break, about once an hour (not during focus work: it comes after). Once due it waits for a
@@ -929,13 +929,13 @@ export class Brain {
 
     // special days
     if (this.mem.isBirthday(this.s.birthday) && this.mem.once("birthday")) {
-      this.b.play("celebrate", { text: `Happy birthday${this.s.userName ? ", " + this.s.userName : ""}! 🎂🎉`, hat: true }, { force: true });
+      this.b.play("celebrate", { text: `Happy birthday${this.s.userName ? ", " + this.s.userName : ""}!`, hat: true }, { force: true });
       this.b.mood.nudge(0.3);
       return;
     }
     const ms = this.mem.milestone();
     if (ms) {
-      this.b.play("celebrate", { text: `We've been buddies for ${ms} days! 🎉`, hat: true }, { force: true });
+      this.b.play("celebrate", { text: `We've been buddies for ${ms} days!`, hat: true }, { force: true });
       this.b.mood.nudge(0.2);
       return;
     }
@@ -955,7 +955,7 @@ export class Brain {
     }
     if (ph === "start" && !briefDue && this.mem.once("morning")) { if (this.voice.allow("morning")) this.morning(); return; }
     if (mins >= lunchMin - 5 && mins < lunchMin + 45 && this.mem.once("lunch")) {
-      if (this.voice.allow("lunch")) { this.b.play("holdSign", { text: `${meal}? 🍜`, dur: 5 }); this.ui.tell(`${meal} time?`); } // the sign says it
+      if (this.voice.allow("lunch")) { this.b.play("holdSign", { text: `${meal}?`, dur: 5 }); this.ui.tell(`${meal} time?`); } // the sign says it
       return;
     }
     // standup notes from your last working day, early in your shift
@@ -972,7 +972,7 @@ export class Brain {
     if (d.getDay() === lastWorkday(this.s.keep.days) && ph === "late" && this.mem.once("friday")) {
       const mon = weekStart(today());
       const recap = this.s.activity.on ? weekRecap(summarizeWeek(mon, this.activity.all), summarizeWeek(addDays(mon, -7), this.activity.all)) : null;
-      if (!recap) { this.voice.auto("friday", d.getDay() === 5 ? "Almost weekend! 🎉" : "Last day of your week! 🎉"); return; }
+      if (!recap) { this.voice.auto("friday", d.getDay() === 5 ? "Almost weekend!" : "Last day of your week!"); return; }
       if (this.voice.offer("friday")) {
         this.voice.say("friday", recap, {
           prio: PRIO.low,
@@ -983,8 +983,8 @@ export class Brain {
     }
     // wrap-up: anything you'd leave stranded on this PC overnight?
     if (ph === "wrap" && this.s.looseEnds.on && this.mem.once("loose")) { void this.checkLoose(true); return; }
-    if (ph === "wrap" && this.mem.once("evening")) { this.voice.auto("evening", "Wrapping up soon? 🌇"); return; }
-    if (since >= L + 1 && since < L + 6 && this.mem.once("late")) { this.voice.auto("late", "Your shift ended a while ago… time to rest? 🌙"); return; }
+    if (ph === "wrap" && this.mem.once("evening")) { this.voice.auto("evening", "Wrapping up soon?"); return; }
+    if (since >= L + 1 && since < L + 6 && this.mem.once("late")) { this.voice.auto("late", "Your shift ended a while ago… time to rest?"); return; }
 
     // Hacker News: every 20–40 min, a big story, one about your interests, or a random pick
     if (this.s.news.on && now - this.newsAt > this.newsGap) { this.newsAt = now; this.newsGap = rand(20, 40) * 60_000; void this.checkNews(); return; }
@@ -1020,10 +1020,10 @@ export class Brain {
   async takeBreak(parts: BreakKind[]) {
     this.breakOpen = Date.now();
     const ACT: Record<BreakKind, [string, unknown, string]> = {
-      stretch: ["breakTime", undefined, "Stretch with me 🙆"],
-      water: ["drink", undefined, "Water break 💧"],
-      eyes: ["eyeBreak", { secs: 20 }, "Look at something far away with me 👀"],
-      posture: ["posture", undefined, "Sit up tall with me 🪑"],
+      stretch: ["breakTime", undefined, "Stretch with me"],
+      water: ["drink", undefined, "Water break"],
+      eyes: ["eyeBreak", { secs: 20 }, "Look at something far away with me"],
+      posture: ["posture", undefined, "Sit up tall with me"],
     };
     // (someone who can't see him hears it every time, once for the whole break)
     this.ui.tell(`He's taking a break: ${parts.map((k) => ({ stretch: "stretching", water: "drinking some water", eyes: "looking far away for 20 seconds", posture: "sitting up straight" })[k]).join(", ")}.`);
@@ -1039,7 +1039,7 @@ export class Brain {
   remind(kind: BreakKind) { void this.takeBreak([kind]); }
 
   private async morning() {
-    await this.b.play("coffee", { text: `${greetWord()}${this.s.userName ? ", " + this.s.userName : ""}! Shift's starting ☕${this.weather ? "  " + weatherText(this.weather, this.s.weather.unit) : ""}` });
+    await this.b.play("coffee", { text: `${greetWord()}${this.s.userName ? ", " + this.s.userName : ""}! Shift's starting${this.weather ? "  " + weatherText(this.weather, this.s.weather.unit) : ""}` });
   }
 
   /** The brief hasn't been shown today, and it's early in one of your working days. */
@@ -1151,10 +1151,10 @@ export class Brain {
     this.b.play("wakeUp", undefined, { force: true }).then(() => {
       if (this.voice.mode === "quiet") return;
       if (this.placeDue && this.showPlaceDue()) return; // more use than a hello
-      if (lunch) this.b.play("wave", { text: pick([`How was ${mealWord(this.mem.m.lunchMin ?? mealGuess(this.shift)).toLowerCase()}${name}? 🍜`, `Welcome back${name}! Good break?`]) });
+      if (lunch) this.b.play("wave", { text: pick([`How was ${mealWord(this.mem.m.lunchMin ?? mealGuess(this.shift)).toLowerCase()}${name}?`, `Welcome back${name}! Good break?`]) });
       else if (mins >= 30) this.b.play("celebrate", { text: `Welcome back${name}! You were away ${mins >= 90 ? Math.round(mins / 60) + "h" : mins + " min"}.` });
-      else if (Math.random() < 0.5) this.play.highFive(pick([`You're back${name}! High five? ✋`, `Hey${name}! Up top ✋`]));
-      else this.b.play("wave", { text: pick([`Oh! You're back${name} 👋`, `Welcome back${name}!`, "Hey there!"]) });
+      else if (Math.random() < 0.5) this.play.highFive(pick([`You're back${name}! High five?`, `Hey${name}! Up top`]));
+      else this.b.play("wave", { text: pick([`Oh! You're back${name}`, `Welcome back${name}!`, "Hey there!"]) });
     });
   }
 
@@ -1224,7 +1224,7 @@ export class Brain {
       const p = this.place.hold(note, Date.now());
       const what = p.what ? `<b>${escHtml(p.what)}</b>` : p.note ? "your note" : "";
       this.ui.hideBubble();
-      if (!what) { this.place.release(); this.ui.say("There's nothing open I can keep your place in 🤔", { ms: 2800 }); return; }
+      if (!what) { this.place.release(); this.ui.say("There's nothing open I can keep your place in", { ms: 2800 }); return; }
       void this.b.play("holdPlace", undefined, { force: true });
       this.ui.say(`Got it. I'm holding ${what} for you`, { html: true, ms: 2600 });
     };
@@ -1259,7 +1259,7 @@ export class Brain {
 
   private joinButton(m: Upcoming, primary = true) {
     return m.url
-      ? { label: "Join", primary, fn: () => void joinMeeting(m.url).then((ok) => { if (!ok) this.ui.say("Couldn't open the meeting link 😕", { ms: 3000 }); }) }
+      ? { label: "Join", primary, fn: () => void joinMeeting(m.url).then((ok) => { if (!ok) this.ui.say("Couldn't open the meeting link", { ms: 3000 }); }) }
       : { label: "Open Teams", primary, fn: () => void invoke("shell_open", { target: "msteams:" }) };
   }
 
@@ -1272,16 +1272,16 @@ export class Brain {
         if (cond && !this.fired.has(k)) { this.fired.add(k); f(); }
       };
       fire("5", mins <= 5 && mins > 1.2, () => {
-        this.ui.say(`📅 <b>${escHtml(m.title)}</b> starts in 5 minutes`, { html: true, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), ...(this.s.place ? [{ label: "Hold my place", fn: () => this.askPlace() }] : []), { label: "OK" }] });
+        this.ui.say(`<b>${escHtml(m.title)}</b> starts in 5 minutes`, { html: true, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), ...(this.s.place ? [{ label: "Hold my place", fn: () => this.askPlace() }] : []), { label: "OK" }] });
       });
       fire("1", mins <= 1.2 && mins > 0, () => {
         chime(); // the one sound a meeting makes: now you'd be late
-        this.ui.say(`📅 <b>${escHtml(m.title)}</b> in 1 minute!`, { html: true, ms: m.url ? 0 : 8000, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: m.url ? [this.joinButton(m), { label: "OK" }] : undefined });
+        this.ui.say(`<b>${escHtml(m.title)}</b> in 1 minute!`, { html: true, ms: m.url ? 0 : 8000, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: m.url ? [this.joinButton(m), { label: "OK" }] : undefined });
       });
       fire("0", mins <= 0 && mins > -2, () => {
         if (this.presence.inCall) return; // already in it
-        if (!m.url) { this.b.play("wave", { text: `"${m.title}" is starting now 🎬` }, { force: true }); return; }
-        this.ui.say(`🎬 <b>${escHtml(m.title)}</b> is starting now`, { html: true, ms: 60_000, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), { label: "Skip" }] });
+        if (!m.url) { this.b.play("wave", { text: `"${m.title}" is starting now` }, { force: true }); return; }
+        this.ui.say(`<b>${escHtml(m.title)}</b> is starting now`, { html: true, ms: 60_000, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), { label: "Skip" }] });
       });
     }
   }
@@ -1289,11 +1289,11 @@ export class Brain {
   /** The bubble for the menu's "Next: …" entry: when, and Join. */
   showNextMeeting() {
     const m = this.nextMeeting();
-    if (!m) { this.ui.say("No more meetings today 🎉", { ms: 2500 }); return; }
+    if (!m) { this.ui.say("No more meetings today", { ms: 2500 }); return; }
     const t = new Date(m.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     const mins = Math.round((m.at - Date.now()) / 60_000);
     const when = mins <= 0 ? "started" : mins < 60 ? `in ${mins} min` : `at ${t}`;
-    this.ui.say(`📅 <b>${escHtml(m.title)}</b><br><small>${t} · ${when}</small>`, { html: true, ms: 0, prio: PRIO.you, once: true, buttons: [this.joinButton(m), { label: "OK" }] });
+    this.ui.say(`<b>${escHtml(m.title)}</b><br><small>${t} · ${when}</small>`, { html: true, ms: 0, prio: PRIO.you, once: true, buttons: [this.joinButton(m), { label: "OK" }] });
   }
 
   // ------------------------------------------------------------------ focus
@@ -1312,9 +1312,9 @@ export class Brain {
       // a meeting starts before this round ends: say so now, rather than at T-5
       const now = Date.now(), ends = now + this.focus.s.total;
       const clash = prev !== "work" ? this.meetings(now).find((m) => m.at > now && m.at < ends) : undefined;
-      const note = clash ? `<br><small>📅 ${esc(clash.title)} at ${new Date(clash.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, ${Math.round((clash.at - now) / 60_000)} min in. I'll warn you 5 min before.</small>` : "";
-      if (task) this.ui.say(`Focus: ${Math.round(this.focus.s.total / 60_000)} min on <b>${esc(task)}</b>. I'll keep quiet 🎧${note}`, { html: true, ms: note ? 6000 : 3500 });
-      else this.ui.say(`Focus mode: ${Math.round(this.focus.s.total / 60_000)} min. I'll keep quiet 🎧${note}`, { html: true, ms: note ? 6000 : 3000 });
+      const note = clash ? `<br><small>${esc(clash.title)} at ${new Date(clash.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, ${Math.round((clash.at - now) / 60_000)} min in. I'll warn you 5 min before.</small>` : "";
+      if (task) this.ui.say(`Focus: ${Math.round(this.focus.s.total / 60_000)} min on <b>${esc(task)}</b>. I'll keep quiet.${note}`, { html: true, ms: note ? 6000 : 3500 });
+      else this.ui.say(`Focus mode: ${Math.round(this.focus.s.total / 60_000)} min. I'll keep quiet.${note}`, { html: true, ms: note ? 6000 : 3000 });
     } else if (next === "short" || next === "long") {
       chime("down");
       this.work.focusBreak(Date.now());
@@ -1324,11 +1324,11 @@ export class Brain {
       if (prev === "work" && ms >= 60_000) this.activity.task(this.focus.s.task ?? "", ms / 1000);
       this.b.mood.nudge(0.1);
       this.ui.setRing(true, 0, "", "break");
-      const brk = () => this.b.play("breakTime", { text: next === "long" ? "Long break! Go for a walk 🚶" : "" }, { force: true });
+      const brk = () => this.b.play("breakTime", { text: next === "long" ? "Long break! Go for a walk" : "" }, { force: true });
       // a finished round earns a high five first, once you've finished your sentence (at most a minute late)
       this.atPause(() => {
         if (this.focus.s.phase !== next) return; // skipped or stopped meanwhile
-        if (prev === "work" && whole) this.play.highFive("Round done! High five ✋").then(brk); else brk();
+        if (prev === "work" && whole) this.play.highFive("Round done! High five").then(brk); else brk();
       }, 60_000);
     } else if (next === "idle" && (prev === "short" || prev === "long")) {
       chime("up");
@@ -1371,7 +1371,7 @@ export class Brain {
 
   private sayUsage(n: NonNullable<UsageNudge>) {
     const now = Date.now();
-    if (n.kind === "reset") { this.voice.auto("claude-reset", "Fresh Claude window, full tank again ⚡"); return; }
+    if (n.kind === "reset") { this.voice.auto("claude-reset", "Fresh Claude window, full tank again"); return; }
     const when = `${clock(n.resetsAt)} (in ${untilText(n.resetsAt, now)})`;
 
     this.voice.auto(`claude-${n.kind}`, n.kind === "almost"
@@ -1420,7 +1420,7 @@ export class Brain {
   private async explainNoUsage() {
     const d = await invoke<{ installed: boolean; seen: { at: number; limits: boolean } | null }>("claude_usage_seen").catch(() => null);
     const say = (t: string) => this.ui.say(t, { html: true, ms: 7000 });
-    if (!d?.installed) return say("Plan usage is off. Turn it on in Settings → Claude Code.");
+    if (!d?.installed) return say("Plan usage is off. Turn it on in Settings → Developers.");
     if (!d.seen) return say("No plan usage yet: Claude Code hasn't shown its status line.<br><small>The status line (where plan usage comes from) shows in Claude Code in a terminal. The VS Code panel doesn't seem to run it.</small>");
     if (!d.seen.limits) return say("Claude Code ran the status line but sent no plan limits.<br><small>It only sends them on Pro, Max and Ultra plans, after the first reply in a session.</small>");
     return say("No recent plan usage. It shows after your next message to Claude Code in a terminal.");
@@ -1436,7 +1436,7 @@ export class Brain {
   showLoose(asked: boolean) {
     const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
     if (!this.loose.length) {
-      if (asked) this.ui.say("No loose ends: everything's committed and pushed ✨", { ms: 3000 });
+      if (asked) this.ui.say("No loose ends: everything's committed and pushed", { ms: 3000 });
       return;
     }
     const rows = this.loose.slice(0, 5).map((r, i) =>
@@ -1519,7 +1519,7 @@ export class Brain {
     if (this.workNow?.f.typingNow && st.remaining > 25_000) return;
     this.headsUpFor = st.endsAt;
     const left = st.remaining > 50_000 ? "about a minute" : "a few seconds";
-    this.voice.say("focus-heads-up", `Break in ${left}. Finish your thought ✍️`, {
+    this.voice.say("focus-heads-up", `Break in ${left}. Finish your thought.`, {
       ms: 9000, prio: PRIO.focus, once: true,
       buttons: [
         { label: "+5 min", primary: true, fn: () => { this.focus.cmd("extend", 5); this.headsUpFor = this.focus.s.endsAt; this.ui.done("5 more minutes"); } },
@@ -1568,7 +1568,7 @@ export class Brain {
   toggleNoise() {
     this.noiseManual = !this.noise.playing;
     this.syncNoise();
-    if (this.noiseManual && !this.noise.playing && (this.presence.inCall || this.presence.locked)) this.ui.say("After your call 🤫", { ms: 2000 });
+    if (this.noiseManual && !this.noise.playing && (this.presence.inCall || this.presence.locked)) this.ui.say("After your call", { ms: 2000 });
   }
 
   // ------------------------------------------------------------------ focus guard
@@ -1595,9 +1595,9 @@ export class Brain {
     const on = task ? ` on <b>${esc(task)}</b>` : "";
 
     this.ui.say(pick([
-      `Psst… <b>${esc(what)}</b>? ${left} min left${on} 🎧`,
+      `Psst… <b>${esc(what)}</b>? ${left} min left${on}`,
       `<b>${esc(what)}</b> will still be there at the break.<br><small>${left} min to go${on}</small>`,
-      `Hey, focus round! ${left} min left${on}.<br><small>${esc(what)} can wait 🙂</small>`,
+      `Hey, focus round! ${left} min left${on}.<br><small>${esc(what)} can wait</small>`,
     ]), {
       html: true, ms: 0, key: "guard", prio: PRIO.focus, once: true,
       buttons: [
@@ -1610,7 +1610,7 @@ export class Brain {
 
   private backToWork() {
     const id = this.guardBack;
-    const fallback = () => this.ui.say("Switch back whenever you're ready 💪", { ms: 2500 });
+    const fallback = () => this.ui.say("Switch back whenever you're ready", { ms: 2500 });
     if (!id) return fallback();
     invoke<boolean>("window_focus", { id }).then((ok) => { if (!ok) fallback(); }).catch(fallback);
   }
@@ -1631,7 +1631,7 @@ export class Brain {
     const prev = this.activity.previous();
     if (!prev) return;
     const text = standup(prev, this.isYesterday(prev.day) ? "Yesterday" : "Last time");
-    this.voice.say("standup", "I wrote your standup notes from yesterday 📝", {
+    this.voice.say("standup", "I wrote your standup notes from yesterday", {
       prio: PRIO.low,
       buttons: [
         { label: "Copy", primary: true, fn: () => { invoke("clip_set", { text }).then(() => this.ui.done("Copied"), () => this.ui.say("Another app is using the clipboard. They're in My day too")); } },
@@ -1642,7 +1642,7 @@ export class Brain {
 
   offerComic() {
     this.b.play("doodle", { quiet: true }, { force: true });
-    setTimeout(() => this.voice.say("comic", "I drew a comic of your day ✏️", {
+    setTimeout(() => this.voice.say("comic", "I drew a comic of your day", {
       prio: PRIO.low,
       buttons: [
         { label: "Show me", primary: true, fn: () => invoke("open_panel", { tab: "day" }) },
@@ -1691,7 +1691,7 @@ export class Brain {
     let peeked = false, loaded = false;
     this.b.play("news", { onPeek: () => { peeked = true; if (loaded) this.browseNews(); } }, { force: true });
     try { this.newsList = await fetchNews(this.s.news.feed); } catch { this.newsList = []; }
-    if (!this.newsList.length) { this.ui.say("Couldn't reach Hacker News 😕", { ms: 3000 }); return; }
+    if (!this.newsList.length) { this.ui.say("Couldn't reach Hacker News", { ms: 3000 }); return; }
     this.newsIdx = 0; loaded = true;
     if (peeked || this.b.actionName !== "news") this.browseNews(); // slow network, or he got interrupted
   }
@@ -1706,7 +1706,7 @@ export class Brain {
 
   async showWeather() {
     if (this.s.weather.lat == null) {
-      this.ui.say("Tell me your city in Settings and I'll check the weather ⛅", {
+      this.ui.say("Tell me your city in Settings and I'll check the weather", {
         prio: PRIO.you, once: true,
         buttons: [{ label: "Settings", primary: true, fn: () => invoke("open_panel", { tab: "settings" }) }],
       });
@@ -1714,7 +1714,7 @@ export class Brain {
     }
     this.weather = null;
     const w = await this.refreshWeather();
-    if (!w) return this.ui.say("Couldn't reach the weather service 😕");
+    if (!w) return this.ui.say("Couldn't reach the weather service");
     this.b.play("weather", { kind: w.kind, text: `${this.s.weather.city}: ${weatherText(w, this.s.weather.unit)}` }, { force: true });
   }
 

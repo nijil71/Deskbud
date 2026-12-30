@@ -119,14 +119,14 @@ export function alertText(a: GhAlert): { html: string; sign: string; good: boole
   const pr = `<b>#${a.number} ${esc(short(a.title))}</b><br><small>${esc(repoName(a.repo))}</small>`;
   const who = a.who ? esc(a.who) : "";
   switch (a.kind) {
-    case "approved": return { html: `✅ ${who || "Someone"} approved ${pr}`, sign: "Approved!", good: true };
-    case "changes": return { html: `✏️ ${who || "A reviewer"} asked for changes on ${pr}`, sign: "Changes", good: false };
-    case "merged": return { html: `🎉 ${who} merged ${pr}`, sign: "Merged!", good: true };
-    case "ci-failed": return { html: `❌ Checks failed on ${pr}`, sign: "CI ✗", good: false };
-    case "ci-fixed": return { html: `✅ Checks pass again on ${pr}`, sign: "CI ✓", good: true };
-    case "review": return { html: `👀 ${who || "Someone"} asked you to review ${pr}`, sign: "Review?", good: false };
-    case "main-failed": return { html: `❌ Checks failed on <b>${esc(a.branch ?? "main")}</b> in <b>${esc(repoName(a.repo))}</b><br><small>${esc(short(a.title))}</small>`, sign: "CI ✗", good: false };
-    case "main-fixed": return { html: `✅ <b>${esc(a.branch ?? "main")}</b> in <b>${esc(repoName(a.repo))}</b> is green again`, sign: "CI ✓", good: true };
+    case "approved": return { html: `${who || "Someone"} approved ${pr}`, sign: "Approved!", good: true };
+    case "changes": return { html: `${who || "A reviewer"} asked for changes on ${pr}`, sign: "Changes", good: false };
+    case "merged": return { html: `${who} merged ${pr}`, sign: "Merged!", good: true };
+    case "ci-failed": return { html: `Checks failed on ${pr}`, sign: "CI ✗", good: false };
+    case "ci-fixed": return { html: `Checks pass again on ${pr}`, sign: "CI ✓", good: true };
+    case "review": return { html: `${who || "Someone"} asked you to review ${pr}`, sign: "Review?", good: false };
+    case "main-failed": return { html: `Checks failed on <b>${esc(a.branch ?? "main")}</b> in <b>${esc(repoName(a.repo))}</b><br><small>${esc(short(a.title))}</small>`, sign: "CI ✗", good: false };
+    case "main-fixed": return { html: `<b>${esc(a.branch ?? "main")}</b> in <b>${esc(repoName(a.repo))}</b> is green again`, sign: "CI ✓", good: true };
   }
 }
 

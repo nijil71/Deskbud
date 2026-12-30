@@ -122,7 +122,7 @@ test("from diary to words: the line that comes out", () => {
   workDay(D, 10, 9, 21);
   const f = { ...recall(D.days, at(10, 21), HOURS), late: true, phase: "over", dow: 4, music: false };
   const p = new Lines(LINES).pick("recall", f, at(10, 21));
-  assert.equal(p?.text, "Late one again? That's 4 this week 🌙");
+  assert.equal(p?.text, "That's 4 late nights this week. I've been keeping count.");
 });
 
 test("he learns what you like: favourites grow with pets, up to ×1.5", () => {

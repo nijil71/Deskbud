@@ -28,13 +28,14 @@ import { summarizeWeek, weeksWithData, weekStart, weekDays, addDays, timesheet, 
 import { comicSvg, comicPng } from "../comic/comic";
 import { icon } from "../shared/icons";
 import { BREAK_EVERY } from "../buddy/breaks";
-import { MENU_LINES, MENU_WATCH, menuShows } from "../shared/menu";
+import { MENU_LINES, MENU_WATCH, menuShows, type MenuWatchId } from "../shared/menu";
 import type { Preview } from "./preview";
+import { mountHim } from "./him";
 import type { FocusState } from "../services/focus";
 import { NOISE_KINDS, type NoiseKind } from "../services/noise";
 import { linkName, type CalState } from "../services/calendar";
 import { HELP, searchHelp } from "../shared/help";
-import { launchIcon, launchRows, isSum, type App, type LaunchRow } from "../shared/launch";
+import { launchIcon, launchNote, launchRows, picturedBy, isSum, type App, type LaunchRow } from "../shared/launch";
 import { abbrProblem, hiddenShortcuts } from "../services/snippets";
 import { devServers, portName, portQuery, type Listener } from "../services/ports";
 import { weekKey } from "../services/hearing";
@@ -86,8 +87,6 @@ let setPill: PillHandle | null = null;
 document.getElementById("close")!.innerHTML = icon("x");
 document.getElementById("min")!.innerHTML = icon("minimize");
 document.getElementById("close")!.onclick = () => win.close();
-document.getElementById("helpBtn")!.innerHTML = icon("book");
-document.getElementById("helpBtn")!.onclick = () => show("help");
 document.getElementById("min")!.onclick = () => win.minimize();
 // Esc in a field leaves the field (and keeps what you typed); Esc anywhere else, or in the
 // launcher (where Esc means "never mind", like any launcher), closes the panel
@@ -101,9 +100,13 @@ document.addEventListener("contextmenu", (e) => { if (!(e.target as HTMLElement)
 
 // your day, then the things you reach for, then what runs by itself
 const TABS = [
-  ["focus", "headphones", "Focus"], ["day", "comic", "My day"], ["notes", "note", "Notes"], ["clipboard", "clipboard", "Clipboard"], ["launcher", "rocket", "Launcher"],
-  ["automations", "zap", "Automations"], ["phone", "phone", "Phone"], ["news", "news", "News"], ["settings", "gear", "Settings"], ["help", "book", "Help"], ["lab", "film", "Lab"],
+  ["focus", "Focus"], ["day", "My day"], ["notes", "Notes"], ["clipboard", "Things you copied"],
+  ["automations", "Automations"], ["phone", "Phone"], ["news", "News"], ["launcher", "Things you pinned"], ["lab", "Animations"], ["settings", "Settings"], ["help", "Help"],
 ] as const;
+/** only listed while you're on them: his menu finds what's pinned, and the lab is for the curious */
+const UNLISTED = ["launcher", "lab"];
+/** a little apart, under the pages you use */
+const APART = ["settings", "help"];
 type Tab = (typeof TABS)[number][0];
 
 let S: Settings;
@@ -159,16 +162,16 @@ function startIn(box: HTMLElement) {
 }
 
 function renderTabs() {
-  // Lab and Help only show as a tab while you're on them (Help opens from the header's button)
-  const tabs = TABS.filter(([id]) => (id !== "lab" && id !== "help") || current === id);
+  const tabs = TABS.filter(([id]) => !UNLISTED.includes(id) || current === id);
   const now = [...tabsEl.querySelectorAll<HTMLButtonElement>("button")];
   if (now.map((b) => b.dataset.tab).join() === tabs.map(([id]) => id).join()) {
     // the same tabs: only the open one changes, so the one with the keyboard keeps it
     now.forEach((b) => b.classList.toggle("on", b.dataset.tab === current));
+    now.forEach((b) => (b.dataset.tab === current ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
   } else {
     const had = tabsEl.contains(document.activeElement);
-    tabsEl.innerHTML = tabs.map(([id, ic, label]) =>
-      `<button data-tab="${id}" class="${id === current ? "on" : ""}"><span>${icon(ic)}</span><em>${label}</em></button>`).join("");
+    tabsEl.innerHTML = tabs.map(([id, label]) =>
+      `<button data-tab="${id}" class="${id === current ? "on" : ""}${APART.includes(id) ? " apart" : ""}"${id === current ? ' aria-current="page"' : ""}>${label}</button>`).join("");
     tabsEl.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = () => show(b.dataset.tab as Tab)));
     if (had) tabsEl.querySelector<HTMLElement>(".on")?.focus({ preventScroll: true });
   }
@@ -177,18 +180,18 @@ function renderTabs() {
   tabPill.place();
 }
 tabsEl.addEventListener("keydown", (e) => {
-  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
   const btns = [...tabsEl.querySelectorAll<HTMLButtonElement>("button")];
   const i = btns.indexOf(document.activeElement as HTMLButtonElement);
   if (i < 0) return;
   e.preventDefault();
-  const n = e.key === "Home" ? 0 : e.key === "End" ? btns.length - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + btns.length) % btns.length;
+  const n = e.key === "Home" ? 0 : e.key === "End" ? btns.length - 1 : (i + (e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1) + btns.length) % btns.length;
   btns[n].focus();
   show(btns[n].dataset.tab as Tab);
 });
 
 /** where links that predate a tab's move land now (the tray, his menu, tips and the tour still say "reminders") */
-const MOVED: Record<string, string> = { reminders: "settings:day" };
+const MOVED: Record<string, string> = { reminders: "settings:day", "settings:menu": "settings:keys" };
 
 /** Copy, and say so only once it's really on the clipboard (another app can be holding it). */
 const copyText = (text: string, said = "Copied", btn?: HTMLElement | null) =>
@@ -201,11 +204,14 @@ function show(route: string) {
   if (route === "day" || route === "week" || route === "agents") { dayMode = route; dayIdx = weekIdx = 0; route = "day"; }
   const [tab, at] = route.split(":");
   if (tab === "settings") settingsAt = at ?? "";
+  if (current !== "settings") backTo = current;
   current = TABS.some((t) => t[0] === tab) ? tab as Tab : "focus";
   cleanup.forEach((f) => f()); cleanup = [];
   closeSheet();
   view.dataset.tab = current;
   if (current !== "settings") view.classList.remove("two");
+  // Settings has a list of its own: it takes the pages' place, with a way back
+  view.parentElement!.classList.toggle("in-settings", current === "settings");
   renderTabs();
   const nextIdx = tabIndex(current);
   const dir = slideDir(lastTabIdx, nextIdx);
@@ -215,7 +221,12 @@ function show(route: string) {
   if (current !== "launcher" && dir !== "none") slideView(view, dir);
   ({ focus, automations, notes, news, day, clipboard, phone, launcher, settings, help, lab: labTab } as Record<Tab, () => void>)[current]();
   cleanup.push(bindScrollFade(view));
+  him.page(current);
 }
+/** where Settings' Back goes */
+let backTo: Tab = "focus";
+/** him, at the bottom of the list, busy with the page you're on */
+const him = mountHim(document.getElementById("him")!, { preview: () => isPreview() });
 
 // ------------------------------------------------------------------ Focus
 
@@ -377,12 +388,12 @@ function workdayHtml() {
     </section>
     <section class="card">
       <h3>${icon("bookmark")} Your place</h3>
-      <div class="setting"><span class="grow">Hold my place when I'm pulled away${hint("After a call or a break: where you were, and a button back.", "He remembers the window you were working in and the few steps before it, and shows them when you're back from a call of 2 minutes or more, or a break of 10. Right-click → Reminders, meetings, more → Remember where I am leaves yourself a line first. It uses window titles only: no pictures, nothing you type. Chats, mail, private windows, remote desktops and the words you ignore in My day are left out. The steps are kept in memory; while you're away, the window's name and your line are saved on this PC so an update can't lose them.")}</span><label class="switch"><input type="checkbox" id="plc" ${S.place ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Hold my place when I'm pulled away${hint("After a call or a break: where you were, and a button back.", "Window titles only, kept in memory: no pictures, nothing you type. Chats, mail, private windows, remote desktops and the words you ignore in My day are left out. While you're away, the window's name and your line are saved on this PC.")}</span><label class="switch"><input type="checkbox" id="plc" ${S.place ? "checked" : ""}><i></i></label></div>
     </section>
     <section class="card">
       <h3>${icon("coffee")} Start-of-day brief</h3>
-      <div class="setting"><span class="grow">Brief me when my day starts${hint("One bubble: meetings, free time, GitHub and unpushed work, weather.", "Early in each working day: the meetings ahead and how long you'll be in calls, your longest free stretch, GitHub things waiting for you, repos with unpushed work, and the weather. Right-click → Reminders, meetings, more → Meetings and weather shows it any time.")}</span><label class="switch"><input type="checkbox" id="brf" ${S.brief ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">End it with a fun fact${hint("A new one each day, from Wikipedia.", "One of Wikipedia's \"Did you know\" facts, never the same one twice until you've seen them all. They come with the app, so nothing is fetched. Click it to read the article.")}</span><label class="switch"><input type="checkbox" id="brff" ${S.briefFact ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Brief me when my day starts${hint("One bubble: meetings, free time, GitHub and unpushed work, weather.")}</span><label class="switch"><input type="checkbox" id="brf" ${S.brief ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">End it with a fun fact${hint("From Wikipedia's \"Did you know\". They come with the app, so nothing is fetched.")}</span><label class="switch"><input type="checkbox" id="brff" ${S.briefFact ? "checked" : ""}><i></i></label></div>
     </section>`;
 }
 
@@ -643,7 +654,7 @@ async function clipboard() {
     <div class="row gap"><input id="cq" class="grow" placeholder="Search clipboard history…"><button class="btn" id="cc" title="Hold to clear recent copies; pinned clips stay">Clear recent</button></div>
     <ul class="list clips" id="cl"></ul>
     <div class="setting"><span class="grow">${keyCaps(keysOf("paste"))} pastes as plain text<small>Without fonts, colours or links. <a href="#" data-go="settings:keys">Change the keys</a></small></span><label class="switch"><input type="checkbox" id="pp" ${S.plainPaste ? "checked" : ""}><i></i></label></div>
-    <div class="setting"><span class="grow">Smart clipboard${hint("When you copy a token, a timestamp or a colour, I say what it is.", "When a token expires, what time a timestamp is here, the colour as a swatch, and buttons to prettify JSON or decode text. It all happens on this PC; a token itself is never shown or stored. Click a note away twice and that kind stops.")}</span><label class="switch"><input type="checkbox" id="scl" ${S.smartClip ? "checked" : ""}><i></i></label></div>`;
+    <div class="setting"><span class="grow">Smart clipboard${hint("When you copy a token, a timestamp or a colour, I say what it is.", "It all happens on this PC, and a token itself is never shown or stored. Click a note away twice and that kind stops.")}</span><label class="switch"><input type="checkbox" id="scl" ${S.smartClip ? "checked" : ""}><i></i></label></div>`;
   $<HTMLInputElement>("#pp").onchange = (e) => { S.plainPaste = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#scl").onchange = (e) => { S.smartClip = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#cq").oninput = (e) => { q = (e.target as HTMLInputElement).value; draw(); };
@@ -686,7 +697,7 @@ async function automations() {
   const box = $<HTMLInputElement>("#aut"), out = $("#aud"), go = $<HTMLButtonElement>("#aug");
 
   const reset = () => { cards = []; editing = null; box.value = ""; out.innerHTML = ""; go.textContent = "Set it up"; };
-  const line = (a: AutoShown) => `<span class="au-ico">${icon(AUTO_ICON[a.kind] ?? "zap")}</span><span class="grow"><b>${esc(a.when)}</b><span class="au-do">${esc(a.doing)}</span></span>`;
+  const line = (a: AutoShown) => `<span class="au-ico">${icon(AUTO_ICON[a.kind] ?? "then")}</span><span class="grow"><b>${esc(a.when)}</b><span class="au-do">${esc(a.doing)}</span></span>`;
 
   const drawDraft = (say = "") => {
     out.innerHTML = (say ? `<p class="au-say">${esc(say)}</p>` : "") + cards.map(({ auto, show: a }, i) => `
@@ -1399,6 +1410,12 @@ function news() {
 /** Every app on the Start menu (name, target), kept from last time so the first letters already find
  *  them: asking Windows takes a second or two. */
 let apps: App[] = (() => { try { return JSON.parse(localStorage.getItem("deskbud.apps") ?? "[]"); } catch { return []; } })();
+/** Each app's own picture (PNG, base64), by what opens it; "" while it's asked for, or when it has none. */
+const pictures = new Map<string, string>();
+const appIcon = (it: LaunchRow) => {
+  const png = pictures.get(picturedBy(it));
+  return png ? `<img src="data:image/png;base64,${png}" alt="" draggable="false">` : icon(launchIcon(it));
+};
 function launcher() {
   let sel = 0;
   // programs on ports, for "3000" / "port 3000" / "ports"; armed = the Stop waiting for a second Enter
@@ -1420,7 +1437,7 @@ function launcher() {
     <p class="go-set"><button type="button" class="link" id="pshow" aria-expanded="false">Pin something of your own</button></p>
     <section class="card" id="pform" hidden>
       <h3>Pin something</h3>
-      <div class="row gap"><input id="pn" placeholder="Name" style="width:34%"><input id="pt" class="grow" placeholder="Path, app.exe, URL or shell:…"><button class="btn primary" id="padd">Pin</button></div>
+      <div class="row gap"><input id="pn" placeholder="Name" style="width:34%"><input id="pt" class="grow" placeholder="A program, folder or web address"><button class="btn primary" id="padd">Pin</button></div>
     </section>`;
   const q = $<HTMLInputElement>("#lq");
   const results = () => launchRows(q.value.trim(), { pins: S.launcher, apps, ports, armed, answer, told });
@@ -1430,8 +1447,8 @@ function launcher() {
     sel = Math.min(sel, Math.max(0, r.length - 1));
     $("#ll").innerHTML = r.map((it, k) => `
       <li class="${k === sel ? "sel" : ""}" data-k="${k}" tabindex="-1">
-        <span class="ico">${icon(launchIcon(it))}</span>
-        <span class="grow"><b>${esc(it.name)}</b><small>${esc(it.target)}</small></span>
+        <span class="ico">${appIcon(it)}</span>
+        <span class="grow"><b>${esc(it.name)}</b><small>${esc(launchNote(it))}</small></span>
         ${it.kind === "pin" ? `<button class="mini" data-unpin="${it.i}" title="Unpin">${icon("x")}</button>` : `<kbd>${icon("enter")}</kbd>`}
       </li>`).join("") || `<li class="empty">Nothing pinned matches.</li>`;
     $$("#ll li[data-k]").forEach((li) => (li.onclick = (e) => {
@@ -1440,6 +1457,15 @@ function launcher() {
       go(r[+li.dataset.k!]);
     }));
     $$("#ll li.sel")[0]?.scrollIntoView({ block: "nearest" });
+    // (asked once each; the rows show a plain sign until Windows answers)
+    const ask = [...new Set(r.map(picturedBy))].filter((t) => t && !pictures.has(t)).slice(0, 24);
+    if (!ask.length) return;
+    ask.forEach((t) => pictures.set(t, ""));
+    void invoke<Record<string, string>>("app_icons", { targets: ask }).then((got) => {
+      let any = false;
+      for (const [t, png] of Object.entries(got ?? {})) if (/^[A-Za-z0-9+/=]+$/.test(png)) { pictures.set(t, png); any = true; }
+      if (any) draw();
+    }).catch(() => {});
   };
   const go = async (it?: LaunchRow) => {
     if (!it || it.kind === "info") return;
@@ -1534,11 +1560,10 @@ EXTRA_GROUPS.push(...Object.values(import.meta.glob<{ group?: ExtraGroup }>("../
 const SGROUPS: [string, string, string, string][] = [
   ["basics", "Basics", "gear", "The few things most people change."],
   ["buddy", "Buddy", "faceSmile", "How he looks, and what he gets up to."],
-  ["menu", "Right-click menu", "pointer", "Add the things you use most."],
   ["day", "Work day", "briefcase", "Breaks, meetings and your morning brief."],
   ["focus", "Focus", "headphones", "Fewer distractions while a round runs."],
   ["calls", "Calls", "volume", "Staying Available, and calmer calls."],
-  ["keys", "Shortcuts", "zap", "Hotkeys, and short codes that become text."],
+  ["keys", "Shortcuts", "keyboard", "Hotkeys, and short codes that become text."],
   ["phone", "Phone", "phone", "Alerts and files, through a Telegram bot of your own."],
   ...EXTRA_GROUPS.map((g): [string, string, string, string] => [g.id, g.label, g.icon, g.about]),
   ["dev", "Developers", "terminal", "Claude Code, GitHub and your own scripts."],
@@ -1588,21 +1613,22 @@ async function settings() {
   view.classList.add("two");
   view.innerHTML = `<div class="sset">
     <aside class="snav">
-      <input id="sq" class="search sq" type="search" placeholder="Search" aria-label="Search settings" autocomplete="off">
-      <div class="sjump" role="navigation" aria-label="Settings sections">${SGROUPS.map(([g, l, ic]) => `<button class="sj" data-j="${g}">${icon(ic)}<span>${l}</span></button>`).join("")}</div>
+      <button type="button" class="sback">${icon("chevL")} Back</button>
+      <input id="sq" class="search sq" type="search" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off">
+      <div class="sjump" role="navigation" aria-label="Settings sections">${SGROUPS.map(([g, l]) => `<button class="sj" data-j="${g}"><span>${l}</span></button>`).join("")}</div>
     </aside>
     <div class="sbody" tabindex="-1">
     <p class="muted sq-none" hidden>Nothing matches. Try a shorter word, or look in Help.</p>
 
     ${group("basics", `
     <section class="card">
-      ${row("How much he speaks up", hint("Chill chats most. Work stays calm on the taskbar. Quiet sits still.", "Chill: full personality, climbs windows, brings up to 5 things up himself an hour. Work: at most 2. Quiet: no chatter, offers or breaks. In every mode, meetings and Claude asking for you still get through, and keep-alive keeps working. Right-click him and pick Quiet to have him quiet for an hour, or until tomorrow."),
+      ${row("How much he speaks up", hint("Chill chats most. Work stays calm on the taskbar. Quiet sits still.", "Chill: up to 5 things an hour. Work: at most 2. Quiet: no chatter, offers or breaks. Meetings and Claude asking for you always get through."),
         `<span class="seg" role="radiogroup" aria-label="Mode">${(["chill", "work", "quiet"] as const).map((m) => `<button class="segb ${S.mode === m ? "on" : ""}" data-mode="${m}" role="radio" aria-checked="${S.mode === m}">${m === "work" ? icon("briefcase") + " Work" : m === "chill" ? icon("leaf") + " Chill" : icon("mute") + " Quiet"}</button>`).join("")}</span>`)}
-      ${row("My work hours", hint("His day, your reminders and keep-alive follow these.", "Coffee at the start, a meal break mid-shift, wrap-up at the end, then the comic and standup notes."),
+      ${row("My work hours", hint("His day, your reminders and keep-alive follow these."),
         `<span class="row gap"><input type="time" id="ks" aria-label="Work hours start" value="${tm(K.startMin)}"> – <input type="time" id="kn" aria-label="Work hours end" value="${tm(K.endMin)}"></span>`)}
       ${row("Start with Windows", "", sw("as", auto))}
       ${row("Hide from screen sharing", hint("Calls, recordings and screenshots won't see him. You still will.", "Turn this off to record or screenshot him."), sw("hcap", S.hideFromCapture))}
-      ${row("Colours", hint("For his bubbles, his menu and this window.", "Light matches him and shows up on any wallpaper. Match Windows goes dark when your apps are dark."),
+      ${row("Colours", hint("For his bubbles, his menu and this window."),
         `<span class="seg pick-c" role="radiogroup" aria-label="Colours">${([["light", "Light"], ["windows", "Match Windows"]] as const).map(([v, l]) => `<button type="button" class="segb${S.colours === v ? " on" : ""}" data-col-set="${v}" role="radio" aria-checked="${S.colours === v}">${l}</button>`).join("")}</span>`)}
       ${row("Hide during fullscreen & presentations", "", sw("hf", S.hideFullscreen))}
     </section>
@@ -1679,16 +1705,16 @@ async function settings() {
     <section class="card">
       <h3>${icon("hand")} Behavior</h3>
       ${row("Roam around & climb windows", "", sw("ro", S.roam))}
-      ${row("How much he moves", hint("Less: he sits still. No roaming, dancing or games.", "“Same as Windows” follows Windows' Animation effects. He still reacts briefly when something needs you, and does what you pick from his menu."), `<select id="motion" aria-label="How much he moves">${([["windows", "Same as Windows"], ["less", "Less"], ["full", "Everything"]] as const).map(([v, l]) => `<option value="${v}" ${S.motion === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
-      ${row("Smooth movement", hint("Turn off if walking or climbing looks odd.", "He moves inside a see-through window that covers his screen, instead of the window moving with him."), sw("smv", S.smoothMove))}
-      ${row("React to my desktop", hint("He grabs files you copy, catches downloads and screenshots, holds up a USB stick when you plug it in.", "Plus: sweeps up when you empty the Recycle Bin, warns when your drive is nearly full or the internet drops, and points out Caps Lock. Each comes with buttons: zip what you copied, eject the drive, open the download."), sw("desk", S.deskReact))}
-      ${row("Catch due dates", hint("A bill, contract or ticket lands in Downloads: he offers to remind you before its date.", "He reads new PDFs and Word files there, on this PC only. You can also select or drop one and ask “when is this due?”"), sw("due", S.dueDates))}
-      ${row("Keep my snips", hint("Your last 24 screenshots and pinned snips stay in Capture Studio, encrypted on this PC.", "Only the ones you take from his menu; Copy text keeps none. Off: they're deleted, Take a screenshot does only that, and pictures you open in the studio are gone when you close it."), sw("ksn", S.keepSnips))}
-      ${row("Stay on one screen", hint("With more than one monitor, he stays where you put him.", "No wandering over and no following you. Drag him to another screen and he stays there instead."), sw("one", S.oneScreen))}
-      ${row("Daily life", hint("He gets bored, curious or tired, and does something about it.", "A coffee by the clock, a book in his favourite spot (where you pet him most), a wander, a visit to your window, a nap. Off: he just picks little things at random."), sw("life", S.life))}
-      ${row("Dance to music", hint("Listens to this PC's sound output. Nothing is recorded or sent.", "The beat is analysed in memory only. Never during calls."), sw("dnc", S.dance))}
-      ${row("Sing along", hint("Shows the song's words, line by line, in time.", "The lyrics come from LRCLIB, a free lyrics site, so the song's title and artist are sent there. Not during calls, focus rounds or Quiet mode, and never over something he's telling you."), sw("sing", S.singAlong))}
-      ${row("Cursor games", hint("Wiggle the cursor near him and he chases it.", "Rest it above his head and he jumps for it; high fives when you come back."), sw("pcur", S.play.cursor))}
+      ${row("How much he moves", hint("Less: he sits still. No roaming, dancing or games.", "He still reacts briefly when something needs you."), `<select id="motion" aria-label="How much he moves">${([["windows", "Same as Windows"], ["less", "Less"], ["full", "Everything"]] as const).map(([v, l]) => `<option value="${v}" ${S.motion === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
+      ${row("Smooth movement", hint("Turn off if walking or climbing looks odd."), sw("smv", S.smoothMove))}
+      ${row("React to my desktop", hint("He grabs files you copy, catches downloads and screenshots, holds up a USB stick when you plug it in.", "Also the Recycle Bin, a nearly full drive, a lost connection and Caps Lock."), sw("desk", S.deskReact))}
+      ${row("Catch due dates", hint("A bill, contract or ticket lands in Downloads: he offers to remind you before its date.", "He reads new PDFs and Word files there, on this PC only."), sw("due", S.dueDates))}
+      ${row("Keep my snips", hint("Your last 24 screenshots and pinned snips stay in Capture Studio, encrypted on this PC.", "Only the ones you take from his menu; Copy text keeps none. Off: they're deleted."), sw("ksn", S.keepSnips))}
+      ${row("Stay on one screen", hint("With more than one monitor, he stays where you put him."), sw("one", S.oneScreen))}
+      ${row("Daily life", hint("He gets bored, curious or tired, and does something about it."), sw("life", S.life))}
+      ${row("Dance to music", hint("Listens to this PC's sound output. Nothing is recorded or sent."), sw("dnc", S.dance))}
+      ${row("Sing along", hint("The song's title and artist are sent to LRCLIB, a free lyrics site."), sw("sing", S.singAlong))}
+      ${row("Cursor games", hint("Wiggle the cursor near him and he chases it."), sw("pcur", S.play.cursor))}
       ${row("Type along with me", hint("Counts keystrokes only, never which keys. Nothing is stored."), sw("ptyp", S.play.typing))}
       <p class="muted">Also try: click his hair, glasses, nose, tummy or feet · drop a file, folder, link or text on him.</p>
     </section>
@@ -1700,14 +1726,12 @@ async function settings() {
 
     <section class="card">
       <h3>${icon("news")} News he shares</h3>
-      ${row("Share Hacker News stories", hint("A big story, or a good read, every 20–40 minutes.", "Only within your mode's bubble budget. The News tab has the full list any time."), sw("non", N.on))}
+      ${row("Share Hacker News stories", hint("A big story, or a good read, every 20–40 minutes."), sw("non", N.on))}
       ${subs("nsubs", N.on, `
         ${row(`"Big" means at least`, "", `<select id="nms">${[100, 200, 300, 400, 600, 1000].map((v) => `<option value="${v}" ${N.minScore === v ? "selected" : ""}>${v} points</option>`).join("")}</select>`)}
         ${row("My interests", hint("Stories about these get through sooner. Comma separated."), "")}
         <input id="nkw" class="full" placeholder="e.g. rust, tauri, claude, windows" value="${esc(N.keywords.join(", "))}">`)}
     </section>`)}
-
-    ${group("menu", menuEditorHtml())}
 
     ${group("day", workdayHtml())}
 
@@ -1723,14 +1747,14 @@ async function settings() {
       <h3>${icon("eye")} Focus guard</h3>
       ${row("Nudge me off distractions", hint("During a focus round, opening one gets a gentle \"hey\". Nothing is blocked.", "With Back to work, 5 more min or End focus."), sw("gon", S.guard.on))}
       ${subs("gsubs", S.guard.on, `
-        ${row("My distractions", hint("Sites by name, programs by file name. Comma separated.", "Sites are matched in browser tab titles; programs by file name, e.g. discord.exe."), "")}
+        ${row("My distractions", hint("Sites by name, programs by file name, like discord.exe. Comma separated."), "")}
         <input id="glist" class="full" placeholder="e.g. YouTube, Reddit, discord.exe" value="${esc(S.guard.list.join(", "))}">`)}
     </section>
     <section class="card">
       <h3>${icon("volume")} Background noise</h3>
       ${row("Sound", hint("Made on the fly, so it never loops. Pauses for calls."), `<select id="nsnd">${NOISE_KINDS.map((k) => `<option value="${k.id}" ${S.noise.sound === k.id ? "selected" : ""}>${k.label}</option>`).join("")}</select><button class="mini" id="ntry" title="Play or stop">${icon("play")}</button>`)}
       ${row("Volume", "", `<input type="range" id="nvol" min="0.05" max="1" step="0.05" value="${S.noise.volume}">`)}
-      ${row("Play during focus rounds", hint("Starts with each round, stops for the break.", "Right-click your buddy → Background noise plays it any time."), sw("nfoc", S.noise.inFocus))}
+      ${row("Play during focus rounds", hint("Starts with each round, stops for the break."), sw("nfoc", S.noise.inFocus))}
     </section>`)}
 
     ${group("calls", `
@@ -1747,8 +1771,8 @@ async function settings() {
 
     <section class="card">
       <h3>${icon("phone")} During calls</h3>
-      ${row("Pause music and videos", hint("Things you paused yourself stay paused.", "Spotify, a YouTube tab, any player that shows in Windows' media controls."), sw("cpau", S.callPause))}
-      ${row("Turn down background apps", hint("Slows the apps below, so your call gets the CPU first.", "They go into Windows' Efficiency mode (the green leaf in Task Manager) while your microphone is in use: they keep working, just slower, and get their speed back when the call ends. Call apps, browsers and Windows itself are never touched."), sw("hon", S.hush.on))}
+      ${row("Pause music and videos", hint("Things you paused yourself stay paused."), sw("cpau", S.callPause))}
+      ${row("Turn down background apps", hint("Slows the apps below, so your call gets the CPU first.", "They go into Windows' Efficiency mode while your microphone is in use, and get their speed back after. Call apps, browsers and Windows itself are never touched."), sw("hon", S.hush.on))}
       ${subs("hsubs", S.hush.on, `
         ${row("Programs to turn down", hint("File names, comma separated."), `<button class="btn" id="hdef">Reset</button>`)}
         <input id="hlist" class="full" placeholder="e.g. OneDrive.exe, steam.exe" value="${esc(S.hush.list.join(", "))}">`)}
@@ -1756,12 +1780,12 @@ async function settings() {
 
     <section class="card">
       <h3>${icon("headphones")} Hearing</h3>
-      ${row("Look after my hearing", hint(`Warns when your headphones have been too loud for too long.${hearWeek()}`, "Measured against the WHO's safe amount of 80 dB for 40 hours a week, headphones only (not speakers). It reads Windows' volume meter: nothing is recorded or sent. The level is an estimate, since every headset is different."), sw("hear", S.hearing))}
+      ${row("Look after my hearing", hint(`Warns when your headphones have been too loud for too long.${hearWeek()}`, "Headphones only, against the WHO's safe amount. It reads Windows' volume meter, so the level is an estimate. Nothing is recorded or sent."), sw("hear", S.hearing))}
     </section>`)}
 
     ${group("keys", `
     <section class="card">
-      <h3>${icon("zap")} Hotkeys</h3>
+      <h3>${icon("keyboard")} Hotkeys</h3>
       <p class="muted hk-p">They work in any app. Click the keys to change them.</p>
       ${HOTKEYS.filter((h) => !("ai" in h)).map(hotkeyRow).join("")}
     </section>
@@ -1774,13 +1798,14 @@ async function settings() {
 
     <section class="card">
       <h3>${icon("pencil")} Text shortcuts</h3>
-      ${row("Expand shortcuts as I type", hint("Type a short code in any app and it turns into your text.", "To spot them I look at the last few characters you type, in memory only: nothing is saved or sent. Deskbud's own windows are skipped. Don't use a shortcut that could be part of a password."), sw("snon", S.snippets.on))}
+      ${row("Expand shortcuts as I type", hint("Type a short code in any app and it turns into your text.", "To spot them I look at the last few characters you type, in memory only: nothing is saved or sent. Don't use a shortcut that could be part of a password."), sw("snon", S.snippets.on))}
       ${subs("snsubs", S.snippets.on, `
         <div id="snlist"></div>
         <div class="row gap"><button class="btn" id="snadd">${icon("pencil")} Add a shortcut</button></div>
         <p class="muted">Start them with a symbol like <code>;</code> so they never go off inside normal words. <code>{date}</code>, <code>{time}</code> and <code>{clipboard}</code> fill themselves in.</p>
         <p class="muted warn" id="snwarn"></p>`)}
-    </section>`)}
+    </section>
+    ${menuLinesHtml()}`)}
 
     ${group("phone", `
     <section class="card">
@@ -1794,11 +1819,12 @@ async function settings() {
     ${group("dev", `
     <section class="card">
       <h3>${icon("laptop")} Claude Code</h3>
-      ${row("Tell me when Claude finishes or needs me", hint("For tasks over about 25 s, and whenever Claude waits for you.", "This adds six small hooks to ~/.claude/settings.json (a backup is kept). Right-click your buddy to see which sessions are working."), sw("cch", ccOn))}
+      ${row("Tell me when Claude finishes or needs me", hint("For tasks over about 25 s, and whenever Claude waits for you.", "This adds six small hooks to ~/.claude/settings.json (a backup is kept)."), sw("cch", ccOn))}
       ${subs("ccsubs", ccOn, `
-        ${row("Act out what Claude is doing", hint("He reads, types, hammers or tests along with each session.", "A book while it reads files, typing while it edits, a hammer for builds, a flask for tests, and a \"Your turn\" sign when it's waiting. More sessions get a little helper each at his feet; click one to go to that session. Only the kind of tool is recorded, never the command or file."), sw("cshow", S.claudeShow))}
+        ${watchRow("claude")}
+        ${row("Act out what Claude is doing", hint("He reads, types, hammers or tests along with each session.", "More than one session: a little helper for each at his feet. Click one to go to it. Only the kind of tool is recorded, never the command or file."), sw("cshow", S.claudeShow))}
         ${row("Allow or deny Claude's requests from my bubble", hint("Allow, Deny or In terminal. I never answer on my own.", "If you're away, or already in your terminal or editor, Claude asks in the terminal as usual."), sw("cap", apOn))}
-        ${row("Show my plan usage", hint("Your 5-hour and weekly Claude use, plus session cost and context when Claude sends them.", "Read from Claude Code's status line (your own status line keeps working). Plan percentages, reset times, session cost and context use are saved on this PC only."), sw("cus", usOn))}
+        ${row("Show my plan usage", hint("Your 5-hour and weekly Claude use, plus session cost and context when Claude sends them.", "Read from Claude Code's status line (your own keeps working) and saved on this PC only."), sw("cus", usOn))}
         ${row("Sound when Claude is waiting", hint("Once you've been in another window for 2 minutes.", "A chime once, or soft waiting music until you go back (at most 3 minutes). Never during calls or in Quiet mode."),
           `<select id="cwait">${[["off", "Off"], ["chime", "A chime"], ["music", "Waiting music"]].map(([v, l]) => `<option value="${v}" ${S.claudeWait === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}`)}
       <p class="muted" id="cchMsg"></p>
@@ -1806,24 +1832,29 @@ async function settings() {
 
     <section class="card">
       <h3>${icon("laptop")} Codex CLI</h3>
-      ${row("Tell me when Codex finishes or needs me", hint("Adds hooks to ~/.codex/hooks.json (a backup is kept). After connecting, trust them with /hooks in Codex.", "Same file-based hooks as Claude Code: no server. Codex asks you to review new hooks once."), sw("cxh", cxOn))}
+      ${row("Tell me when Codex finishes or needs me", hint("Adds hooks to ~/.codex/hooks.json (a backup is kept). After connecting, trust them with /hooks in Codex."), sw("cxh", cxOn))}
       ${subs("cxsubs", cxOn, row("Allow or deny Codex requests from my bubble", hint("Uses Codex's PermissionRequest hook. I never answer on my own."), sw("cxap", cxAp)))}
       <p class="muted" id="cxMsg"></p>
     </section>
 
     <section class="card">
       <h3>${icon("laptop")} Cursor</h3>
-      ${row("Tell me when Cursor finishes or needs me", hint("Adds hooks to ~/.cursor/hooks.json (a backup is kept).", "Activity, tool use and task-done. Cursor reloads hooks from that file."), sw("cuh", cuOn))}
+      ${row("Tell me when Cursor finishes or needs me", hint("Adds hooks to ~/.cursor/hooks.json (a backup is kept)."), sw("cuh", cuOn))}
       ${subs("cusubs", cuOn, row("Allow or deny Cursor shell and MCP requests from my bubble", hint("Uses beforeShellExecution and beforeMCPExecution. Unanswered requests stay as Ask.", "This hook runs before each shell command or MCP tool, so leave it off unless you want Deskbud in that path."), sw("cuap", cuAp)))}
       <p class="muted" id="cuMsg"></p>
     </section>
 
     <section class="card">
       <h3>${icon("branch")} Git & GitHub</h3>
-      ${row("End-of-day loose ends", hint("At wrap-up, lists repos with work that's only on this PC.", "Uncommitted changes, unpushed commits or branches, and stashes, in the folders your recent Claude Code sessions used plus any you add. Read-only git commands; nothing is changed."), sw("lon", S.looseEnds.on))}
+      ${row("End-of-day loose ends", hint("At wrap-up, lists repos with work that's only on this PC.", "In the folders your recent Claude Code sessions used, plus any you add. Nothing is changed."), sw("lon", S.looseEnds.on))}
       ${subs("lsubs", S.looseEnds.on, `<input id="lfold" class="full" placeholder="More folders, comma separated, e.g. C:\\code, D:\\work" value="${esc(S.looseEnds.folders.join(", "))}">`)}
-      ${row("Pull request and check alerts", hint("Approvals, change requests, merges, failed checks and review requests.", "Uses the GitHub CLI with your own sign-in, so Deskbud never sees a token. Main branches are watched for the repos you work in here. One small request every 3 minutes while you're at your PC."), sw("ghon", S.github.on))}
+      ${row("Pull request and check alerts", hint("Approvals, change requests, merges, failed checks and review requests.", "Uses the GitHub CLI with your own sign-in, so Deskbud never sees a token."), sw("ghon", S.github.on))}
       ${subs("ghsubs", S.github.on, `<div class="setting"><span class="grow" id="ghst">Checking the GitHub CLI…</span><span class="row gap" id="ghbtn"></span></div>`)}
+    </section>
+
+    <section class="card">
+      <h3>${icon("plug")} Dev servers</h3>
+      ${watchRow("ports")}
     </section>
 
     <section class="card">
@@ -1838,16 +1869,21 @@ async function settings() {
     ${group("app", `
     <section class="card">
       <h3>${icon("eyeOff")} Activity diary</h3>
-      ${row("Keep an activity diary", hint("Powers My day, the comic and standup notes. Stays on this PC.", "Keeps only project, document and site names plus time spent, never window contents. Private windows are skipped. Days are kept for 90 days, then only weekly totals."), sw("aon", A.on))}
+      ${row("Keep an activity diary", hint("Powers My day, the comic and standup notes. Stays on this PC.", "Project, document and site names and the time spent, never what's in a window. Private windows are skipped. Kept 90 days, then only weekly totals."), sw("aon", A.on))}
       ${row("Never log windows containing", hint("Comma separated, e.g. a client name or \"salary\"."), "")}
       <input id="aig" class="full" placeholder="optional" value="${esc(A.ignore.join(", "))}">
       <div class="row-btns"><button class="btn danger" id="aclear">${icon("trash")} Clear the diary</button></div>
     </section>
 
     <section class="card">
+      <h3>${icon("download")} Your other apps</h3>
+      ${watchRow("updates")}
+    </section>
+
+    <section class="card">
       <h3>${icon("monitor")} App</h3>
       ${row("Check for updates", hint("About twice a day, asks GitHub whether a newer version exists."), sw("upd", S.updates.check))}
-      ${subs("usubs", S.updates.check, row("Install updates automatically", hint("When your PC is locked or you've been away 10 minutes.", "Downloads in the background, checks it against the release's checksum, and installs it, never during a call or focus round. Settings and notes are kept. Off: you get a Download button instead."), sw("updAuto", S.updates.auto)))}
+      ${subs("usubs", S.updates.check, row("Install updates automatically", hint("When your PC is locked or you've been away 10 minutes.", "Checked against the release's checksum first, and never during a call or focus round. Off: you get a Download button instead."), sw("updAuto", S.updates.auto)))}
       <div class="row gap"><button class="btn" id="summon">Bring buddy here</button><button class="btn" id="openlab">${icon("film")} Animation lab</button><span class="grow"></span><button class="btn danger" id="quit">Quit Deskbud</button></div>
     </section>`)}
     </div></div>`;
@@ -1871,7 +1907,9 @@ async function settings() {
     tabPill.place();
     body.scrollTop = 0;
     tryOn();
+    him.page("settings", g);
   };
+  $(".sback").onclick = () => show(backTo);
   setPill?.destroy();
   setPill = mountPill($(".sjump"), ".sj", "sj-pill");
   cleanup.push(() => { setPill?.destroy(); setPill = null; });
@@ -1904,6 +1942,7 @@ async function settings() {
       preview = mountPreview(box);
       lookNow();
       preview.show(box.offsetParent !== null);
+      him.fit();
     }).catch((e) => console.warn("preview:", e));
   };
   cleanup.push(() => { preview?.destroy(); preview = null; packTake = null; packDragging = null; });
@@ -2158,7 +2197,7 @@ async function settings() {
   sel("#nms", (v) => (N.minScore = +v));
   list("#nkw", 20, (v) => (N.keywords = v), "Interests saved");
 
-  // ---- Right-click menu
+  // ---- what his menu shows, and what he looks out for
   bindMenuEditor();
 
   // ---- Work day
@@ -2386,21 +2425,18 @@ function bindHotkeys() {
   cleanup.push(() => { stop?.(); void un.then((f) => f()); });
 }
 
-/** Settings → Right-click menu: the menu is short on purpose, so this only adds lines to it. */
-function menuEditorHtml() {
-  const sw = (kind: "ml" | "mw", m: { id: string; label: string; hint: string }, on: boolean) =>
-    `<div class="setting"><span class="grow">${m.label}${hint(m.hint)}</span><label class="switch"><input type="checkbox" data-${kind}="${m.id}" ${on ? "checked" : ""}><i></i></label></div>`;
-  return `
+const menuSwitch = (kind: "ml" | "mw", m: { id: string; label: string; hint: string }, on: boolean) =>
+  `<div class="setting"><span class="grow">${m.label}${hint(m.hint)}</span><label class="switch"><input type="checkbox" data-${kind}="${m.id}" ${on ? "checked" : ""}><i></i></label></div>`;
+/** Settings → Shortcuts: his menu is short on purpose, so this only adds lines to it. */
+const menuLinesHtml = () => `
     <section class="card">
-      <h2>Add to his menu</h2>
-      <p class="muted">His menu is short on purpose: right-click him and type “weather” or “clipboard”, and it's there. What you use a lot can have a line of its own, under Reminders, meetings, more.</p>
-      ${MENU_LINES.map((m) => sw("ml", m, S.menuLines.includes(m.id))).join("")}
-    </section>
-    <section class="card">
-      <h2>What he looks out for</h2>
-      ${MENU_WATCH.map((m) => sw("mw", m, menuShows(S.menu, m.id))).join("")}
+      <h3>Lines of your own in his menu</h3>
+      <p class="muted">Right-click him and type “weather” or “clipboard”, and it's there. What you use a lot can have a line of its own, under Reminders, meetings, more.</p>
+      ${MENU_LINES.map((m) => menuSwitch("ml", m, S.menuLines.includes(m.id))).join("")}
+      <p class="muted"><a href="#" data-go="launcher">Apps, folders and sites you pinned</a></p>
     </section>`;
-}
+/** One thing he keeps an eye on: its switch sits with the settings it belongs to. */
+const watchRow = (id: MenuWatchId) => { const m = MENU_WATCH.find((x) => x.id === id)!; return menuSwitch("mw", m, menuShows(S.menu, id)); };
 
 function bindMenuEditor() {
   $$<HTMLInputElement>("[data-ml]").forEach((c) => (c.onchange = () => {
@@ -2510,11 +2546,11 @@ function bindTelegram() {
       <div class="subs ${ccOn ? "" : "off"}">
         <div class="setting"><span class="grow">Claude Code finished or needs me</span>${sw("tgcl", t.claude)}</div>
         <div class="setting ${apOn ? "" : "dim"}"><span class="grow">Allow or deny Claude's requests from my phone${hint(apOn ? "The whole command, with Allow, Deny and In terminal." : "Needs \"Allow or deny Claude's requests from my bubble\" (Developers) first.", "Only taps from your own Telegram chat count. Claude waits up to 10 minutes for you, then asks in the terminal as usual; if you come back first, the request moves to his bubble.")}</span>${sw("tgap", t.approvals)}</div>
-        <div class="setting"><span class="grow">Reply to Claude from my phone${hint("Reply to its last message and Claude carries on, as if you'd typed it.", "When Claude finishes, you get the last thing it said. Reply to that message (or just send one, if only one session is waiting) and Claude carries on in the same session. While it waits, the session looks busy on the PC. It stops waiting when you come back to the desk, when you tap <b>Let it stop</b>, or after 8 hours. Only messages from your own Telegram chat count. A session that was already open before you turned this on may need restarting first.")}</span>${sw("tgrp", t.reply)}</div>
-        <div class="setting"><span class="grow">Answer /claude with what Claude is doing${hint(`Send <b>@${esc(t.bot)}</b> <code>/claude</code> for each session's task, step and plan.`, "The command it's running, the file it's editing, what it's searching for, its plan and the last thing it said, with a Refresh button. Commands go with passwords and tokens masked as best I can. The details are kept on this PC only while this is on, and go through Telegram only when you ask.")}</span>${sw("tgcs", t.status)}</div>
+        <div class="setting"><span class="grow">Reply to Claude from my phone${hint("Reply to its last message and Claude carries on, as if you'd typed it.", "If only one session is waiting, just send a message. Claude waits up to 8 hours, or until you're back at the desk or tap <b>Let it stop</b>. Only messages from your own Telegram chat count. A session that was already open may need restarting first.")}</span>${sw("tgrp", t.reply)}</div>
+        <div class="setting"><span class="grow">Answer /claude with what Claude is doing${hint(`Send <b>@${esc(t.bot)}</b> <code>/claude</code> for each session's task, step and plan.`, "Passwords and tokens in commands are masked as best I can. The details go through Telegram only when you ask.")}</span>${sw("tgcs", t.status)}</div>
       </div>
       <h4 class="sub-h">Between my phone and this PC</h4>
-      <div class="setting"><span class="grow">Send things to this PC from my phone${hint(`Send <b>@${esc(t.bot)}</b> a photo, file, link or text and it lands here.`, "Photos and files (up to 20 MB, Telegram's limit for bots) are saved to Downloads and put on his shelf; text and links show in his bubble with Copy and Open. A 👌 on your message means it arrived. The other way: the <b>Phone</b> tab, or drop a file, link or text on him and press <b>To phone</b> (files up to 50 MB). While this is on, Deskbud keeps one quiet connection to Telegram open.")}</span>${sw("tgho", t.handoff)}</div>
+      <div class="setting"><span class="grow">Send things to this PC from my phone${hint(`Send <b>@${esc(t.bot)}</b> a photo, file, link or text and it lands here.`, "Files (up to 20 MB) go to Downloads and his shelf; text and links show in his bubble. The other way: the <b>Phone</b> tab, or drop something on him (up to 50 MB). While this is on, Deskbud keeps one quiet connection to Telegram open.")}</span>${sw("tgho", t.handoff)}</div>
       <p class="muted warn">${esc(t.error)}</p>
       <p class="muted">The laptop has to be on and online to send; if it's offline, the alert goes out when it's back, unless that's over 15 minutes later or you've plugged in since. The token is kept encrypted on this PC only.</p>`;
     $$<HTMLAnchorElement>("[data-j2]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); view.querySelector<HTMLButtonElement>(`.sj[data-j="${a.dataset.j2}"]`)?.click(); }));
@@ -2653,7 +2689,7 @@ function labTab() {
     ["Feelings", [["wave", "hand", "Wave", { text: "Hello!" }], ["celebrate", "party", "Celebrate", { text: "Woohoo!", hat: true }], ["pet", "heart", "Pet"], ["poke", "pointer", "Poke"], ["yawn", "moon", "Yawn"], ["stretch", "stretch", "Stretch"], ["sleep", "zzz", "Sleep", { sitting: true }], ["wakeUp", "clock", "Wake"], ["shh", "mute", "Shh"], ["think", "bulb", "Think"]]],
     ["Hobbies", [["read", "book", "Read"], ["juggle", "juggle", "Juggle"], ["music", "headphones", "Music"], ["doodle", "pencil", "Doodle"], ["yoyo", "yoyo", "Yo-yo"], ["coffee", "coffee", "Coffee"], ["magic", "wand", "Magic"], ["news", "news", "Newspaper"], ["__news", "news", "HN headlines"], ["holdPhone", "phone", "Phone", { text: "Scrolling…" }]]],
     ["Work", [["__nudge", "dot", "Keep-alive nudge"], ["focus", "laptop", "Focus"], ["breakTime", "leaf", "Break"], ["drink", "droplet", "Water"], ["eyeBreak", "glasses", "Eye break", { secs: 6 }], ["posture", "chair", "Posture"], ["holdSign", "sign", "Sign", { text: "Standup!" }], ["holdNote", "note", "Note", { text: "Buy milk" }]]],
-    ["Crazy", [["rocket", "rocket", "Jetpack", { text: "Nailed it." }], ["headspin", "music", "Headspin", { text: "🕺" }], ["dvd", "monitor", "DVD bounce"], ["zoomies", "walk", "Zoomies"], ["ninja", "eyeOff", "Ninja"], ["fireworks", "party", "Fireworks"], ["onFire", "zap", "On fire", { text: "You're on fire 🔥" }], ["yeet", "trash", "Yeet"]]],
+    ["Crazy", [["rocket", "rocket", "Jetpack", { text: "Nailed it." }], ["headspin", "music", "Headspin", { text: "Still got it." }], ["dvd", "monitor", "DVD bounce"], ["zoomies", "walk", "Zoomies"], ["ninja", "eyeOff", "Ninja"], ["fireworks", "party", "Fireworks"], ["onFire", "zap", "On fire", { text: "You're on fire" }], ["yeet", "trash", "Yeet"]]],
     ["Your place", [["yourPlace", "bookmark", "Your place"], ["holdPlace", "bookmark", "Hold it"]]],
     ["Desk", [["grab", "folder", "Grab a copy", { prop: "folder" }], ["catchDrop", "download", "Catch a download", { prop: "box" }], ["driveIn", "plug", "USB in"], ["driveOut", "plug", "USB out"], ["sweep", "trash", "Sweep the bin"], ["netDown", "plug", "Internet down"]]],
     ["System", [["sweaty", "thermo", "High CPU", { cpu: 93 }], ["heavyBox", "box", "High RAM", { mem: 94 }], ["lowBattery", "batteryLow", "Low battery", { pct: 12 }], ["charging", "charging", "Charging"], ["camera", "camera", "Camera"], ["catchPaper", "paper", "Clipboard", { text: "copied text" }], ["__weather", "cloud", "Weather"], ["weather", "rain", "Rain", { kind: "rain", text: "Rainy!" }], ["weather", "snow", "Snow", { kind: "snow", text: "Snow!" }], ["weather", "sun", "Sunny", { kind: "sun", text: "Sunny!" }]]],

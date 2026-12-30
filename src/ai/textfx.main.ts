@@ -117,7 +117,7 @@ export function init(ctx: object) {
     if (quiet()) return;
     if (m === "waking" && was !== "waking") {
       // the coffee runs ~7 s; if the model's still loading after it, he starts writing
-      void c.buddy.play("coffee", { text: "Waking up my writing brain… ☕", busy: true }, { force: true }).then(() => {
+      void c.buddy.play("coffee", { text: "Waking up my writing brain…", busy: true }, { force: true }).then(() => {
         if ((mood === "waking" || mood === "writing") && c.buddy.actionName !== "doodle") void c.buddy.play("doodle", { dur: 300, quiet: true }, { force: true });
       });
     } else if (m === "writing" && c.buddy.actionName !== "doodle") {

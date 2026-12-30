@@ -65,7 +65,7 @@ export function init(c: Ctx) {
   // ------------------------------------------------------------ "What's in it?"
   async function about(path: string) {
     void b.play("holdUp", { prop: PIC.test(path) ? "pic" : "paper", read: true, dur: 30 }, { force: true });
-    ui.say(`Reading <b>${esc(short(base(path), 30))}</b>… 👀`, { html: true, ms: 60_000, key: "ix-about", prio: 9 });
+    ui.say(`Reading <b>${esc(short(base(path), 30))}</b>…`, { html: true, ms: 60_000, key: "ix-about", prio: 9 });
     try {
       const r = await ask<{ text: string }>("ix:about", "ix:about-done", { path }, 240_000);
       b.stop();
@@ -74,7 +74,7 @@ export function init(c: Ctx) {
         buttons: [{ label: "Open", fn: () => void invoke("shell_open", { target: path }) }, { label: "Show in folder", fn: () => void invoke("reveal_file", { path }) }] });
     } catch (e) {
       b.stop();
-      ui.say(`Couldn't read it: ${esc((e as Error).message)} 😕`, { ms: 5000, key: "ix-about" });
+      ui.say(`Couldn't read it: ${esc((e as Error).message)}`, { ms: 5000, key: "ix-about" });
     }
   }
   fileActs.push((paths) => (aiHas("find") && paths.length === 1 && READABLE.test(paths[0]) ? { label: "What's in it?", fn: () => void about(paths[0]) } : null));
@@ -98,11 +98,11 @@ export function init(c: Ctx) {
   async function find(q: string) {
     if (!q.trim()) return;
     void b.play("think", { text: "" }, { force: true });
-    ui.say(`Looking for “${esc(short(q.trim(), 40))}”… 🔎`, { html: true, ms: 60_000, key: "ix-find", prio: 9 });
+    ui.say(`Looking for “${esc(short(q.trim(), 40))}”…`, { html: true, ms: 60_000, key: "ix-find", prio: 9 });
     try {
       const r = await ask<{ hits: Hit[] }>("ix:find", "ix:found", { q }, 90_000);
       b.stop();
-      if (!r.hits.length) { ui.say("I couldn't find anything like that 🤷", { ms: 4000, key: "ix-find" }); return; }
+      if (!r.hits.length) { ui.say("I couldn't find anything like that", { ms: 4000, key: "ix-find" }); return; }
       const top = r.hits[0];
       void b.play("catchDrop", { prop: PIC.test(top.path) ? "pic" : "paper" }, { force: true });
       const rows = r.hits.map((h, i) => `<div class="shelf-row ix-hit" data-i="${i}" title="Open ${esc(h.path)}"><span><b>${esc(base(h.path))}</b><em>${esc(ago(h.at))} · ${esc(short(h.text, 140))}</em></span><button class="ix-dir" data-show="${i}" title="Show in folder" aria-label="Show ${esc(base(h.path))} in its folder">${icon("folder")}</button></div>`).join("");

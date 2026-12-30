@@ -139,22 +139,22 @@ async function installReady(b: Buddy, ui: Overlay, manual: boolean) {
   const r = ready;
   if (!r || installing) return;
   installing = true;
-  if (manual) b.play("wave", { text: `Updating to v${r.version}… brb 👋` }, { force: true });
+  if (manual) b.play("wave", { text: `Updating to v${r.version}… brb` }, { force: true });
   await flushBeforeQuit(); // short-term memory: a running focus timer, today's tracking
   try { await invoke("update_install", { path: r.path, version: r.version }); }
   catch (e) {
     installing = false;
     ready = null;
-    if (manual) ui.say(`Update failed 😕<br><small>${esc(String(e)).slice(0, 140)}</small>`, { html: true, ms: 6000 });
+    if (manual) ui.say(`Update failed<br><small>${esc(String(e)).slice(0, 140)}</small>`, { html: true, ms: 6000 });
   }
 }
 
 async function install(b: Buddy, ui: Overlay, u: LocalUpdate) {
-  b.play("wave", { text: `Updating to v${u.version}… brb 👋` }, { force: true });
+  b.play("wave", { text: `Updating to v${u.version}… brb` }, { force: true });
   await flushBeforeQuit(); // save short-term memory before the installer closes us
   try { await invoke("install_local_update", { path: u.path }); }
   catch (e) {
-    ui.say(`Update failed 😕<br><small>${esc(String(e)).slice(0, 140)}</small>`, { html: true, ms: 6000 });
+    ui.say(`Update failed<br><small>${esc(String(e)).slice(0, 140)}</small>`, { html: true, ms: 6000 });
   }
 }
 
@@ -168,7 +168,7 @@ async function afterUpdate(b: Buddy, ui: Overlay) {
   await st.save();
   if (!before || !isNewer(now, before) || /-test\./.test(now)) return; // first run, a downgrade, or a local test build
   setTimeout(() => {
-    ui.say(`Updated to v${esc(now)} ✨`, {
+    ui.say(`Updated to v${esc(now)}`, {
       html: true, ms: 8000, prio: PRIO.low, once: true,
       buttons: [{ label: "What's new", fn: () => void invoke("shell_open", { target: `https://github.com/${REPO}/releases/tag/v${now}` }) }, { label: "OK" }],
     });

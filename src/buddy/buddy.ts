@@ -117,12 +117,12 @@ export class Buddy {
   /** A bubble with buttons is up (App updates, a reminder…): the bubble rides on his head, so he
    *  doesn't set off anywhere until it's answered, or the buttons slide away from under your cursor.
    *  Unlike `held` he still reacts, gets dragged and falls; he just doesn't go places. */
-  private stayFor = new Set<"bubble" | "agents">(); // (or the agents list is open: the same goes for it)
+  private stayFor = new Set<"bubble" | "agents" | "window">(); // (or the agents list is open: the same goes for it)
   private static readonly MOVES = new Set(["walk", "jumpTo", "peek", "pounce", "nudge", "rocket", "dvd", "zoomies", "ninja"]);
   /** showing off: with less motion, only when you ask for it yourself (forced) */
   private static readonly SHOWY = new Set(["dance", "rocket", "dvd", "zoomies", "ninja", "headspin", "fireworks"]);
   get stayingPut() { return this.stayFor.size > 0; }
-  stayPut(on: boolean, who: "bubble" | "agents" = "bubble") {
+  stayPut(on: boolean, who: "bubble" | "agents" | "window" = "bubble") {
     if (on) this.stayFor.add(who); else this.stayFor.delete(who);
     if (on && ["walk", "run", "peek"].includes(this.actionName)) this.stop(); // stop where he is (a jump lands first)
   }
@@ -130,9 +130,11 @@ export class Buddy {
   sayKey = "";               // suggestion key attached to bubbles from the current reaction
   dragging = false;
   hidden = false;
+  /** he's in his own window just now (ui/inwindow.ts): not to be seen, petted or clicked here */
+  inWindow = false;
   forceFps: Fps | null = null;
   onFrame?: (dt: number) => void;
-  /** light around him (aura.ts): drawn every frame, at full speed, for as long as it's set */
+  /** the outline while he listens (aura.ts): drawn every frame, at full speed, for as long as it's set */
   glow?: (dt: number) => void;
   /** a quiet countdown beside his head (the 20 seconds of an eye break): 0–1 left, null when it's over */
   count?: (left: number | null, secs: number) => void;
@@ -263,6 +265,7 @@ export class Buddy {
 
   /** The mouse pointer is on him (his hit box), or left it less than 0.4 s ago. */
   cursorOver(): boolean {
+    if (this.inWindow) return false;
     const o = this.world.windowOrigin(), s = this.world.scale;
     const x = (this.cursorScreen.x - o.x) / s, y = (this.cursorScreen.y - o.y) / s;
     const b = this.sprite.active ? this.sprite.bbox(this.pose) : this.rig.bbox(this.pose);
@@ -549,7 +552,8 @@ export class Buddy {
     const s = this.world.scale;
     const px = (x: number, y: number, w: number, h: number) => ({ x: Math.round(o.x + x * s), y: Math.round(o.y + y * s), w: Math.round(w * s), h: Math.round(h * s) });
     // he and each thing beside him on its own: one box around them all would swallow clicks on what shows between
-    const hb = { ...px(b.x, b.y, b.w, b.h), more: extra.map((r) => px(r.x, r.y, r.width, r.height)), lock };
+    const hb = this.inWindow ? { x: 0, y: 0, w: 0, h: 0, more: [], lock: false }
+      : { ...px(b.x, b.y, b.w, b.h), more: extra.map((r) => px(r.x, r.y, r.width, r.height)), lock };
     const key = JSON.stringify(hb);
     const now = performance.now();
     if (key === this.lastHit && now - this.lastHitAt < 1000) return;

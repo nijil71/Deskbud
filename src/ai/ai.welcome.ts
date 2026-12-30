@@ -11,7 +11,7 @@ import { AI_CARDS, aiFrom, applyAi, aiSummary, costLine, downloadFor, type AiId,
 
 /** what he acts out as a card is picked */
 const ACTS: Record<AiId, [string, unknown?]> = {
-  writing: ["typeAlong"], autofix: ["typeAlong"], tidy: ["holdUp", { prop: "box", dur: 60 }], find: ["think"], phone: ["holdSign", { text: "📱 on it", dur: 60 }], talk: ["wave"],
+  writing: ["typeAlong"], autofix: ["typeAlong"], tidy: ["holdUp", { prop: "box", dur: 60 }], find: ["think"], phone: ["holdSign", { text: "on it", dur: 60 }], talk: ["wave"],
 };
 
 interface Ctx {

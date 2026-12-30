@@ -58,7 +58,7 @@ function say(where: "redact" | "out", text: string) {
 }
 
 const opts: DrawOpts = {
-  backdrop: "glow", color: "#f4b183", pad: "m", radius: 16, shadow: "soft", aspect: "auto", frame: false,
+  backdrop: "paper", color: "#f4b183", pad: "m", radius: 16, shadow: "soft", aspect: "auto", frame: false,
   redacts: [], redactStyle: "ink", look: null, behind: null, trim: null, marks: [], cropped: false, scale: 1,
 };
 /** "Even edges" is on, and what it would do to this picture (null: nothing) */
@@ -87,7 +87,7 @@ function recallLook() {
     const l = JSON.parse(localStorage.getItem(LOOK) ?? "{}");
     const one = <T>(v: T, of: readonly T[], or: T) => (of.includes(v) ? v : or);
     // (the picture you chose isn't kept)
-    opts.backdrop = one<BackdropId>(l.backdrop, BACKDROPS.flatMap((g) => g.items.map((i) => i.id)).filter((i) => i !== "picture"), "glow");
+    opts.backdrop = one<BackdropId>(l.backdrop, BACKDROPS.flatMap((g) => g.items.map((i) => i.id)).filter((i) => i !== "picture"), "paper");
     opts.color = /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : opts.color;
     opts.pad = one<Pad>(l.pad, ["none", "s", "m", "l"], "m");
     opts.radius = one<Radius>(l.radius, [0, 10, 16, 24], 16);
@@ -871,7 +871,7 @@ renderTools();
 renderSide();
 // (no wallpaper, just a colour: then there's no such choice)
 if (!preview) void invoke<ArrayBuffer>("studio_wallpaper").then((b) => load(new Blob([b]))).then((img) => { wallpaper = img; paint(); renderSide(); }, () => {
-  if (opts.backdrop === "wallpaper") { opts.backdrop = "glow"; paint(); renderSide(); }
+  if (opts.backdrop === "wallpaper") { opts.backdrop = "paper"; paint(); renderSide(); }
 });
 
 if (preview) void bootPreview();

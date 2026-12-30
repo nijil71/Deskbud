@@ -57,7 +57,7 @@ export class Quests {
   private hide() {
     void patchSettings((s) => { s.firstSteps = { ...s.firstSteps, off: true }; });
     this.ui.setChip("steps", null);
-    setTimeout(() => this.ui.say("OK! Everything's under right-click → Help if you need it 👋", { ms: 3500 }), 250);
+    setTimeout(() => this.ui.say("OK! Everything's under right-click → Help if you need it", { ms: 3500 }), 250);
   }
 
   /** You just did one. */

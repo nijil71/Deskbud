@@ -1,10 +1,11 @@
-// The light around him while he's listening: a ribbon of colour that hugs his real outline (hair
-// spikes, arms, legs, whatever he's holding), flows round him and moves with your voice.
+// The outline round him while he's listening: his speech bubble's own look (paper, an ink line, a thin
+// light edge) wrapped round his real shape (hair spikes, arms, legs, whatever he's holding). It grows out
+// of him when he's called and goes back in when he's not; short strokes outside it are your voice.
 //
-// Each frame his outline is filled into a small mask, the GPU turns that into "how far is the nearest
-// bit of him" (jump flooding, then a blur so the light rounds off corners), and one shader paints the
-// light from that distance. It's behind him, so it can never cover his face. It belongs to him, not to
-// an action: whatever he does, or if you pick him up, it stays on until hide().
+// Each frame his shape is filled into a small mask, the GPU turns that into "how far is the nearest bit
+// of him" (jump flooding, then a blur so the line rounds off corners), and one shader draws the line from
+// that distance. It's behind him, so it can never cover his face. It belongs to him, not to an action:
+// whatever he does, or if you pick him up, it stays on until hide().
 //
 // Costs nothing when it's off: no frame work, and the canvas isn't displayed.
 import type { Buddy } from "./buddy";
@@ -21,18 +22,18 @@ export interface VoiceNow {
 const MASK = 0.75;                 // mask px per drawing px
 const FW = 140, FH = 200;          // the distance field: half his box
 const JUMPS = [64, 32, 16, 8, 4, 2, 1];
-const FADE = 0.35;                 // s to go out
+const FADE = 0.22;                 // s to go back in
 const PULSE = 0.75, WOBBLE = 0.6;  // s: the "done" ring, the "didn't get that" shake
 
-/** What the light does in each state: how wide (px), how fast the colours travel (turns/s), how much
- *  of it gathers into one running comet, and how colourful it is. */
-const LOOK: Record<VoiceState, { wide: number; flow: number; comet: number; sat: number }> = {
-  listen: { wide: 11, flow: 0.13, comet: 0, sat: 1 },
-  think: { wide: 8, flow: 0.2, comet: 1, sat: 1 },
-  do: { wide: 11, flow: 0.42, comet: 0.25, sat: 1 },
-  done: { wide: 12, flow: 0.2, comet: 0, sat: 1 },
-  huh: { wide: 7, flow: 0.05, comet: 0, sat: 0.35 },
-  bye: { wide: 8, flow: 0.13, comet: 0, sat: 1 },
+/** The line in each state: how far out it sits (px), in how many strokes it's drawn, how much of each is
+ *  left open, and how fast the strokes run round him (turns/s). */
+const LOOK: Record<VoiceState, { out: number; strokes: number; gap: number; run: number }> = {
+  listen: { out: 8, strokes: 1, gap: 0, run: 0.95 },
+  think: { out: 8, strokes: 1, gap: 0.5, run: 0.95 },  // one stroke, forever being drawn
+  do: { out: 8, strokes: 3, gap: 0.3, run: 0.8 },      // three, busy
+  done: { out: 9, strokes: 1, gap: 0, run: 0.95 },
+  huh: { out: 8, strokes: 22, gap: 0.45, run: 0 },     // it's come apart
+  bye: { out: 8, strokes: 1, gap: 0, run: 0.95 },
 };
 
 const VERT = `#version 300 es
@@ -66,76 +67,65 @@ void main() {
   o = vec4(a / w, 0., 0., 1.);
 }`;
 
-const LIGHT = `#version 300 es
+const LINE = `#version 300 es
 precision highp float;
 uniform sampler2D field; uniform vec2 res, mid;
-uniform float flow, t, wide, level, comet, orbit, sat, pulse, show, reveal, shake, quiet;
+uniform float t, far, level, strokes, gap, orbit, pulse, show, shake, quiet;
 out vec4 o;
+const vec3 INK = vec3(.086, .075, .075), PAPER = vec3(1.);
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p); f = f * f * f * (f * (f * 6. - 15.) + 10.);
+  vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
 }
-// blue, cyan, violet, magenta, pink, orange, gold and round again: each next to one it mixes well with
-vec3 hue(float h) {
-  const vec3 c[8] = vec3[8](vec3(.04, .42, 1.), vec3(.02, .78, 1.), vec3(.30, .40, 1.), vec3(.60, .22, 1.), vec3(.96, .16, .86), vec3(1., .20, .50), vec3(1., .46, .16), vec3(1., .72, .16));
-  h = fract(h) * 8.; int i = int(h);
-  if (i == 7) { // gold home to blue by way of pink and violet: straight there is grey
-    float f = h - 7.;
-    return f < .5 ? mix(c[7], vec3(1., .30, .62), smoothstep(0., 1., f * 2.)) : mix(vec3(1., .30, .62), c[0], smoothstep(0., 1., f * 2. - 1.));
-  }
-  return mix(c[i], c[i + 1], smoothstep(0., 1., h - float(i)));
+// an ink line with its light edge, laid over what's there; off = px from its middle
+void draw(inout vec3 c, inout float a, float off, float on) {
+  float edge = (1. - smoothstep(2.9, 3.9, off)) * on;
+  c = mix(c, mix(PAPER, INK, 1. - smoothstep(1.3, 2.1, off)), edge);
+  a = max(a, edge);
 }
 
 void main() {
   vec2 p = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y) / res * vec2(${W}., ${H}.);
   p.x += shake;
   vec2 q = p - mid;
-  float far = length(q), ang = atan(q.y * .8, q.x) / 6.2831853;
+  float ang = atan(q.y * .8, q.x) / 6.2831853;
   vec2 ring = vec2(cos(ang * 6.2831853), sin(ang * 6.2831853)); // noise on a circle: no seam behind him
   float d = max(0., texture(field, p / vec2(${W}., ${H}.)).r - 2.2);
-  // his window can end at his box: the nearer its edge, the faster the light falls off, so it
-  // rounds off inside instead of being cut straight
+  // his window can end at his box: the nearer its edge, the closer to him everything is drawn
   vec2 e = min(p, vec2(${W}., ${H}.) - p);
-  float real = d;
-  d /= max(.02, smoothstep(-4., 62., e.x) * smoothstep(-4., 46., e.y));
+  float near = max(.3, smoothstep(-4., 40., e.x) * smoothstep(-4., 30., e.y)), room = smoothstep(4., 14., min(e.x, e.y));
 
-  // the ribbon's edge is never still: slow swells, and with your voice, quick ripples along it
-  float swell = noise(ring * 1.5 + vec2(t * .32, -t * .24) + 7.) * .65 + noise(p * .022 + vec2(-t * .4, t * .3)) * .35;
-  float ripple = noise(ring * 4.5 + vec2(t * 2.1, t * -1.7) + 30.);
-  float w = wide * (.55 + .95 * swell) + level * (5. + 17. * ripple);
+  float beat = floor(t * 7.); // drawn by hand: a new drawing every few frames, not a slow wobble
+  d += (noise(ring * 3. + beat * 3.1) - .5) * 1.8 * (1. - .7 * quiet);
+  float at = far * near;
 
-  // a comet with a tail, running round him
-  float behind = fract(orbit - ang), head = exp(-behind * 4.2) + exp(-(1. - behind) * 26.);
-  float lit = mix(1., .42 + 1.0 * head, comet);
-  w *= mix(1., .55 + 1.5 * head, comet);
+  float a = 1. - smoothstep(at + 2.9, at + 3.9, d);
+  float cut = (abs(fract((orbit - ang) * strokes) - .5) - .5 + gap * .5) / strokes * 600.; // px past a stroke's end
+  vec3 c = mix(PAPER, INK, (1. - smoothstep(1.4, 2.2, abs(d - at))) * (1. - smoothstep(0., 1.5, cut)));
 
-  float ribbon = exp(-pow(d / (w * 1.2), 2.1));
-  float bloom = exp(-d / (9. + w * .75)) * (.42 + .2 * level);
-  float core = exp(-d * d / 7.);
-  float a = (ribbon * .88 + bloom * (1. - ribbon)) * lit * (.82 + .36 * swell);
+  // your voice: short strokes outside it, more and longer ones the louder you are
+  for (float i = 0.; i < 2.; i++) {
+    float turn = ang * (13. + i * 3.) + i * .5, id = mod(floor(turn), 13. + i * 3.);
+    float len = .34 * smoothstep(.08 + i * .28, .5 + i * .3, level * (.55 + .8 * hash(vec2(id + 20., beat + i * 7.))));
+    float along = max(0., abs(fract(turn) - .5) - len) * 46.;
+    draw(c, a, length(vec2(along, d - at - (10. + i * 9. + level * 3.) * near)), step(.04, len) * room * step(p.y, ${GROUND - 20}.));
+  }
 
-  // the ring that leaves when something's done
-  float r = pulse * 50., ringA = pulse > 0. ? exp(-pow((d - r) / (3.5 + pulse * 6.), 2.)) * pow(1. - pulse, 1.2) : 0.;
-  a = max(a, ringA * .95);
+  // done: one line leaves
+  if (pulse > 0.) {
+    float to = at + pulse * 26. * near;
+    draw(c, a, abs(d - to), (1. - smoothstep(.6, 1., pulse)) * room * step(at + 2.2, d));
+  }
 
-  vec3 c = hue(ang * 1. - flow + swell * .2 - min(real, 40.) * .0045);
-  float hot = core * (.34 + .16 * level) + comet * exp(-behind * 11.) * core * .4 + ringA * .25;
-  c = mix(c, vec3(1.), clamp(hot, 0., .72));
-  c = mix(mix(vec3(dot(c, vec3(.3, .5, .2))), vec3(.80, .78, .92), .6), c, sat);
-
-  // called: it opens out from his middle
-  a *= smoothstep(reveal * 300., reveal * 300. - 70., far);
-  a *= smoothstep(0., 12., min(e.x, e.y)) * show * mix(1., .72, quiet);
-  a = clamp(a, 0., 1.);
-  a += (hash(gl_FragCoord.xy + fract(t)) - .5) / 255. * step(.004, a); // no bands in the soft part
+  a = clamp(a * smoothstep(0., 2., min(e.x, e.y)) * show, 0., 1.);
   o = vec4(c * a, a);
 }`;
 
 interface Gpu {
   gl: WebGL2RenderingContext;
-  seed: Prog; jump: Prog; dist: Prog; blur: Prog; light: Prog;
+  seed: Prog; jump: Prog; dist: Prog; blur: Prog; line: Prog;
   mask: WebGLTexture;
   a: Target; b: Target;
 }
@@ -150,21 +140,18 @@ export class Aura {
   private mask = document.createElement("canvas");
   private ink: CanvasRenderingContext2D;
   private gpu: Gpu | null = null;
-  private plain: HTMLDivElement | null = null; // without WebGL: a blurred ring of the same colours
-  // the light's own motion, on top of the state
+  private plain: HTMLDivElement | null = null; // without WebGL: a plain drawn oval
+  // the line's own motion, on top of the state
   private state: VoiceState = "listen";
   private since = 0;                // s in this state
   private t = 0;
-  private flow = 0;
   private orbit = 0;
   private level = 0;
   private pulse = -1;
   private wobble = -1;
-  private open = new Spring(0, 190, 17);    // coming on, with a little overshoot
-  private wide = new Spring(0, 90, 15);
-  private speed = new Spring(0.13, 40, 13);
-  private comet = new Spring(0, 60, 15.5);
-  private sat = new Spring(1, 70, 16.7);
+  private strokes = 1;
+  private far = new Spring(0, 260, 19);     // how far out: comes on with a little overshoot
+  private gap = new Spring(0, 160, 24);
 
   constructor(private b: Buddy) {
     const c = this.canvas = document.createElement("canvas");
@@ -175,7 +162,7 @@ export class Aura {
     c.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.gpu = null; });
     c.addEventListener("webglcontextrestored", () => { this.gpu = this.setup(); });
     // the first draw compiles the shaders (~0.2 s): get that over with now, not when he's called
-    requestIdleCallback(() => { if (!this.gpu && !b.glow && (this.gpu = this.setup())) this.paint({ wide: 1 }); }, { timeout: 4000 });
+    requestIdleCallback(() => { if (!this.gpu && !b.glow && (this.gpu = this.setup())) this.paint({ far: 1, strokes: 1 }); }, { timeout: 4000 });
   }
 
   get on() { return !!this.get; }
@@ -186,8 +173,7 @@ export class Aura {
     if (fresh) {
       this.state = get().state;
       this.level = 0; this.pulse = this.wobble = -1;
-      this.open.x = this.open.v = 0; this.wide.x = this.wide.v = 0;
-      this.comet.x = this.comet.v = 0; this.sat.x = 1; this.sat.v = 0;
+      this.far.x = this.far.v = 0; this.gap.x = this.gap.v = 0; this.strokes = 1;
       this.gpu ??= this.setup();
       if (this.gpu) this.canvas.style.display = "";
       else this.plainRing();
@@ -224,30 +210,30 @@ export class Aura {
     const look = LOOK[(this.state === "done" || this.state === "huh") && this.since > 0.8 ? "listen" : this.state], calm = this.calm;
     const want = now && this.state === "listen" ? clamp(now.level, 0, 1) : 0;
     this.level += (want - this.level) * (1 - Math.exp(-dt * (want > this.level ? 26 : 6.5))); // quick to rise, slow to fall
-    const open = this.open.step(1, dt), wide = this.wide.step(look.wide, dt);
-    const speed = this.speed.step(look.flow, dt), comet = this.comet.step(calm ? 0 : look.comet, dt), sat = this.sat.step(look.sat, dt);
-    const pace = calm ? 0.25 : 1;
-    this.t += dt * pace * (1 + this.level * 1.4);
-    this.flow = (this.flow + dt * pace * (speed + this.level * 0.28)) % 1;
-    this.orbit = (this.orbit + dt * 0.95) % 1;
+    const far = this.far.step(look.out + this.level * 2.5, dt);
+    // reduced motion: nothing runs round him; "didn't get that" still shows, standing still
+    const gap = clamp(this.gap.step(calm && look.run ? 0 : look.gap, dt), 0, 1);
+    if (look.gap) this.strokes = look.strokes; // a whole line keeps its strokes while it closes up
+    this.t += dt * (calm ? 0.25 : 1);
+    this.orbit = (this.orbit + dt * look.run) % 1;
     if (this.pulse >= 0 && (this.pulse += dt / PULSE) >= 1) this.pulse = -1;
     if (this.wobble >= 0 && (this.wobble += dt / WOBBLE) >= 1) this.wobble = -1;
 
-    const out = this.leaving ? (1 - this.leaving / FADE) ** 1.6 : 1;
+    const out = this.leaving ? Math.max(0, 1 - this.leaving / FADE) : 1; // back into him
     const wob = this.wobble >= 0 && !calm ? Math.sin(this.wobble * Math.PI * 5) * 7 * (1 - this.wobble) ** 1.2 : 0;
     const ring = this.pulse >= 0 && !calm ? 1 - (1 - this.pulse) ** 2.2 : 0;
-    const level = calm ? this.level * 0.25 : this.level;
+    const level = calm ? this.level * 0.25 : this.level, show = Math.min(1, far / 3) * Math.min(1, out * 3);
     if (this.plain) {
-      this.plain.style.opacity = String(out * Math.min(1, open) * 0.9);
-      this.plain.style.transform = `translate(${this.b.pose.x + wob}px,${this.b.pose.y}px) scale(${open * (1 + level * 0.12 + ring * 0.1)})`;
-      (this.plain.firstElementChild as HTMLElement).style.transform = `rotate(${this.flow * 360}deg)`;
+      this.plain.style.opacity = String(show);
+      this.plain.style.transform = `translate(${this.b.pose.x + wob}px,${this.b.pose.y}px) scale(${0.9 + (far * out) / 80})`;
+      this.plain.style.borderStyle = gap > 0.1 ? "dashed" : "solid";
       return;
     }
-    this.paint({ flow: this.flow, t: this.t % 1000, wide: Math.max(0.5, wide * open), level, comet: clamp(comet, 0, 1), orbit: this.orbit, sat: clamp(sat, 0, 1), pulse: ring, show: out * Math.min(1, open * 1.6), reveal: open, shake: wob, quiet: calm ? 1 : 0 });
+    this.paint({ t: this.t % 1000, far: far * out, level: level * out, strokes: this.strokes, gap, orbit: this.orbit, pulse: ring, show, shake: wob, quiet: calm ? 1 : 0 });
   };
 
-  /** One picture of the light: his outline, the distance from it, the light. */
-  private paint(light: Record<string, number>) {
+  /** One picture of the light: his outline, the distance from it, the line. */
+  private paint(line: Record<string, number>) {
     const g = this.gpu;
     if (!g || g.gl.isContextLost()) return;
     const gl = g.gl;
@@ -274,13 +260,13 @@ export class Aura {
     if (this.canvas.width !== cw || this.canvas.height !== ch) { this.canvas.width = cw; this.canvas.height = ch; }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, cw, ch);
-    const L = g.light;
+    const L = g.line;
     gl.useProgram(L.p);
     gl.bindTexture(gl.TEXTURE_2D, from.tex);
     const p = this.b.pose;
     gl.uniform2f(L.u("res"), cw, ch);
     gl.uniform2f(L.u("mid"), CX + p.x, GROUND - 112 + p.y);
-    for (const [k, v] of Object.entries(light))
+    for (const [k, v] of Object.entries(line))
       gl.uniform1f(L.u(k), v);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
@@ -337,15 +323,14 @@ export class Aura {
     };
     try {
       gl.bindVertexArray(gl.createVertexArray());
-      return { gl, seed: prog(SEED), jump: prog(JUMP), dist: prog(DIST), blur: prog(BLUR), light: prog(LIGHT), mask: texture(), a: target(), b: target() };
+      return { gl, seed: prog(SEED), jump: prog(JUMP), dist: prog(DIST), blur: prog(BLUR), line: prog(LINE), mask: texture(), a: target(), b: target() };
     } catch (e) { console.warn("aura:", e); return null; }
   }
 
   private plainRing() {
     const d = this.plain = document.createElement("div");
-    d.style.cssText = `position:absolute;left:${CX - 100}px;top:${GROUND - 250}px;width:200px;height:262px;border-radius:50%;overflow:hidden;pointer-events:none;`
-      + "-webkit-mask:radial-gradient(closest-side,#000 60%,transparent)";
-    d.innerHTML = `<div style="position:absolute;inset:-40px;background:conic-gradient(#0a6bff,#05c7ff,#4d66ff,#9938ff,#f529db,#ff3380,#ff7529,#ffb829,#ff4d9e,#0a6bff)"></div>`;
+    d.style.cssText = `position:absolute;box-sizing:border-box;left:${CX - 95}px;top:${GROUND - 245}px;width:190px;height:255px;border-radius:50%;pointer-events:none;`
+      + "background:#fff;border:3px solid #161313;box-shadow:0 0 0 1.5px #fff";
     this.b.rig.svg.before(d);
   }
 }

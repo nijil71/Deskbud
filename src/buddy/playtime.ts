@@ -48,7 +48,7 @@ export class Playtime {
     const zone = touchZone(x, y, b.pose);
     if (b.actionName === "grumpy") { b.rig.impulse("head", 0.5); return zone; } // sulking: pokes bounce off
     if (this.spam.hit(Date.now())) {
-      b.play("grumpy", { text: pick(["Hey! Enough poking 😤", "Okay, okay, I'm awake! 😤", "That's a lot of poking…"]) }, { force: true })
+      b.play("grumpy", { text: pick(["Hey! Enough poking", "Okay, okay, I'm awake!", "That's a lot of poking…"]) }, { force: true })
         .then((ok) => {
           if (!ok || !this.brain.s.roam) return;
           const [lo, hi] = b.world.range();
@@ -149,7 +149,7 @@ export class Playtime {
     this.b.flow = this.typing.flow(now);
     // well into a fast, steady stretch: the laptop catches fire (once in a long while, keystroke counts only)
     if (this.b.flow && this.typing.rate(now) >= 4.5 && this.free(true) && this.b.priority <= 1 && this.ready("onFire", 45 * 60_000)) {
-      this.b.play("onFire", { text: pick(["You're on fire 🔥", "The keyboard is ON FIRE 🔥", "Somebody call the fire brigade 🔥"]) }, { force: true });
+      this.b.play("onFire", { text: pick(["Slow down, it's smoking!", "The keyboard is ON FIRE!", "Somebody call the fire brigade!"]) }, { force: true });
       return;
     }
     if (this.typing.active(now) && this.free() && this.b.priority < 1) this.b.play("typeAlong");

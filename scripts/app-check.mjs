@@ -563,6 +563,38 @@ try {
   check("claude: its own question shows its choices, one after the other", cl.ask1 && cl.ask2 && cl.marked === 2, JSON.stringify(cl));
   check("claude: what you picked goes back to it", cl.picked === 'pp2:answers:{"Which database should the shop use?":"Postgres","Which tests?":"Unit, E2E"}', cl.picked);
   check("claude: answered there, 'Claude needs you' goes too", cl.told && cl.untold, JSON.stringify(cl));
+  // ---- his own window: he's in it, or on the taskbar, never both
+  const inw = await js(`(async () => {
+    const A = window.__app, ui = A.ui, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), clear = () => { ui.queue = []; ui.hideBubble(); };
+    const orig = window.__TAURI_INTERNALS__.invoke, may = [], hits = [];
+    window.__TAURI_INTERNALS__.invoke = (cmd, a) => {
+      if (cmd === "plugin:event|emit" && a.event === "him-may") may.push(a.payload);
+      if (cmd === "set_hitbox") hits.push(a.w);
+      return orig(cmd, a);
+    };
+    // (what he says of his own accord in between would rightly keep him here)
+    const say = ui.say; ui.say = (text, o) => { if (text === "Something for you") say.call(ui, text, o); };
+    const gone = () => document.body.classList.contains("in-window");
+    try {
+      A.buddy.stop(); clear(); await sleep(400);
+      window.__emit("him-here", true); await sleep(1900);
+      const left = gone(), box = hits.at(-1);
+      const x = A.buddy.world.fx; void A.buddy.play("walk", { x: x - 300 }); await sleep(500);
+      const put = Math.abs(A.buddy.world.fx - x) < 2;
+      ui.say("Something for you", { ms: 0 }); await sleep(200);
+      const back = !gone();
+      window.__emit("him-here", true); clear(); await sleep(2100);
+      const again = gone();
+      window.__emit("him-here", false); await sleep(50);
+      const closed = !gone();
+      window.__emit("him-here", true); await sleep(1900);
+      const l2 = gone(); await sleep(4000); // not a word from his window: it's gone
+      return { left, box, put, back, again, closed, crashed: l2 && !gone(), may };
+    } finally { window.__TAURI_INTERNALS__.invoke = orig; ui.say = say; window.__emit("him-here", false); clear(); }
+  })()`);
+  check("his window: he leaves the taskbar for it, takes no clicks there and stays put", inw.left && inw.box === 0 && inw.put, JSON.stringify(inw));
+  check("his window: a bubble brings him back, and he goes in again after", inw.back && inw.again && inw.may.slice(0, 3).join() === "true,false,true", JSON.stringify(inw));
+  check("his window: closed or crashed, he's back on the taskbar", inw.closed && inw.crashed, JSON.stringify(inw));
   sock.close();
 } finally {
   await cleanup();

@@ -312,7 +312,7 @@ export class Overlay {
     if (!this.bubbleVisible) {
       const last = this.lastSaid;
       if (last && Date.now() - last.at < 10 * 60_000) this.show({ ...last, opts: { ...last.opts, ms: 15_000 } });
-      else this.say("Nothing needs you right now 👋", { ms: 6000 });
+      else this.say("Nothing needs you right now", { ms: 6000 });
     }
     const ok = await this.takeKeys();
     if (!ok) return;

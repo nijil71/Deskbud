@@ -27,7 +27,7 @@ export function init(ctx: object) {
       const left = s.packs.filter((p) => p.needed && p.state !== "ready");
       const names = left.map((p) => p.title).join(", ").replace(/, ([^,]*)$/, " and $1");
       c.ui.say(`Downloading ${esc(names)} (${gb(s.total - s.done)}). Carry on, I'll say when it's ready.`, { ms: 6000, key: "ai-dl" });
-      void c.buddy.play("coffee", { text: "Downloading… ☕", busy: true }, { force: false });
+      void c.buddy.play("coffee", { text: "Downloading…", busy: true }, { force: false });
     }
     busy = s.busy;
     for (const p of s.packs) {

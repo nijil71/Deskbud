@@ -27,6 +27,9 @@ export const POSES = {
   music: { play: "music" },
   party: { play: "celebrate", hold: 2.3 }, // the three hops, then arms up
   files: { play: "grab", args: { prop: "stack" }, hold: 2.4 },
+  // (the pages of his window, src/panel/him.ts)
+  read: { play: "read" },
+  paper: { play: "news", args: { dur: 1e6 }, hold: 1.5 }, // before he lowers it to talk
 } satisfies Record<string, Pose>;
 export type PoseId = keyof typeof POSES;
 

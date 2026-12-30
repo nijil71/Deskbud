@@ -17,13 +17,13 @@ interface Glow { x: number; y: number; r: number; c: Lch }
 export type Fill = { base: Lch; glows: Glow[] };
 
 export const BACKDROPS: { group: string; items: { id: BackdropId; label: string }[] }[] = [
+  { group: "Plain", items: [
+    { id: "paper", label: "Paper" }, { id: "white", label: "White" }, { id: "ink", label: "Ink" }, { id: "color", label: "Colour…" }] },
   { group: "Matches your picture", items: [
     { id: "glow", label: "Glow" }, { id: "soft", label: "Soft" }, { id: "deep", label: "Deep" }, { id: "blur", label: "Blur" }] },
   { group: "Colours", items: [
     { id: "peach", label: "Peach" }, { id: "rose", label: "Rose" }, { id: "lilac", label: "Lilac" }, { id: "sky", label: "Sky" },
     { id: "mint", label: "Mint" }, { id: "dusk", label: "Dusk" }, { id: "night", label: "Night" }, { id: "forest", label: "Forest" }] },
-  { group: "Plain", items: [
-    { id: "paper", label: "Paper" }, { id: "white", label: "White" }, { id: "ink", label: "Ink" }, { id: "color", label: "Colour…" }] },
   { group: "Yours", items: [
     { id: "wallpaper", label: "Wallpaper" }, { id: "picture", label: "Picture…" }, { id: "clear", label: "None" }] },
 ];

@@ -45,16 +45,16 @@ export const phoneLinked = () => linked;
 
 let sending = false;
 async function send(b: Buddy, ui: Overlay, what: string, go: () => Promise<unknown>, log: Parameters<typeof addPhoneLog>[0]) {
-  if (sending) { ui.say("Still sending the last one ⏳", { ms: 2500 }); return; }
+  if (sending) { ui.say("Still sending the last one", { ms: 2500 }); return; }
   sending = true;
   b.play("holdUp", { prop: "box", dur: 2 }, { force: true });
-  ui.say(`${ic("phone")} Sending ${what} to your phone… ⏳`, { html: true, ms: 0 });
+  ui.say(`${ic("phone")} Sending ${what} to your phone…`, { html: true, ms: 0 });
   try {
     await go();
     addPhoneLog(log);
     ui.say(`${ic("check")} On your phone`, { html: true, ms: 3000 });
   } catch (e) {
-    ui.say(`Couldn't send that 😕<br><small>${esc(short(String(e), 160))}</small>`, { html: true, ms: 7000 });
+    ui.say(`Couldn't send that<br><small>${esc(short(String(e), 160))}</small>`, { html: true, ms: 7000 });
   } finally { sending = false; }
 }
 
@@ -82,7 +82,7 @@ export async function setupPhone(d: PhoneDeps) {
   const queue: { it: PhoneIn; at: number }[] = [];
 
   const open = (target: string) => invoke<boolean>("shell_open", { target }).catch(() => false)
-    .then((ok) => { if (!ok) ui.say("Couldn't open that 😕", { ms: 2500 }); });
+    .then((ok) => { if (!ok) ui.say("Couldn't open that", { ms: 2500 }); });
   const copy = (text: string) => invoke("clip_set", { text }).then(() => ui.done("Copied"), () => ui.say("Another app is using the clipboard. Try again?", { ms: 3000 }));
   const say = (html: string, buttons: { label: string; fn?: () => void; primary?: boolean }[]) =>
     ui.say(html, { html: true, ms: 0, prio: PRIO.you, once: true, buttons });
@@ -94,12 +94,12 @@ export async function setupPhone(d: PhoneDeps) {
     if (files.length === 1) {
       const f = files[0];
       const cap = f.caption ? `<br>“${esc(short(f.caption.replace(/\s+/g, " "), 80))}”` : "";
-      say(`📱 From your phone: <b>${esc(short(f.name ?? niceName(last), 34))}</b> · ${fmtBytes(f.size ?? 0)}${cap}<br><small>In Downloads, and on my shelf</small>`,
+      say(`From your phone: <b>${esc(short(f.name ?? niceName(last), 34))}</b> · ${fmtBytes(f.size ?? 0)}${cap}<br><small>In Downloads, and on my shelf</small>`,
         [{ label: "Open", primary: true, fn: () => void open(last) }, reveal, { label: "OK" }]);
       return;
     }
     const photos = files.every((f) => f.image);
-    say(`📱 ${files.length} ${photos ? "photos" : "files"} from your phone<br><small>In Downloads, and on my shelf</small>`,
+    say(`${files.length} ${photos ? "photos" : "files"} from your phone<br><small>In Downloads, and on my shelf</small>`,
       [{ ...reveal, primary: true }, { label: "OK" }]);
   }
 
@@ -108,7 +108,7 @@ export async function setupPhone(d: PhoneDeps) {
       const url = t.trim();
       b.play("holdUp", { prop: "link", dur: 3 }, { force: true });
       const video = isVideoLink(url);
-      say(`📱 A link from your phone<br><b>${esc(short(niceName(url), 40))}</b>`, [
+      say(`A link from your phone<br><b>${esc(short(niceName(url), 40))}</b>`, [
         ...(video ? [{ label: "Download…", primary: true, fn: () => d.download(url) }] : []),
         { label: "Open", primary: !video, fn: () => void open(url) },
         { label: "Copy", fn: () => void copy(url) },
@@ -116,7 +116,7 @@ export async function setupPhone(d: PhoneDeps) {
       return;
     }
     b.play("holdUp", { prop: "paper", dur: 3, read: true }, { force: true });
-    say(`📱 From your phone:<br>“${esc(short(t.replace(/\s+/g, " "), 160))}”`, [
+    say(`From your phone:<br>“${esc(short(t.replace(/\s+/g, " "), 160))}”`, [
       { label: "Copy", primary: true, fn: () => void copy(t) },
       { label: "Save as note", fn: async () => {
         await saveNotes([{ id: uid(), text: short(t, 2000), color: "#fff4a8", ts: Date.now() }, ...(await loadNotes())]);
