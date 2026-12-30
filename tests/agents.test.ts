@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  AttentionInbox, FINISHED_SHOW_MS, FinishedGlance, STUCK_MS, agentLabel, clampBox, fmtWait, inboxFrom, mayAllow, pillSummary, sessionKey, wentTo, type AgentEvent,
+  AttentionInbox, FINISHED_SHOW_MS, FinishedGlance, RUNNING_MS, STUCK_MS, agentLabel, clampBox, fmtWait, inboxFrom, mayAllow, pillSummary, sessionKey, wentTo, type AgentEvent,
 } from "../src/services/agents.ts";
 import { aboutHtml, answerHtml } from "../src/shared/attnrows.ts";
 
@@ -75,6 +75,20 @@ test("stuck detection waits for the threshold and resets on progress", () => {
   assert.match(stuck[0].context, /Editing code/);
   box.handle(ev({ event: "tool", ts: t0 + 30_000 + STUCK_MS + 5_000 }));
   assert.equal(box.rows(t0 + 30_000 + STUCK_MS + 6_000).length, 0, "a tool call is progress");
+});
+
+test("a long command isn't stuck while it runs, and a visited stuck one stays off until it moves on", () => {
+  const box = inboxFrom([ev({ event: "prompt", ts: t0 }), ev({ event: "pre", ts: t0, act: "test", call: "a" }), ev({ event: "pre", ts: t0, act: "read", call: "b" }), ev({ event: "tool", ts: t0 + 1000, act: "read", call: "b" })]);
+  assert.equal(box.rows(t0 + 10 * 60_000).length, 0, "its tests are still running");
+  assert.equal(box.rows(t0 + 1000 + RUNNING_MS)[0].state, "stuck", "but not for ever");
+  const back = t0 + 11 * 60_000;
+  box.handle(ev({ event: "tool", ts: back, act: "test", call: "a" }));
+  const row = box.rows(back + STUCK_MS)[0];
+  assert.equal(row.state, "stuck", "nothing runs now");
+  box.dismiss(row.key, back + STUCK_MS);
+  assert.equal(box.rows(back + STUCK_MS + 60_000).length, 0, "you went to look");
+  box.handle(ev({ event: "tool", ts: back + 20 * 60_000 }));
+  assert.equal(box.rows(back + 20 * 60_000 + STUCK_MS).length, 1, "it moved on and stopped again");
 });
 
 test("an answered request does not reopen as waiting after allow and stop", () => {

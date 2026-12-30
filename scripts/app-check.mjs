@@ -249,6 +249,8 @@ try {
     // the pointer near it: it fades, and its clock runs on
     const b = ui.bubbleBox(), due = ui.hideAt;
     ui.cursorRig = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 }; ui.place(); talk.shy = ui.bubble.classList.contains("shy"); talk.clock = ui.hideAt === due;
+    // it hides with the pointer still there: gone, not a ghost
+    ui.hideBubble(); await sleep(300); talk.gone = getComputedStyle(ui.bubble).opacity; ui.say("Just a thought about nothing"); await sleep(100);
     ui.cursorRig = { x: -1e9, y: -1e9 }; ui.place(); talk.back = !ui.bubble.classList.contains("shy");
     clear(); await sleep(150);
     // a slip: one button, the rest behind the dots; the first line stays where it was
@@ -270,7 +272,7 @@ try {
     clear();
     return { talk, slip, perm };
   })()`);
-  check("bubble: a remark takes no clicks, fades near the pointer and keeps its time", bub.talk.form === "talk" && !bub.talk.hit && bub.talk.shy && bub.talk.clock && bub.talk.back, JSON.stringify(bub.talk));
+  check("bubble: a remark takes no clicks, fades near the pointer and keeps its time", bub.talk.form === "talk" && !bub.talk.hit && bub.talk.shy && bub.talk.clock && bub.talk.back && bub.talk.gone === "0", JSON.stringify(bub.talk));
   check("bubble: a slip shows one button, and the rest under it without moving", bub.slip.hit && bub.slip.shown.join() === "Open,···" && bub.slip.open.length === 4 && bub.slip.moved < 1.5 && bub.slip.muted === "t-slip", JSON.stringify(bub.slip));
   check("bubble: a permission shows Allow and Deny alike, folds to a tab and comes back", bub.perm.shown.join() === "Allow,Deny,···" && !bub.perm.primary && bub.perm.tab.join() === "Claude is waiting" && bub.perm.still && bub.perm.kept && bub.perm.back.join() === "Allow,Deny,···", JSON.stringify(bub.perm));
   // ---- Claude waiting sounds: they start, keep playing, and stop cleanly (muted Edge)

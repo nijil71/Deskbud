@@ -15,6 +15,8 @@ export interface AgentEvent {
   agent?: string;
   id?: string;
   tool?: string;
+  /** pre / tool: which call it's about */
+  call?: string;
   detail?: string;
   cut?: boolean;
   /** the session's name, and the Claude app's id for it (none: it runs in a terminal or an editor) */
@@ -77,6 +79,8 @@ interface Session {
   phase: "working" | "waiting" | "finished";
   since: number;
   progressAt: number;
+  /** commands and helpers it started that haven't come back yet */
+  running: Set<string>;
   started: number;
   act: string;
   message: string;
@@ -89,6 +93,9 @@ interface Session {
 
 /** No tool / prompt / stop for this long while a task is open → Stuck. */
 export const STUCK_MS = 8 * 60_000;
+/** …unless a command or a helper is still running: a long build or test run says nothing until it ends. */
+export const RUNNING_MS = 30 * 60_000;
+const LONG_ACTS = new Set(["run", "test", "build", "install", "git", "agent"]);
 /** Finished rows stay until dismissed, or this long. */
 export const FINISHED_KEEP_MS = 45 * 60_000;
 /** No hook waits longer for Allow / Deny (PERM_PHONE_WAIT in cc.rs, and a little). One that was
@@ -281,6 +288,7 @@ export class AttentionInbox {
       s.started = e.ts;
       s.act = "think";
       s.permId = undefined;
+      s.running.clear();
       this.undismiss(key, e.ts);
       return;
     }
@@ -296,7 +304,9 @@ export class AttentionInbox {
       }
       s.progressAt = e.ts;
       if (e.event === "pre" && e.act) s.act = e.act;
-      if (e.event === "tool") s.act = "think";
+      const call = e.call ?? "";
+      if (e.event === "tool") { s.act = "think"; s.running.delete(call); }
+      else if (LONG_ACTS.has(e.act ?? "")) s.running.add(call);
       this.undismiss(key, e.ts);
       return;
     }
@@ -311,6 +321,7 @@ export class AttentionInbox {
     if (e.event === "stop") {
       s.phase = "finished";
       s.since = e.ts;
+      s.running.clear();
       s.progressAt = e.ts;
       s.permId = undefined;
       this.undismiss(key, e.ts);
@@ -395,7 +406,9 @@ export class AttentionInbox {
   private stateOf(s: Session, now: number): Attention | null {
     if (s.phase === "waiting") return "waiting";
     if (s.phase === "finished") return now - s.since <= FINISHED_KEEP_MS ? "finished" : null;
-    if (s.phase === "working" && now - s.progressAt >= this.stuckMs) return "stuck";
+    // (one whose request nobody answered isn't running anything: it asks in its terminal)
+    const quiet = s.running.size && !s.asked ? Math.max(RUNNING_MS, this.stuckMs) : this.stuckMs;
+    if (s.phase === "working" && now - s.progressAt >= quiet) return "stuck";
     return null;
   }
 
@@ -405,7 +418,7 @@ export class AttentionInbox {
       s = {
         key, agent, project: e.project ?? "", session: e.session ?? "", win: e.win ?? 0,
         title: e.title ?? "", host: e.host ?? "",
-        seen: e.ts, phase: "working", since: e.ts, progressAt: e.ts, started: 0, act: "think", message: "",
+        seen: e.ts, phase: "working", since: e.ts, progressAt: e.ts, running: new Set(), started: 0, act: "think", message: "",
       };
       this.live.set(key, s);
     }

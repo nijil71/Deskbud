@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- What he says goes away completely when your mouse is near it. It used to stay on screen, faint, like a ghost.
+- An agent with a long command still running isn't called stuck any more, and **Go to it** takes a stuck one off his sign, as it already did for a finished one.
+
 ## 2.1.0 - 2026-12-30
 
 ### Added
@@ -19,8 +23,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Fixed: names with an apostrophe showed as `&#39;` in some bubbles, sizes over 1 GB were shown in MB, and the writing card showed the standard hotkeys after you changed them.
 - Shorter explanations in Help and Settings. What he reads, sends or saves is still always said.
 - Capture Studio starts with a plain paper background instead of a coloured glow. A look you chose yourself stays.
-- Type right in his menu. Right-click him, or press Ctrl+Alt+Space anywhere, and type: apps, folders, sites, a sum, everything he can do (also what isn't in the menu), or a whole sentence for him to do. No panel in between. Pinned apps are still in the panel's Launcher tab.
-- Talk to him, not only at him. "Hey buddy, what time is it, because I have a lot to do today…" gets the time and how much of the day is left, not a call or a reminder. "I just got the job" or "why is the sky blue" gets a short answer. Typed in the Launcher too. The time, day and battery always come from Windows, and orders work as before.
+- Type right in his menu. Right-click him, or press Ctrl+Alt+Space anywhere, and type: apps, folders, sites, a sum, everything he can do (also what isn't in the menu), or a whole sentence for him to do. No panel in between. This replaces the Launcher tab; what you pinned is in Settings → Shortcuts.
+- Talk to him, not only at him. "Hey buddy, what time is it, because I have a lot to do today…" gets the time and how much of the day is left, not a call or a reminder. "I just got the job" or "why is the sky blue" gets a short answer. Typed in his menu too. The time, day and battery always come from Windows, and orders work as before.
 - His bubble shows what's waiting behind it: the edges of the others, and how many. It glides to its new size when what's in it changes, and Allow or Deny folds it into one line that says what you chose ("Allowed: npm run build"). With the keyboard in it (Ctrl+Alt+J), 1, 2, 3 pick an answer to Claude's question. Allow and Deny have no number: that stays a choice you make on purpose.
 - Answer him from the keyboard. Ctrl+Alt+J takes you to his bubble: a question, a permission request, the agents waiting for you, or the last thing he said. Tab moves, Esc gives the keyboard back to your app. Screen readers are told what he says. Change or turn off the keys in Settings → Shortcuts.
 - Less motion. Settings → Buddy → How much he moves: on Less he sits still, with no roaming, dancing, games or camera flash, while reminders, meetings and questions still come. It follows Windows' Animation effects unless you choose, so if those are off he now sits still.
@@ -39,7 +43,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - "Change it…" on files you copy in Explorer and on new downloads: make them smaller, turn them into a PDF or Word, or anything else he can do, from the bubble that shows up anyway.
 - Say where a file has to fit: "small enough for WhatsApp", "for Discord", "to email".
 - Ask a spreadsheet. Drop a CSV or Excel file on him and ask: "total amount by month", "how much did I spend on food in March", "top 5 customers". The sums are done in code, never guessed by a model, and he always says which column and rows he used. Ask the next question right there, or save the rows as a CSV.
-- File jobs and spreadsheet questions without dropping anything: "merge the last two PDFs in Downloads, under 2 MB", "convert resume.docx to pdf", "how much is food in budget.xlsx". Type it in the Launcher, say it, or send it from your phone (add "and send it to me").
+- File jobs and spreadsheet questions without dropping anything: "merge the last two PDFs in Downloads, under 2 MB", "convert resume.docx to pdf", "how much is food in budget.xlsx". Type it in his menu, say it, or send it from your phone (add "and send it to me").
 - File jobs, spreadsheets and other apps' tools in automations: "when a PDF lands in Downloads, make it under 1 MB and send it to my phone", "every Friday at five, merge the last two PDFs in Scans", "every Monday at nine, tell me the total in sales.xlsx". The original always stays, and a file he made never sets the same automation off again.
 - Tools for other apps. Settings → AI → Tools takes any MCP server: GitHub, Notion, a database, your own script. Then ask in your own words. He shows you exactly what he's about to send before a tool changes anything, and keys given as its settings are kept encrypted.
 - Drop it, say it. Drop files on him and say how you want them: "merge, under 2 MB", "just pages 3 to 5", "600x600, under 100 KB", "first 30 seconds, no sound". He does it on your PC, checks that the result really is what you asked for, and saves a copy next to the original. The usual ones are buttons, and work without the AI helpers.
@@ -59,7 +63,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Allow / Deny shows the whole request: everything an edit changes, old → new, the full command, and whatever else the tool was given, such as who an email goes to. Allow only appears next to all of it: a request too long to show has none, in his bubble, the agent inbox, My day and on your phone.
 - Claude plan usage also shows this session's cost and context-window use when Claude Code's status line sends them.
 - Optional Codex CLI and Cursor hooks, with one-click setup in Settings → Developers, plus a documented `deskbud --agent` interface.
-- The launcher (Ctrl+Alt+Space) finds Deskbud's own tools as well as apps, folders and sites.
+- The box in his menu (Ctrl+Alt+Space) finds Deskbud's own tools as well as apps, folders and sites.
 - Custom skins. Settings → Buddy lists Default, Night, Color, Neon and Paper, plus any packs in `%APPDATA%\com.deskbud.app\skins\`. Open skins folder, Reload, and Create starter template sit beside the picker. A pack is a folder with `skin.json` (palette colours and optional SVG layers) or a single `.json` file. SVG is sanitised before it is drawn. If a custom skin is missing, he falls back to Default. See [docs/SKINS.md](docs/SKINS.md).
 - Character customizer. Settings → Buddy changes the built-in buddy's hairstyle, glasses, outfit, extras and colours, live, and can save the look as a skin.
 - Custom character packs. Settings → Buddy: drop a folder or `.zip`, or press Import folder / Import .zip. Missing states use idle. See [docs/CHARACTERS.md](docs/CHARACTERS.md).
@@ -138,10 +142,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Bubbles, the menu and the agent inbox have more room. The inbox has a close button, and a command Claude asks about no longer breaks in the middle of a word.
 - A simpler panel. My day is now three views, Day, Week and Agents, and each fits on one screen: your day comes first, and Agents is only there if you use them, with a number when one needs you. The comic and the agents' card open whole with one click, ready to copy or save. Standup notes have their own button.
 - The Focus tab keeps to what starts a round: what you're working on, how long, Start. Picking a length no longer starts it. The timer's look and the break lengths moved to Settings → Focus.
-- Phone is one card for text and files, Launcher's "Pin something" opens when you want it, and the tabs run from your day to your tools. Margins, heights and links are the same on every tab.
+- Phone is one card for text and files, and the tabs run from your day to your tools. Margins, heights and links are the same on every tab.
 - On a new install, nothing on the welcome's "what should I help with" cards is on until you pick it, and he doesn't start with Windows. Skipping the welcome keeps it that way. Your settings stay as they are if you already use him.
 - Notes you ask him to write down go to the Notes tab, not to Notes.txt in your documents.
-- The panel is quieter to scan: Settings drops section subtitles and restating hints, Help and News rows are fully clickable, Clipboard and Launcher use one list with hairline dividers, and Hacker News shows story-shaped placeholders while it loads.
+- The panel is quieter to scan: Settings drops section subtitles and restating hints, Help and News rows are fully clickable, Clipboard uses one list with hairline dividers, and Hacker News shows story-shaped placeholders while it loads.
 
 ## 2.0.0 - 2026-12-23
 

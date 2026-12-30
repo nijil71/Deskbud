@@ -347,9 +347,10 @@ export class AttentionHud {
         const went = await invoke<Went | null>("agent_focus", {
           win: Number(b.dataset.win) || 0, project, agent: b.dataset.agent ?? "claude", host: b.dataset.host ?? "",
         }).catch(() => null);
-        // you've gone to look at what it did: off the list. (One that waits stays till you answer it.)
+        // you've gone to look: off the list. (One that waits stays till you answer it; a stuck one comes back
+        // if it moves on and stops again.)
         const row = b.closest<HTMLElement>(".attn-row");
-        if (went && row?.dataset.state === "finished") {
+        if (went && row && row.dataset.state !== "waiting") {
           if (this.opts.preview) this.box.dismiss(row.dataset.key!);
           else dismissEverywhere(this.box, row.dataset.key!);
         }

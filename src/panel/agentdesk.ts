@@ -294,9 +294,10 @@ function bindRows(body: HTMLElement, o: AgentDeskOpts, repaint: () => void) {
         win: Number(b.dataset.win) || 0, project, agent: b.dataset.agent ?? "claude", host: b.dataset.host ?? "",
       }).catch(() => null);
       o.toast(wentTo(went, b.dataset.title || project));
-      // you've gone to look at what it did: off the list
+      // you've gone to look: off the list. (One that waits stays till you answer it; a stuck one comes back
+      // if it moves on and stops again.)
       const row = b.closest<HTMLElement>(".ag-row");
-      if (went && row?.dataset.state === "finished") {
+      if (went && row && row.dataset.state !== "waiting") {
         if (o.preview) box.dismiss(row.dataset.key!);
         else dismissEverywhere(box, row.dataset.key!);
         repaint();

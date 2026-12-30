@@ -62,8 +62,9 @@ html, body {
 .bubble.talk.show { pointer-events: none; }
 .bubble.talk .bubble-ink { display: block; }
 .bubble.talk > :is(.bubble-back, .bubble-btns, .bubble-rest, .bubble-x) { display: none; }
-/* you're working right there: it fades back so you see what's behind it */
-.bubble.talk.shy { opacity: .12; transition: opacity .16s ease-out; }
+/* you're working right there: it fades back so you see what's behind it
+   (only while it's up: a hidden one stays hidden, wherever the pointer is) */
+.bubble.talk.show.shy { opacity: .12; transition: opacity .16s ease-out; }
 
 /* the slip. Its surface is its own layer, so it can glide to a new size behind words already in place (overlay.ts glide) */
 .bubble-back { position: absolute; z-index: -1; inset: -1px; border-radius: inherit; pointer-events: none; }

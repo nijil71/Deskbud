@@ -80,7 +80,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **Capture Studio.** Mark up your last snips with arrows, text and numbered steps, crop them, put them on a nice background, and cover passwords, keys and emails before you share them. All on this PC.
 - **Save videos.** Copy a YouTube, Vimeo, X, Instagram, TikTok or Reddit link and he offers to save the video or an MP3.
 - **Smart clipboard.** Copy a login token and he tells you when it expires; a timestamp, and you see it in your time; a colour code, and you get a swatch; minified JSON, and one click prettifies it.
-- **Sticky notes, clipboard history and a quick launcher.**
+- **Sticky notes, clipboard history, and one box that finds anything.**
 - **Text shortcuts.** Type `;addr` in any app and it becomes your address. Your own shortcuts for signatures, replies and anything you type often; `{date}` and `{clipboard}` fill themselves in.
 - **Weekly time reports.** Hours per day, what you worked on, calls and focus rounds, compared with last week. Copy a timesheet as a table or save it as CSV. All from a private diary that never leaves your PC.
 - **Keep things in view.** Ctrl+Alt+T keeps any window on top, and **Pin a screenshot** floats a snip above everything.
@@ -89,7 +89,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **Watch Claude work.** While Claude Code works he acts it out: a book while it reads files, his laptop while it edits, a hammer for builds, a flask for tests, and a "Your turn" sign when it needs you. Other sessions get a little helper each at his feet; click one to jump to that session.
 - **All your agents in one list.** Claude Code, Codex and Cursor sessions that are waiting for you, stuck or finished, sorted by who has waited longest. **Go to it** opens the right window, or the exact session in the Claude app.
 - **Claude plan usage.** Optional: how much of your Claude 5-hour window and week is left, with a heads-up near the limit.
-- **What's on that port?** Right-click him and type **dev servers**: it lists what's running on which port (vite, next, uvicorn, your debug build…), with **Stop** for the one that's in your way. Or type `3000` in the launcher.
+- **What's on that port?** Right-click him and type **dev servers**: it lists what's running on which port (vite, next, uvicorn, your debug build…), with **Stop** for the one that's in your way. Or type `3000` in the box at the top of his menu.
 - **GitHub alerts.** Optional: he tells you when your pull request is approved or merged, when checks fail, and when someone asks for your review. Through the GitHub CLI with your own sign-in.
 - **Loose ends.** At the end of the day he lists repos with uncommitted or unpushed work, so nothing is stranded on this PC overnight.
 - **Page me from scripts.** `deskbud --page "Build finished"` makes him hold up a sign; `deskbud --ask "Deploy?"` waits for your answer. Handy for builds, scheduled tasks and AI agents.
