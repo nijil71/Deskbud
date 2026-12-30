@@ -82,7 +82,7 @@ export async function wireDesk(c: Ctx) {
       ui.say(`Zipped into <b>${esc(base(out))}</b>`, { html: true, ms: 8000, key: "desk-zip", buttons: [{ label: "Show it", fn: () => reveal(out) }, { label: "Hold it", fn: () => void shelf.add([{ path: out, dir: false }]) }] });
     } catch (err) {
       b.stop();
-      ui.say(`Couldn't zip that: ${esc(String(err))}`, { ms: 4000, key: "desk-zip" });
+      ui.say(`Couldn't zip that: ${String(err)}`, { ms: 4000, key: "desk-zip" });
     }
   }
 
@@ -101,7 +101,7 @@ export async function wireDesk(c: Ctx) {
     ui.say(`${esc(d.line)} Shall I remind you?`, {
       html: true, ms: 45_000, key: `due ${path}`, prio: PRIO.normal,
       buttons: [...d.times.map(([label, at], i) => ({ label, primary: i === 0, fn: () => {
-        invoke("due_remind", { what: d.what, at }).then(() => ui.say(`OK, I'll remind you at 9: ${label.toLowerCase()}.`, { key: "due-ok", prio: PRIO.you }), (e) => ui.say(esc(String(e)), { ms: 5000, key: "due-ok" }));
+        invoke("due_remind", { what: d.what, at }).then(() => ui.say(`OK, I'll remind you at 9: ${label.toLowerCase()}.`, { key: "due-ok", prio: PRIO.you }), (e) => ui.say(String(e), { ms: 5000, key: "due-ok" }));
       } }))],
     });
   }
@@ -137,9 +137,9 @@ export async function wireDesk(c: Ctx) {
   let ejecting = "";
   async function eject(d: Drive, name: string) {
     ejecting = d.letter;
-    ui.say(`Ejecting ${esc(name)}…`, { ms: 12_000, key: "desk-drive" });
+    ui.say(`Ejecting ${name}…`, { ms: 12_000, key: "desk-drive" });
     try { await invoke("drive_eject", { letter: d.letter }); ui.say(`Safe to pull out <b>${esc(name)}</b>`, { html: true, key: "desk-drive" }); play("driveOut", {}); }
-    catch (err) { ui.say(`Couldn't eject ${esc(name)}: ${esc(String(err))}`, { ms: 6000, key: "desk-drive" }); }
+    catch (err) { ui.say(`Couldn't eject ${name}: ${String(err)}`, { ms: 6000, key: "desk-drive" }); }
     finally { setTimeout(() => (ejecting = ""), 3000); }
   }
   await listen<Drive>("drive-out", (e) => {
@@ -164,7 +164,7 @@ export async function wireDesk(c: Ctx) {
     ui.say(`Your ${e.payload.letter} drive is nearly full: <b>${gb(e.payload.free)}</b> left`, {
       html: true, ms: 14_000, key: "desk-disk", prio: PRIO.normal,
       buttons: [
-        ...(bin.bytes > 200 * (1 << 20) ? [{ label: `Empty bin (${gb(bin.bytes)})`, fn: () => void invoke("bin_empty").catch(() => {}) }] : []),
+        ...(bin.bytes > 200 * (1 << 20) ? [{ label: `Empty bin (${gb(bin.bytes)})`, fn: () => void invoke("bin_empty").catch(() => ui.say("The bin wasn't emptied.", { ms: 6000, key: "desk-disk" })) }] : []),
         { label: "Storage settings", fn: () => open("ms-settings:storagesense") },
       ],
     });

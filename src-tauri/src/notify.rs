@@ -1679,7 +1679,7 @@ fn receive(c: &Cfg, m: &Value) {
     }
     if asks_status(text) {
         if !c.status {
-            return reply("I can't tell you that yet. On the PC: Settings → Alerts on my phone → turn on “Answer /claude with what Claude is doing”.");
+            return reply("I can't tell you that yet. On the PC: Settings → Phone → turn on “Answer /claude with what Claude is doing”.");
         }
         if let Err(e) = send_status(c, None) {
             set_err(&explain(&e));
@@ -1690,9 +1690,9 @@ fn receive(c: &Cfg, m: &Value) {
     if !c.handoff {
         if !text.starts_with("/start") {
             reply(if c.reply {
-                "Claude isn't waiting for a reply right now: I'll send you its last message when it finishes. Send /claude to see what it's doing. (Sending things to the PC is switched off: Settings → Alerts on my phone.)"
+                "Claude isn't waiting for a reply right now: I'll send you its last message when it finishes. Send /claude to see what it's doing. (Sending things to the PC is switched off: Settings → Phone.)"
             } else {
-                "Send /claude to see what Claude Code is doing. (Sending things to the PC is switched off: Settings → Alerts on my phone.)"
+                "Send /claude to see what Claude Code is doing. (Sending things to the PC is switched off: Settings → Phone.)"
             });
         }
         return;
@@ -1809,7 +1809,7 @@ pub(crate) fn react_ok(m: &Value) {
 /// Send files to your chat as documents (full quality: photos aren't recompressed). Each up to
 /// 50 MB, Telegram's limit for bots. Ok(how many went).
 pub fn send_files(paths: &[String]) -> Result<usize, String> {
-    let c = cfg().ok_or("Link Telegram first: Settings → Alerts on my phone")?;
+    let c = cfg().ok_or("Link Telegram first: Settings → Phone")?;
     let mut sent = 0;
     for p in paths {
         let path = std::path::Path::new(p);
@@ -1840,7 +1840,7 @@ pub fn send_files(paths: &[String]) -> Result<usize, String> {
 
 /// Send text or a link to your chat (Telegram's limit is 4096 characters a message).
 pub fn send_note(text: &str) -> Result<(), String> {
-    let c = cfg().ok_or("Link Telegram first: Settings → Alerts on my phone")?;
+    let c = cfg().ok_or("Link Telegram first: Settings → Phone")?;
     let text = text.trim();
     if text.is_empty() {
         return Err("Nothing to send".into());
@@ -1853,7 +1853,7 @@ pub fn send_note(text: &str) -> Result<(), String> {
 
 /// Text too long for one message: sent as a .txt file instead (removed again afterwards).
 pub fn send_text_file(text: &str) -> Result<(), String> {
-    cfg().ok_or("Link Telegram first: Settings → Alerts on my phone")?;
+    cfg().ok_or("Link Telegram first: Settings → Phone")?;
     let text = text.trim();
     if text.is_empty() {
         return Err("Nothing to send".into());

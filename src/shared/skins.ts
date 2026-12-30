@@ -76,7 +76,6 @@ export const SKINS: Record<string, Record<string, string>> = Object.fromEntries(
 
 let custom: SkinPack[] = [];
 
-export function builtinSkins(): SkinPack[] { return BUILTIN; }
 export function customSkins(): SkinPack[] { return custom; }
 export function allSkins(): SkinPack[] { return [...BUILTIN, ...custom]; }
 
@@ -365,12 +364,6 @@ export const STARTER_TEMPLATE: SkinPack = {
     overlay: `<g class="skin-mark"><circle cx="38" cy="30" r="5.5" fill="var(--accent)" stroke="var(--ink)" stroke-width="2"/></g>`,
   },
 };
-
-/** Put a skin's CSS variables on an element (the buddy window uses :root; the preview uses its box). */
-export function applySkinVars(el: { style: CSSStyleDeclaration }, id: string) {
-  const vars = paletteVars(resolveSkin(id).palette);
-  for (const k of Object.keys(vars)) el.style.setProperty(k, vars[k]);
-}
 
 /** Load sanitised packs from the data folder. Missing Tauri (tests, gallery) leaves only built-ins. */
 export async function refreshCustomSkins(): Promise<SkinPack[]> {

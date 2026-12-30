@@ -70,6 +70,3 @@ export function jitter(pts: Pt[], amt: number, seed: number): Pt[] {
 export function boilBlob(pts: Pt[], amt = 0.9, seed = 7): string[] {
   return [0, 1, 2].map((i) => blob(i === 0 ? pts : jitter(pts, amt, seed * 31 + i * 977)));
 }
-export function boilStroke(pts: Pt[], amt = 0.8, seed = 7): string[] {
-  return [0, 1, 2].map((i) => stroke(i === 0 ? pts : jitter(pts, amt, seed * 17 + i * 613)));
-}

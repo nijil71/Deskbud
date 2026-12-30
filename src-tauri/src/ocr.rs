@@ -58,7 +58,7 @@ fn load_scaled(path: &Path, more: f64) -> windows::core::Result<(SoftwareBitmap,
 pub fn ocr_file(path: &str) -> Result<String, String> {
     com();
     let engine = OcrEngine::TryCreateFromUserProfileLanguages()
-        .map_err(|_| "Windows has no OCR language installed (Settings → Time & language → Language)".to_string())?;
+        .map_err(|_| "Windows can't read text in pictures yet. Add a language in Windows Settings → Time & language".to_string())?;
     let bmp = load(Path::new(path)).map_err(|e| format!("Couldn't read that image: {}", e.message()))?;
     let res = engine.RecognizeAsync(&bmp).and_then(|op| op.join()).map_err(|e| format!("OCR failed: {}", e.message()))?;
     let mut lines = vec![];
@@ -119,10 +119,10 @@ fn temp_png() -> PathBuf {
 
 /// Read whatever image is on the clipboard right now: a QR code, or else its text.
 pub fn ocr_clipboard() -> Result<Reading, String> {
-    let bmp = crate::win::clipboard_bmp().ok_or("There's no image on the clipboard")?;
+    let bmp = crate::win::clipboard_bmp().ok_or("What you copied isn't a picture, so there was nothing to read")?;
     // Re-encode through the image crate: snips are 32-bit DIBs whose alpha is often 0, which
     // would read as fully transparent. RGB PNG sidesteps that.
-    let img = image::load_from_memory_with_format(&bmp, image::ImageFormat::Bmp).map_err(|e| format!("Couldn't read the snip: {e}"))?;
+    let img = image::load_from_memory_with_format(&bmp, image::ImageFormat::Bmp).map_err(|e| { eprintln!("ocr: {e}"); "I couldn't open that picture".to_string() })?;
     let rgb = image::DynamicImage::ImageRgb8(img.to_rgb8());
     if let Some(q) = qr_in(&rgb) {
         return Ok(Reading { text: q, kind: "qr" });
@@ -137,7 +137,7 @@ pub fn ocr_clipboard() -> Result<Reading, String> {
 /// Open the snipping overlay, wait (up to 90 s) for a new image on the clipboard, OCR it.
 pub fn ocr_snip() -> Result<Reading, String> {
     wait_for_snip(false)?;
-    ocr_clipboard().map_err(|_| "That wasn't a snip — cancelled".to_string())
+    ocr_clipboard()
 }
 
 /// One OCR word or the union of a line, with a box in 0–1 of the source image.
@@ -173,7 +173,7 @@ pub fn ocr_boxes(path: &str) -> Result<Vec<Vec<OcrLine>>, String> {
 fn read_boxes(path: &str, more: f64) -> Result<Vec<OcrLine>, String> {
     com();
     let engine = OcrEngine::TryCreateFromUserProfileLanguages()
-        .map_err(|_| "Windows has no OCR language installed (Settings → Time & language → Language)".to_string())?;
+        .map_err(|_| "Windows can't read text in pictures yet. Add a language in Windows Settings → Time & language".to_string())?;
     let (bmp, bw, bh) = load_scaled(Path::new(path), more).map_err(|e| format!("Couldn't read that image: {}", e.message()))?;
     let res = engine.RecognizeAsync(&bmp).and_then(|op| op.join()).map_err(|e| format!("OCR failed: {}", e.message()))?;
     let (bw, bh) = (bw as f32, bh as f32);

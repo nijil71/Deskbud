@@ -550,7 +550,7 @@ pub fn run(app: &AppHandle, a: &Act) -> String {
         Act::Focus { action, minutes } => {
             let _ = app.emit_to("main", "focus-cmd", json!({ "action": action, "minutes": minutes }));
             match *action {
-                "start" => minutes.map_or("Focus round started. Good luck!".into(), |m| format!("{m} minutes of focus, starting now.")),
+                "start" => minutes.map_or("Focus round started.".into(), |m| format!("{m} minutes of focus, starting now.")),
                 "stop" => "Focus round ended.".into(),
                 "pause" => "Paused your focus round.".into(),
                 _ => "Back to it.".into(),

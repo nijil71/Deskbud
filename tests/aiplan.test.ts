@@ -71,5 +71,5 @@ test("picking a card switches its features and AI on; unpicking switches only it
 test("the summary line", () => {
   assert.equal(aiSummary(new Set(), dl()), "");
   assert.equal(aiSummary(new Set<AiId>(["writing"]), dl()), "Writing help, with its model downloading in the background (1.3 GB)");
-  assert.equal(aiSummary(new Set<AiId>(["writing", "autofix"]), dl(["engine", "mind"])), "Writing help and Fix typos as I type, on this PC");
+  assert.equal(aiSummary(new Set<AiId>(["writing", "autofix"]), dl(["engine", "mind"])), "Fix typos as I type and Writing help, on this PC");
 });

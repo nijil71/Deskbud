@@ -13,6 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - He sounds like himself: no more pep talk or emoji. His own lines are about what he sees, does and remembers down on your taskbar.
 - What you pinned shows each app's own icon, and says "App", "Folder" or "Settings" instead of the address Windows uses for it.
 - His window has him in it. Page names in plain words instead of a row of icons, and he stands under them and acts out the page you're on. While you use it he leaves the taskbar, and he's back when you're done or something needs him.
+- The welcome asks in plain lines you tick, instead of cards. Point at one and he acts it out and says what it does. The lines for Claude Code and GitHub show only if you have them.
+- Welcome, Settings and the tidy-up report are plainer: no labels, highlights, counters or icons in front of every heading.
+- He tells you when something didn't work: unlinking Telegram, deleting a screenshot, emptying the bin, answering Claude's question, or reading text without a Windows language for it.
+- Fixed: names with an apostrophe showed as `&#39;` in some bubbles, sizes over 1 GB were shown in MB, and the writing card showed the standard hotkeys after you changed them.
 - Shorter explanations in Help and Settings. What he reads, sends or saves is still always said.
 - Capture Studio starts with a plain paper background instead of a coloured glow. A look you chose yourself stays.
 - Type right in his menu. Right-click him, or press Ctrl+Alt+Space anywhere, and type: apps, folders, sites, a sum, everything he can do (also what isn't in the menu), or a whole sentence for him to do. No panel in between. Pinned apps are still in the panel's Launcher tab.

@@ -24,7 +24,3 @@ export function safeZipEntry(name: string): boolean {
   return true;
 }
 
-export function importErrorMessage(err: unknown): string {
-  const t = String(err ?? "").replace(/^Error:\s*/, "").trim();
-  return t || "That isn't a character pack or skin.";
-}

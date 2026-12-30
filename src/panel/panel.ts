@@ -37,7 +37,7 @@ import { linkName, type CalState } from "../services/calendar";
 import { HELP, searchHelp } from "../shared/help";
 import { launchIcon, launchNote, launchRows, picturedBy, isSum, type App, type LaunchRow } from "../shared/launch";
 import { abbrProblem, hiddenShortcuts } from "../services/snippets";
-import { devServers, portName, portQuery, type Listener } from "../services/ports";
+import { portQuery, type Listener } from "../services/ports";
 import { weekKey } from "../services/hearing";
 import { addPhoneLog, loadPhoneLog, removePhoneLog, clearPhoneLog, PHONE_LOG_EVENT } from "../shared/phonelog";
 import { bindHold, collapseAway, copySwap, flashCopied, mountPill, mountTips, shake, type PillHandle } from "./micro-ui";
@@ -351,7 +351,7 @@ function workdayHtml() {
 
   return `
     <section class="card">
-      <h3>${icon("droplet")} Breaks</h3>
+      <h3>Breaks</h3>
       <div class="setting">
         <span class="ico">${icon("clock")}</span><span class="grow">How often</span>
         <select id="brevery" aria-label="How often he takes a break">${BREAK_EVERY.map((o) => `<option value="${o}" ${S.breakEvery === o ? "selected" : ""}>every ${o} min</option>`).join("")}</select>
@@ -365,7 +365,7 @@ function workdayHtml() {
       <p class="muted">He does it himself, in one go, without a sound or a question: join in or carry on. Only while you're at the desk, never in calls or focus rounds, and always at a natural pause, like when you stop typing.</p>
     </section>
     <section class="card" id="calcard">
-      <h3>${icon("calendar")} Meetings</h3>
+      <h3>Meetings</h3>
       <div class="setting"><span class="grow">Classic Outlook on this PC${hint("Reads today's meetings while Outlook is open.", "Times, titles and Teams links. Nothing leaves your PC, and I never open Outlook myself.")}</span><label class="switch"><input type="checkbox" id="cout" ${S.calendar.outlook ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">Calendar links<small>New Outlook, Google or iCloud: paste a published .ics link. <a href="#" id="calhow">How do I get one?</a></small></span></div>
       <div class="row gap"><input id="curl" class="grow" placeholder="https://… .ics"><button class="btn" id="cadd">Add</button></div>
@@ -387,11 +387,11 @@ function workdayHtml() {
       <p class="muted">He tells you 5 min and 1 min before each meeting, with a <b>Join</b> button for Teams, Zoom, Meet and Webex links. Declined, cancelled and "free" ones are skipped.</p>
     </section>
     <section class="card">
-      <h3>${icon("bookmark")} Your place</h3>
+      <h3>Your place</h3>
       <div class="setting"><span class="grow">Hold my place when I'm pulled away${hint("After a call or a break: where you were, and a button back.", "Window titles only, kept in memory: no pictures, nothing you type. Chats, mail, private windows, remote desktops and the words you ignore in My day are left out. While you're away, the window's name and your line are saved on this PC.")}</span><label class="switch"><input type="checkbox" id="plc" ${S.place ? "checked" : ""}><i></i></label></div>
     </section>
     <section class="card">
-      <h3>${icon("coffee")} Start-of-day brief</h3>
+      <h3>Start-of-day brief</h3>
       <div class="setting"><span class="grow">Brief me when my day starts${hint("One bubble: meetings, free time, GitHub and unpushed work, weather.")}</span><label class="switch"><input type="checkbox" id="brf" ${S.brief ? "checked" : ""}><i></i></label></div>
       <div class="setting"><span class="grow">End it with a fun fact${hint("From Wikipedia's \"Did you know\". They come with the app, so nothing is fetched.")}</span><label class="switch"><input type="checkbox" id="brff" ${S.briefFact ? "checked" : ""}><i></i></label></div>
     </section>`;
@@ -726,7 +726,7 @@ async function automations() {
     go.disabled = true; cards = [];
     // (his model may have to load for this one)
     const slow = setTimeout(() => { if (my === turn) out.innerHTML = `<p class="au-say">Working out what you mean…</p>`; }, 250);
-    const r = await invoke<{ say?: string; cards?: AutoCard[] }>("auto_draft", { text }).catch(() => ({ say: "Something went wrong with that one. Try again?" } as { say?: string; cards?: AutoCard[] }));
+    const r = await invoke<{ say?: string; cards?: AutoCard[] }>("auto_draft", { text }).catch(() => ({ say: "I couldn't work that one out. Try other words?" } as { say?: string; cards?: AutoCard[] }));
     clearTimeout(slow);
     if (my !== turn || current !== "automations") return;
     go.disabled = false;
@@ -1633,7 +1633,7 @@ async function settings() {
       ${row("Hide during fullscreen & presentations", "", sw("hf", S.hideFullscreen))}
     </section>
     <section class="card" id="mydet">
-      <h3>${icon("user")} My details</h3>
+      <h3>My details</h3>
       <p class="muted">For filling in forms: select or drop a PDF form and say “fill this in”. He shows you every answer first. Kept encrypted on this PC. He only puts them in the copy he makes for you.</p>
       <div id="mdl"></div>
       <div class="row gap"><input id="mdk" placeholder="Something else, like Member number" aria-label="Name of a new detail" maxlength="60" style="flex:1"><button class="btn" id="mdadd">Add</button></div>
@@ -1643,7 +1643,7 @@ async function settings() {
     <section class="card look-card">
       <div class="try-on" id="tryon" aria-hidden="true"><i class="try-bar"></i></div>
       <div class="look-opts">
-        <h3>${icon("palette")} Appearance</h3>
+        <h3>Appearance</h3>
         <h4 class="look-subhead">Character</h4>
         <div class="looks" id="chars">
           ${allCharacters().map((c) => (c.id === BUILTIN_CHARACTER ? { ...c, thumb: defaultFigure() } : c)).map((c) => `<button class="look ${S.character === c.id ? "on" : ""}" data-char="${esc(c.id)}" aria-pressed="${S.character === c.id}">${c.thumb ? `<img class="char-thumb" alt="" src="${charThumbSrc(c.thumb)}">` : ""}<span>${esc(c.name)}</span></button>`).join("")}
@@ -1691,7 +1691,7 @@ async function settings() {
     </section>
 
     <section class="card buddy-card">
-      <h3>${icon("user")} You & your buddy</h3>
+      <h3>You & your buddy</h3>
       <div class="stats">
         <div><b>${moodLabel}</b><small>mood</small></div>
         <div><b>${Math.max(1, mem.daysTogether)}</b><small>days together</small></div>
@@ -1703,7 +1703,7 @@ async function settings() {
     </section>
 
     <section class="card">
-      <h3>${icon("hand")} Behavior</h3>
+      <h3>Behavior</h3>
       ${row("Roam around & climb windows", "", sw("ro", S.roam))}
       ${row("How much he moves", hint("Less: he sits still. No roaming, dancing or games.", "He still reacts briefly when something needs you."), `<select id="motion" aria-label="How much he moves">${([["windows", "Same as Windows"], ["less", "Less"], ["full", "Everything"]] as const).map(([v, l]) => `<option value="${v}" ${S.motion === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
       ${row("Smooth movement", hint("Turn off if walking or climbing looks odd."), sw("smv", S.smoothMove))}
@@ -1720,12 +1720,12 @@ async function settings() {
     </section>
 
     <section class="card">
-      <h3>${icon("cloud")} Weather</h3>
+      <h3>Weather</h3>
       ${row("Your city", hint("Only the city is sent, to Open-Meteo (free, no account)."), `<span class="row gap"><input id="wc" placeholder="City" value="${esc(S.weather.city)}" style="width:130px"><select id="wu" aria-label="Temperature unit"><option value="c" ${S.weather.unit === "c" ? "selected" : ""}>°C</option><option value="f" ${S.weather.unit === "f" ? "selected" : ""}>°F</option></select></span>`)}
     </section>
 
     <section class="card">
-      <h3>${icon("news")} News he shares</h3>
+      <h3>News he shares</h3>
       ${row("Share Hacker News stories", hint("A big story, or a good read, every 20–40 minutes."), sw("non", N.on))}
       ${subs("nsubs", N.on, `
         ${row(`"Big" means at least`, "", `<select id="nms">${[100, 200, 300, 400, 600, 1000].map((v) => `<option value="${v}" ${N.minScore === v ? "selected" : ""}>${v} points</option>`).join("")}</select>`)}
@@ -1737,21 +1737,21 @@ async function settings() {
 
     ${group("focus", `
     <section class="card">
-      <h3>${icon("clock")} Timer</h3>
+      <h3>Timer</h3>
       ${[["fw", "Focus", S.focus.work], ["fs", "Short break", S.focus.short], ["fl", "Long break", S.focus.long]].map(([id, l, v]) => row(`${l}, minutes`, "", `<input type="text" id="${id}" value="${v}" aria-label="${l} length in minutes">`)).join("")}
       ${row("Rounds before a long break", "", `<input type="number" id="fr" min="2" max="8" value="${S.focus.rounds}" aria-label="Rounds before a long break">`)}
       ${row("Face", "", `<span class="seg pick-f" role="radiogroup" aria-label="Timer face">${FOCUS_FACES.map((f) => `<button type="button" class="segb${f === normalizeFocusFace(S.focusFace) ? " on" : ""}" data-face="${f}" role="radio" aria-checked="${f === normalizeFocusFace(S.focusFace)}">${FOCUS_FACE_LABEL[f]}</button>`).join("")}</span>`)}
       ${row("Dial", "", `<span class="seg pick-f" role="radiogroup" aria-label="Dial colour">${[["dark", "Dark"], ["ink", "Paper"]].map(([v, l]) => `<button type="button" class="segb${v === normalizeFocusDialTheme(S.focusDialTheme) ? " on" : ""}" data-dial="${v}" role="radio" aria-checked="${v === normalizeFocusDialTheme(S.focusDialTheme)}">${l}</button>`).join("")}</span>`)}
     </section>
     <section class="card">
-      <h3>${icon("eye")} Focus guard</h3>
+      <h3>Focus guard</h3>
       ${row("Nudge me off distractions", hint("During a focus round, opening one gets a gentle \"hey\". Nothing is blocked.", "With Back to work, 5 more min or End focus."), sw("gon", S.guard.on))}
       ${subs("gsubs", S.guard.on, `
         ${row("My distractions", hint("Sites by name, programs by file name, like discord.exe. Comma separated."), "")}
         <input id="glist" class="full" placeholder="e.g. YouTube, Reddit, discord.exe" value="${esc(S.guard.list.join(", "))}">`)}
     </section>
     <section class="card">
-      <h3>${icon("volume")} Background noise</h3>
+      <h3>Background noise</h3>
       ${row("Sound", hint("Made on the fly, so it never loops. Pauses for calls."), `<select id="nsnd">${NOISE_KINDS.map((k) => `<option value="${k.id}" ${S.noise.sound === k.id ? "selected" : ""}>${k.label}</option>`).join("")}</select><button class="mini" id="ntry" title="Play or stop">${icon("play")}</button>`)}
       ${row("Volume", "", `<input type="range" id="nvol" min="0.05" max="1" step="0.05" value="${S.noise.volume}">`)}
       ${row("Play during focus rounds", hint("Starts with each round, stops for the break."), sw("nfoc", S.noise.inFocus))}
@@ -1770,7 +1770,7 @@ async function settings() {
     </section>
 
     <section class="card">
-      <h3>${icon("phone")} During calls</h3>
+      <h3>During calls</h3>
       ${row("Pause music and videos", hint("Things you paused yourself stay paused."), sw("cpau", S.callPause))}
       ${row("Turn down background apps", hint("Slows the apps below, so your call gets the CPU first.", "They go into Windows' Efficiency mode while your microphone is in use, and get their speed back after. Call apps, browsers and Windows itself are never touched."), sw("hon", S.hush.on))}
       ${subs("hsubs", S.hush.on, `
@@ -1779,25 +1779,25 @@ async function settings() {
     </section>
 
     <section class="card">
-      <h3>${icon("headphones")} Hearing</h3>
+      <h3>Hearing</h3>
       ${row("Look after my hearing", hint(`Warns when your headphones have been too loud for too long.${hearWeek()}`, "Headphones only, against the WHO's safe amount. It reads Windows' volume meter, so the level is an estimate. Nothing is recorded or sent."), sw("hear", S.hearing))}
     </section>`)}
 
     ${group("keys", `
     <section class="card">
-      <h3>${icon("keyboard")} Hotkeys</h3>
+      <h3>Hotkeys</h3>
       <p class="muted hk-p">They work in any app. Click the keys to change them.</p>
       ${HOTKEYS.filter((h) => !("ai" in h)).map(hotkeyRow).join("")}
     </section>
 
     <section class="card">
-      <h3>${icon("wand")} AI helpers' hotkeys</h3>
+      <h3>AI helpers' hotkeys</h3>
       <p class="muted hk-p">Each is only taken while its helper is on, in <a href="#" data-go="settings:ai">AI</a>.</p>
       ${HOTKEYS.filter((h) => "ai" in h).map(hotkeyRow).join("")}
     </section>
 
     <section class="card">
-      <h3>${icon("pencil")} Text shortcuts</h3>
+      <h3>Text shortcuts</h3>
       ${row("Expand shortcuts as I type", hint("Type a short code in any app and it turns into your text.", "To spot them I look at the last few characters you type, in memory only: nothing is saved or sent. Don't use a shortcut that could be part of a password."), sw("snon", S.snippets.on))}
       ${subs("snsubs", S.snippets.on, `
         <div id="snlist"></div>
@@ -1809,7 +1809,7 @@ async function settings() {
 
     ${group("phone", `
     <section class="card">
-      <h3>${icon("phone")} Alerts on my phone</h3>
+      <h3>Alerts on my phone</h3>
       <p class="muted">Alerts when you're away, and things sent both ways, through a Telegram bot of your own. No server in between.</p>
       <div id="tg"><p class="muted">Checking…</p></div>
     </section>`)}
@@ -1818,7 +1818,7 @@ async function settings() {
 
     ${group("dev", `
     <section class="card">
-      <h3>${icon("laptop")} Claude Code</h3>
+      <h3>Claude Code</h3>
       ${row("Tell me when Claude finishes or needs me", hint("For tasks over about 25 s, and whenever Claude waits for you.", "This adds six small hooks to ~/.claude/settings.json (a backup is kept)."), sw("cch", ccOn))}
       ${subs("ccsubs", ccOn, `
         ${watchRow("claude")}
@@ -1831,21 +1831,21 @@ async function settings() {
     </section>
 
     <section class="card">
-      <h3>${icon("laptop")} Codex CLI</h3>
+      <h3>Codex CLI</h3>
       ${row("Tell me when Codex finishes or needs me", hint("Adds hooks to ~/.codex/hooks.json (a backup is kept). After connecting, trust them with /hooks in Codex."), sw("cxh", cxOn))}
       ${subs("cxsubs", cxOn, row("Allow or deny Codex requests from my bubble", hint("Uses Codex's PermissionRequest hook. I never answer on my own."), sw("cxap", cxAp)))}
       <p class="muted" id="cxMsg"></p>
     </section>
 
     <section class="card">
-      <h3>${icon("laptop")} Cursor</h3>
+      <h3>Cursor</h3>
       ${row("Tell me when Cursor finishes or needs me", hint("Adds hooks to ~/.cursor/hooks.json (a backup is kept)."), sw("cuh", cuOn))}
       ${subs("cusubs", cuOn, row("Allow or deny Cursor shell and MCP requests from my bubble", hint("Uses beforeShellExecution and beforeMCPExecution. Unanswered requests stay as Ask.", "This hook runs before each shell command or MCP tool, so leave it off unless you want Deskbud in that path."), sw("cuap", cuAp)))}
       <p class="muted" id="cuMsg"></p>
     </section>
 
     <section class="card">
-      <h3>${icon("branch")} Git & GitHub</h3>
+      <h3>Git & GitHub</h3>
       ${row("End-of-day loose ends", hint("At wrap-up, lists repos with work that's only on this PC.", "In the folders your recent Claude Code sessions used, plus any you add. Nothing is changed."), sw("lon", S.looseEnds.on))}
       ${subs("lsubs", S.looseEnds.on, `<input id="lfold" class="full" placeholder="More folders, comma separated, e.g. C:\\code, D:\\work" value="${esc(S.looseEnds.folders.join(", "))}">`)}
       ${row("Pull request and check alerts", hint("Approvals, change requests, merges, failed checks and review requests.", "Uses the GitHub CLI with your own sign-in, so Deskbud never sees a token."), sw("ghon", S.github.on))}
@@ -1853,12 +1853,12 @@ async function settings() {
     </section>
 
     <section class="card">
-      <h3>${icon("plug")} Dev servers</h3>
+      <h3>Dev servers</h3>
       ${watchRow("ports")}
     </section>
 
     <section class="card">
-      <h3>${icon("terminal")} Scripts</h3>
+      <h3>Scripts</h3>
       <p class="muted">Any script, build or agent on this PC can tap me on the shoulder, or ask a yes/no question and wait for your click. <button type="button" class="more-b">Show how</button><span class="more-t" hidden>
         <span class="cmd"><code id="cmdPage">${esc(`& "${exe}" --page "Build finished" --from CI`)}</code><button class="mini" data-copy="cmdPage" title="Copy">${copySwap()}</button></span>
         <span class="cmd"><code id="cmdAsk">${esc(`$a = & "${exe}" --ask "Deploy to prod?" --yes Deploy --no Wait`)}</code><button class="mini" data-copy="cmdAsk" title="Copy">${copySwap()}</button></span>
@@ -1868,7 +1868,7 @@ async function settings() {
 
     ${group("app", `
     <section class="card">
-      <h3>${icon("eyeOff")} Activity diary</h3>
+      <h3>Activity diary</h3>
       ${row("Keep an activity diary", hint("Powers My day, the comic and standup notes. Stays on this PC.", "Project, document and site names and the time spent, never what's in a window. Private windows are skipped. Kept 90 days, then only weekly totals."), sw("aon", A.on))}
       ${row("Never log windows containing", hint("Comma separated, e.g. a client name or \"salary\"."), "")}
       <input id="aig" class="full" placeholder="optional" value="${esc(A.ignore.join(", "))}">
@@ -1876,12 +1876,12 @@ async function settings() {
     </section>
 
     <section class="card">
-      <h3>${icon("download")} Your other apps</h3>
+      <h3>Your other apps</h3>
       ${watchRow("updates")}
     </section>
 
     <section class="card">
-      <h3>${icon("monitor")} App</h3>
+      <h3>App</h3>
       ${row("Check for updates", hint("About twice a day, asks GitHub whether a newer version exists."), sw("upd", S.updates.check))}
       ${subs("usubs", S.updates.check, row("Install updates automatically", hint("When your PC is locked or you've been away 10 minutes.", "Checked against the release's checksum first, and never during a call or focus round. Off: you get a Download button instead."), sw("updAuto", S.updates.auto)))}
       <div class="row gap"><button class="btn" id="summon">Bring buddy here</button><button class="btn" id="openlab">${icon("film")} Animation lab</button><span class="grow"></span><button class="btn danger" id="quit">Quit Deskbud</button></div>
@@ -2447,7 +2447,7 @@ function bindMenuEditor() {
   $$<HTMLInputElement>("[data-mw]").forEach((c) => (c.onchange = () => { S.menu = { ...S.menu, [c.dataset.mw!]: c.checked }; save(); }));
 }
 
-/** Settings → Text shortcuts: the list, edited in place (saved as you go). */
+/** Settings → Shortcuts → Text shortcuts: the list, edited in place (saved as you go). */
 function bindSnippets() {
   const SN = S.snippets;
   const list = $("#snlist");
@@ -2571,7 +2571,7 @@ function bindTelegram() {
       try { await invoke("tg_test"); toast("Sent. Check your phone"); } catch (e) { toast(String(e).slice(0, 120)); }
       void render();
     };
-    $("#tgun").onclick = async () => { await invoke("tg_unlink").catch(() => {}); toast("Telegram unlinked"); void render(); };
+    $("#tgun").onclick = async () => { toast(await invoke("tg_unlink").then(() => "Telegram unlinked", () => "Couldn't unlink Telegram. Try again.")); void render(); };
   };
   const wait = (c: { bot: string; url: string }) => {
     box.innerHTML = `
@@ -2589,7 +2589,7 @@ function bindTelegram() {
   void render();
 }
 
-/** Settings → GitHub: on/off, and whether the GitHub CLI is installed and signed in. */
+/** Settings → Developers: on/off, and whether the GitHub CLI is installed and signed in. */
 function bindGitHub() {
   const st = $("#ghst"), btns = $("#ghbtn");
   const button = (label: string, fn: () => void, primary = false) => {

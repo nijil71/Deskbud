@@ -89,7 +89,7 @@ pub(crate) fn now_ms() -> u64 {
 
 // ------------------------------------------------------------------ plan usage (status line)
 //
-// Optional (Settings → Claude Code → "Show my plan usage"). Claude Code's status line is the one
+// Optional (Settings → Developers → "Show my plan usage"). Claude Code's status line is the one
 // documented place with your Pro / Max limits: it pipes `rate_limits.five_hour` and `.seven_day`
 // ({ used_percentage, resets_at }) to the statusLine command on each response, plus session cost
 // and context-window use when it has them. Ours, `deskbud.exe --cc status`, saves those numbers
@@ -306,7 +306,7 @@ fn set_usage_at(path: &Path, prev_path: &Path, on: bool) -> Result<(), String> {
 
 // ------------------------------------------------------------------ approving from the bubble
 //
-// Optional (Settings → Claude Code). A PermissionRequest hook runs `deskbud.exe --cc perm` when
+// Optional (Settings → Developers). A PermissionRequest hook runs `deskbud.exe --cc perm` when
 // Claude is about to ask you for permission. We show the request in the buddy's bubble and wait up
 // to PERM_WAIT for Allow / Deny. Anything else (no answer, "Answer in terminal", the buddy not
 // running) prints nothing, which Claude Code treats as "ask normally": the terminal prompt.
@@ -565,7 +565,7 @@ pub(crate) fn cursor_perm_hook(input: &str) {
 
 // ------------------------------------------------------------------ replying from your phone
 //
-// Optional (Settings → Alerts on my phone → "Reply to Claude from my phone"). A second Stop hook,
+// Optional (Settings → Phone → "Reply to Claude from my phone"). A second Stop hook,
 // `deskbud --cc reply`: while you're away it sends Claude's last message to your phone and waits.
 // What you reply goes back as the Stop hook's documented "block" decision, whose reason Claude
 // takes as its next instruction: the same session carries on, in the window you left it in.
@@ -1103,7 +1103,7 @@ fn put_reply_hook(root: &mut Value, command: Option<String>) {
 pub fn set_reply(on: bool) -> Result<(), String> {
     let path = settings_path()?;
     if on && !hooks_installed() {
-        return Err("Connect Claude Code first: Settings → Claude Code".into());
+        return Err("Connect Claude Code first: Settings → Developers".into());
     }
     set_reply_at(&path, on)
 }

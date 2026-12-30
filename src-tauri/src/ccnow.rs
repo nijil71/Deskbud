@@ -1,6 +1,6 @@
 //! What each Claude Code session is doing right now, in words, for "/claude" on your phone (notify.rs).
 //!
-//! Optional (Settings → Alerts on my phone → "Answer /claude…"). Only while that's on (the `.on`
+//! Optional (Settings → Phone → "Answer /claude…"). Only while that's on (the `.on`
 //! file below), the hooks (`deskbud --cc …`, cc.rs) keep one small file per session: the task you
 //! gave it, the step it's on (the command it runs, with passwords and tokens masked; the file it
 //! edits; what it searches for), its last few steps and its plan. Each file is overwritten as the
@@ -791,7 +791,7 @@ pub fn report() -> String {
     let list = pick(&all, now);
     let mut out = format_report(&list, &|s| transcript_extras(&s.transcript), now, &clock());
     if list.is_empty() && !crate::cc::hooks_installed() {
-        out += "\n\nClaude Code isn't connected yet: on the PC, Settings → Claude Code.";
+        out += "\n\nClaude Code isn't connected yet: on the PC, Settings → Developers.";
     }
     out
 }

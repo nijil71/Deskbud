@@ -368,7 +368,7 @@ fn work(m: &Value, task: &str) {
             }
             Err(e) => {
                 log(&format!("doer model: {e}"));
-                progress.finish(&format!("⚠️ The model on the PC didn't answer ({e})."));
+                progress.finish("⚠️ The model on the PC didn't answer. Try again in a moment.");
                 return;
             }
         };

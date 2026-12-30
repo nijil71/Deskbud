@@ -217,8 +217,8 @@ export function init(ctx: object) {
     el.innerHTML = `<small>Writing help</small>
       <div class="wh-st"><span class="wh-dot ${s.state}"></span><span>${line}</span></div>
       <div class="wh-keys">
-        <kbd>Ctrl Alt R</kbd><span>Rewrite, polish, explain what you selected</span>
-        <kbd>Ctrl Alt F</kbd><span>Fix the spelling where you're typing</span>
+        <kbd>${keysOf("writing").replaceAll("+", " ")}</kbd><span>Rewrite, polish, explain what you selected</span>
+        <kbd>${keysOf("fix").replaceAll("+", " ")}</kbd><span>Fix the spelling where you're typing</span>
       </div>
       <div class="wh-row" data-af>${icon("check", "i ie")}<span>Auto-fix typos<em>In your browser, as you type. ${keysOf("autofix")}</em></span><i class="wh-sw ${s.autofix ? "on" : ""}"></i></div>
       ${kept}${warmRow}${hist}

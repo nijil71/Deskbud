@@ -3,11 +3,9 @@
 
 export const SNAP_PX = 14;
 export const UNDO_MS = 5000;
-export const PRESS_MS = 80;
 export const SLIDE_MS = 160;
 export const SLIDE_PX = 10;
 export const FADE_PX = 18;
-export const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
 
 /** Accept hex with or without `#`, 3/6/8 digits, and surrounding whitespace. */
 export function normalizeHex(raw: string): string | null {

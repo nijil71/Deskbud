@@ -18,7 +18,7 @@ runs your focus timer, converts files you drop on him, and has a personality of 
 
 </div>
 
-<p align="center"><b>Free and open source.</b> No account, no tracking, no ads, no subscription. About 5 MB to download.</p>
+<p align="center"><b>Free and open source.</b> No account, no tracking, no ads, no subscription. About 3 MB to download.</p>
 
 ---
 
@@ -106,7 +106,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **Skins.** Default, Night, Color, Neon, Paper, or a pack you drop in the skins folder. Settings → Buddy. [Make a skin →](docs/SKINS.md)
 - **Looks.** Change his hair, glasses, outfit, extras and colours in Settings → Buddy, or switch to Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Drop a character folder or `.zip` there, or press **Import folder** / **Import .zip**. [Make a character →](docs/CHARACTERS.md)
 - **Keyboard, screen readers and less motion.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>J</kbd> takes you to his bubble to answer him without the mouse, screen readers are told what he says, and he can sit still if you'd rather he didn't move about.
-- **Light on your PC.** An installer of about 5 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
+- **Light on your PC.** An installer of about 3 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
 
 **AI helpers (optional, off until you turn them on)**
 
@@ -141,17 +141,17 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 | Update check | About twice a day | GitHub (asks for the latest release) | Settings → App → Check for updates |
 | Update download | When there's a new version | GitHub (the release's installer and checksum file) | Settings → App → Install updates automatically |
 | Calendar link | Every 15 minutes, only if you add one | The calendar service the link is from (Outlook, Google, iCloud) | Settings → Work day → Meetings (remove the link) |
-| Sing along | Once per song, only if you switch it on | [LRCLIB](https://lrclib.net) (the song's title and artist) | Settings → Behavior → Sing along |
-| App updates | A few minutes after start, then every 6 hours | Microsoft's winget catalogue, through winget itself (the same check `winget upgrade` makes); updates download only when you click Update | Settings → Right-click menu → App updates |
+| Sing along | Once per song, only if you switch it on | [LRCLIB](https://lrclib.net) (the song's title and artist) | Settings → Buddy → Sing along |
+| App updates | A few minutes after start, then every 6 hours | Microsoft's winget catalogue, through winget itself (the same check `winget upgrade` makes); updates download only when you click Update | Settings → App |
 | Video downloads | Only when you click Video or MP3 | The video site, through yt-dlp | Don't click it |
 | AI model downloads | Once, when you switch on an AI helper that needs a model you don't have | GitHub and Hugging Face (the pinned files listed in [docs/AI.md](docs/AI.md)) | Leave the AI helpers off |
 | Your own cloud model | Only if you choose a cloud API in Settings → AI | The service you chose (the text, files or messages that helper works on) | Choose Deskbud's model or a local one |
-| Alerts on my phone | Only if you link a Telegram bot of your own | [Telegram](https://telegram.org): the alerts you switch on, and what they're about. With phone approvals or replies on, that's the whole command or file change Claude asks about, and its last message | Settings → Alerts on my phone |
-| Phone assistant *(experimental)* | Only if you switch it on, when you message your bot | Telegram: your messages and his answers, and the files (up to 50 MB) and screenshots you ask for. Bot chats aren't end-to-end encrypted | Settings → Alerts on my phone |
+| Alerts on my phone | Only if you link a Telegram bot of your own | [Telegram](https://telegram.org): the alerts you switch on, and what they're about. With phone approvals or replies on, that's the whole command or file change Claude asks about, and its last message | Settings → Phone |
+| Phone assistant *(experimental)* | Only if you switch it on, when you message your bot | Telegram: your messages and his answers, and the files (up to 50 MB) and screenshots you ask for. Bot chats aren't end-to-end encrypted | Settings → Phone |
 | Tools for other apps (MCP) | Only for tools you add, when you ask for something they do | The app or service the tool belongs to (what you asked, and what he filled in for it) | Settings → AI → Tools |
-| GitHub alerts | Every 3 minutes, only if you switch them on | GitHub, through the GitHub CLI with your own sign-in (your pull requests, reviews asked of you, and the main branch of repos you work in here) | Settings → GitHub |
+| GitHub alerts | Every 3 minutes, only if you switch them on | GitHub, through the GitHub CLI with your own sign-in (your pull requests, reviews asked of you, and the main branch of repos you work in here) | Settings → Developers |
 
-**Read on your PC only:** the first pages of new PDFs and Word files in Downloads, to catch due dates (Settings → Catch due dates; only a reminder you say yes to is kept). with classic Outlook open, today's and tomorrow's meeting times, titles, locations and Teams links (never the body), kept in memory.
+**Read on your PC only:** the first pages of new PDFs and Word files in Downloads, to catch due dates (Settings → Buddy → Catch due dates; only a reminder you say yes to is kept). With classic Outlook open, today's and tomorrow's meeting times, titles, locations and Teams links (never the body), kept in memory.
 
 **Stored only on your PC**, in `%APPDATA%\com.deskbud.app\`: settings (including any calendar link you add), notes, meetings, mood, and the optional activity diary (app and site names plus time spent, never window contents). Backups of the last 7 days and the last 6 hours sit next to it in `backups\`. AI models, the phone assistant's log and its newest 20 voice notes, and a log of crashes (only where in the code, never your text) are in `%LOCALAPPDATA%\Deskbud\`; downloaded updates are in `%LOCALAPPDATA%\Deskbud-updates\`.
 

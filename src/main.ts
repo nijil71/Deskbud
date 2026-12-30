@@ -54,7 +54,7 @@ import { HOTKEYS, keysOf, takenKeys, takenLine, type HotkeyId } from "./shared/h
 import { topLine } from "./ui/topline";
 import { joinMeeting } from "./services/calendar";
 import { repairPlan, movingOnPurpose } from "./buddy/repair";
-import { loadSettings, onSettings, patchSettings, today, type Settings } from "./shared/settings";
+import { loadSettings, onSettings, patchSettings, type Settings } from "./shared/settings";
 import { refreshCustomSkins, resolveSkin, resolveSkinId } from "./shared/skins";
 import { applyLookVars, normalizeLook } from "./shared/look";
 import { findCharacter, refreshCustomCharacters, resolveCharacterId } from "./shared/characters";

@@ -33,9 +33,6 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; u
 header { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 8px 20px; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: var(--fs-4); letter-spacing: .2px; }
 /* the logo turns inside out in the dark, like his Night skin: dark hair vanished on the dark window */
-.logo { --lg: #161313; --lg-p: #fff; }
-@media (prefers-color-scheme: dark) { .logo { --lg: #f1ede6; --lg-p: #26252b; } }
-.lg-h { fill: var(--lg); } .lg-f { fill: var(--lg-p); stroke: var(--lg); } .lg-g { fill: none; stroke: var(--lg); }
 .win-btns button { width: 30px; height: 26px; border: 0; background: transparent; color: var(--ink); border-radius: 8px; font-size: var(--fs-3); cursor: pointer; }
 .win-btns button:hover { background: var(--soft); }
 .win-btns #close:hover { background: var(--red); color: #fff; }
@@ -191,9 +188,6 @@ header button:focus-visible, a:focus-visible, [tabindex]:focus-visible, .look:fo
 .task-in:disabled { opacity: 1; border-style: dashed; font-weight: 700; }
 #frecent { margin-bottom: 10px; }
 #frecent.dim { opacity: .4; pointer-events: none; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
-.grid2 label { display: flex; flex-direction: column; gap: 3px; font-weight: 600; font-size: var(--fs-3); }
-.grid2 label span { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 
 /* settings rows */
 .setting { display: flex; align-items: center; gap: 14px; padding: 11px 0; border-top: 1px solid var(--hair); }
@@ -333,7 +327,6 @@ input.bad, textarea.bad { border-color: var(--red-ink); }
 /* ---- line icons (replace emojis) ---- */
 .i { width: 1em; height: 1em; display: inline-block; vertical-align: -0.14em; flex: none; }
 .card h3 { display: flex; align-items: center; gap: 7px; }
-.card h3 .i { width: 16px; height: 16px; color: var(--muted); }
 .card h3 .live { width: 9px; height: 9px; margin: 0 3px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 25%, transparent); }
 #tabs button span .i { width: 18px; height: 18px; }
 .setting .ico { display: inline-flex; color: var(--muted); }
@@ -386,7 +379,7 @@ main:not(.two) { padding-inline: max(20px, calc((100% - 680px) / 2)); }
 .story.hot { background: color-mix(in srgb, #ff6600 9%, transparent); border-radius: 10px; }
 .story .tag { color: #ff6600; }
 input.full { width: 100%; box-sizing: border-box; margin-top: 4px; }
-/* Settings → Text shortcuts */
+/* Settings → Shortcuts → Text shortcuts */
 .snip-row { display: grid; grid-template-columns: 96px 1fr auto; gap: 6px; align-items: start; margin: 6px 0; }
 .snip-row input { width: 100%; box-sizing: border-box; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
 .snip-row textarea { margin: 0; min-height: 30px; box-sizing: border-box; }
@@ -617,8 +610,6 @@ main:not(.two) .go-set a:hover { color: var(--ink); text-decoration-color: curre
 /* Phone tab: text and files to your phone, and what came back */
 .ph-h { display: flex; align-items: center; gap: 7px; }
 .ph-h .i { width: 16px; height: 16px; color: var(--muted); }
-.ph-head .setting.first { border-top: 0; padding-top: 0; }
-.ph-head .setting .ico .i { width: 20px; height: 20px; }
 .ph-count { text-align: right; color: var(--muted); font-size: var(--fs-2); font-variant-numeric: tabular-nums; }
 .ph-count.over { color: var(--red-ink); font-weight: 700; }
 #phtext { min-height: 84px; max-height: 260px; }
@@ -633,12 +624,9 @@ main:not(.two) .go-set a:hover { color: var(--ink); text-decoration-color: curre
   transition: border-color .15s, background .15s, transform .15s cubic-bezier(.23,1,.32,1);
 }
 .ph-drop small { color: var(--muted); font-size: var(--fs-2); }
-.ph-drop-ic { display: inline-flex; color: var(--muted); margin-bottom: 2px; transition: transform .2s cubic-bezier(.34,1.56,.64,1), color .15s; }
-.ph-drop-ic .i { width: 24px; height: 24px; }
 .ph-drop:hover { border-color: var(--ink); }
 .ph-drop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ph-drop.over { border-color: var(--accent); border-style: solid; background: color-mix(in srgb, var(--accent) 10%, var(--bg)); transform: scale(1.01); }
-.ph-drop.over .ph-drop-ic { color: var(--accent); transform: translateY(-3px); }
 .ph-files:empty { display: none; }
 .ph-file .ico, .ph-item .ico { color: var(--muted); }
 .ph-file.sent { border-color: color-mix(in srgb, var(--green) 55%, transparent); }

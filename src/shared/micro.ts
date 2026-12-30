@@ -5,11 +5,9 @@ export const HOLD_MS = 1500;
 export const HOLD_DRAIN_MS = 200;
 export const TIP_FIRST_MS = 450;
 export const TIP_WARM_MS = 400;
-export const COPY_SWAP_MS = 180;
 export const COPY_HOLD_MS = 720;
 export const COLLAPSE_MS = 200;
 export const SHAKE_MS = 300;
-export const PILL_MS = 200;
 
 export type HoldPhase = "idle" | "holding" | "draining" | "done";
 export interface Hold { phase: HoldPhase; t0: number; from: number }

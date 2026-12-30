@@ -755,7 +755,8 @@ pub(super) fn fix_in_place(app: &AppHandle) {
     let fixed = match mend(&text, budget) {
         Ok(f) => f,
         Err(e) => {
-            say(app, &format!("The text model didn't answer ({e}). Try again in a moment."));
+            eprintln!("textfx: {e}");
+            say(app, "My writing model didn't answer. Try again in a moment.");
             return;
         }
     };

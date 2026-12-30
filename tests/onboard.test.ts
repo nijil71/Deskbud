@@ -112,18 +112,18 @@ test("the summary says only what's on", () => {
   const s = fresh();
   const g = new Set<GoalId>(["green", "care"]);
   applyGoals(s, g);
-  const lines = summary(s, g, { claude: false, gh: false, outlook: false, autostart: true }).map((l) => l.text);
+  const lines = summary(s, g, { claude: false, gh: false, outlook: false, autostart: true });
   assert.match(lines[0], /brief.*Mon–Fri, 09:00–18:00/);
   assert.ok(lines.some((l) => /Teams green/.test(l)));
   assert.ok(lines.some((l) => l === "A break every 60 min: a stretch, some water, a rest for your eyes"));
   assert.ok(!lines.some((l) => /Claude|GitHub|Focus|Meeting/i.test(l)));
   assert.match(lines[lines.length - 1], /Start with Windows/);
-  const off = summary(s, g, { claude: false, gh: false, outlook: false, autostart: false }).map((l) => l.text);
+  const off = summary(s, g, { claude: false, gh: false, outlook: false, autostart: false });
   assert.match(off[off.length - 1], /no autostart/);
   // connected or not, the line is honest about it
   const cg = new Set<GoalId>(["claude", "dev", "calls"]);
-  const a = summary(s, cg, { claude: true, gh: true, outlook: true, autostart: true }).map((l) => l.text).join("|");
-  const b = summary(s, cg, { claude: false, gh: false, outlook: false, autostart: true }).map((l) => l.text).join("|");
+  const a = summary(s, cg, { claude: true, gh: true, outlook: true, autostart: true }).join("|");
+  const b = summary(s, cg, { claude: false, gh: false, outlook: false, autostart: true }).join("|");
   assert.match(a, /Tell you when Claude Code finishes/);
   assert.match(a, /from Outlook/);
   assert.match(b, /connect it any time/);

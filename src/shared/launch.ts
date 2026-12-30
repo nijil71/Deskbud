@@ -104,7 +104,7 @@ export function menuFits<T extends { label: string; words?: string }>(v: string,
 export const isSum = (v: string) => /\d/.test(v) && !/^\+?\d+(-\d+){2,}$/.test(v) && /[-+*/×÷%^x]|\b(times|plus|minus|percent|divided|squared?|cubed?|root)\b/i.test(v);
 
 export function launchIcon(it: LaunchRow): string {
-  return it.kind === "ask" || it.kind === "askoff" ? "wand" : it.kind === "sum" ? "calculator" : it.kind === "app" ? "program" : it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : it.kind === "tool" ? (HELP.find((h) => h.id === it.id)?.icon ?? "program") : iconFor(it.target);
+  return it.kind === "ask" || it.kind === "askoff" ? "chat" : it.kind === "sum" ? "calculator" : it.kind === "app" ? "program" : it.kind === "web" ? "search" : it.kind === "open" ? "external" : it.kind === "port" || it.kind === "info" ? "plug" : it.kind === "tool" ? (HELP.find((h) => h.id === it.id)?.icon ?? "program") : iconFor(it.target);
 }
 function iconFor(t: string) {
   if (/^https?:/i.test(t)) return "globe";

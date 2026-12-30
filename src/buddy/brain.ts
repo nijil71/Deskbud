@@ -48,7 +48,6 @@ export interface Media { title: string; artist: string; playing: boolean; app: s
 type Category = "code" | "office" | "browser" | "video" | "teams" | "mail" | "terminal" | "files" | "other";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const hour = () => new Date().getHours() + new Date().getMinutes() / 60;
 const escHtml = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 
@@ -885,7 +884,6 @@ export class Brain {
     const now = Date.now();
     this.devTick(now);
     const d = new Date();
-    const h = hour();
     const active = now - this.lastReal < 90_000;
     this.ticks++;
     if (this.ticks % 3 === 0) {

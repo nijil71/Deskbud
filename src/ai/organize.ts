@@ -59,8 +59,8 @@ function draw() {
   const inPlace = r.done.filter((d) => !d.folder && d.renamed);
   if (inPlace.length) main.append(later(`Renamed where they are (${inPlace.length})`, "Their names said nothing, so I named them from what's inside.", inPlace.map((d) => `${d.name} → ${d.renamed}`), true));
   if (r.left.length) main.append(later(`Left where they were (${r.left.length})`, "These fit no folder, or I couldn't look at them, so they stay.", r.left.map((s) => (s.why ? `${s.name} — ${s.why}` : s.name)), r.left.length <= OPEN_UP_TO));
-  if (r.skipped.length) main.append(later(`Not touched (${r.skipped.length})`, "", r.skipped.map((s) => `${s.name} — ${s.why}`)));
-  if (r.failed.length) main.append(later(`Couldn't move (${r.failed.length})`, "Open somewhere, or Windows said no.", r.failed.map((s) => `${s.name} — ${s.why}`), true, "err"));
+  if (r.skipped.length) main.append(later(`Not touched (${r.skipped.length})`, "", r.skipped.map((s) => `${s.name}: ${s.why}`)));
+  if (r.failed.length) main.append(later(`Couldn't move (${r.failed.length})`, "Open somewhere, or Windows said no.", r.failed.map((s) => `${s.name}: ${s.why}`), true, "err"));
   main.scrollTop = top;
   drawFoot(r, moved.length + renamed.length);
 }
@@ -68,8 +68,6 @@ function draw() {
 function status(r: Report, moved: number, renamed: number) {
   const box = el("section", `ai ${r.stage === "running" ? "files" : r.stage}`);
   const head = el("div", "ai-head");
-  const spark = el("span", "ai-ico");
-  spark.innerHTML = icon(r.stage === "undone" ? "refresh" : "wand");
   const txt = el("div", "ai-txt");
   const line = (t: string, sub = "") => {
     txt.append(el("b", "", t));
@@ -82,7 +80,7 @@ function status(r: Report, moved: number, renamed: number) {
     case "stopped": line(`Stopped${did ? ` after I ${did}` : ""}`, "The files I didn't get to stay where they are."); break;
     case "undone": line("Put back", "Every file is back where it was, under its old name."); break;
   }
-  head.append(spark, txt);
+  head.append(txt);
   if (r.stage === "running") head.append(btn("Stop", "small", () => emit("org:stop")));
   box.append(head);
   if (r.stage === "running") {

@@ -18,7 +18,7 @@ import { registerWork } from "../buddy/anims/work";
 import { registerPlay } from "../buddy/anims/play";
 import { registerClaude } from "../buddy/anims/claude";
 import { CX, GROUND } from "../buddy/rig";
-import { icon } from "../shared/icons";
+import { box, pickList, wirePicks } from "./picks";
 import { loadSettings, patchSettings, type Settings } from "../shared/settings";
 import { refreshCustomSkins, resolveSkin } from "../shared/skins";
 import { applyLookVars, normalizeLook } from "../shared/look";
@@ -38,7 +38,7 @@ let S: Settings;
 let first = true;
 let name = "";
 const goals = new Set<GoalId>();
-/** how the cards started: only the ones you change switch anything (onboard.ts applyGoals) */
+/** how the lines started: only the ones you change switch anything (onboard.ts applyGoals) */
 let goalsAtStart = new Set<GoalId>();
 let goalsTouched = false;
 const day = { days: [false, true, true, true, true, true, false], start: 9 * 60, end: 18 * 60 };
@@ -90,7 +90,6 @@ function rest() { actKey = ""; void b.play("idle", undefined, { force: true }); 
 
 interface Step {
   id: string;
-  kicker: string;
   title: () => string;
   sub: () => string;
   body: () => string;
@@ -104,8 +103,8 @@ interface Step {
 const nm = () => esc(name.trim().split(/\s+/)[0] ?? "");
 
 const HELLO: Step = {
-  id: "hello", kicker: "Welcome",
-  title: () => `Hi! I'm your <mark>desk buddy</mark>.`,
+  id: "hello",
+  title: () => `Hi! I'm your desk buddy.`,
   sub: () => `I live on your taskbar and take care of the small stuff: your Teams status, breaks, meetings and files. Let's set me up. <b>It takes about a minute.</b>`,
   body: () => `
     <div class="field">
@@ -125,50 +124,42 @@ const HELLO: Step = {
   next: () => "Let's go",
 };
 
+/** The two for developers show only where they mean something: Claude Code or GitHub's tool is here, or
+ *  it's already on. (Both are in Settings → Developers for everyone else.) */
+const goalList = () => pickList("What should I help with?", GOALS
+  .filter((g) => goals.has(g.id) || (g.id === "claude" ? found.claude : g.id === "dev" ? !!gh?.installed : true))
+  .map((g) => ({ id: g.id, ask: g.ask, on: goals.has(g.id) })));
+
+function wireGoals(el: HTMLElement) {
+  wirePicks<GoalId>(el, {
+    tell: (id) => GOALS.find((g) => g.id === id)!.text,
+    act: (id) => { const a = GOALS.find((g) => g.id === id)!.act; act(a.name, a.args); },
+    rest,
+    toggle: (id) => {
+      goalsTouched = true;
+      if (!goals.delete(id)) goals.add(id);
+      footer();
+      return goals.has(id);
+    },
+  });
+}
+
 const GOALS_STEP: Step = {
-  id: "goals", kicker: "What I'll do",
-  title: () => (nm() ? `What should I help with, <mark>${nm()}</mark>?` : `What should I <mark>help with</mark>?`),
-  sub: () => `${first ? "Nothing is on until you pick it. " : ""}Pick as many as you like. Each one is a switch you can flip later in Settings.`,
-  body: () => `<div class="goals" role="group" aria-label="What should I help with?">${GOALS.map((g) => `
-    <button class="goal" data-id="${g.id}" aria-pressed="${goals.has(g.id)}">
-      <span class="gi">${icon(g.icon)}<span class="tick">${CHECK}</span></span>
-      <b>${g.title}${g.id === "claude" && found.claude ? `<em class="found">Found</em>` : ""}${g.id === "dev" && gh?.login ? `<em class="found">Signed in</em>` : ""}</b>
-      <small>${g.text}</small>
-    </button>`).join("")}</div>`,
-  bind: (el) => {
-    let hoverT = 0;
-    const preview = (id: GoalId | null) => {
-      clearTimeout(hoverT);
-      hoverT = window.setTimeout(() => {
-        const g = GOALS.find((x) => x.id === id) ?? GOALS.find((x) => goals.has(x.id) && x.id === lastOn);
-        if (g) act(g.act.name, g.act.args); else rest();
-      }, id ? 140 : 380);
-    };
-    $$<HTMLButtonElement>(".goal", el).forEach((c) => {
-      const id = c.dataset.id as GoalId;
-      c.onclick = () => {
-        goalsTouched = true;
-        if (goals.has(id)) goals.delete(id); else { goals.add(id); lastOn = id; }
-        c.setAttribute("aria-pressed", String(goals.has(id)));
-        if (goals.has(id)) { const g = GOALS.find((x) => x.id === id)!; act(g.act.name, g.act.args); } else rest();
-        footer();
-      };
-      c.onpointerenter = () => preview(id);
-      c.onfocus = () => { if (c.matches(":focus-visible")) preview(id); };
-    });
-    $(".goals", el).onpointerleave = () => preview(null);
-  },
+  id: "goals",
+  title: () => (nm() ? `What should I help with, ${nm()}?` : `What should I help with?`),
+  sub: () => `${first ? "Nothing is on until you tick it. " : ""}Point at one and I'll show you. You can change it all later in Settings.`,
+  body: () => `<div id="goalList">${goalList()}</div>`,
+  bind: wireGoals,
   enter: () => act("think"),
   next: () => (goals.size ? "Continue" : "Just keep me company"),
 };
-let lastOn: GoalId | null = null;
 
 /** Steps added from other parts of the app, shown after the goals. `summary` adds lines to the last
  *  screen; `save` runs when you finish (not when you skip). */
-interface ExtraStep extends Step { summary?: () => { icon: string; text: string }[]; save?: () => Promise<void> }
-type StepMaker = (ctx: { act: typeof act; rest: typeof rest; footer: typeof footer; check: string }) => ExtraStep;
+interface ExtraStep extends Step { summary?: () => string[]; save?: () => Promise<void> }
+type StepMaker = (ctx: { act: typeof act; rest: typeof rest; footer: typeof footer }) => ExtraStep;
 const EXTRA_STEPS: ExtraStep[] = [];
-EXTRA_STEPS.push(...Object.values(import.meta.glob<{ step?: StepMaker }>("../ai/*.welcome.ts", { eager: true })).flatMap((m) => (m.step ? [m.step({ act, rest, footer, check: CHECK })] : [])));
+EXTRA_STEPS.push(...Object.values(import.meta.glob<{ step?: StepMaker }>("../ai/*.welcome.ts", { eager: true })).flatMap((m) => (m.step ? [m.step({ act, rest, footer })] : [])));
 
 const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 const DAY_LETTER = ["S", "M", "T", "W", "T", "F", "S"];
@@ -182,8 +173,8 @@ const PRESETS = [
 const toMin = (v: string) => { const [h, m] = v.split(":").map(Number); return (h || 0) * 60 + (m || 0); };
 
 const DAY_STEP: Step = {
-  id: "day", kicker: "Your hours",
-  title: () => `When do you <mark>work</mark>?`,
+  id: "day",
+  title: () => `When do you work?`,
   sub: () => `I keep you Available, remind you to take breaks and brief you <b>only in these hours</b>. The rest of the time I'm just company.`,
   body: () => `
     <div class="days" role="group" aria-label="Work days">${DAY_ORDER.map((d) => `<button class="day" data-d="${d}" aria-pressed="${day.days[d]}" aria-label="${DAY_FULL[d]}">${DAY_LETTER[d]}</button>`).join("")}</div>
@@ -240,34 +231,34 @@ const DAY_STEP: Step = {
 
 function connectRows() {
   const rows: string[] = [];
-  const row = (id: string, ic: string, title: string, text: string, action: string, ok = false) =>
-    `<div class="row${ok ? " ok" : ""}" data-row="${id}"><span class="gi">${icon(ok ? "check" : ic)}</span><div><b>${title}</b><span>${text}</span></div><div class="act">${action}</div></div>`;
+  const row = (id: string, title: string, text: string, action: string) =>
+    `<div class="row" data-row="${id}"><div><b>${title}</b><span>${text}</span></div><div class="act">${action}</div></div>`;
   const okTag = (t: string) => `<span class="ok-tag">${CHECK}${t}</span>`;
   if (goals.has("claude")) {
     rows.push(conn.claude
-      ? row("claude", "laptop", "Claude Code", "Connected. New sessions tell me when they finish or need you.", okTag("Connected"), true)
-      : row("claude", "laptop", "Claude Code", found.claude
+      ? row("claude", "Claude Code", "Connected. New sessions tell me when they finish or need you.", okTag("Connected"))
+      : row("claude", "Claude Code", found.claude
         ? "Adds my hooks to <b>~/.claude/settings.json</b>. A backup is kept, and Settings undoes it."
         : "Not on this PC yet. Connect anyway and it works as soon as you install it.", `<button class="btn" id="ccGo">Connect</button>`));
   }
   if (goals.has("dev")) {
-    rows.push(!gh ? row("gh", "plug", "GitHub", "Checking for the GitHub CLI…", "")
-      : gh.login ? row("gh", "plug", "GitHub", `Signed in as <b>${esc(gh.login)}</b>. I'll tell you about reviews, merges and failed checks.`, okTag("Ready"), true)
-      : !gh.installed ? row("gh", "plug", "GitHub", "Uses the free GitHub CLI with your own sign-in, so I never see a token.", `<button class="btn" id="ghInstall">Install</button>`)
-      : row("gh", "plug", "GitHub", "Sign in once in your browser. I never see a token.", `<button class="btn" id="ghSign">Sign in</button><button class="btn soft" id="ghCheck">Check</button>`));
+    rows.push(!gh ? row("gh", "GitHub", "Checking for the GitHub CLI…", "")
+      : gh.login ? row("gh", "GitHub", `Signed in as <b>${esc(gh.login)}</b>. I'll tell you about reviews, merges and failed checks.`, okTag("Ready"))
+      : !gh.installed ? row("gh", "GitHub", "Uses the free GitHub CLI with your own sign-in, so I never see a token.", `<button class="btn" id="ghInstall">Install</button>`)
+      : row("gh", "GitHub", "Sign in once in your browser. I never see a token.", `<button class="btn" id="ghSign">Sign in</button><button class="btn soft" id="ghCheck">Check</button>`));
   }
   if (goals.has("calls")) {
-    rows.push(outlook === "" ? row("cal", "calendar", "Meetings", "Looking for classic Outlook…", "")
-      : outlook === "ok" ? row("cal", "calendar", "Meetings", "Classic Outlook found. I'll warn you 5 minutes before each meeting, with Join.", okTag("Found"), true)
-      : outlook === "closed" ? row("cal", "calendar", "Meetings", "I read classic Outlook whenever it's open. Other calendars: Settings → Work day.", "")
-      : row("cal", "calendar", "Meetings", "Add meetings from my menu (type “14:30 Standup”), or a calendar link in Settings → Work day.", ""));
+    rows.push(outlook === "" ? row("cal", "Meetings", "Looking for classic Outlook…", "")
+      : outlook === "ok" ? row("cal", "Meetings", "Classic Outlook found. I'll warn you 5 minutes before each meeting, with Join.", okTag("Found"))
+      : outlook === "closed" ? row("cal", "Meetings", "I read classic Outlook whenever it's open. Other calendars: Settings → Work day.", "")
+      : row("cal", "Meetings", "Add meetings from my menu (type “14:30 Standup”), or a calendar link in Settings → Work day.", ""));
   }
   return rows.join("");
 }
 
 const CONNECT: Step = {
-  id: "connect", kicker: "Connect",
-  title: () => `Plug me into your <mark>tools</mark>.`,
+  id: "connect",
+  title: () => `Plug me into your tools.`,
   sub: () => `One click each, and all optional. Skip any of them and connect later in Settings.`,
   body: () => `<div class="rows" id="rows">${connectRows()}</div>`,
   bind: (el) => {
@@ -317,31 +308,28 @@ async function checkOutlook() {
   onConnectChange?.();
 }
 
-const MODES: { id: Settings["mode"]; icon: string; title: string; text: string; act: [string, unknown?] }[] = [
-  { id: "work", icon: "briefcase", title: "Work", text: "Calm. Stays on the taskbar and speaks up about twice an hour.", act: ["typeAlong"] },
-  { id: "chill", icon: "party", title: "Chill", text: "Full personality. Wanders, climbs your windows and chats more.", act: ["juggle"] },
-  { id: "quiet", icon: "moon", title: "Quiet", text: "Sits still. No chatter and no break reminders.", act: ["sleep", { sitting: true }] },
+const MODES: { id: Settings["mode"]; title: string; text: string; act: [string, unknown?] }[] = [
+  { id: "work", title: "Now and then", text: "I stay on the taskbar and speak up about twice an hour.", act: ["typeAlong"] },
+  { id: "chill", title: "A lot", text: "I wander, climb your windows and chat more.", act: ["juggle"] },
+  { id: "quiet", title: "Hardly ever", text: "I sit still. No small talk, no break reminders.", act: ["sleep", { sitting: true }] },
 ];
 
 const MODE_STEP: Step = {
-  id: "mode", kicker: "Personality",
-  title: () => `How much should I <mark>speak up</mark>?`,
-  sub: () => `In every mode, meetings and anything waiting for your answer still get through.`,
+  id: "mode",
+  title: () => `How much should I speak up?`,
+  sub: () => `Meetings, and anything waiting for your answer, always get through.`,
   body: () => `
     <div class="modes" role="radiogroup" aria-label="How much should I speak up?">${MODES.map((m) => `
-      <button class="mode" role="radio" data-m="${m.id}" aria-checked="${mode === m.id}" tabindex="${mode === m.id ? 0 : -1}">${icon(m.icon)}<b>${m.title}</b><small>${m.text}</small></button>`).join("")}</div>
-    <div class="switch-row">
-      <div><b>Start with Windows</b><span>So I'm on your taskbar every morning.</span></div>
-      <button class="sw" id="auto" role="switch" aria-checked="${conn.autostart}" aria-label="Start with Windows"></button>
-    </div>`,
+      <button class="mode" role="radio" data-m="${m.id}" aria-checked="${mode === m.id}" tabindex="${mode === m.id ? 0 : -1}">${box(true)}<span>${m.title}<small>${m.text}</small></span></button>`).join("")}</div>
+    <button class="mode auto" id="auto" role="checkbox" aria-checked="${conn.autostart}">${box()}<span>Start with Windows</span></button>`,
   bind: (el) => {
     const pick = (m: Settings["mode"], focus = false) => {
       mode = m;
-      $$<HTMLButtonElement>(".mode", el).forEach((x) => { const on = x.dataset.m === m; x.setAttribute("aria-checked", String(on)); x.tabIndex = on ? 0 : -1; if (on && focus) x.focus(); });
+      $$<HTMLButtonElement>(".mode[data-m]", el).forEach((x) => { const on = x.dataset.m === m; x.setAttribute("aria-checked", String(on)); x.tabIndex = on ? 0 : -1; if (on && focus) x.focus(); });
       const d = MODES.find((x) => x.id === m)!;
       act(d.act[0], d.act[1]);
     };
-    $$<HTMLButtonElement>(".mode", el).forEach((x) => {
+    $$<HTMLButtonElement>(".mode[data-m]", el).forEach((x) => {
       x.onclick = () => pick(x.dataset.m as Settings["mode"]);
       x.onkeydown = (e) => {
         const i = MODES.findIndex((m) => m.id === mode);
@@ -356,8 +344,8 @@ const MODE_STEP: Step = {
 };
 
 const DONE: Step = {
-  id: "done", kicker: "All set",
-  title: () => (nm() ? `You're all set, <mark>${nm()}</mark>.` : `You're <mark>all set</mark>.`),
+  id: "done",
+  title: () => (nm() ? `You're all set, ${nm()}.` : `You're all set.`),
   sub: () => `Here's what I'll do. Change any of it from right-click → Settings.`,
   body: () => {
     const preview = structuredClone(S);
@@ -365,7 +353,7 @@ const DONE: Step = {
     const lines = summary(preview, goals, conn);
     // their lines go before the last one (starting with Windows)
     lines.splice(lines.length - 1, 0, ...EXTRA_STEPS.flatMap((s) => s.summary?.() ?? []));
-    return `<ul class="list">${lines.map((l, i) => `<li style="animation-delay:${0.12 + i * 0.05}s">${icon(l.icon)}<span>${esc(l.text)}</span></li>`).join("")}</ul>
+    return `<ul class="list">${lines.map((l, i) => `<li style="animation-delay:${0.12 + i * 0.05}s">${esc(l)}</li>`).join("")}</ul>
       ${first ? `<p class="list-note">Next, three quick things to try with me on your taskbar.</p>` : ""}`;
   },
   enter: () => act("celebrate"),
@@ -389,15 +377,13 @@ function footer() {
   const p = list.length > 1 ? at / (list.length - 1) : 1;
   $<HTMLElement>(".floor-ink").style.setProperty("--p", String(p));
   $(".floor").setAttribute("aria-valuenow", String(Math.round(p * 100)));
-  $("#countN").textContent = String(at + 1).padStart(2, "0");
-  $("#countOf").textContent = `/ ${String(list.length).padStart(2, "0")}`;
 }
 
 function render(dir: 1 | -1 | 0) {
   const s = steps()[at];
   onConnectChange = null;
   stepEl.className = "step";
-  stepEl.innerHTML = `<p class="kicker">${s.kicker}</p><h1 tabindex="-1">${s.title()}</h1><p class="sub">${s.sub()}</p><div class="body">${s.body()}</div>`;
+  stepEl.innerHTML = `<h1 tabindex="-1">${s.title()}</h1><p class="sub">${s.sub()}</p><div class="body">${s.body()}</div>`;
   void stepEl.offsetWidth; // restart the entrance
   stepEl.className = `step in${dir < 0 ? " back" : ""}`;
   s.bind?.(stepEl);
@@ -428,8 +414,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" || e.repeat || e.isComposing) return;
   const t = e.target as HTMLElement;
   // Enter on a button presses that button; anywhere else (the page, a text or time field) it's Continue.
-  // On something you switch or pick (a card, a mode, a switch) too: Space does that, and Enter right
-  // after clicking a card used to unpick it.
+  // On something you switch or pick (a line, a mode) too: Space does that, and Enter right
+  // after clicking a line used to untick it.
   if (t.tagName === "BUTTON" && !t.matches("[aria-pressed], [aria-checked]")) return;
   e.preventDefault();
   void go(1);
@@ -503,17 +489,17 @@ void win.onCloseRequested(async (e) => { if (!closing) { e.preventDefault(); awa
   goalsFrom(S, { claude: found.claude && !first, gh: false }).forEach((g) => goals.add(g));
   goalsAtStart = new Set(goals);
 
-  // GitHub is slower to ask (it runs gh): if you're signed in, the card says so. When you set him up
-  // again it's picked for you too, but only
-  // before you've seen the cards or while they're open and untouched; never behind your back later
+  // GitHub is slower to ask (it runs gh): its line appears once we know the tool is here. When you set
+  // him up again and you're signed in it's ticked for you too, but only before you've seen the list or
+  // while it's open and untouched; never behind your back later
   void checkGh().then(() => {
-    if (!gh?.login) return void onConnectChange?.();
-    const onCards = steps()[at].id === "goals";
-    if (!first && (at === 0 || (onCards && !goalsTouched))) goals.add("dev");
-    if (onCards) {
-      const c = document.querySelector<HTMLElement>('.goal[data-id="dev"]');
-      if (c && !c.querySelector(".found")) c.querySelector("b")!.insertAdjacentHTML("beforeend", `<em class="found">Signed in</em>`);
-      c?.setAttribute("aria-pressed", String(goals.has("dev")));
+    const onList = steps()[at].id === "goals";
+    if (gh?.login && !first && (at === 0 || (onList && !goalsTouched))) goals.add("dev");
+    if (onList) {
+      const at = (document.activeElement as HTMLElement | null)?.dataset?.id;
+      $("#goalList").innerHTML = goalList();
+      wireGoals(stepEl);
+      if (at) stepEl.querySelector<HTMLElement>(`.goal[data-id="${at}"]`)?.focus();
       footer();
     }
     onConnectChange?.();

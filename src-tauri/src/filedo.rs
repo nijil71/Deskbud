@@ -1330,7 +1330,7 @@ fn ffmpeg(ff: &Path, args: &[String], secs: f64) -> Result<(), String> {
             Ok(Some(s)) if s.success() => break Ok(()),
             Ok(Some(_)) | Err(_) => {
                 let e = std::fs::read_to_string(&log).unwrap_or_default();
-                break Err(if e.contains("does not contain any stream") { "That video has no sound in it".into() } else { format!("FFmpeg couldn't do it: {}", e.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("no reason given").trim()) });
+                break Err(if e.contains("does not contain any stream") { "That video has no sound in it".into() } else { eprintln!("ffmpeg: {}", e.trim()); "I couldn't do that with this file. It may be damaged, or of a kind I can't read".into() });
             }
             Ok(None) if stopped() || t.elapsed() > Duration::from_secs_f64(1800.0 + secs * 20.0) => {
                 let _ = c.kill();

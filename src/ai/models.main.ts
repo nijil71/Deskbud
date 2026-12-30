@@ -13,7 +13,6 @@ interface PackSt { id: string; title: string; size: number; done: number; state:
 export interface DlState { busy: boolean; paused: boolean; done: number; total: number; packs: PackSt[]; too_small: string[]; ram_mb: number }
 
 const gb = (b: number) => (b / 1e9 >= 1 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 export function init(ctx: object) {
   const c = ctx as Ctx;
@@ -26,14 +25,14 @@ export function init(ctx: object) {
     if (s.busy && !busy && !quiet()) {
       const left = s.packs.filter((p) => p.needed && p.state !== "ready");
       const names = left.map((p) => p.title).join(", ").replace(/, ([^,]*)$/, " and $1");
-      c.ui.say(`Downloading ${esc(names)} (${gb(s.total - s.done)}). Carry on, I'll say when it's ready.`, { ms: 6000, key: "ai-dl" });
+      c.ui.say(`Downloading ${names} (${gb(s.total - s.done)}). Carry on, I'll say when it's ready.`, { ms: 6000, key: "ai-dl" });
       void c.buddy.play("coffee", { text: "Downloading…", busy: true }, { force: false });
     }
     busy = s.busy;
     for (const p of s.packs) {
       if (p.state === "error" && p.error && !errs.has(p.id)) {
         errs.add(p.id);
-        if (!quiet()) c.ui.say(`I couldn't download ${esc(p.title)}: ${esc(p.error)}. Settings → AI → Retry.`, { ms: 9000, key: "ai-dl" });
+        if (!quiet()) c.ui.say(`I couldn't download ${p.title}: ${p.error}. Settings → AI → Retry.`, { ms: 9000, key: "ai-dl" });
       } else if (p.state !== "error") errs.delete(p.id);
     }
   });

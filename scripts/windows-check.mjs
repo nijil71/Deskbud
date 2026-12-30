@@ -292,16 +292,16 @@ try {
   check("launcher: without Deskbud Mind it says how to turn it on", await typedIn(`
     if (!(await rows("close all my browser windows")).some((r) => /turn it on in Settings/.test(r[1]))) p.push("no hint"); await enter(); if (told().length) p.push("passed on without the model");`));
 
-  // ---- the welcome: through every step, both ways, with every card on and off
+  // ---- the welcome: through every step, both ways, with every line on and off
   for (const data of ["full", "empty", "bad"]) for (const fail of [false, true]) {
     await open("welcome.html", { data, fail, first: true }, 860, 600, "!!document.querySelector('#step h1')");
     const p = await js(`(async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), out = [], audit = ${audit};
       for (let k = 0; k < 12; k++) {
-        const count = document.querySelector("#countN").textContent + document.querySelector("#countOf").textContent;
+        const count = "step " + (k + 1) + ":";
         out.push(...audit().map((x) => count + " " + x));
         const el = document.querySelector(".body"); if (el && el.scrollHeight > el.clientHeight + 4 && getComputedStyle(el).overflowY === "hidden") out.push(count + " cut off below");
-        for (const b of el?.querySelectorAll("button, input") ?? []) { if (b.type === "time") { b.value = ""; b.dispatchEvent(new Event("change", { bubbles: true })); b.dispatchEvent(new Event("input", { bubbles: true })); } else b.click(); await sleep(20); if (b.isConnected && !b.matches(".mode")) b.click(); await sleep(10); }
+        for (const b of el?.querySelectorAll("button, input") ?? []) { if (b.type === "time") { b.value = ""; b.dispatchEvent(new Event("change", { bubbles: true })); b.dispatchEvent(new Event("input", { bubbles: true })); } else b.click(); await sleep(20); if (b.isConnected && !b.matches(".mode[data-m]")) b.click(); await sleep(10); }
         if (k === 3) { document.querySelector("#back").click(); await sleep(300); }
         if (window.__calls.some((c) => c[0] === "plugin:window|close")) break;
         document.querySelector("#next").click(); await sleep(350);

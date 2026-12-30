@@ -99,12 +99,6 @@ export function mixLine(mix: Record<AgentId, number>): string {
   return bits.join("   ·   ") || "No agent activity yet";
 }
 
-export function approvalsLine(s: AgentDayStats): string {
-  const n = s.allowed + s.denied;
-  if (!n) return "0";
-  return `${n}`;
-}
-
 export function approvalsSub(s: AgentDayStats): string {
   if (!s.allowed && !s.denied) return "none yet";
   return `${s.allowed} allowed · ${s.denied} denied`;

@@ -2,7 +2,7 @@
 // (ai.panel.ts) and the welcome window's step (ai.welcome.ts), and checked by aiplan.test.ts:
 //  • each helper: what it does, what it reads, its hotkey
 //  • what switching a set of them on downloads, and the memory it uses while working
-//  • the welcome step's cards, and how picking them changes the settings (only what you changed)
+//  • the welcome step's lines, and how picking them changes the settings (only what you changed)
 import type { AiCfg } from "./aicfg.ts";
 
 export type FeatureId = "writing" | "fix_in_place" | "autofix" | "tidy" | "find" | "phone" | "talk" | "prewarm";
@@ -88,13 +88,13 @@ export function costLine(ids: FeatureId[], dl: DlState): string {
 
 export type AiId = "writing" | "autofix" | "tidy" | "find" | "phone" | "talk";
 
-export const AI_CARDS: { id: AiId; icon: string; title: string; text: string; features: FeatureId[]; experimental?: boolean }[] = [
-  { id: "writing", icon: "pencil", title: "Writing help", text: "Rephrase, shorten or fix text in any app.", features: ["writing", "fix_in_place"] },
-  { id: "autofix", icon: "zap", title: "Fix typos as I type", text: "No download: Windows' spell checker.", features: ["autofix"] },
-  { id: "tidy", icon: "folder", title: "Tidy folders", text: "Sorts the files no rule fits.", features: ["tidy"] },
-  { id: "find", icon: "search", title: "Find anything", text: "Search your files by what's in them.", features: ["find"] },
-  { id: "phone", icon: "phone", title: "Phone assistant", text: "Ask from Telegram, voice notes too.", features: ["phone"], experimental: true },
-  { id: "talk", icon: "mic", title: "“Hey buddy”", text: "Say it, then what you want. In English.", features: ["talk"], experimental: true },
+export const AI_CARDS: { id: AiId; ask: string; title: string; text: string; features: FeatureId[]; experimental?: boolean }[] = [
+  { id: "autofix", ask: "Fix my typos as I type", title: "Fix typos as I type", text: "Uses Windows' own spell checker. Nothing to download.", features: ["autofix"] },
+  { id: "writing", ask: "Rewrite text I've selected", title: "Writing help", text: "Rephrase, shorten or fix it, in any app.", features: ["writing", "fix_in_place"] },
+  { id: "tidy", ask: "Tidy my folders", title: "Tidy folders", text: "I put each file where it belongs. One click undoes it all.", features: ["tidy"] },
+  { id: "find", ask: "Find a file by what's in it", title: "Find anything", text: "I read your documents and pictures while you're away, so you can search them.", features: ["find"] },
+  { id: "phone", ask: "Answer me on my phone", title: "Phone assistant", text: "You ask in Telegram, so those messages go through Telegram.", features: ["phone"], experimental: true },
+  { id: "talk", ask: "Listen for “Hey buddy”", title: "“Hey buddy”", text: "Say it, then what you want, in English. Your voice stays on this PC.", features: ["talk"], experimental: true },
 ];
 
 /** Which cards today's settings amount to (none while AI is off): Continue without touching

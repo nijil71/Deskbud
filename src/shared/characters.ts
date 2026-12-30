@@ -9,9 +9,7 @@ export const CHAR_STATES = ["idle", "walk", "working", "happy", "sleep", "alert"
 export type CharState = (typeof CHAR_STATES)[number];
 
 export const MAX_CHAR_JSON = 32_000;
-export const MAX_CHAR_SVG = 48_000;
 export const MAX_CHAR_IMAGE = 512_000;
-export const MAX_CHAR_PACK = 2_000_000;
 
 const FILE_RE = /^[a-z0-9][a-z0-9._-]{0,62}\.(png|webp|svg|gif)$/i;
 
@@ -63,14 +61,6 @@ function clampScale(v: unknown): number {
   return Math.min(2.2, Math.max(0.4, n));
 }
 
-function mimeOf(name: string): string {
-  const n = name.toLowerCase();
-  if (n.endsWith(".png")) return "image/png";
-  if (n.endsWith(".webp")) return "image/webp";
-  if (n.endsWith(".gif")) return "image/gif";
-  return "image/svg+xml";
-}
-
 /** Reject traversal, absolute paths, URLs and anything that is not a pack-local file name. */
 export function safeCharPath(name: unknown): string | null {
   if (typeof name !== "string") return null;
@@ -120,12 +110,6 @@ export function parseCharacter(raw: unknown, fallbackId = ""): CharacterPack | n
     pixelated: o.pixelated === true,
     states,
   };
-}
-
-export function parseCharacterJson(text: string, fallbackId = ""): CharacterPack | null {
-  if (typeof text !== "string" || text.length > MAX_CHAR_JSON) return null;
-  try { return parseCharacter(JSON.parse(text), fallbackId); }
-  catch { return null; }
 }
 
 /** Manifest-only parse used by tests: states are file names, idle is required. */
@@ -221,24 +205,4 @@ export async function refreshCustomCharacters(): Promise<CharacterPack[]> {
 }
 
 export const STARTER_ID = "pip";
-
-export function starterManifest() {
-  return {
-    id: STARTER_ID,
-    name: "Pip",
-    author: "You",
-    version: "1.0.0",
-    scale: 1,
-    flipOnLeft: true,
-    pixelated: false,
-    states: {
-      idle: "idle.svg",
-      walk: "walk.svg",
-      working: "working.svg",
-      happy: "happy.svg",
-      sleep: "sleep.svg",
-      alert: "alert.svg",
-    },
-  };
-}
 

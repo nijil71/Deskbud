@@ -9,20 +9,21 @@ export type GoalId = "green" | "care" | "focus" | "calls" | "claude" | "dev";
 
 export interface Goal {
   id: GoalId;
-  icon: string;          // shared/icons.ts
-  title: string;
+  /** the line you tick */
+  ask: string;
+  /** what ticking it really does, shown under the list */
   text: string;
-  /** what he acts out in the welcome window while this card is hovered or picked */
+  /** what he acts out in the welcome window while you point at this line or tick it */
   act: { name: string; args?: unknown };
 }
 
 export const GOALS: Goal[] = [
-  { id: "green", icon: "dot", title: "Keep me Available", text: "I nudge the mouse when you step away, so Teams stays green.", act: { name: "holdSign", args: { text: "● Available", dur: 60 } } },
-  { id: "care", icon: "droplet", title: "Look after me", text: "Water, eye and stretch breaks, at a pause.", act: { name: "drink" } },
-  { id: "focus", icon: "headphones", title: "Help me focus", text: "Focus rounds, and a nudge off YouTube.", act: { name: "focus", args: { dur: 60 } } },
-  { id: "calls", icon: "calendar", title: "Calls and meetings", text: "Heads-ups from your Outlook calendar; music pauses for calls.", act: { name: "shh" } },
-  { id: "claude", icon: "laptop", title: "Claude Code", text: "Know when Claude is done or needs you.", act: { name: "claudeWork", args: { act: "edit" } } },
-  { id: "dev", icon: "plug", title: "GitHub and code", text: "PR alerts, and work you forgot to push.", act: { name: "holdSign", args: { text: "PR ✓", dur: 60 } } },
+  { id: "green", ask: "Keep my Teams green when I step away", text: "I nudge the mouse while you're away, in your work hours only.", act: { name: "holdSign", args: { text: "● Available", dur: 60 } } },
+  { id: "care", ask: "Remind me to take breaks", text: "Water, eyes and a stretch, when you pause.", act: { name: "drink" } },
+  { id: "focus", ask: "Help me focus", text: "I nudge you off YouTube and the like during a focus round.", act: { name: "focus", args: { dur: 60 } } },
+  { id: "calls", ask: "Tell me before a meeting starts", text: "I read your Outlook calendar. Your music pauses during calls, too.", act: { name: "holdSign", args: { text: "5 min!", dur: 60 } } },
+  { id: "claude", ask: "Tell me when Claude needs me", text: "And when it's done, so you don't have to watch the terminal.", act: { name: "claudeWork", args: { act: "edit" } } },
+  { id: "dev", ask: "Tell me about my pull requests", text: "Reviews, merges and failed checks. And work you forgot to push.", act: { name: "holdSign", args: { text: "PR ✓", dur: 60 } } },
 ];
 
 /** A new install, before you've chosen anything: nothing that nudges your mouse, reads your calendar,
@@ -33,7 +34,7 @@ export function untouched(s: Settings): Settings {
   return s;
 }
 
-/** Which goals today's settings already amount to: the cards start picked this way, so pressing
+/** Which goals today's settings already amount to: the lines start ticked this way, so pressing
  *  Continue without touching anything changes nothing (and "set me up again" shows what you have).
  *  On a new install that's none of them (`untouched`). */
 export function goalsFrom(s: Settings, found: { claude: boolean; gh: boolean }): Set<GoalId> {
@@ -47,9 +48,9 @@ export function goalsFrom(s: Settings, found: { claude: boolean; gh: boolean }):
   return g;
 }
 
-/** Switch what each goal controls on or off, but only for the goals you changed from how the cards
- *  started (`from`): a card left alone leaves its features alone. (Without that, leaving the Claude
- *  card unpicked on a PC without Claude Code switched off loose ends, which are on by default.)
+/** Switch what each goal controls on or off, but only for the goals you changed from how the lines
+ *  started (`from`): a line left alone leaves its features alone. (Without that, leaving the Claude
+ *  line unticked on a PC without Claude Code switched off loose ends, which are on by default.)
  *  Without `from`, every goal is applied. Things no goal is about (his looks, the brief…) never change. */
 export function applyGoals(s: Settings, g: Set<GoalId>, from?: Set<GoalId>) {
   const changed = (id: GoalId) => !from || from.has(id) !== g.has(id);
@@ -97,20 +98,20 @@ export function shiftHours(start: number, end: number) {
 export interface Connected { claude: boolean; gh: boolean; outlook: boolean; autostart: boolean }
 
 /** One line each for what he'll do, in the order of a day, for the welcome window's last screen. */
-export function summary(s: Settings, g: Set<GoalId>, c: Connected): { icon: string; text: string }[] {
+export function summary(s: Settings, g: Set<GoalId>, c: Connected): string[] {
   const hours = `${daysLabel(s.keep.days)}, ${hhmm(s.keep.startMin)}–${hhmm(s.keep.endMin)}`;
-  const out: { icon: string; text: string }[] = [];
-  if (s.brief) out.push({ icon: "sun", text: `A short brief when your day starts (${hours})` });
-  if (g.has("green")) out.push({ icon: "dot", text: "Keep Teams green when you step away, in those hours" });
+  const out: string[] = [];
+  if (s.brief) out.push(`A short brief when your day starts (${hours})`);
+  if (g.has("green")) out.push("Keep Teams green when you step away, in those hours");
   if (g.has("care")) {
     const r = s.reminders, parts = [r.stretch.on && "a stretch", r.water.on && "some water", r.eyes.on && "a rest for your eyes"].filter(Boolean);
-    out.push({ icon: "droplet", text: `A break every ${s.breakEvery} min: ${parts.join(", ")}` });
+    out.push(`A break every ${s.breakEvery} min: ${parts.join(", ")}`);
   }
-  if (g.has("focus")) out.push({ icon: "headphones", text: "Focus rounds from my menu, and a nudge if you drift" });
-  if (g.has("calls")) out.push({ icon: "calendar", text: c.outlook ? "Meeting heads-ups from Outlook, and music paused for calls" : "Music paused for calls; add meetings from my menu" });
-  if (g.has("claude")) out.push({ icon: "laptop", text: c.claude ? "Tell you when Claude Code finishes or needs you" : "Claude Code: connect it any time in Settings → Developers" });
-  if (g.has("dev")) out.push({ icon: "plug", text: c.gh ? "GitHub alerts, and repos you forgot to push" : "Repos you forgot to push; GitHub alerts once you sign in" });
-  out.push({ icon: "turn", text: c.autostart ? "Start with Windows, so I'm here every morning" : "Wait for you to start me (no autostart)" });
+  if (g.has("focus")) out.push("Focus rounds from my menu, and a nudge if you drift");
+  if (g.has("calls")) out.push(c.outlook ? "Meeting heads-ups from Outlook, and music paused for calls" : "Music paused for calls; add meetings from my menu");
+  if (g.has("claude")) out.push(c.claude ? "Tell you when Claude Code finishes or needs you" : "Claude Code: connect it any time in Settings → Developers");
+  if (g.has("dev")) out.push(c.gh ? "GitHub alerts, and repos you forgot to push" : "Repos you forgot to push; GitHub alerts once you sign in");
+  out.push(c.autostart ? "Start with Windows, so I'm here every morning" : "Wait for you to start me (no autostart)");
   return out;
 }
 

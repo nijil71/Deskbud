@@ -30,18 +30,15 @@ const isLink = (t: string) => /^https?:\/\/\S+$/i.test(t.trim());
 
 // ------------------------------------------------------------------ PC → phone
 
-let readyAt = 0, ready = false, linked = false;
+let readyAt = 0, ready = false;
 /** Linked, with the handoff on? (Asked at most every 30 s: it's checked on every drop.) */
 export async function phoneReady(): Promise<boolean> {
   if (Date.now() - readyAt < 30_000) return ready;
   const t = await invoke<{ linked: boolean; handoff: boolean }>("tg_status").catch(() => null);
-  linked = !!t?.linked;
-  ready = linked && !!t?.handoff;
+  ready = !!t?.linked && !!t.handoff;
   readyAt = Date.now();
   return ready;
 }
-/** Telegram linked, as last asked (his menu's "Phone…" entry; the menu is built synchronously). */
-export const phoneLinked = () => linked;
 
 let sending = false;
 async function send(b: Buddy, ui: Overlay, what: string, go: () => Promise<unknown>, log: Parameters<typeof addPhoneLog>[0]) {
@@ -154,7 +151,4 @@ export async function setupPhone(d: PhoneDeps) {
     setTimeout(flush, 1500);
   });
   setInterval(flush, 3000);
-  // keep phoneLinked() current for his menu
-  void phoneReady();
-  setInterval(() => void phoneReady(), 60_000);
 }

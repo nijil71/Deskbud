@@ -314,6 +314,8 @@ async function trayAct(id: string, act: string, el: HTMLElement) {
   } else if (act === "reveal") {
     if (!preview) await invoke("capture_reveal", { id }).then(() => say("out", "The original is in Downloads, with nothing covered."), (e) => say("out", why(e)));
   } else if (act === "del") {
+    // it leaves the list once it's really gone
+    if (!preview && !(await invoke("capture_delete", { id }).then(() => true, () => false))) { say("out", "Couldn't delete that one. Try again."); return; }
     const row = listEl.querySelector<HTMLElement>(`.shot[data-id="${id}"]`);
     if (row && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
       const h = row.getBoundingClientRect().height;
@@ -321,7 +323,6 @@ async function trayAct(id: string, act: string, el: HTMLElement) {
       row.classList.add("collapsing");
       await new Promise((r) => requestAnimationFrame(() => { row.style.height = "0"; row.style.opacity = "0"; row.style.margin = "0"; row.style.padding = "0"; setTimeout(r, 200); }));
     }
-    if (!preview) await invoke("capture_delete", { id }).catch(() => {});
     captures = captures.filter((c) => c.id !== id);
     if (current?.id === id) image = null; // (nothing of it to remember)
     work.delete(id);

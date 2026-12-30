@@ -700,6 +700,3 @@ export function findCast(id: string | undefined | null): CastDef | undefined {
   return isCastId(id) ? CAST[id] : undefined;
 }
 
-export function castThumb(id: CastId): string {
-  return CAST[id].thumb;
-}

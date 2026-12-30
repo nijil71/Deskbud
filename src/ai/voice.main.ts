@@ -7,7 +7,6 @@
 //  • A sentence typed in the Launcher goes the same way, without the outline: nobody is listening.
 //  • Right-click → Start listening: the microphone's switch.
 import { keysOf } from "../shared/hotkeys";
-import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { registerVoice, type VoiceNow, type VoiceState } from "../buddy/anims/voice";
 import { registerPoint } from "../buddy/anims/point";

@@ -2645,7 +2645,9 @@ fn ago(t: SystemTime) -> String {
 }
 
 fn size(b: u64) -> String {
-    if b >= 1_000_000 {
+    if b >= 1_000_000_000 {
+        format!("{:.1} GB", b as f64 / 1_000_000_000.0)
+    } else if b >= 1_000_000 {
         format!("{:.1} MB", b as f64 / 1_000_000.0)
     } else {
         format!("{} KB", (b / 1000).max(1))
@@ -3210,7 +3212,7 @@ fn usage() -> String {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     match crate::cc::usage() {
         Some(u) => usage_words(&u, now),
-        None => "I don't have your Claude usage yet. It comes from Claude Code's status line: turn on plan usage in Deskbud's Settings → Claude Code, and it's there after Claude's next answer in a terminal.".into(),
+        None => "I don't have your Claude usage yet. It comes from Claude Code's status line: turn on plan usage in Deskbud's Settings → Developers, and it's there after Claude's next answer in a terminal.".into(),
     }
 }
 fn usage_words(u: &Value, now: u64) -> String {

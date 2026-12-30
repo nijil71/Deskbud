@@ -748,7 +748,7 @@ fn take(h: Heard) {
 fn work(gen: u64, f: impl FnOnce() -> End) {
     MINE.set(Some(gen));
     // one request going wrong must never be the end of him listening
-    let end = if called_off() { End::Off } else { std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| End::Huh("Something went wrong with that one. Try me again?".into())) };
+    let end = if called_off() { End::Off } else { std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| End::Huh("I lost the thread there. Say it once more?".into())) };
     if matches!(end, End::Later) {
         return;
     }
@@ -776,7 +776,7 @@ fn later(text: String, gen: u64, unsure: bool) -> End {
     // the slow one is never a surprise: he says so (and the word log counts how often)
     if super::aicfg::has(super::aicfg::Feature::Phone) || rewords {
         agent::keep_words("  switching to the bigger model");
-        show(json!({ "ev": "think", "text": if rewords { "Let me write that…" } else { "Let me think about this one…" } }));
+        show(json!({ "ev": "think", "text": if rewords { "Let me write that…" } else { "This takes me a few seconds…" } }));
     } else {
         show(json!({ "ev": "think" }));
     }

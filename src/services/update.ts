@@ -96,7 +96,7 @@ export async function checkForUpdate(b: Buddy, ui: Overlay, manual = false) {
 
   // from GitHub, installing by itself: fetch it quietly; it goes in when you step away
   if (remote && settings.updates.auto && await canSelfUpdate()) {
-    if (manual) ui.say(`Getting v${esc(remote.version)}…`, { ms: 4000 });
+    if (manual) ui.say(`Getting v${remote.version}…`, { ms: 4000 });
     const r = await prepare(remote, manual);
     if (r && manual) sayReady(b, ui, r);
     if (r || (!manual && fetchFailed?.version !== remote.version)) return; // ready, or still downloading

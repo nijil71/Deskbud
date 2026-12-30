@@ -215,12 +215,6 @@ export function clampBox(b: Box, maxW = 1, maxH = 1): Box {
   return { x, y, w: Math.min(maxW - x, Math.max(0, b.w)), h: Math.min(maxH - y, Math.max(0, b.h)) };
 }
 
-export function normBox(b: Box, imgW: number, imgH: number): Box {
-  const w = Math.max(1, imgW);
-  const h = Math.max(1, imgH);
-  return { x: b.x / w, y: b.y / h, w: b.w / w, h: b.h / h };
-}
-
 export function denormBox(b: Box, imgW: number, imgH: number): Box {
   return { x: b.x * imgW, y: b.y * imgH, w: b.w * imgW, h: b.h * imgH };
 }

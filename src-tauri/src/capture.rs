@@ -217,11 +217,12 @@ fn file_of(id: &str) -> Option<PathBuf> {
 
 pub fn delete(id: &str) -> Result<(), String> {
     let _turn = TURN.lock().unwrap();
+    // the picture first: if Windows won't let go of it, it stays in the list
+    if let Some(p) = file_of(id) {
+        std::fs::remove_file(p).map_err(|e| e.to_string())?;
+    }
     let mut idx = load_index();
     idx.items.retain(|m| m.id != id);
-    if let Some(p) = file_of(id) {
-        let _ = std::fs::remove_file(p);
-    }
     save_index(&idx)
 }
 

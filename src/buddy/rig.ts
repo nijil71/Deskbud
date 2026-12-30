@@ -128,11 +128,9 @@ export class Rig {
   private irisEls: SVGElement[] = [];
   private pupilDots: SVGElement[] = [];
   private lashEls: SVGElement[] = [];
-  private headPts: Pt[] = HEAD_DEFAULT;
   private noseEl!: SVGElement;
   private beltEl!: SVGElement;
   private restFaceG!: SVGElement;
-  private castCoreReady = false;
   private glassSoft: Soft[] = [];
   private shirtBoil = 0;
   private sceneG!: SVGElement;
@@ -871,7 +869,6 @@ export class Rig {
   }
 
   private setHeadPts(pts: Pt[]) {
-    this.headPts = pts;
     this.headSoft.v = [0, 1, 2].map((i) => (i === 0 ? pts : jitter(pts, 0.9, 11 * 31 + i * 977)));
   }
 

@@ -381,7 +381,8 @@ fn run(mut cmd: Command, what: &str) -> Result<(), String> {
         return Err("That video has no sound in it".into());
     }
     let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("unknown error");
-    Err(format!("{what} failed: {}", last.trim()))
+    eprintln!("{what}: {}", last.trim());
+    Err("That file couldn't be converted. It may be damaged, or of a kind I can't read".into())
 }
 
 fn ffmpeg_convert(src: &Path, dst: &Path, to: &str) -> Result<(), String> {

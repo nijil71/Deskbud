@@ -125,7 +125,10 @@ export async function setupInbox(c: Ctx) {
   const answers = new Map<string, Answers>();
   const answer = (it: InboxItem, a: "yes" | "no" | "dismiss" | `answers:${string}`) => {
     answers.delete(it.id);
-    invoke("inbox_answer", { id: it.id, answer: a }).catch(() => {});
+    invoke("inbox_answer", { id: it.id, answer: a }).catch(() => {
+      // (a page only says it's been read, and a closed bubble answers nothing)
+      if (a !== "dismiss" && it.kind !== "page") c.ui.say("That answer didn't get through. Answer where it was asked.", { ms: 6000 });
+    });
     next(it.id);
   };
   /** Allow or Deny, from his bubble: it says which, once the answer is really on its way. */

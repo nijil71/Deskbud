@@ -74,7 +74,7 @@ export function init(c: Ctx) {
         buttons: [{ label: "Open", fn: () => void invoke("shell_open", { target: path }) }, { label: "Show in folder", fn: () => void invoke("reveal_file", { path }) }] });
     } catch (e) {
       b.stop();
-      ui.say(`Couldn't read it: ${esc((e as Error).message)}`, { ms: 5000, key: "ix-about" });
+      ui.say(`Couldn't read it: ${(e as Error).message}`, { ms: 5000, key: "ix-about" });
     }
   }
   fileActs.push((paths) => (aiHas("find") && paths.length === 1 && READABLE.test(paths[0]) ? { label: "What's in it?", fn: () => void about(paths[0]) } : null));
@@ -116,7 +116,7 @@ export function init(c: Ctx) {
       });
     } catch (e) {
       b.stop();
-      ui.say(esc((e as Error).message), { ms: 7000, key: "ix-find" });
+      ui.say((e as Error).message, { ms: 7000, key: "ix-find" });
     }
   }
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__ix = { findBox, find };

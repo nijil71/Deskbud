@@ -93,7 +93,7 @@ scripts/release.mjs       bump the version and build an installer locally
 ## Guidelines
 
 - **Keep it light.** The buddy runs all day. Only change `transform`/`d` attributes per frame, don't add SVG filters, and keep background polling cheap. See [Staying light](docs/FEATURES.md#staying-light-on-your-pc).
-- **Test animations at low frame rates too.** The buddy runs at 60 fps while moving but drops to 24 fps when idle and 10 fps when asleep (each frame is 0.1 s). Physics and springs must look right at 10 fps as well as 60.
+- **Test animations at low frame rates too.** The buddy runs at 60 fps while moving but drops to 20 fps when idle and 10 fps when asleep (each frame is 0.1 s). Physics and springs must look right at 10 fps as well as 60.
 - **Privacy first.** Nothing about the user (window titles, clipboard, notes, keystrokes) may leave the PC. A new network request needs a clear reason, a mention in the README's Privacy section, and ideally a setting to turn it off.
 - **New commands or addresses.** The buddy and the panel may call any command; the other windows only those listed for them in `WINDOW_COMMANDS` (`lib.rs`). A page may only fetch from the hosts in the `csp` of `tauri.conf.json`. `npm test` checks both.
 - **Locks:** use `crate::sync::Mutex`, not std's, so a panic in one place doesn't stop the rest.

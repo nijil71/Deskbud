@@ -8,7 +8,7 @@ import { withKeys } from "../shared/hotkeys";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { onAiCfg, setAi, type AiCfg, type Choice, type Role } from "./aicfg";
-import { FEATURES, costLine, downloadFor, size, type DlState, type FeatureId } from "./aiplan";
+import { FEATURES, downloadFor, size, type DlState, type FeatureId } from "./aiplan";
 
 export interface Helpers {
   row: (label: string, h: string, control: string, cls?: string, id?: string) => string;
@@ -73,11 +73,11 @@ const CSS = `
 export const group = {
   id: "ai",
   label: "AI",
-  icon: "wand",
+  icon: "pencil",
   about: "Optional helpers, on this PC. Off until you switch them on.",
   html: (H: Helpers) => `
     <section class="card">
-      <h3>${H.icon("wand")} AI helpers</h3>
+      <h3>AI helpers</h3>
       ${H.row("Use AI helpers", H.hint("Off: no model runs, no hotkeys are taken and nothing downloads.", "Everything runs on this PC on Deskbud's own models, downloaded when you switch a helper on, unless you pick a model of your own below. Each helper is its own switch."), H.sw("aion", false))}
       ${H.subs("aisubs", false, FEATURES.map((f) => H.row(
         `${f.title}${f.experimental ? `<span class="ai-tag">Experimental</span>` : ""}`,
@@ -86,12 +86,12 @@ export const group = {
         "", `aiw-${f.id}`)).join(""))}
     </section>
     <section class="card when-on off" id="aiModels">
-      <h3>${H.icon("wand")} Models</h3>
+      <h3>Models</h3>
       <p class="muted">Deskbud's own models run on this PC. You can use your own instead: a .gguf file, a model server such as Ollama or LM Studio, or a cloud API with your key.</p>
       <div id="aiRoles"></div>
     </section>
     <section class="card when-on off" id="aiToolCard">
-      <h3>${H.icon("plug")} Tools</h3>
+      <h3>Tools</h3>
       <p class="muted">Give him tools for other apps: GitHub, Notion, a calendar, a database. Anything with an MCP server works. Then ask in your own words, by typing, by voice or from your phone. He shows you what he's about to send before a tool changes anything.</p>
       <div id="aiTools"></div>
       <div id="aiFound"></div>
@@ -100,7 +100,7 @@ export const group = {
       <div id="aiNew"></div>
     </section>
     <section class="card when-on off" id="aiDownloads">
-      <h3>${H.icon("download")} Downloads</h3>
+      <h3>Downloads</h3>
       <p class="muted" id="aiDlSum"></p>
       <div id="aiDl"></div>
     </section>`,

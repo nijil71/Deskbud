@@ -1066,7 +1066,7 @@ fn running() {
         // one going wrong is never the end of the others
         let a = j.auto.clone();
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| start(j))).is_err() {
-            record(&a, false, "Something went wrong with that one.", true);
+            record(&a, false, "I stumbled over it and stopped halfway.", true);
         }
     }
 }
@@ -1332,7 +1332,7 @@ pub fn auto_list() -> Value {
 pub async fn auto_draft(text: String) -> Value {
     tauri::async_runtime::spawn_blocking(move || {
         let cards = |v: &[Auto]| v.iter().map(|a| json!({ "auto": a, "show": shown(a) })).collect::<Vec<_>>();
-        match std::panic::catch_unwind(|| make(&text)).unwrap_or(Made::Cant("Something went wrong with that one. Try it another way?".into())) {
+        match std::panic::catch_unwind(|| make(&text)).unwrap_or(Made::Cant("I couldn't work that one out. Try other words?".into())) {
             // (typed here, it was meant to be one)
             Made::No => json!({ "say": "When should I do that? Start with the moment: “when my call ends, …” or “every weekday at nine, …”." }),
             Made::Cant(t) => json!({ "say": t }),
