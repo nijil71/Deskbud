@@ -1163,6 +1163,32 @@ fn knew(sure: f32, act: &str) -> bool {
 /// Deskbud Mind reads the screen and what was said before: what it's sure of is done, what it's
 /// nearly sure of is asked, and None leaves the rest to the order model, the rules and the big model.
 fn mind_turn(h: &Heard) -> Option<End> {
+    super::mind::forget_no_answer();
+    let e = mind_reads(h);
+    // Only talk, and Mind couldn't answer: the bigger model picks a tool for anything ("what are you
+    // doing" got the memory and the busiest apps, 2026-12-30), so he says what's the matter instead.
+    if matches!(e, None | Some(End::NotMine)) && super::mind::no_answer() && spoken_to(h) && just_talk(&h.steps) && !orders(&h.text).iter().all(|p| quick_known(p)) {
+        if called_off() {
+            return Some(End::Off);
+        }
+        log("voice: only talk, and Deskbud Mind didn't answer: he says so");
+        return Some(End::Huh(too_slow(super::engine::free_ram_mb()).into()));
+    }
+    e
+}
+/// The small model is sure there's nothing to do in it.
+fn just_talk(steps: &[Step]) -> bool {
+    !steps.is_empty() && steps.iter().all(|s| s.intent == "chat" && s.sure >= 0.9)
+}
+/// Said when Mind didn't answer. The memory is only blamed when there's little of it left.
+fn too_slow(free_mb: u64) -> &'static str {
+    if free_mb < 2 * super::mind::ROOM_MB {
+        "I'm slow to think right now, because the PC is low on memory. Ask me again in a moment?"
+    } else {
+        "I'm slow to think right now. Ask me again in a moment?"
+    }
+}
+fn mind_reads(h: &Heard) -> Option<End> {
     MIND_KNEW.set(false);
     MIND_BLANK.set(false);
     // it only knows the names of what's open: this takes eyes (agent::by_voice)
@@ -2928,6 +2954,16 @@ mod tests {
     #[test]
     fn how_sure_is_sure() {
         assert!(!knew(0.6, "look") && !knew(0.06, "click") && !knew(0.99, "none") && knew(0.8, "think"));
+    }
+
+    /// "What are you doing", with Mind too slow to answer, got a list of the busiest apps (2026-12-30).
+    #[test]
+    fn talk_stays_talk_when_mind_is_slow() {
+        let s = |intent: &str, sure: f32| Step { said: String::new(), intent: intent.into(), slots: Vec::new(), sure };
+        assert!(just_talk(&[s("chat", 0.99)]));
+        // unsure, something to do, or nobody read it: as before
+        assert!(!just_talk(&[s("chat", 0.6)]) && !just_talk(&[s("pc", 0.99)]) && !just_talk(&[s("chat", 0.99), s("open", 0.99)]) && !just_talk(&[]));
+        assert!(too_slow(1400).contains("memory") && !too_slow(8000).contains("memory"));
     }
 
     /// "What's my battery", heard as "Hey Billy, one side of it", once pressed a media key.

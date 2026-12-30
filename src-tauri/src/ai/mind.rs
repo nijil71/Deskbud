@@ -820,15 +820,28 @@ pub fn form(system: &str, user: &str, schema: serde_json::Value, most: u32) -> O
 fn ask(least: f32, s: impl FnOnce() -> Option<String>) -> Option<Read> {
     ask_from("", least, false, s)
 }
+thread_local! {
+    /// The last question on this thread got no answer: it couldn't be loaded, or took too long.
+    static NO_ANSWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// It was asked and didn't answer, which is something else than having nothing to do for it.
+pub(super) fn no_answer() -> bool {
+    NO_ANSWER.get()
+}
+pub(super) fn forget_no_answer() {
+    NO_ANSWER.set(false);
+}
 /// `start`: its answer begins with this. `talks`: what it says in its own words is written to the end,
 /// when it's sure that saying something is the answer.
 fn ask_from(start: &str, least: f32, talks: bool, s: impl FnOnce() -> Option<String>) -> Option<Read> {
+    forget_no_answer();
     if !on() {
         return None;
     }
     let t0 = Instant::now();
     AHEAD_OF.fetch_add(1, Ordering::SeqCst);
     if !up() {
+        NO_ANSWER.set(true);
         return None;
     }
     let s = s()?;
@@ -859,6 +872,7 @@ fn ask_from(start: &str, least: f32, talks: bool, s: impl FnOnce() -> Option<Str
     });
     if let Err(e) = got {
         super::agent::log(&format!("mind: {e}"));
+        NO_ANSWER.set(true);
         return None;
     }
     let took = t0.elapsed();
