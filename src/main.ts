@@ -1388,7 +1388,7 @@ async function boot() {
       if (buddy.world.fx < m.work.x || buddy.world.fx > m.work.x + m.work.w) buddy.world.fx = m.work.x + m.work.w / 2;
       buddy.play("wave", { text: greeting() }, { force: true });
     }
-    // the tray's "Quiet mode": on, or back to the mode you had
+    // the tray's "Don't disturb me": on, or back to the mode you had
     if (e.payload === "dnd") patchSettings((s) => {
       if (s.mode === "quiet") { s.mode = s.modeBefore ?? "work"; s.shhUntil = 0; } else { s.modeBefore = s.mode; s.mode = "quiet"; }
     });

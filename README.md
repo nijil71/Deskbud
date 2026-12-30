@@ -175,7 +175,7 @@ Settings → **My work hours**. The default is Monday–Friday, 09:00–18:00. Y
 
 ### He's too chatty / I'm in a meeting
 
-Right-click → **Don't disturb me** silences him for an hour, until tomorrow, or until you say so. His modes: **Chill** (full personality), **Work** (calm) or **Quiet** (no chatter or reminders; meetings and Claude asking for you still get through). It's in his right-click menu, in Settings, and **Quiet mode** is in the tray. He also goes quiet by himself when your microphone is in use.
+Right-click → **Don't disturb me** silences him for an hour, until tomorrow, or until you say so. The tray has it too. **How much he speaks up** is in Settings: **A lot**, **Now and then** or **Hardly ever** (no chatter or break reminders). Meetings and Claude asking for you always get through. He also goes quiet by himself when your microphone is in use.
 
 ### How do I uninstall?
 

@@ -1945,7 +1945,7 @@ fn clipboard_worker(app: AppHandle, st: Arc<Shared>) {
 fn build_tray(app: &AppHandle, st: &Arc<Shared>) -> tauri::Result<()> {
     let keep = CheckMenuItem::with_id(app, "keep", "Keep Teams green", true, true, None::<&str>)?;
     // the same Quiet as the mode picker in his menu (it used to be a separate "Do not disturb")
-    let dnd = CheckMenuItem::with_id(app, "dnd", "Quiet mode", true, false, None::<&str>)?;
+    let dnd = CheckMenuItem::with_id(app, "dnd", "Don't disturb me", true, false, None::<&str>)?;
     let hide = MenuItem::with_id(app, "hide", "Hide buddy", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,

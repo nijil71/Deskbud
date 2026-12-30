@@ -1622,8 +1622,8 @@ async function settings() {
 
     ${group("basics", `
     <section class="card">
-      ${row("How much he speaks up", hint("Chill chats most. Work stays calm on the taskbar. Quiet sits still.", "Chill: up to 5 things an hour. Work: at most 2. Quiet: no chatter, offers or breaks. Meetings and Claude asking for you always get through."),
-        `<span class="seg" role="radiogroup" aria-label="Mode">${(["chill", "work", "quiet"] as const).map((m) => `<button class="segb ${S.mode === m ? "on" : ""}" data-mode="${m}" role="radio" aria-checked="${S.mode === m}">${m === "work" ? icon("briefcase") + " Work" : m === "chill" ? icon("leaf") + " Chill" : icon("mute") + " Quiet"}</button>`).join("")}</span>`)}
+      ${row("How much he speaks up", hint("Meetings, and anything waiting for your answer, always get through.", "A lot: up to 5 things an hour, and he wanders and climbs your windows. Now and then: at most 2, and he stays on the taskbar. Hardly ever: quiet. He sits still, with no small talk, offers or break reminders."),
+        `<span class="seg" role="radiogroup" aria-label="How much he speaks up">${([["chill", "A lot"], ["work", "Now and then"], ["quiet", "Hardly ever"]] as const).map(([m, l]) => `<button class="segb ${S.mode === m ? "on" : ""}" data-mode="${m}" role="radio" aria-checked="${S.mode === m}">${l}</button>`).join("")}</span>`)}
       ${row("My work hours", hint("His day, your reminders and keep-alive follow these."),
         `<span class="row gap"><input type="time" id="ks" aria-label="Work hours start" value="${tm(K.startMin)}"> – <input type="time" id="kn" aria-label="Work hours end" value="${tm(K.endMin)}"></span>`)}
       ${row("Start with Windows", "", sw("as", auto))}
@@ -1825,7 +1825,7 @@ async function settings() {
         ${row("Act out what Claude is doing", hint("He reads, types, hammers or tests along with each session.", "More than one session: a little helper for each at his feet. Click one to go to it. Only the kind of tool is recorded, never the command or file."), sw("cshow", S.claudeShow))}
         ${row("Allow or deny Claude's requests from my bubble", hint("Allow, Deny or In terminal. I never answer on my own.", "If you're away, or already in your terminal or editor, Claude asks in the terminal as usual."), sw("cap", apOn))}
         ${row("Show my plan usage", hint("Your 5-hour and weekly Claude use, plus session cost and context when Claude sends them.", "Read from Claude Code's status line (your own keeps working) and saved on this PC only."), sw("cus", usOn))}
-        ${row("Sound when Claude is waiting", hint("Once you've been in another window for 2 minutes.", "A chime once, or soft waiting music until you go back (at most 3 minutes). Never during calls or in Quiet mode."),
+        ${row("Sound when Claude is waiting", hint("Once you've been in another window for 2 minutes.", "A chime once, or soft waiting music until you go back (at most 3 minutes). Never during calls or quiet time."),
           `<select id="cwait">${[["off", "Off"], ["chime", "A chime"], ["music", "Waiting music"]].map(([v, l]) => `<option value="${v}" ${S.claudeWait === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}`)}
       <p class="muted" id="cchMsg"></p>
     </section>

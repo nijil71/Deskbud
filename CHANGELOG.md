@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **How much he speaks up** says the same everywhere: A lot, Now and then or Hardly ever, in Settings as in the welcome (it was Chill, Work and Quiet). The tray's Quiet mode is **Don't disturb me**, as in his menu.
+
 ### Fixed
 - What he says goes away completely when your mouse is near it. It used to stay on screen, faint, like a ghost.
 - An agent with a long command still running isn't called stuck any more, and **Go to it** takes a stuck one off his sign, as it already did for a finished one.
