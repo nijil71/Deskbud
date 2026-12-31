@@ -526,7 +526,12 @@ fn handle(m: &Value, gen: u64) {
         }
         return;
     }
-    if !super::claude::conversing() {
+    // (also in the middle of a talk with Claude Code, or when he's just asked what it should do)
+    let app = claude_app(&text);
+    if app {
+        super::claude::never_mind();
+    }
+    if app || !super::claude::conversing() {
         if let Some(t) = tabs_of(&text) {
             remember(true, &text);
             return reply_to(m, &t);
@@ -1140,6 +1145,10 @@ fn on_which_screen(text: &str) -> (String, usize) {
     (text.trim().to_string(), 0)
 }
 
+/// "Open claude", with the Claude app on this PC. Without it, that's Claude Code (claude.rs).
+fn claude_app(text: &str) -> bool {
+    super::claude::wants_app(&on_which_screen(&super::voice::bare(text)).0) && typed_app("Claude").is_some()
+}
 /// "Open gmail on brave", "open vs code on screen 2", "search youtube for cats": rules know these, and
 /// no model takes four seconds over them.
 enum Opens {
@@ -1154,6 +1163,9 @@ fn opens(text: &str) -> Option<(Opens, usize)> {
         Some((_, r)) if types_address(&t) => format!("open {r}"),
         _ => t,
     };
+    if super::claude::wants_app(&t) {
+        return typed_app("Claude").map(|(l, t)| (Opens::App(l, t), screen));
+    }
     let p = super::callname::plain(&t);
     let w: Vec<&str> = p.split(' ').collect();
     if !["open", "launch", "start", "go", "visit", "search", "google", "play"].contains(&w[0]) || w.len() < 2 || w.len() > 12 || w.iter().any(|x| ["and", "then", "session", "claude"].contains(x)) {
@@ -1246,7 +1258,7 @@ fn rules(text: &str, has_list: bool) -> Option<Plan> {
         return Some(Plan::with_text("type", raw));
     }
     // Claude Code: "ask claude to fix the build", "stop claude", or the task it asked for (claude.rs)
-    if super::claude::claims(raw) && !(has_list && ordinal(text).is_some()) {
+    if !claude_app(raw) && super::claude::claims(raw) && !(has_list && ordinal(text).is_some()) {
         return Some(Plan::with_text("claude", raw));
     }
     // "2", "the second one", "send 3" after a "which one?" or a list
@@ -4725,6 +4737,22 @@ mod tests {
         SHOT_NEXT.set(false);
     }
 
+    #[test]
+    fn open_claude_is_the_app_when_its_there() {
+        let there = typed_app("Claude").is_some();
+        for t in ["Open claude", "Open claude app", "please open claude desktop app", "open claude on screen 2"] {
+            assert_eq!(claude_app(t), there, "{t}");
+            assert_eq!(rules(t, false).is_none_or(|p| p.tool != "claude"), there, "{t}");
+            assert_eq!(matches!(opens(t), Some((Opens::App(..), _))), there, "{t}");
+        }
+        if let Some((Opens::App(l, target), n)) = opens("open claude on screen 2") {
+            println!("{l}: {target}");
+            assert_eq!((l.as_str(), n), ("Claude", 2));
+        }
+        for t in ["start a claude session", "open claude code", "ask claude to fix the build"] {
+            assert_eq!(rules(t, false).map(|p| p.tool).as_deref(), Some("claude"), "{t}");
+        }
+    }
     #[test]
     fn claude_usage_in_words() {
         for t in ["How much claude code usage left?", "claude usage", "what's my claude limit", "/usage"] {

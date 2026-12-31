@@ -156,6 +156,21 @@ pub fn is_stop(text: &str) -> bool {
     t.iter().any(|w| is_claude(w)) && t.iter().any(|w| ["stop", "cancel", "kill", "abort", "end"].contains(&w.as_str())) && t.len() <= 6
 }
 
+/// "Open Claude", "launch the Claude desktop app": the app on the PC, not a coding job. ("Start claude",
+/// "open claude code", "open claude in deskbud" are.)
+pub fn wants_app(text: &str) -> bool {
+    let t: Vec<String> = tokens(text).into_iter().map(|w| w.0).filter(|w| !["the", "my", "up", "on", "pc", "laptop", "computer", "again"].contains(&w.as_str())).collect();
+    let [verb, name, rest @ ..] = t.as_slice() else { return false };
+    ["open", "launch", "start"].contains(&verb.as_str())
+        && ["claude", "claud"].contains(&name.as_str())
+        && rest.iter().all(|w| ["ai", "desktop", "app", "application", "window"].contains(&w.as_str()))
+        && (verb != "start" || !rest.is_empty())
+}
+/// You went on to something else: what you say next isn't the task he asked for.
+pub fn never_mind() {
+    *AWAIT.lock().unwrap() = None;
+}
+
 /// Is this ours to handle? (a request to start Claude, a stop, or the task we asked for)
 pub fn claims(text: &str) -> bool {
     is_stop(text) || is_open_in_vscode(text) || parse(text).is_some() || awaiting().is_some()
@@ -1332,6 +1347,16 @@ mod tests {
         assert!(is_stop("stop claude"));
         assert!(is_stop("cancel the claude session"));
         assert!(!is_stop("ask claude to stop the server and restart it with logging on"));
+    }
+
+    #[test]
+    fn the_app_is_not_a_coding_job() {
+        for t in ["Open claude", "Open claude app", "Open claude desktop app", "launch the Claude app", "start claude desktop", "open up claude on my pc", "open Claude."] {
+            assert!(wants_app(t), "{t}");
+        }
+        for t in ["start claude", "open claude code", "open a new claude session", "open claude in deskbud", "open claude and fix the build", "open claude code on deskbud to update the changelog", "ask claude to open the app", "claude: open the app", "open cloud", "open", "claude", ""] {
+            assert!(!wants_app(t), "{t}");
+        }
     }
 
     #[test]
