@@ -58,6 +58,9 @@ export function upcoming(events: CalEvent[], manual: Meeting[], now = Date.now()
   return list.sort((a, b) => a.at - b.at);
 }
 
+/** The first warning's minutes: 5, or fewer if the PC woke up later than that. (The last minute has its own.) */
+export const minutesLeft = (ms: number) => Math.min(5, Math.max(2, Math.round(ms / 60_000)));
+
 /** Open a meeting link: Teams links go straight to the Teams app (msteams:), others to the browser. */
 export async function joinMeeting(url: string): Promise<boolean> {
   if (!url) return invoke<boolean>("shell_open", { target: "msteams:" });

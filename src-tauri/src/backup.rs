@@ -11,7 +11,7 @@ const KEEP: usize = 7;
 const KEEP_HOURS: usize = 6;
 const HOUR: std::time::Duration = std::time::Duration::from_secs(3600);
 
-fn data_dir() -> Option<PathBuf> {
+pub(crate) fn data_dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join("com.deskbud.app"))
 }
 

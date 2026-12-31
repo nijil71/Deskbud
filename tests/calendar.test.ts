@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fromOutlook, dedupe, upcoming } from "../src/services/calendar.ts";
+import { fromOutlook, dedupe, upcoming, minutesLeft } from "../src/services/calendar.ts";
 import { tipAllowed } from "../src/services/tips.ts";
 import { HELP, searchHelp } from "../src/shared/help.ts";
 
@@ -72,4 +72,9 @@ test("help: search finds features by the words people use", () => {
   assert.deepEqual(ids("zzqx"), []);
   assert.equal(searchHelp("").length, HELP.length);
   assert.equal(new Set(HELP.map((h) => h.id)).size, HELP.length, "ids are unique");
+});
+
+test("calendar: the first warning says the real time left when the PC woke up late", () => {
+  const says = (min: number) => minutesLeft(min * 60_000);
+  assert.deepEqual([5, 4.92, 3.1, 2, 1.3].map(says), [5, 5, 3, 2, 2]);
 });

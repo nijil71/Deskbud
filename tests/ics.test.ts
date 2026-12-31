@@ -195,6 +195,10 @@ test("ics: join links from Zoom, Webex, a location or a description", () => {
   assert.equal(joinLink("", "Zoom: https://acme.zoom.us/j/123456789?pwd=abc."), "https://acme.zoom.us/j/123456789?pwd=abc");
   assert.equal(joinLink("https://acme.webex.com/acme/j.php?MTID=m1"), "https://acme.webex.com/acme/j.php?MTID=m1");
   assert.equal(joinLink("Room 4", "nothing here"), "");
+  assert.equal(joinLink("Join: <https://teams.microsoft.com/meet/21234567890?p=AbC1>"), "https://teams.microsoft.com/meet/21234567890?p=AbC1");
+  assert.equal(joinLink("https://us02web.zoom.us/j/5"), "https://us02web.zoom.us/j/5");
+  // somebody else's site that ends the same way gets no Join button
+  for (const u of ["https://evilzoom.us/j/1", "https://my-whereby.com/x", "https://notgotomeeting.com/join/1", "https://zoom.us.evil.com/j/1", "https://evilteams.microsoft.com.x.io/meet/1"]) assert.equal(joinLink(u), "", u);
   // Teams wins over a Zoom link further down
   assert.match(joinLink("https://zoom.us/j/1", "https://teams.microsoft.com/l/meetup-join/x"), /teams/);
 });

@@ -292,14 +292,16 @@ function expandRule(start: Wall, r: Rule, from: Wall, to: Wall, untilOk: ((w: Wa
 
 // ------------------------------------------------------------------ join links
 
+// (the service's own site or a subdomain of it: "evilzoom.us" is somebody else's)
 const JOIN = [
   /https:\/\/teams\.microsoft\.com\/l\/meetup-join\/[^\s"<>]+/i,
+  /https:\/\/teams\.microsoft\.com\/meet\/[^\s"<>]+/i,
   /https:\/\/teams\.live\.com\/meet\/[^\s"<>]+/i,
-  /https:\/\/[\w.-]*zoom\.us\/(?:j|my|w)\/[^\s"<>]+/i,
+  /https:\/\/(?:[\w-]+\.)*zoom\.us\/(?:j|my|w)\/[^\s"<>]+/i,
   /https:\/\/meet\.google\.com\/[a-z]{3}-[a-z]{4}-[a-z]{3}/i,
   /https:\/\/[\w.-]+\.webex\.com\/[^\s"<>]+/i,
-  /https:\/\/[\w.-]*whereby\.com\/[^\s"<>]+/i,
-  /https:\/\/[\w.-]*gotomeeting\.com\/join\/[^\s"<>]+/i,
+  /https:\/\/(?:[\w-]+\.)*whereby\.com\/[^\s"<>]+/i,
+  /https:\/\/(?:[\w-]+\.)*gotomeeting\.com\/join\/[^\s"<>]+/i,
 ];
 
 /** The first meeting link in any of these texts (Teams first, then Zoom, Meet…). */

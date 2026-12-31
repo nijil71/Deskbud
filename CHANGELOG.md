@@ -15,6 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The agents waiting for you, beside his head, are rows in one list, and "Finished" is said once.
 
 ### Fixed
+- The first meeting warning says how long you really have. If the PC woke up 3 minutes before, he still said 5.
+- **Join** works with the new short Teams links (teams.microsoft.com/meet/…), and a site that only sounds like Zoom, Whereby or GoToMeeting no longer gets a Join button.
+- If he crashes during a call, the apps he had slowed down get their speed back when he starts again. They used to stay slow until you restarted them.
 - Capture Studio no longer says "Take a snip" while the ones you took are still loading.
 - The tidy-up report no longer says nothing was sent anywhere: with a cloud model of your own, the files it reads do go there.
 - In a narrow window, wide choices in Settings go under their words instead of squeezing them.

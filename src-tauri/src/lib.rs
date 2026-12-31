@@ -2254,6 +2254,7 @@ pub fn run() {
 
             build_tray(&handle, &shared)?;
             std::thread::spawn(pin::clean_temp);
+            std::thread::spawn(hush::recover); // he crashed mid-call last time
             presence_worker(handle.clone(), shared.clone());
             cursor_worker(handle.clone(), shared.clone());
             sysmon_worker(handle.clone());

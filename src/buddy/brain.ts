@@ -36,7 +36,7 @@ import { Lines, type Facts } from "./lines";
 import { LINES, CHANCE } from "./lines.data";
 import { Diary, recall } from "./diary";
 import type { ClaudeNow } from "./anims/claude";
-import { Calendar, upcoming, joinMeeting, type Upcoming } from "../services/calendar";
+import { Calendar, upcoming, joinMeeting, type Upcoming, minutesLeft } from "../services/calendar";
 import { buildBrief, countGh, type BriefIn } from "../services/brief";
 import { funFact } from "../services/funfact";
 
@@ -1262,7 +1262,7 @@ export class Brain {
         if (cond && !this.fired.has(k)) { this.fired.add(k); f(); }
       };
       fire("5", mins <= 5 && mins > 1.2, () => {
-        this.ui.say(`<b>${escHtml(m.title)}</b> starts in 5 minutes`, { html: true, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), ...(this.s.place ? [{ label: "Hold my place", fn: () => this.askPlace() }] : []), { label: "OK" }] });
+        this.ui.say(`<b>${escHtml(m.title)}</b> starts in ${minutesLeft(m.at - now)} minutes`, { html: true, key: `!meeting:${m.id}`, prio: PRIO.meeting, buttons: [this.joinButton(m), ...(this.s.place ? [{ label: "Hold my place", fn: () => this.askPlace() }] : []), { label: "OK" }] });
       });
       fire("1", mins <= 1.2 && mins > 0, () => {
         chime(); // the one sound a meeting makes: now you'd be late

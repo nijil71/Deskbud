@@ -1,19 +1,20 @@
 //! Meeting hush: while you're in a call, background apps on your list (OneDrive syncing, a game
 //! launcher updating, a build, a video encode) are put into Windows' Efficiency mode, the green
 //! leaf in Task Manager (the list lives in Settings, see HUSH_DEFAULTS in shared/settings.ts): lowest CPU priority plus EcoQoS. Your call gets the CPU first, so audio
-//! and video don't stutter. When the call ends each app gets back exactly what it had.
+//! and video don't stutter. When the call ends each app gets back exactly what it had. The list is
+//! on disk during the call, so if he crashes, the next start gives everything back (`recover`).
 //!
 //! Only programs you can already manage are touched (same user, not elevated). Nothing is closed
 //! or paused: a hushed app keeps working, just politely. Call apps, browsers and Windows itself
 //! are never hushed, whatever the list says.
 use std::collections::HashMap;
 use crate::sync::Mutex;
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
-    GetPriorityClass, OpenProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation, IDLE_PRIORITY_CLASS,
+    GetPriorityClass, GetProcessTimes, OpenProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation, IDLE_PRIORITY_CLASS,
     PROCESS_CREATION_FLAGS, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
 };
@@ -31,8 +32,43 @@ pub fn wanted(exe: &str, list: &[String]) -> bool {
     !NEVER.contains(&exe) && list.iter().any(|w| w.trim().eq_ignore_ascii_case(exe))
 }
 
-/// pid -> (exe, the priority class it had before)
-static HUSHED: Mutex<Option<HashMap<u32, (String, u32)>>> = Mutex::new(None);
+/// What a hushed program was: its name, the priority class it had, and when it started (pids get reused).
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Was {
+    exe: String,
+    prio: u32,
+    born: u64,
+}
+type Hushed = HashMap<u32, Was>;
+
+static HUSHED: Mutex<Option<Hushed>> = Mutex::new(None);
+
+/// The list during a call, for the next start if he doesn't live to the end of it.
+fn list_file() -> Option<std::path::PathBuf> {
+    if cfg!(test) {
+        // never the real one: his own Deskbud may be in a call while the tests run
+        return Some(std::env::temp_dir().join(format!("deskbud-hushed-{}.json", std::process::id())));
+    }
+    crate::backup::data_dir().map(|d| d.join("hushed.json"))
+}
+
+fn save(map: &Hushed) {
+    let Some(f) = list_file() else { return };
+    if map.is_empty() {
+        let _ = std::fs::remove_file(f);
+    } else if let Ok(s) = serde_json::to_string(map) {
+        let _ = std::fs::write(f, s);
+    }
+}
+
+/// When the process started, as Windows counts.
+fn born(h: HANDLE) -> u64 {
+    let (mut c, mut e, mut k, mut u) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    match unsafe { GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u) } {
+        Ok(()) => (c.dwHighDateTime as u64) << 32 | c.dwLowDateTime as u64,
+        Err(_) => 0,
+    }
+}
 
 /// Every running process: (pid, lower-case exe name).
 pub(crate) fn processes() -> Vec<(u32, String)> {
@@ -76,10 +112,12 @@ pub fn apply(list: &[String]) -> Vec<String> {
     let map = guard.get_or_insert_with(HashMap::new);
     // no longer wanted (list edited) or gone: put back / forget
     let keep: Vec<u32> = procs.iter().filter(|(p, e)| *p != me && wanted(e, list)).map(|(p, _)| *p).collect();
-    for (pid, (exe, prio)) in map.clone() {
+    let mut changed = false;
+    for (pid, was) in map.clone() {
         if !keep.contains(&pid) {
-            restore_one(pid, &exe, prio, &procs);
+            restore_one(pid, &was, &procs);
             map.remove(&pid);
+            changed = true;
         }
     }
     for (pid, exe) in procs.iter().filter(|(p, _)| keep.contains(p)) {
@@ -92,26 +130,32 @@ pub fn apply(list: &[String]) -> Vec<String> {
             // already idle priority: someone (maybe the app) chose that; leave it alone
             if prio != 0 && prio != IDLE_PRIORITY_CLASS.0 && SetPriorityClass(h, IDLE_PRIORITY_CLASS).is_ok() {
                 set_eco(h, true);
-                map.insert(*pid, (exe.clone(), prio));
+                map.insert(*pid, Was { exe: exe.clone(), prio, born: born(h) });
+                changed = true;
             }
             let _ = CloseHandle(h);
         }
     }
-    let mut names: Vec<String> = map.values().map(|(e, _)| e.clone()).collect();
+    if changed {
+        save(map);
+    }
+    let mut names: Vec<String> = map.values().map(|w| w.exe.clone()).collect();
     names.sort();
     names.dedup();
     names
 }
 
-fn restore_one(pid: u32, exe: &str, prio: u32, procs: &[(u32, String)]) {
+fn restore_one(pid: u32, was: &Was, procs: &[(u32, String)]) {
     // the pid must still be the same program (pids get reused)
-    if !procs.iter().any(|(p, e)| *p == pid && e == exe) {
+    if !procs.iter().any(|(p, e)| *p == pid && *e == was.exe) {
         return;
     }
     if let Some(h) = open(pid) {
         unsafe {
-            let _ = SetPriorityClass(h, PROCESS_CREATION_FLAGS(prio));
-            set_eco(h, false);
+            if born(h) == was.born {
+                let _ = SetPriorityClass(h, PROCESS_CREATION_FLAGS(was.prio));
+                set_eco(h, false);
+            }
             let _ = CloseHandle(h);
         }
     }
@@ -120,15 +164,32 @@ fn restore_one(pid: u32, exe: &str, prio: u32, procs: &[(u32, String)]) {
 /// The call ended (or hush was switched off, or Deskbud is quitting): give everything back.
 /// Returns how many processes were restored.
 pub fn release() -> usize {
-    let Some(map) = HUSHED.lock().unwrap().take() else { return 0 };
+    let mut guard = HUSHED.lock().unwrap();
+    let Some(map) = guard.take() else { return 0 };
     if map.is_empty() {
         return 0;
     }
+    give_back(&map)
+}
+
+fn give_back(map: &Hushed) -> usize {
     let procs = processes();
-    for (pid, (exe, prio)) in &map {
-        restore_one(*pid, exe, *prio, &procs);
+    for (pid, was) in map {
+        restore_one(*pid, was, &procs);
     }
+    save(&Hushed::new());
     map.len()
+}
+
+/// On start: he crashed or was killed during a call, so give back what he had turned down then.
+pub fn recover() {
+    let guard = HUSHED.lock().unwrap();
+    if guard.is_some() {
+        return; // already in a new call
+    }
+    let Some(s) = list_file().and_then(|f| std::fs::read_to_string(f).ok()) else { return };
+    // (a file cut short by the crash has nothing to say: it goes too)
+    give_back(&serde_json::from_str(&s).unwrap_or_default());
 }
 
 #[cfg(test)]
@@ -173,6 +234,27 @@ mod tests {
         assert!(release() >= 1);
         assert_eq!(prio(), before, "given back");
         assert_eq!(release(), 0, "nothing left to give back");
+        assert!(!list_file().unwrap().exists());
+
+        // he crashes mid-call: what he knew is gone, the file isn't
+        apply(&["ping.exe".to_string()]);
+        *HUSHED.lock().unwrap() = None;
+        assert_eq!(prio(), IDLE_PRIORITY_CLASS.0);
+        // another program that has the same pid by now is left alone
+        let real = std::fs::read_to_string(list_file().unwrap()).unwrap();
+        let mut other: Hushed = serde_json::from_str(&real).unwrap();
+        other.values_mut().for_each(|w| w.born += 1);
+        save(&other);
+        recover();
+        assert_eq!(prio(), IDLE_PRIORITY_CLASS.0, "not the same process");
+        std::fs::write(list_file().unwrap(), &real).unwrap();
+        recover();
+        assert_eq!(prio(), before, "given back on the next start");
+        assert!(!list_file().unwrap().exists());
+        // a file cut short does no harm
+        std::fs::write(list_file().unwrap(), "{\"12\":{\"ex").unwrap();
+        recover();
+        assert!(!list_file().unwrap().exists());
         let _ = child.kill();
     }
 }
