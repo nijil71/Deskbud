@@ -538,6 +538,16 @@ fn shown(text: &str, there: Option<&str>, chat: bool) -> String {
     let left = t.chars().count() - c.chars().count();
     if left > 0 { format!("{c}… (and {left} more letters: read those on the PC before you say yes)") } else { c }
 }
+/// Is what's in the box now not what you say yes to? `then`: what it held when you were asked. None: he
+/// couldn't read it then; if he can now, a chat has to hold your words and nothing more. (A mail's
+/// signature can't be told from something added, so there it's only the first look that counts.)
+fn drifted(then: Option<&str>, now: Option<&str>, text: &str, chat: bool) -> bool {
+    match (then, now) {
+        (Some(t), now) => now.is_none_or(|n| squash(n) != squash(t)),
+        (None, Some(n)) => chat && holds(n, text) && squash(n) != squash(text),
+        (None, None) => false,
+    }
+}
 /// Your words are in the box: the last look is yours.
 fn sure_then_send(h: isize, text: String, who: String, app: String, sure: bool, keys: &'static str) -> Did {
     // what you say yes to. None: this app doesn't let him read its box (or it's files that go)
@@ -562,7 +572,7 @@ fn sure_then_send(h: isize, text: String, who: String, app: String, sure: bool, 
             }
             let holds = || ui::focused_value().is_some_and(|v| holds(&v, &text));
             // your yes was for those words, not for what somebody put there since
-            if then.as_ref().is_some_and(|t| !(0..5).any(|i| { if i > 0 { pause(150) } ui::focused_value().is_some_and(|v| squash(&v) == squash(t)) })) {
+            if (0..5).all(|i| { if i > 0 { pause(150) } drifted(then.as_deref(), ui::focused_value().as_deref(), &text, keys == "enter") }) {
                 return Did::Cant("What's in the box isn't what you said yes to any more, so I didn't send it.".into());
             }
             let there = then.is_some() || holds();
@@ -1208,6 +1218,18 @@ mod tests {
         assert!(!holds("https://web.whatsapp.com/", "Hi Asha"));
         assert!(holds("👍", "👍") && !holds("👎", "👍") && !holds("anything", ""));
         assert_ne!(squash("Yes, send 100"), squash("Yes, send 1000"));
+    }
+    #[test]
+    fn nothing_goes_that_you_didnt_say_yes_to() {
+        let t = "See you at nine";
+        // he could read it: it has to be the same
+        assert!(!drifted(Some(t), Some("See you at nine\r\n"), t, true));
+        assert!(drifted(Some(t), Some("See you at nine. Bring the money"), t, true) && drifted(Some(t), None, t, true));
+        // he couldn't, and now he can
+        assert!(drifted(None, Some("See you at nine. Bring the money"), t, true) && !drifted(None, Some(t), t, true));
+        // still can't, or it's something else that has the cursor (a page's address): he says he couldn't check
+        assert!(!drifted(None, None, t, true) && !drifted(None, Some("https://web.whatsapp.com/"), t, true));
+        assert!(!drifted(None, Some("See you at nine\r\nKind regards, Asha"), t, false));
     }
     #[test]
     fn only_the_question_is_reworded() {

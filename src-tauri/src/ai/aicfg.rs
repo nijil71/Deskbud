@@ -178,16 +178,33 @@ fn cell() -> &'static RwLock<Cfg> {
     C.get_or_init(|| RwLock::new(load()))
 }
 
+/// What ai.json says. None: there isn't one yet. Err: there is, and it can't be read. That's not a first
+/// start: what you had switched off must not come on by itself.
+fn kept(file: &std::io::Result<String>) -> Result<Option<Cfg>, String> {
+    match file {
+        Ok(s) => serde_json::from_str(s).map(Some).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
 fn load() -> Cfg {
-    if let Ok(s) = std::fs::read_to_string(file()) {
-        if let Ok(mut c) = serde_json::from_str::<Cfg>(&s) {
+    let s = std::fs::read_to_string(file());
+    match kept(&s) {
+        Ok(Some(mut c)) => {
             // (before it had a switch here, voice was on when this file was there)
-            if !s.contains("\"talk\"") && engine::base_dir().join("voice").join("on").exists() {
+            if !s.is_ok_and(|s| s.contains("\"talk\"")) && engine::base_dir().join("voice").join("on").exists() {
                 c.talk = true;
                 save(&c);
             }
             return c;
         }
+        Err(e) => {
+            // everything off; the file stays beside it, for whoever wants to know
+            super::agent::log(&format!("ai.json can't be read ({e}): the AI helpers start switched off"));
+            let _ = std::fs::copy(file(), file().with_extension("json.damaged"));
+            return Cfg::default();
+        }
+        Ok(None) => {}
     }
     // models from before AI was a choice lived in llm\models
     let had_models = engine::server_exe().exists() && !engine::ggufs(&engine::llm_dir().join("models")).is_empty();
@@ -208,9 +225,13 @@ fn load() -> Cfg {
 }
 
 fn save(c: &Cfg) {
+    // written beside it, then put in its place: a PC that goes off halfway leaves the old one whole
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let _ = std::fs::create_dir_all(engine::base_dir());
     if let Ok(s) = serde_json::to_string_pretty(c) {
-        let _ = std::fs::write(file(), s);
+        let t = file().with_extension("json.new");
+        let _ = std::fs::write(&t, s).and_then(|_| std::fs::rename(&t, file()));
     }
 }
 
@@ -386,6 +407,20 @@ mod tests {
         assert_eq!(wanted(&c), ["autofix"]);
         // pre-warm needs something that uses the text model
         assert!(!Cfg { on: true, prewarm: true, tidy: true, ..Default::default() }.has(Feature::Prewarm));
+    }
+
+    /// Only a PC that never had the file is a first start. A damaged one mustn't switch things on.
+    #[test]
+    fn a_damaged_file_isnt_a_first_start() {
+        let mine = serde_json::to_string_pretty(&Cfg { on: false, find: true, ..Default::default() }).unwrap();
+        assert!(kept(&Ok(mine.clone())).unwrap().is_some_and(|c| !c.on && c.find));
+        for bad in [&mine[..mine.len() / 2], "", "\0\0\0\0", "[1]"] {
+            assert!(kept(&Ok(bad.into())).is_err(), "{bad:?}");
+        }
+        let err = |k| Err(std::io::Error::from(k));
+        assert!(kept(&err(std::io::ErrorKind::NotFound)).unwrap().is_none());
+        assert!(kept(&err(std::io::ErrorKind::InvalidData)).is_err() && kept(&err(std::io::ErrorKind::PermissionDenied)).is_err());
+        assert!(!Cfg::default().on);
     }
 
     #[test]

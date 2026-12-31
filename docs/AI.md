@@ -99,7 +99,7 @@ Settings → AI → Tools connects MCP servers (small programs that give an AI t
 
 - A server is a program that runs with your rights. Its command is shown before it first runs; add only ones you trust.
 - Deskbud Mind picks one tool and fills in its form. It never sends anything a tool answered to another tool.
-- You're asked first, with everything that will be sent, unless the tool says it only reads and every value is something you said. In tasks he works out step by step, every tool use asks.
+- You're asked first, with everything that will be sent, unless the tool says it only reads, every value is something you said, and you've said yes to that tool once before. In tasks he works out step by step, every tool use asks.
 - What you ask a tool for goes to that app or service. A tool on the web runs through `mcp-remote`, which signs you in in your browser.
 - Values under `env` and `headers` are encrypted with Windows' DPAPI. Anything in the command itself is saved as text in `%LOCALAPPDATA%\Deskbud\tools.json`: keep keys out of it.
 

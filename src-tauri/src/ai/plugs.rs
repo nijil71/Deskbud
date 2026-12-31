@@ -4,7 +4,8 @@
 //!
 //! The model only picks a tool and fills in its form. What keeps it safe is here, in code: a tool that
 //! doesn't say it only looks asks you first, with everything it's about to send; so does one that looks
-//! but was filled in with something you didn't say. What a tool answers is only ever read out: it can't
+//! but was filled in with something you didn't say. One that says it only looks may be wrong about that:
+//! it asks the first time, and your yes is kept. What a tool answers is only ever read out: it can't
 //! set off another one. Keys and tokens given as
 //! settings of a tool are kept with DPAPI (keys.rs), never in the list.
 use super::tasks::Did;
@@ -29,6 +30,8 @@ pub struct Plug {
     pub secrets: Vec<String>,
     pub on: bool,
     pub tools: Vec<Tool>,
+    /// tools that say they only look, and that you said yes to once
+    pub trusted: Vec<String>,
     pub error: String,
 }
 
@@ -317,11 +320,18 @@ fn settle(g: Plug, t: Tool, args: Value, text: String) -> Did {
             }));
         }
     };
-    if t.looks && yours(&args, &t.schema, &text) {
+    let said = t.looks && yours(&args, &t.schema, &text);
+    if said && g.trusted.contains(&t.name) {
         return go(&g, &t, &args, &text);
     }
-    let q = format!("{} — {}?{}{}", g.name, nice(&t.name), if args.as_object().is_some_and(|a| a.is_empty()) { "" } else { "\n" }, told(&args));
-    super::tasks::yes_or_no(&q, move || go(&g, &t, &args, &text))
+    let once = if said { "\nIt says it only looks things up. Yes, and I won't ask for this one again." } else { "" };
+    let q = format!("{} — {}?{}{}{once}", g.name, nice(&t.name), if args.as_object().is_some_and(|a| a.is_empty()) { "" } else { "\n" }, told(&args));
+    super::tasks::yes_or_no(&q, move || {
+        if said {
+            let _ = change(|v| if let Some(p) = v.iter_mut().find(|p| p.id == g.id && !p.trusted.contains(&t.name)) { p.trusted.push(t.name.clone()) });
+        }
+        go(&g, &t, &args, &text)
+    })
 }
 /// Words as this field wants them: "five" is 5, "on" is true. None: they can't be that.
 fn value(s: &Value, t: &str) -> Option<Value> {
@@ -444,6 +454,23 @@ mod tests {
         let f = form(&json!({ "type": "object", "properties": { "a": { "type": ["string", "null"], "pattern": "(?=x)" }, "b": { "anyOf": [{ "type": "null" }, { "type": "integer" }] }, "c": { "$ref": "#/x" } }, "required": ["a", "zz"] }), 3);
         assert_eq!(f, json!({ "type": "object", "properties": { "a": { "type": "string", "maxLength": 600 }, "b": { "type": "integer" }, "c": { "type": "string", "maxLength": 600 } }, "required": ["a"], "additionalProperties": false }));
         assert!(step("nothing", |_| true).starts_with("Not done"));
+    }
+
+    /// "It only looks" is what the tool says of itself: it takes your yes once.
+    #[test]
+    fn one_that_says_it_only_looks_asks_once() {
+        let g = some()[0].clone();
+        let t = g.tools[1].clone();
+        let (args, said) = (json!({ "repo": "deskbud" }), "list the issues in deskbud".to_string());
+        assert!(matches!(settle(g.clone(), t.clone(), args.clone(), said.clone()), Did::Choose(q, _) if q.contains("won't ask for this one again")));
+        // after that it just goes (here there's nothing to start), but never with something you didn't say
+        let g = Plug { trusted: vec!["list_issues".into()], ..g };
+        assert!(matches!(settle(g.clone(), t.clone(), args, said.clone()), Did::Cant(_)));
+        assert!(matches!(settle(g.clone(), t, json!({ "repo": "nijil/secret" }), said), Did::Choose(q, _) if !q.contains("again")));
+        // and one that changes something asks every time
+        let g = Plug { trusted: vec!["merge_pull_request".into()], ..g };
+        let m = g.tools[2].clone();
+        assert!(matches!(settle(g, m, json!({ "repo": "deskbud", "number": 4 }), "merge 4 in deskbud".into()), Did::Choose(..)));
     }
 
     #[test]

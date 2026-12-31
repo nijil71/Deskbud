@@ -57,8 +57,12 @@ export class World {
   private windowPoll = 0;
 
   async init() {
-    await this.refreshMonitors();
-    const m = this.monitors.find((m) => m.primary) ?? this.monitors[0];
+    // Windows can say there's no screen for a moment (waking up, signing in from afar): ask again
+    for (let i = 0; i < 5 && !this.monitors.length; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 400));
+      await this.refreshMonitors();
+    }
+    const m = this.monitors.find((m) => m.primary) ?? this.monitorAt(0, 0);
     this.fx = m.work.x + m.work.w - 220 * this.scale;
     this.fy = m.work.y + m.work.h;
     this.applyPosition(true);
@@ -67,7 +71,8 @@ export class World {
 
   async refreshMonitors() {
     try {
-      this.monitors = await invoke<Monitor[]>("get_monitors");
+      const now = await invoke<Monitor[]>("get_monitors");
+      if (now.length) this.monitors = now;
       this.taskbars = await invoke<Rect[]>("get_taskbars");
     } catch { /* keep previous */ }
   }

@@ -20,6 +20,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **"Hey buddy"** hears his name more often in a noisy room or while somebody else is talking, and listening takes about 130 MB less memory. The first time you start this version he downloads a new 32 MB listening model, and "Hey buddy" is back as soon as it's here. The old one (141 MB) is deleted.
 
 ### Fixed
+- Words that set off an automation keep its limit too: "when I say start the backup, unless I'm in a call" ran in a call.
+- A tool of another app that says it only looks things up asks you the first time. It could be wrong about that.
+- If the AI settings file is damaged, the AI helpers start switched off. On a PC set up long ago they could all come back on.
+- He starts even when Windows has no screen to show for a moment.
 - "Open Claude" from your phone opens the Claude app. He took it for a coding job and asked which project. "Start Claude" and "open Claude Code" still start one.
 - Before he sends a message for you, the question shows all of it, also on your phone. If the words in the box changed before you said yes, he doesn't send them.
 - An automation with a limit, like "unless I'm in a call", checks it again when it's about to start. It could wait for you to be done and then run in the middle of the call.

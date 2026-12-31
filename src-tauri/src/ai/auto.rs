@@ -599,14 +599,24 @@ pub fn only_tells(text: &str) -> bool {
     }
 }
 
+/// The one those words set off, and the limit on them. (Two with the same words: the one that may run now.)
+fn by_phrase(l: &[Auto], text: &str) -> Option<(Auto, Moment)> {
+    let said = plain(&voice::bare(text));
+    let hits = || l.iter().filter(|a| a.on).flat_map(|a| a.when.iter().map(move |m| (a, m))).filter(|(_, m)| m.on == "phrase" && plain(&m.of) == said);
+    hits().find(|(_, m)| allowed(&m.only)).or_else(|| hits().next()).map(|(a, m)| (a.clone(), m.clone()))
+}
+
 /// Said or sent: his question with a button for each answer, or None: it isn't about later.
 /// `now`: does the sentence the plain way, when it turns out that's what you meant.
 pub fn hear(text: &str, phone: bool, now: Act) -> Option<Did> {
     if let Some(t) = manage(text) {
         return Some(Did::Done(t));
     }
-    if let Some(a) = all().into_iter().find(|a| a.on && a.when.iter().any(|m| m.on == "phrase" && plain(&m.of) == plain(&voice::bare(text)))) {
-        fire(&a, It::just(format!("You said “{}”.", voice::bare(text))), false, "");
+    if let Some((a, m)) = by_phrase(&all(), text) {
+        if !allowed(&m.only) {
+            return Some(Did::Cant(format!("I left that one: you set it to “{}”, and that's not so right now.", m.only)));
+        }
+        fire(&a, It::just(format!("You said “{}”.", voice::bare(text))), false, &m.only);
         return Some(Did::Done(format!("On it: {}.", do_says(&a))));
     }
     show(make(text), phone, now)
@@ -1481,6 +1491,20 @@ mod tests {
             Made::Either(a) => format!("either: {}", card(&[a])),
             Made::Cards { now, autos } => format!("{}{}", if now.is_empty() { String::new() } else { format!("{now} >> ") }, card(&autos)),
         }
+    }
+
+    /// "When I say start the backup, only on Mondays": the limit counts for words, too.
+    #[test]
+    fn a_phrase_keeps_its_limit() {
+        let day = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wDayOfWeek as usize;
+        let on = |d: usize| format!("only on {}", ["sundays", "mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays"][d % 7]);
+        let auto = |id, on_, only: String| Auto { id, on: on_, when: vec![Moment { on: "phrase".into(), of: "start the backup".into(), only, ..Default::default() }], ..Default::default() };
+        let l = [auto(1, false, String::new()), auto(2, true, on(day + 3))];
+        let (a, m) = by_phrase(&l, "Please start the backup.").unwrap();
+        assert_eq!((a.id, allowed(&m.only)), (2, false));
+        let l = [auto(2, true, on(day + 3)), auto(3, true, on(day))];
+        assert_eq!(by_phrase(&l, "start the backup").unwrap().0.id, 3);
+        assert!(by_phrase(&l, "start the car").is_none());
     }
 
     /// The limit is looked at again when its turn comes, and never when you started it yourself.
