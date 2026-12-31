@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Your words as you say them.** After "Hey buddy" (or while you hold the talk key) his bubble shows what he hears while you're still talking. Short, clear orders like "open Chrome" or "next song" are done almost as soon as you stop talking: he acts on those words, and can tell from your voice that you've finished. What closes, deletes, sends or types something is still listened to a second time first.
 
 ### Changed
+- **Refresh** under a screenshot on your phone updates that picture and shows the time, instead of sending another one. A picture of one window stays on that window.
 - **His window is calmer.** Lists are plain rows with a line between them instead of boxes, headings that repeated the line under them are gone, and buttons are no longer as heavy as headings. Help opens as eight topics instead of one long page.
 - **Settings has six sections instead of ten**: Him, My day, Calls and meetings, Phone, AI and Developers. What most people change is open; the rest is one line each (His looks, Hotkeys, Breaks, Focus rounds…) that opens when you click it, and a search looks inside them all. Every setting is still there.
 - **Join** next to today's meetings in Settings → Calls and meetings opens the meeting. It looked like a link before, but did nothing.
@@ -19,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **"Hey buddy"** hears his name more often in a noisy room or while somebody else is talking, and listening takes about 130 MB less memory. The first time you start this version he downloads a new 32 MB listening model, and "Hey buddy" is back as soon as it's here. The old one (141 MB) is deleted.
 
 ### Fixed
+- An old **Allow** button in your Telegram chat does nothing after he restarts. It could answer a new question instead of its own. A question that couldn't be sent is dropped too, so your next "yes" can't answer it.
 - The first meeting warning says how long you really have. If the PC woke up 3 minutes before, he still said 5.
 - **Join** works with the new short Teams links (teams.microsoft.com/meet/…), and a site that only sounds like Zoom, Whereby or GoToMeeting no longer gets a Join button.
 - If he crashes during a call, the apps he had slowed down get their speed back when he starts again. They used to stay slow until you restarted them.

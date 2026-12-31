@@ -238,6 +238,9 @@ struct ApiErr {
 fn api(token: &str, method: &str, body: Value, secs: u64) -> Result<Value, ApiErr> {
     #[cfg(test)]
     if token == fake::TOKEN {
+        if body["text"].as_str().is_some_and(|t| t.contains(fake::LOST)) {
+            return Err(ApiErr { code: 0, desc: "no answer".into(), retry: None });
+        }
         return Ok(fake::sent(method, body));
     }
     let url = format!("https://api.telegram.org/bot{token}/{method}");
@@ -2067,6 +2070,8 @@ pub(crate) mod fake {
     use super::*;
     pub const TOKEN: &str = "1:test";
     pub const CHAT: i64 = 7;
+    /// a message with this in it never arrives
+    pub const LOST: &str = "lost on the way";
     static SENT: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
     /// Tests that look at what was sent, one at a time.
     pub static ONE: Mutex<()> = Mutex::new(());

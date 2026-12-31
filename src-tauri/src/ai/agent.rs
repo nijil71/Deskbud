@@ -310,9 +310,11 @@ pub fn on_callback(q: &Value) -> bool {
     // 📸 under an answer or a picture: the screen as it is now
     if let Some(n) = rest.strip_prefix("s:") {
         answer("Looking…");
-        let n = n.parse::<u32>().unwrap_or(0);
         log(&format!("tap: see the screen ({n})"));
-        std::thread::spawn(move || screenshot(&Value::Null, n, ""));
+        let (n, window) = shot_of(n);
+        // under a picture: the new one takes its place
+        let over = q["message"]["photo"].is_array().then(|| q["message"]["message_id"].as_i64()).flatten();
+        std::thread::spawn(move || picture(&Value::Null, n, window, over));
         return true;
     }
     // y: Allow, n: Deny, c: one of several choices, a: allow all (Claude's edits this run)
@@ -661,8 +663,7 @@ fn choose(m: &Value, question: &str, acts: Vec<Act>) {
 const PAGE: usize = 6;
 
 fn show_page(m: &Value, question: &str, all: Vec<Act>, start: usize) {
-    static GROUP: AtomicU64 = AtomicU64::new(1);
-    let group = GROUP.fetch_add(1, Ordering::SeqCst);
+    let group = next_id() / 100;
     let end = (start + PAGE).min(all.len());
     let mut rows = Vec::new();
     {
@@ -705,6 +706,9 @@ fn show_page(m: &Value, question: &str, all: Vec<Act>, start: usize) {
     }
     if let Err(e) = notify::bot_call("sendMessage", body, 20) {
         log(&format!("send failed: {e}"));
+        // you never saw it: a "yes" or "2" typed next isn't about this
+        pending().lock().unwrap().retain(|k, _| k / 100 != group);
+        set_options(&[]);
     }
 }
 
@@ -2446,8 +2450,7 @@ pub(super) fn send_file_pub(m: &Value, path: &Path) {
 
 /// ✅ / ❌ for a step the doer wants to take (doer.rs waits for it).
 pub(super) fn ask_doer_perm(doer_id: u64, q: &str) {
-    static NEXT: AtomicU64 = AtomicU64::new(1 << 42);
-    let id = NEXT.fetch_add(1, Ordering::SeqCst);
+    let id = next_id();
     pending().lock().unwrap().insert(id, (Act::DoerPerm { id: doer_id, q: q.to_string() }, Instant::now()));
     let row = vec![json!({ "text": "✅ Allow", "callback_data": format!("ag:y:{id}") }), json!({ "text": "❌ Deny", "callback_data": format!("ag:n:{id}") })];
     let chat = notify::linked_chat().unwrap_or(0);
@@ -3126,8 +3129,39 @@ fn screens() -> Vec<win::Rect> {
 }
 
 /// A picture of the PC for your phone: screen `n` (0: all of them), or the window called `window`.
-/// Under it, one tap for a new one, for each screen, and for the buttons of a question that's up.
+/// Under it, one tap to refresh it, for each screen, and for the buttons of a question that's up.
 fn screenshot(m: &Value, n: u32, window: &str) {
+    let w = if window.is_empty() { None } else { window_called(window) };
+    picture(m, n, w.map(|w| w.hwnd), None);
+}
+
+/// What a picture's button shows: "2" (that screen; 0: all of them) or "w1234" (that window).
+fn shot_of(data: &str) -> (u32, Option<isize>) {
+    match data.strip_prefix('w') {
+        Some(w) => (0, w.parse().ok()),
+        None => (data.parse().unwrap_or(0), None),
+    }
+}
+
+/// Send the picture, or put it in place of the one in message `over` (gone from the chat: a new message).
+fn send_shot(m: &Value, shot: &[u8], caption: &str, row: &[Value], over: Option<i64>) -> Result<Value, String> {
+    let name = format!("Screen {}.jpg", chrono_stamp());
+    let keys = ("reply_markup", json!({ "inline_keyboard": [row] }).to_string());
+    if let Some(id) = over {
+        let media = json!({ "type": "photo", "media": "attach://pic", "caption": caption }).to_string();
+        match notify::bot_upload("editMessageMedia", "pic", &name, shot, &[("message_id", id.to_string()), ("media", media), keys.clone()]) {
+            Ok(v) => return Ok(v),
+            Err(e) => log(&format!("couldn't refresh the picture ({e}); sending a new one")),
+        }
+    }
+    let mut extra = vec![keys, ("caption", caption.to_string())];
+    if !m["message_id"].is_null() {
+        extra.push(("reply_parameters", json!({ "message_id": m["message_id"], "allow_sending_without_reply": true }).to_string()));
+    }
+    notify::bot_upload("sendPhoto", "photo", &name, shot, &extra)
+}
+
+fn picture(m: &Value, n: u32, window: Option<isize>, over: Option<i64>) {
     if remote_on_screen() {
         return reply_to(m, "A remote desktop is open on the PC, so I won't take a screenshot.");
     }
@@ -3135,9 +3169,11 @@ fn screenshot(m: &Value, n: u32, window: &str) {
         return reply_to(m, LOCKED);
     }
     let all = screens();
-    let named = if window.is_empty() { None } else { window_called(window) };
-    let shot = if let Some(w) = &named {
-        super::doer::eyes::shot(w.hwnd, 4000).map(|x| x.0)
+    if window.is_some_and(|h| !super::control::app_windows().iter().any(|w| w.hwnd == h && !w.remote)) {
+        return reply_to(m, "That window has closed.");
+    }
+    let shot = if let Some(h) = window {
+        super::doer::eyes::shot(h, 4000).map(|x| x.0)
     } else if n > 0 {
         let Some(r) = all.get(n as usize - 1) else {
             return reply_to(m, &if all.len() == 1 { "There's only one screen connected.".to_string() } else { format!("There are {} screens connected.", all.len()) });
@@ -3156,23 +3192,18 @@ fn screenshot(m: &Value, n: u32, window: &str) {
         let t: String = f.title.chars().take(80).collect();
         if t.trim().is_empty() || t == f.app { format!("In front: {}", f.app) } else { format!("In front: {} · {}", f.app, t.trim()) }
     }).unwrap_or_default();
-    let again = json!({ "text": "🔄 Again", "callback_data": format!("ag:s:{n}") });
+    // (the time says a refresh worked, when nothing on the screen moved)
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let caption = format!("{caption}{}{:02}:{:02}:{:02}", if caption.is_empty() { "" } else { "\n" }, t.wHour, t.wMinute, t.wSecond);
+    let again = json!({ "text": "🔄 Refresh", "callback_data": window.map_or(format!("ag:s:{n}"), |h| format!("ag:s:w{h}")) });
     let mut row = vec![again];
     if all.len() > 1 {
         row.extend((1..=all.len().min(4)).filter(|i| *i as u32 != n).map(|i| json!({ "text": format!("🖥 {i}"), "callback_data": format!("ag:s:{i}") })));
-        if n > 0 {
+        if n > 0 || window.is_some() {
             row.push(json!({ "text": "🖥 All", "callback_data": "ag:s:0" }));
         }
     }
-    let mut extra = vec![("reply_markup", json!({ "inline_keyboard": [row.clone()] }).to_string())];
-    if !caption.is_empty() {
-        extra.push(("caption", caption.clone()));
-    }
-    if !m["message_id"].is_null() {
-        extra.push(("reply_parameters", json!({ "message_id": m["message_id"], "allow_sending_without_reply": true }).to_string()));
-    }
-    let name = format!("Screen {}.jpg", chrono_stamp());
-    let sent = match notify::bot_upload("sendPhoto", "photo", &name, &shot, &extra) {
+    let sent = match send_shot(m, &shot, &caption, &row, over) {
         Ok(v) => v,
         Err(e) => return reply_to(m, &format!("Couldn't send the screenshot: {e}")),
     };
@@ -4437,8 +4468,7 @@ pub(super) fn ask_claude_perm(ask_id: &str, q: &str, detail: &str, edit: bool) {
         (_, true) => format!("{q}\n\n{}…\n\n⚠️ That's only the start. All of it is in the file above: read it before you allow it.", detail.chars().take(FITS / 2).collect::<String>()),
         (_, false) => format!("{q}\n\n{}…\n\n⚠️ That's only the start, and I couldn't send you the rest, so you can't allow it from here.", detail.chars().take(FITS / 2).collect::<String>()),
     };
-    static NEXT: AtomicU64 = AtomicU64::new(1 << 41);
-    let id = NEXT.fetch_add(1, Ordering::SeqCst);
+    let id = next_id();
     pending().lock().unwrap().insert(id, (Act::ClaudePerm { id: ask_id.to_string(), q: q.to_string() }, Instant::now()));
     let mut row = Vec::new();
     if sent {
@@ -4460,24 +4490,37 @@ fn pending() -> &'static Mutex<HashMap<u64, (Act, Instant)>> {
     P.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+static IDS: AtomicU64 = AtomicU64::new(0);
+
+/// The id of the next question's buttons, a hundred apart (a list numbers its choices from it, and
+/// taking one leaves the other questions). Each run starts somewhere random: his old questions are
+/// still in your chat after a restart, and an old Allow must never fit a new question.
+fn next_id() -> u64 {
+    if IDS.load(Ordering::SeqCst) == 0 {
+        use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
+        let mut b = [0u8; 8];
+        let _ = unsafe { BCryptGenRandom(None, &mut b, BCRYPT_USE_SYSTEM_PREFERRED_RNG) };
+        let start = ((u64::from_le_bytes(b) ^ crate::cc::now_ms() as u64) >> 12) + 1; // (52 bits: room to count)
+        let _ = IDS.compare_exchange(0, start * 100, Ordering::SeqCst, Ordering::SeqCst);
+    }
+    IDS.fetch_add(100, Ordering::SeqCst)
+}
+
 /// A button of its own for something to do: its id.
 fn offer(act: Act) -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1 << 43);
-    // (a hundred apart: taking one leaves the rest)
-    let id = NEXT.fetch_add(100, Ordering::SeqCst);
+    let id = next_id();
     pending().lock().unwrap().insert(id, (act, Instant::now()));
     id
 }
 
 fn confirm(m: &Value, act: Act) {
-    static NEXT: AtomicU64 = AtomicU64::new(1 << 40); // apart from choice ids (group * 100 + n)
-    let id = NEXT.fetch_add(1, Ordering::SeqCst);
+    let id = next_id();
     let q = act.question();
     log(&format!("→ asks: {q}"));
     remember(false, &q);
     pending().lock().unwrap().insert(id, (act, Instant::now()));
     let chat = notify::linked_chat().unwrap_or(0);
-    let _ = notify::bot_call(
+    let sent = notify::bot_call(
         "sendMessage",
         json!({
             "chat_id": chat, "text": q,
@@ -4486,6 +4529,11 @@ fn confirm(m: &Value, act: Act) {
         }),
         20,
     );
+    if let Err(e) = sent {
+        log(&format!("couldn't ask: {e}"));
+        // you never saw it: a "yes" typed next isn't about this
+        pending().lock().unwrap().remove(&id);
+    }
 }
 
 // ------------------------------------------------------------------ voice
@@ -4749,6 +4797,76 @@ mod tests {
         assert_eq!(typed_answer(false).unwrap().unwrap().label(), "❌ No");
         choose(&Value::Null, "Which one?", vec![Act::Say("notes".into()), Act::Say("todo".into())]);
         assert!(typed_answer(true).is_none(), "yes to which one is no answer");
+        notify::fake::take();
+    }
+
+    /// Refresh puts the new picture where the old one was; "See it" under words sends one.
+    #[test]
+    fn a_picture_is_refreshed_in_place() {
+        let _one = notify::fake::ONE.lock().unwrap();
+        notify::fake::take();
+        assert_eq!((shot_of("2"), shot_of("w1234"), shot_of("0"), shot_of("x")), ((2, None), (0, Some(1234)), (0, None), (0, None)));
+        let row = [json!({ "text": "🔄 Refresh", "callback_data": "ag:s:2" })];
+        send_shot(&Value::Null, b"jpg", "In front: Word", &row, Some(42)).unwrap();
+        send_shot(&json!({ "message_id": 9 }), b"jpg", "In front: Word", &row, None).unwrap();
+        let sent = notify::fake::take();
+        assert_eq!(sent.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["editMessageMedia", "sendPhoto"]);
+        assert_eq!(sent[0].1["message_id"], "42");
+        let media: Value = serde_json::from_str(sent[0].1["media"].as_str().unwrap()).unwrap();
+        assert_eq!(media, json!({ "type": "photo", "media": "attach://pic", "caption": "In front: Word" }));
+        assert!(sent.iter().all(|x| x.1["reply_markup"].as_str().unwrap().contains("ag:s:2")));
+        assert!(sent[1].1["reply_parameters"].as_str().unwrap().contains('9'));
+    }
+
+    /// His questions stay in the chat after a restart. An old button does nothing, whatever he asks now.
+    #[test]
+    fn a_button_from_before_a_restart_answers_nothing() {
+        let _one = notify::fake::ONE.lock().unwrap();
+        notify::fake::take();
+        let step = |n: u64| Act::DoerPerm { id: u64::MAX - n, q: format!("Step {n}?") };
+        let ask = |n: u64| {
+            confirm(&Value::Null, step(n));
+            ask_doer_perm(u64::MAX - n, &format!("Do step {n}?"));
+            ask_claude_perm("nobody", &format!("Claude, {n}?"), "ls", true);
+            choose(&Value::Null, "Which one?", vec![step(n), step(n)]);
+            let mut ids = vec![format!("ag:c:{}", offer(step(n)))];
+            for (_, b) in notify::fake::take() {
+                for row in b["reply_markup"]["inline_keyboard"].as_array().into_iter().flatten() {
+                    ids.extend(row.as_array().into_iter().flatten().filter_map(|x| x["callback_data"].as_str()).map(String::from));
+                }
+            }
+            ids
+        };
+        let id = |d: &String| d.rsplit(':').next().unwrap().parse::<u64>().unwrap();
+        let old = ask(1);
+        assert!(old.len() >= 10, "{old:?}");
+        // he restarts: what he was waiting for is gone, the messages aren't
+        old.iter().for_each(|d| { pending().lock().unwrap().remove(&id(d)); });
+        IDS.store(0, Ordering::SeqCst);
+        let new = ask(2);
+        for d in &old {
+            assert!(on_callback(&json!({ "id": "1", "data": d, "message": { "message_id": 5 } })));
+        }
+        let said = notify::fake::take();
+        assert_eq!(said.iter().filter(|x| x.1["text"].as_str().is_some_and(|t| t.contains("ran out"))).count(), old.len(), "{said:?}");
+        assert!(new.iter().all(|d| pending().lock().unwrap().contains_key(&id(d))), "the new questions still wait");
+        // and the new ones do answer, once
+        let no = new.iter().find(|d| d.starts_with("ag:n:")).unwrap();
+        for left in ["Left alone", "Too late"] {
+            on_callback(&json!({ "id": "1", "data": no, "message": { "message_id": 6 } }));
+            assert!(notify::fake::take().iter().any(|x| x.1["text"].as_str().is_some_and(|t| t.starts_with(left))), "{left}");
+        }
+        new.iter().for_each(|d| { pending().lock().unwrap().remove(&id(d)); });
+    }
+
+    /// A question that never reached you can't be answered by the next "yes" you type.
+    #[test]
+    fn a_question_that_never_arrived_is_dropped() {
+        let _one = notify::fake::ONE.lock().unwrap();
+        confirm(&Value::Null, Act::Clipboard(notify::fake::LOST.into()));
+        assert!(typed_answer(true).is_none());
+        ask_then(&Value::Null, notify::fake::LOST, vec![("Yes".into(), Box::new(|| super::super::tasks::Did::Done("ok".into())))]);
+        assert!(typed_answer(true).is_none() && !has_options());
         notify::fake::take();
     }
 
