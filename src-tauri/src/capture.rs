@@ -1,7 +1,7 @@
 //! Recent captures: a small ring of snips on disk under %APPDATA%\com.deskbud.app\captures\.
 //! Newest first, at most 24 files. Names look like deskbud-2026-12-27-vscode-1102.png.
 //! The pictures are encrypted with Windows' DPAPI, so only you, signed in on this PC, can open them.
-//! Settings → Buddy → Keep my snips switches it off, and then nothing outlives the studio's window.
+//! Settings → My day → Keep my snips switches it off, and then nothing outlives the studio's window.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};

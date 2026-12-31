@@ -42,7 +42,7 @@ export const BUILTIN: SkinPack[] = [
     ink: "#f3efe6", paper: "#24232a", hair: "#f3efe6", skin: "#24232a", shirt: "#24232a",
     pants: "#f3efe6", accent: "#7cc4f5", glass: "#f3efe6", blush: "#ff7a90",
   }),
-  pack("color", "Color", {
+  pack("color", "Colour", {
     ink: "#1d1a1a", paper: "#ffffff", hair: "#2e211b", skin: "#f8dcc0", shirt: "#6fa8dc",
     pants: "#2f3a4d", accent: "#f29e4c", glass: "#1f3b73", blush: "#f59a9a",
   }),

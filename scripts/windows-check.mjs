@@ -164,10 +164,11 @@ try {
   await open("panel.html#settings", { data: "full" }, 760, 620, "!!document.querySelector('.sjump')");
   const secs = await js("[...document.querySelectorAll('.sj')].map((b) => 'settings:' + b.dataset.j)");
   const routes = [...tabs, ...secs];
+  const unfold = "document.querySelectorAll('.sgroup:not([hidden]) .fold, #hlist .fold').forEach((f) => (f.open = true))"; // (what's folded has to fit and work too)
   for (const data of ["full", "empty", "bad"]) for (const [w, h] of [[760, 620], [360, 420]]) {
     await open("panel.html#focus", { data }, w, h, "document.getElementById('view').children.length > 0");
     for (const r of routes) {
-      await js(`window.__fire("tab", ${JSON.stringify(r)})`); await wait(350);
+      await js(`window.__fire("tab", ${JSON.stringify(r)})`); await wait(200); await js(unfold); await wait(150);
       const p = [...await js(`(${audit})()`), ...await errs()];
       if (!(await js("document.getElementById('view').innerText.trim().length"))) p.push("nothing is shown");
       check(`${r} · ${data} · ${w} wide`, p); await shot(`${r}-${data}-${w}`);
@@ -193,12 +194,12 @@ try {
   // ---- press everything, working and with every call failing
   for (const fail of [false, true]) for (const r of routes) {
     await open("panel.html#" + r, { data: "full", fail }, 760, 620, "document.getElementById('view').children.length > 0");
-    await wait(200);
+    await wait(200); await js(unfold); await wait(100);
     const res = await js(`(async () => {
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), view = document.getElementById("view"), problems = [];
       const sel = "button, input, select, textarea, a[href], [contenteditable=true], .clip, summary";
       const count = view.querySelectorAll(sel).length; let n = 0;
-      for (let i = 0; i < Math.min(count, 260); i++) {
+      for (let i = 0; i < Math.min(count, 800); i++) {
         const e = view.querySelectorAll(sel)[i]; if (!e) break;
         if (e.offsetParent === null && e.type !== "checkbox") continue;
         const what = (e.id || e.dataset.j || e.getAttribute("aria-label") || e.textContent || e.className || "").toString().trim().slice(0, 40);
@@ -210,13 +211,14 @@ try {
           else if (e.matches("input[type=time]")) for (const v of ["00:00", "23:59", ""]) { set(v); await sleep(4); }
           else if (e.matches("input[type=date]")) for (const v of ["2024-02-29", ""]) { set(v); await sleep(4); }
           else if (e.matches("input:not([type=checkbox]):not([type=radio]), textarea")) { for (const v of ["", "   ", "\\u202Eعربي 🦊 <b>x</b> \\\\ ( [ * +", "x".repeat(5000)]) { set(v); e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await sleep(4); } }
+          else if (e.matches("summary")) { e.click(); await sleep(10); if (!e.parentElement.open) e.click(); }
           else { e.click(); await sleep(25); if (e.matches("input[type=checkbox]") && e.isConnected) { e.click(); await sleep(10); } }
         } catch (x) { problems.push(what + ": " + x.message); }
         for (const x of window.__errs.splice(0)) problems.push("[" + what + "] " + x.slice(0, 220));
         if (!view.children.length) { problems.push(what + ": the window went blank"); break; }
         if (!location.hash.includes("x") && n % 1 === 0) {
           const settings = view.classList.contains("two"), want = ${JSON.stringify(r)}.startsWith("settings");
-          if (settings !== want || !view.querySelectorAll(sel)[i + 1]) { window.__fire("tab", ${JSON.stringify(r)}); await sleep(120); }
+          if (settings !== want || e.matches(".sj") || !view.querySelectorAll(sel)[i + 1]) { window.__fire("tab", ${JSON.stringify(r)}); await sleep(120); }
         }
       }
       await sleep(300);

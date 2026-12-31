@@ -24,6 +24,8 @@ const win = preview ? null : getCurrentWindow();
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector(s) as T;
 const canvas = $<HTMLCanvasElement>("#view");
 const empty = $("#empty");
+/** the snips you took are still on their way */
+let loading = true;
 const listEl = $("#list");
 const dropEl = $("#drop");
 const side = $("#side");
@@ -247,7 +249,7 @@ function step(from: Work[], to: Work[]) {
 function paint() {
   if (!image || !current) {
     canvas.hidden = true;
-    empty.hidden = false;
+    empty.hidden = loading; // (not "take a snip" while the ones you took are still loading)
     renderTools(); renderOver();
     return;
   }
@@ -368,7 +370,7 @@ async function openCapture(id: string) {
 
 async function refresh(select?: string) {
   if (preview) return;
-  captures = await invoke<CaptureMeta[]>("capture_list");
+  captures = await invoke<CaptureMeta[]>("capture_list").catch((e) => { loading = false; paint(); throw e; });
   for (const c of captures) {
     if (thumbs.has(c.id)) continue;
     try {
@@ -377,6 +379,7 @@ async function refresh(select?: string) {
     } catch { /* missing file */ }
   }
   renderTray();
+  loading = false;
   const pick = select ?? current?.id ?? captures[0]?.id;
   if (pick) await openCapture(pick);
   else { current = null; image = null; paint(); renderSide(); }
@@ -841,6 +844,7 @@ async function bootPreview() {
   const demo = await demoCaptures();
   captures = demo.list;
   thumbs = demo.thumbs;
+  loading = false;
   reads = [demoOcr(new URLSearchParams(location.search).get("view") ?? "backdrop")];
   renderTray();
   const view = new URLSearchParams(location.search).get("view") ?? "backdrop";

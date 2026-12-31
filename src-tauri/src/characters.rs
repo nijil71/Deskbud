@@ -394,7 +394,7 @@ Deskbud character pack
 ======================
 
 Replace the SVG (or PNG / WebP / GIF) files, edit character.json, then
-Settings → Buddy → Reload.
+Settings → Him → His looks → Reload.
 
 Required: idle. Optional: walk, working, happy, sleep, alert.
 A missing state uses idle.

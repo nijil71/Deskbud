@@ -250,8 +250,8 @@ function connectRows() {
   if (goals.has("calls")) {
     rows.push(outlook === "" ? row("cal", "Meetings", "Looking for classic Outlook…", "")
       : outlook === "ok" ? row("cal", "Meetings", "Classic Outlook found. I'll warn you 5 minutes before each meeting, with Join.", okTag("Found"))
-      : outlook === "closed" ? row("cal", "Meetings", "I read classic Outlook whenever it's open. Other calendars: Settings → Work day.", "")
-      : row("cal", "Meetings", "Add meetings from my menu (type “14:30 Standup”), or a calendar link in Settings → Work day.", ""));
+      : outlook === "closed" ? row("cal", "Meetings", "I read classic Outlook whenever it's open. Other calendars: Settings → Calls and meetings → Meetings.", "")
+      : row("cal", "Meetings", "Add meetings from my menu (type “14:30 Standup”), or a calendar link in Settings → Calls and meetings → Meetings.", ""));
   }
   return rows.join("");
 }
@@ -259,7 +259,7 @@ function connectRows() {
 const CONNECT: Step = {
   id: "connect",
   title: () => `Plug me into your tools.`,
-  sub: () => `One click each, and all optional. Skip any of them and connect later in Settings.`,
+  sub: () => `All optional. You can connect them later in Settings.`,
   body: () => `<div class="rows" id="rows">${connectRows()}</div>`,
   bind: (el) => {
     const redraw = () => { $("#rows", el).innerHTML = connectRows(); wire(); };
@@ -373,7 +373,6 @@ function footer() {
   const list = steps(), s = list[at];
   $("#back").hidden = at === 0;
   $("#next").innerHTML = s.next?.() ?? "Continue";
-  $("#hint").innerHTML = at === list.length - 1 ? "" : `<kbd>Enter</kbd> to continue`;
   const p = list.length > 1 ? at / (list.length - 1) : 1;
   $<HTMLElement>(".floor-ink").style.setProperty("--p", String(p));
   $(".floor").setAttribute("aria-valuenow", String(Math.round(p * 100)));
@@ -389,7 +388,7 @@ function render(dir: 1 | -1 | 0) {
   s.bind?.(stepEl);
   s.enter?.();
   footer();
-  // the keyboard lands on the heading: Tab goes to the first control, and Enter is Continue, as it says
+  // the keyboard lands on the heading: Tab goes to the first control, and Enter is Continue
   if (s.id !== "hello" && dir !== 0) $("h1", stepEl).focus({ preventScroll: true });
 }
 

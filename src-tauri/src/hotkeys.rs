@@ -1,6 +1,6 @@
 //! Every hotkey he takes, in one place and one thread: the Launcher, mic mute, keep on top, plain
 //! paste, go to his bubble, and the AI helpers' (text actions, fix, typos on/off, hold to talk). Which keys each one uses
-//! is yours to change (Settings → Shortcuts, src/shared/hotkeys.ts); the buddy window sends them here
+//! is yours to change (Settings → Him → Hotkeys, src/shared/hotkeys.ts); the buddy window sends them here
 //! when it starts and whenever they change, and nothing is taken before that.
 //!   • An AI helper's keys are only taken while it's on, so switching it off gives them back at once.
 //!   • While you're recording new keys in Settings they're all let go, or pressing one would set it off

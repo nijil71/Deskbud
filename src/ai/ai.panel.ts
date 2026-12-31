@@ -8,6 +8,7 @@ import { withKeys } from "../shared/hotkeys";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { onAiCfg, setAi, type AiCfg, type Choice, type Role } from "./aicfg";
+import { askTwice } from "../shared/sure";
 import { FEATURES, downloadFor, size, type DlState, type FeatureId } from "./aiplan";
 
 export interface Helpers {
@@ -15,6 +16,7 @@ export interface Helpers {
   hint: (short: string, more?: string) => string;
   sw: (id: string, on: boolean, extra?: string) => string;
   subs: (id: string, on: boolean, html: string) => string;
+  fold: (id: string, title: string, note: string, body: string, found?: boolean, cls?: string) => string;
   esc: (s: string) => string;
   icon: (name: string) => string;
   toast: (msg: string) => void;
@@ -40,7 +42,6 @@ const PRESETS = [
 
 const CSS = `
 .ai-st { flex: none; font-size: var(--fs-1); color: var(--muted); white-space: nowrap; }
-.ai-st.ready { color: var(--green, #2da44e); }
 .ai-st.err { color: #b45309; }
 .ai-tag { font-size: var(--fs-1); font-weight: 700; padding: 0 5px; margin-left: 5px; border-radius: 5px; border: 1px solid var(--hair); color: var(--muted); vertical-align: 1px; }
 .ai-ram { opacity: .55; }
@@ -77,7 +78,6 @@ export const group = {
   about: "Optional helpers, on this PC. Off until you switch them on.",
   html: (H: Helpers) => `
     <section class="card">
-      <h3>AI helpers</h3>
       ${H.row("Use AI helpers", H.hint("Off: no model runs, no hotkeys are taken and nothing downloads.", "Everything runs on this PC on Deskbud's own models, downloaded when you switch a helper on, unless you pick a model of your own below. Each helper is its own switch."), H.sw("aion", false))}
       ${H.subs("aisubs", false, FEATURES.map((f) => H.row(
         `${f.title}${f.experimental ? `<span class="ai-tag">Experimental</span>` : ""}`,
@@ -85,24 +85,20 @@ export const group = {
         `<span class="ai-st" data-st="${f.id}"></span>${H.sw(`aif-${f.id}`, false, `data-f="${f.id}"`)}`,
         "", `aiw-${f.id}`)).join(""))}
     </section>
-    <section class="card when-on off" id="aiModels">
-      <h3>Models</h3>
+    <section class="card folds">
+      ${H.fold("aiModels", "Models", "His own, or one of yours", `
       <p class="muted">Deskbud's own models run on this PC. You can use your own instead: a .gguf file, a model server such as Ollama or LM Studio, or a cloud API with your key.</p>
-      <div id="aiRoles"></div>
-    </section>
-    <section class="card when-on off" id="aiToolCard">
-      <h3>Tools</h3>
+      <div id="aiRoles"></div>`, false, "when-on off")}
+      ${H.fold("aiToolCard", "Tools", "GitHub, Notion, a database and more", `
       <p class="muted">Give him tools for other apps: GitHub, Notion, a calendar, a database. Anything with an MCP server works. Then ask in your own words, by typing, by voice or from your phone. He shows you what he's about to send before a tool changes anything.</p>
       <div id="aiTools"></div>
       <div id="aiFound"></div>
       <div class="ai-f"><label>Add a tool<textarea id="aiPaste" rows="2" spellcheck="false" placeholder="npx -y some-mcp-server, a web address, or the JSON from its page"></textarea></label>
         <div class="row"><button class="btn" id="aiRead">Add…</button><span class="ai-out" id="aiToolOut"></span></div></div>
-      <div id="aiNew"></div>
-    </section>
-    <section class="card when-on off" id="aiDownloads">
-      <h3>Downloads</h3>
+      <div id="aiNew"></div>`, false, "when-on off")}
+      ${H.fold("aiDownloads", "Downloads", "", `
       <p class="muted" id="aiDlSum"></p>
-      <div id="aiDl"></div>
+      <div id="aiDl"></div>`, false, "when-on off")}
     </section>`,
 
   bind: (view: HTMLElement, H: Helpers) => {
@@ -154,7 +150,7 @@ export const group = {
       drawCards();
     };
 
-    /** each switch's note: its download before it's on; its download's progress, or Ready, after */
+    /** each switch's note: its download before it's on, and how that's going after. Nothing once it works. */
     const drawStatus = () => {
       if (!cfg || !dl) return;
       for (const f of FEATURES) {
@@ -168,7 +164,7 @@ export const group = {
           const ps = dl.packs.filter((p) => n.packs.includes(p.id));
           const left = ps.filter((p) => p.state !== "ready");
           const err = left.find((p) => p.state === "error");
-          if (!left.length) { text = on ? "Ready" : ""; cls = on ? "ready" : ""; }
+          if (!left.length) text = "";
           else if (err) { text = "Download failed"; cls = "err"; }
           else if (on) {
             const total = ps.reduce((a, p) => a + p.size, 0), done = ps.reduce((a, p) => a + Math.min(p.done, p.size), 0);
@@ -210,7 +206,7 @@ export const group = {
       return `<div class="ai-role" data-role="${r.id}">
         ${H.row(`<b>${r.title}</b>`, `<small>${r.text}</small>`, `<select data-k="kind" aria-label="${r.title}: model">${kinds.map(([k, l]) => `<option value="${k}" ${c.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
         <div class="ai-f">${f}
-          <div class="row"><button class="btn primary" data-act="save" hidden>Save</button><button class="btn" data-act="test">${H.icon("flask")} Test</button><span class="ai-out" data-out></span></div>
+          <div class="row"><button class="btn primary" data-act="save" hidden>Save</button><button class="btn" data-act="test">Test</button><span class="ai-out" data-out></span></div>
         </div>
       </div>`;
     };
@@ -288,6 +284,8 @@ export const group = {
       sum.textContent = dl.busy ? `Downloading: ${size(dl.done)} of ${size(dl.total)}. You can keep working; it carries on after a restart.`
         : here ? `${size(here)} on this PC, in %LOCALAPPDATA%\\Deskbud. Turning a helper off keeps its files; Remove frees the space.`
         : "Nothing downloaded yet. Switching a helper on downloads what it needs.";
+      // (folded, it still says what's going on)
+      q("#aiDownloads > summary small")!.textContent = dl.packs.some((p) => p.state === "error") ? "Something didn't download" : dl.busy ? `${size(dl.done)} of ${size(dl.total)}` : here ? `${size(here)} on this PC` : "Nothing yet";
       // draw again only when something other than the numbers changed (so buttons stay put)
       const s = dl.packs.map((p) => `${p.id}:${p.state}:${p.needed}:${p.error}`).join("|") + dl.busy;
       if (s !== shape) {
@@ -295,7 +293,7 @@ export const group = {
         dlList.innerHTML = dl.packs.filter((p) => p.state !== "missing" || p.done > 0 || p.needed).map((p) => {
           const act = p.state === "downloading" ? `<button class="btn" data-dl="cancel">Pause</button>`
             : p.state === "error" || p.state === "paused" ? `<button class="btn" data-dl="retry">${p.state === "paused" ? "Resume" : "Retry"}</button>`
-            : (p.state === "ready" || p.done > 0) && !p.needed ? `<button class="btn danger" data-dl="remove" data-id="${p.id}">${H.icon("trash")} Remove</button>` : "";
+            : (p.state === "ready" || p.done > 0) && !p.needed ? `<button class="btn" data-dl="remove" data-id="${p.id}">Remove</button>` : "";
           return `<div class="ai-dl" data-p="${p.id}"><span><b>${H.esc(p.title[0].toUpperCase() + p.title.slice(1))}</b> <span class="ai-ram" data-sz>${size(p.size)}</span></span>
             <div class="act"><span class="ai-st" data-pst></span>${act}</div>
             ${p.state === "downloading" || p.state === "waiting" || p.state === "paused" ? `<span class="ai-bar"><i data-bar></i></span>` : ""}
@@ -313,7 +311,7 @@ export const group = {
         const pct = Math.floor((Math.min(p.done, p.size) / p.size) * 100);
         const st = row.querySelector<HTMLElement>("[data-pst]")!;
         st.textContent = p.state === "ready" ? (p.needed ? "In use" : "Downloaded") : p.state === "downloading" ? `${pct}%` : p.state === "waiting" ? "Waiting" : p.state === "paused" ? `Paused at ${pct}%` : p.state === "error" ? "Failed" : p.done ? `${pct}% downloaded` : "";
-        st.className = `ai-st ${p.state === "ready" ? "ready" : p.state === "error" ? "err" : ""}`;
+        st.className = `ai-st ${p.state === "error" ? "err" : ""}`;
         const bar = row.querySelector<HTMLElement>("[data-bar]");
         if (bar) bar.style.width = `${pct}%`;
       }
@@ -329,12 +327,12 @@ export const group = {
       const el = q("#aiTools");
       if (!el) return;
       el.innerHTML = list.map((p) => `<div class="ai-t" data-id="${p.id}">
-        ${H.row(`<b>${H.esc(p.name)}</b>`, "", `<button class="btn danger" data-rm>${H.icon("trash")} Remove</button>${H.sw(`plug-${p.id}`, p.on)}`)}
+        ${H.row(`<b>${H.esc(p.name)}</b>`, "", `<button class="btn" data-rm>Remove</button>${H.sw(`plug-${p.id}`, p.on)}`)}
         <details><summary>${p.tools.length} tool${p.tools.length === 1 ? "" : "s"}</summary><ul>${p.tools.map((t) => `<li>${H.esc(t.name.replace(/[_-]/g, " "))}${t.looks ? "" : " · asks first"}</li>`).join("")}</ul></details></div>`).join("");
       el.querySelectorAll<HTMLElement>("[data-id]").forEach((r) => {
         const id = Number(r.dataset.id);
         r.querySelector<HTMLInputElement>("input")!.onchange = (e) => void invoke("plugs_switch", { id, on: (e.target as HTMLInputElement).checked }).catch((x) => { H.toast(String(x)); void drawTools(); });
-        r.querySelector<HTMLButtonElement>("[data-rm]")!.onclick = () => void invoke("plugs_remove", { id }).then(() => H.toast("Removed"), (x) => H.toast(String(x))).then(drawTools);
+        askTwice(r.querySelector<HTMLButtonElement>("[data-rm]")!, "Remove it?", () => void invoke("plugs_remove", { id }).then(() => H.toast("Removed"), (x) => H.toast(String(x))).then(drawTools));
       });
       const f = q("#aiFound")!;
       f.innerHTML = found.length ? `<p class="muted">Already in your other AI apps:</p><div class="row ai-f"><div class="row">${found.map((s, i) => `<button class="chip" data-f="${i}">+ ${H.esc(s.name)}</button>`).join("")}</div></div>` : "";

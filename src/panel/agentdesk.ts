@@ -153,9 +153,9 @@ async function currentStats(preview?: boolean): Promise<AgentDayStats> {
   return statsForDay(log.length ? log : events, day, cost);
 }
 
-async function cardSvg(S: Settings, preview?: boolean) {
+async function cardSvg(S: Settings, stats: AgentDayStats) {
   await refreshCustomCharacters();
-  return dayCardSvg(await currentStats(preview), {
+  return dayCardSvg(stats, {
     name: S.userName, skin: S.skin, look: S.look, character: S.character,
     theme: normalizeDayCardTheme(S.agentCardTheme),
   });
@@ -239,7 +239,8 @@ export function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): () => void 
   const S = o.settings;
   const $ = <T extends HTMLElement>(id: string) => view.querySelector<T>(`#${id}`)!;
   const wait = $("agWait"), done = $("agDone"), empty = $("agEmpty"), frame = $("adcFrame"), poster = $<HTMLButtonElement>("adcOpen");
-  let svg = "", gone = false;
+  // nothing happened today: a picture full of zeros says nothing
+  let svg = "", gone = false, noDay = !events.length;
 
   const paintRows = () => {
     const rows = box.rows(), draw = (l: AttentionRow[]) => l.map((r) => ({ key: r.key, html: rowHtml(r) }));
@@ -247,8 +248,7 @@ export function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): () => void 
     syncRows(done, draw(rows.filter((r) => !needsYou(r))));
     $("agNeeds").hidden = !wait.childElementCount;
     $("agOver").hidden = !done.childElementCount;
-    // no agents yet: a picture full of zeros says nothing
-    view.querySelector(".day-cols")!.classList.toggle("solo", !hooksOn && !events.length);
+    view.querySelector(".day-cols")!.classList.toggle("solo", noDay);
     if (empty.hidden === !rows.length) {
       empty.hidden = !!rows.length;
       empty.innerHTML = emptyHtml(hooksOn);
@@ -258,8 +258,11 @@ export function mountAgentDesk(view: HTMLElement, o: AgentDeskOpts): () => void 
     bindRows($("agInbox"), o, paintRows);
   };
   const paintCard = async () => {
-    const s = await cardSvg(S, o.preview);
-    if (!gone && s !== svg) frame.innerHTML = svg = s;
+    const stats = await currentStats(o.preview), s = await cardSvg(S, stats);
+    if (gone) return;
+    noDay = stats.empty;
+    view.querySelector(".day-cols")!.classList.toggle("solo", noDay);
+    if (s !== svg) frame.innerHTML = svg = s;
   };
 
   $("agClear").onclick = () => {

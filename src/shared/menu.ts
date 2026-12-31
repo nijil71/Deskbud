@@ -1,6 +1,6 @@
 // The right-click menu is short on purpose: seven everyday things, a few more behind one line, and a box that
 // finds everything else by typing. What's here is that "everything else": found by typing, and in the menu as
-// a line of its own only if you add it (Settings → Shortcuts, settings.menuLines).
+// a line of its own only if you add it (Settings → Him → His menu, settings.menuLines).
 
 /** `live`: only there while it has something to show. `words`: other words people type for it. */
 export const MENU_LINES = [

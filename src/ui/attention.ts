@@ -318,15 +318,16 @@ export class AttentionHud {
   }
 
   private rowHtml(r: AttentionRow) {
-    const pill = r.state === "waiting" ? "Waiting" : r.state === "stuck" ? "Stuck" : "Finished";
+    // (one that's finished says so in its own line)
+    const pill = r.state === "waiting" ? "Waiting" : r.state === "stuck" ? "Stuck" : "";
     const dismiss = r.state !== "waiting" || !r.permId
       ? `<button type="button" class="attn-x" data-act="x" data-key="${esc(r.key)}" >Dismiss</button>`
       : "";
     return `<article class="attn-row" tabindex="-1" data-key="${esc(r.key)}" data-state="${r.state}">
       <div class="attn-top">
-        <span class="attn-tag">${esc(agentLabel(r.agent))}</span>
         <b>${esc(r.project || "Untitled workspace")}</b>
-        <span class="attn-st ${r.state}">${pill}</span>
+        <span class="attn-tag">${esc(agentLabel(r.agent))}</span>
+        ${pill ? `<span class="attn-st ${r.state}">${pill}</span>` : ""}
         <time class="attn-wait" datetime="${r.since}"></time>
       </div>
       ${r.title ? `<p class="attn-title" title="${esc(r.title)}">${esc(r.title)}</p>` : ""}

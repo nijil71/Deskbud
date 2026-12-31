@@ -52,7 +52,7 @@ button { cursor: pointer; }
 .x svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .x:hover { background: var(--t-soft); color: var(--w-ink); }
 
-.step { padding: 4px 40px 4px 40px; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; display: flex; flex-direction: column; min-height: 0; }
+.step { padding: 4px 40px 4px 40px; overflow-x: hidden; overflow-y: auto; display: flex; flex-direction: column; min-height: 0; }
 .step.out { animation: stepOut .14s ease-in forwards; }
 .step.in { animation: stepIn .32s var(--ease-out) both; }
 .step.in.back { animation-name: stepInBack; }
@@ -82,7 +82,6 @@ h1:focus-visible { outline: none; } /* where each step starts, not a control */
 .text::placeholder { color: color-mix(in srgb, var(--w-muted) 70%, transparent); }
 .text:focus { border-color: var(--w-ink); box-shadow: 0 0 0 4px color-mix(in srgb, var(--w-ink) 8%, transparent); }
 .small { margin: 8px 0 0; font-size: 12px; color: var(--w-muted); line-height: 1.45; }
-.small kbd, .hint kbd { font: inherit; font-size: 10.5px; font-weight: 600; padding: 1px 5px; border: 1px solid var(--w-hair-2); border-bottom-width: 2px; border-radius: 5px; background: #fff; }
 
 /* ------------------------------------------------------------------ lines you tick */
 .goals, .modes { display: grid; max-width: 460px; margin-left: -12px; }
@@ -160,8 +159,7 @@ h1:focus-visible { outline: none; } /* where each step starts, not a control */
 
 /* ------------------------------------------------------------------ footer */
 .foot { display: flex; align-items: center; gap: 12px; padding: 14px 28px 20px 40px; border-top: 1px solid transparent; }
-.hint { flex: 1; font-size: 11.5px; color: var(--w-muted); }
-.ghost { height: 38px; padding: 0 14px; border-radius: 11px; border: 0; background: transparent; font-weight: 600; color: var(--w-muted); }
+.ghost { height: 38px; margin-left: -14px; padding: 0 14px; border-radius: 11px; border: 0; background: transparent; font-weight: 600; color: var(--w-muted); }
 .ghost:hover { background: var(--t-soft); color: var(--w-ink); }
 .go, .btn {
   height: 40px; padding: 0 20px; border-radius: 11px; border: 1px solid var(--w-ink); background: var(--w-ink); color: #fff;
@@ -169,6 +167,7 @@ h1:focus-visible { outline: none; } /* where each step starts, not a control */
 }
 .go:hover { background: #000; }
 .go:active, .btn:active { transform: scale(.97); }
+.go { margin-left: auto; }
 .go svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s var(--ease-out); }
 .go:hover svg { transform: translateX(2px); }
 .btn { height: 30px; padding: 0 12px; font-size: 12px; }

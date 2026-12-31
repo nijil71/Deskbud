@@ -279,7 +279,7 @@ const STARTER_README: &str = "\
 Deskbud skin pack
 =================
 
-Edit skin.json, then Settings → Buddy → Reload.
+Edit skin.json, then Settings → Him → His looks → Reload.
 
 palette colours are #rgb or #rrggbb:
   ink, paper, hair, skin, shirt, pants, accent, glass, blush

@@ -7,8 +7,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - **How much he speaks up** says the same everywhere: A lot, Now and then or Hardly ever, in Settings as in the welcome (it was Chill, Work and Quiet). The tray's Quiet mode is **Don't disturb me**, as in his menu.
+- **His window is calmer.** Lists are plain rows with a line between them instead of boxes, headings that repeated the line under them are gone, and buttons are no longer as heavy as headings. Help opens as eight topics instead of one long page.
+- **Settings has six sections instead of ten**: Him, My day, Calls and meetings, Phone, AI and Developers. What most people change is open; the rest is one line each (His looks, Hotkeys, Breaks, Focus rounds…) that opens when you click it, and a search looks inside them all. Every setting is still there.
+- **Join** next to today's meetings in Settings → Calls and meetings opens the meeting. It looked like a link before, but did nothing.
+- Double-clicking × on a text shortcut deletes that one only. It used to take the next one with it.
+- Unlinking Telegram and removing an AI tool ask once more first.
+- The agents waiting for you, beside his head, are rows in one list, and "Finished" is said once.
 
 ### Fixed
+- Capture Studio no longer says "Take a snip" while the ones you took are still loading.
+- The tidy-up report no longer says nothing was sent anywhere: with a cloud model of your own, the files it reads do go there.
+- In a narrow window, wide choices in Settings go under their words instead of squeezing them.
 - What he says goes away completely when your mouse is near it. It used to stay on screen, faint, like a ghost.
 - An agent with a long command still running isn't called stuck any more, and **Go to it** takes a stuck one off his sign, as it already did for a finished one.
 

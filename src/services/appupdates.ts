@@ -39,7 +39,7 @@ export function updatesLine(list: AppUpdate[]): string {
 }
 
 export interface UpdCtx {
-  /** the list section entry is on (Settings → App → Look for app updates) */
+  /** the list section entry is on (Settings → Him → Updates → Look for app updates) */
   on(): boolean;
   skip(): Record<string, string>;
   /** you're here and the PC isn't locked */

@@ -38,7 +38,7 @@ export function mountHim(box: HTMLElement, o: { preview: () => boolean }): Him {
   };
   const awake = () => o.preview() || (document.hasFocus() && !document.hidden);
   /** he's in this window: here, or on the card where he tries things on */
-  const tryingOn = () => page === "settings" && section === "buddy";
+  const tryingOn = () => page === "settings" && section === "looks";
 
   const fit = () => {
     const k = room(), inside = awake() && page !== "lab" && (tryingOn() || k > 0);

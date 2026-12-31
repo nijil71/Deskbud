@@ -17,7 +17,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); }
 .shell { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
 
 header { padding: 16px 20px 8px; }
-h1 { margin: 0; font-size: var(--fs-5); font-weight: 800; letter-spacing: .1px; }
+h1 { margin: 0; font-size: var(--fs-5); font-weight: 700; }
 .where { margin: 3px 0 0; color: var(--muted); font-size: var(--fs-2); word-break: break-all; }
 
 main { overflow-y: auto; padding: 4px 20px 16px; }
@@ -64,7 +64,7 @@ details.later li { break-inside: avoid; word-break: break-all; }
 
 footer { display: flex; align-items: center; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--hair); background: var(--bg); }
 footer .grow { flex: 1; color: var(--muted); font-size: var(--fs-2); }
-.btn { font: inherit; font-weight: 700; padding: 8px 14px; border-radius: 10px; cursor: pointer; border: 1px solid var(--hair-2); background: var(--card); color: var(--ink); transition: transform .1s, background .15s; }
+.btn { font: inherit; font-weight: 600; min-height: 32px; padding: 8px 14px; border-radius: 10px; cursor: pointer; border: 1px solid var(--hair-2); background: var(--card); color: var(--ink); transition: transform .1s, background .15s; }
 .btn:hover { background: var(--soft); }
 .btn:active { transform: scale(.97); }
 .btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
@@ -83,7 +83,6 @@ footer .grow { flex: 1; color: var(--muted); font-size: var(--fs-2); }
 .bar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; transition: width .4s ease; }
 .bar.wait i { width: 30% !important; animation: slide 1.4s ease-in-out infinite; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
-.btn.small { padding: 5px 11px; font-size: var(--fs-2); }
 
 .group.check { border-color: color-mix(in srgb, var(--accent) 40%, var(--hair)); }
 .head.plain { grid-template-columns: minmax(0, 1fr) auto; }

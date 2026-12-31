@@ -40,7 +40,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 
 **Requirements:** Windows 10 or 11, 64-bit. Nothing else. The installer adds Microsoft WebView2 if your PC is missing it.
 
-**Updating:** it's automatic. When a new version is out, your buddy downloads it, checks it against the release's checksums, and installs it the next time you lock your PC or step away (or right away with right-click → **Update me**). Your settings and notes are kept. Prefer to do it yourself? Switch off Settings → App → Install updates automatically and he tells you about a new version once, with a **Download** button.
+**Updating:** it's automatic. When a new version is out, your buddy downloads it, checks it against the release's checksums, and installs it the next time you lock your PC or step away (or right away with right-click → **Update me**). Your settings and notes are kept. Prefer to do it yourself? Switch off Settings → Him → Updates → Install updates automatically and he tells you about a new version once, with a **Download** button.
 
 ## Getting started
 
@@ -103,8 +103,8 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **Dances to your music.** Play a song in Spotify, Apple Music, YouTube or anything else and he dances on its beat, in a style that fits: a sway for ballads, a head-nod groove for hip-hop, a bounce for pop and house, disco points, a headbang for fast rock. A drop gets a big jump.
 - **Reacts to your day.** The weather, your CPU and battery, the time of day, and your birthday.
 - **A personality.** Hobbies, moods and outfits. Blinks, breathes and watches your cursor.
-- **Skins.** Default, Night, Color, Neon, Paper, or a pack you drop in the skins folder. Settings → Buddy. [Make a skin →](docs/SKINS.md)
-- **Looks.** Change his hair, glasses, outfit, extras and colours in Settings → Buddy, or switch to Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Drop a character folder or `.zip` there, or press **Import folder** / **Import .zip**. [Make a character →](docs/CHARACTERS.md)
+- **Skins.** Default, Night, Colour, Neon, Paper, or a pack you drop in the skins folder. Settings → Him → His looks. [Make a skin →](docs/SKINS.md)
+- **Looks.** Change his hair, glasses, outfit, extras and colours in Settings → Him → His looks, or switch to Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Drop a character folder or `.zip` there, or open **Add or make your own** and choose one. [Make a character →](docs/CHARACTERS.md)
 - **Keyboard, screen readers and less motion.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>J</kbd> takes you to his bubble to answer him without the mouse, screen readers are told what he says, and he can sit still if you'd rather he didn't move about.
 - **Light on your PC.** An installer of about 3 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
 
@@ -138,11 +138,11 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 |---|---|---|---|
 | Weather | Only after you set a city | [Open-Meteo](https://open-meteo.com) (the city name or coordinates) | Leave the city empty |
 | Hacker News stories | Every 20–40 minutes | [Hacker News API](https://github.com/HackerNews/API) | Panel → **News** tab |
-| Update check | About twice a day | GitHub (asks for the latest release) | Settings → App → Check for updates |
-| Update download | When there's a new version | GitHub (the release's installer and checksum file) | Settings → App → Install updates automatically |
-| Calendar link | Every 15 minutes, only if you add one | The calendar service the link is from (Outlook, Google, iCloud) | Settings → Work day → Meetings (remove the link) |
-| Sing along | Once per song, only if you switch it on | [LRCLIB](https://lrclib.net) (the song's title and artist) | Settings → Buddy → Sing along |
-| App updates | A few minutes after start, then every 6 hours | Microsoft's winget catalogue, through winget itself (the same check `winget upgrade` makes); updates download only when you click Update | Settings → App |
+| Update check | About twice a day | GitHub (asks for the latest release) | Settings → Him → Updates → Check for updates |
+| Update download | When there's a new version | GitHub (the release's installer and checksum file) | Settings → Him → Updates → Install updates automatically |
+| Calendar link | Every 15 minutes, only if you add one | The calendar service the link is from (Outlook, Google, iCloud) | Settings → Calls and meetings → Meetings (remove the link) |
+| Sing along | Once per song, only if you switch it on | [LRCLIB](https://lrclib.net) (the song's title and artist) | Settings → Him → What he does → Sing along |
+| App updates | A few minutes after start, then every 6 hours | Microsoft's winget catalogue, through winget itself (the same check `winget upgrade` makes); updates download only when you click Update | Settings → Him → Updates |
 | Video downloads | Only when you click Video or MP3 | The video site, through yt-dlp | Don't click it |
 | AI model downloads | Once, when you switch on an AI helper that needs a model you don't have | GitHub and Hugging Face (the pinned files listed in [docs/AI.md](docs/AI.md)) | Leave the AI helpers off |
 | Your own cloud model | Only if you choose a cloud API in Settings → AI | The service you chose (the text, files or messages that helper works on) | Choose Deskbud's model or a local one |
@@ -151,7 +151,7 @@ Deskbud has no account, no analytics and no tracking. Everything stays on your P
 | Tools for other apps (MCP) | Only for tools you add, when you ask for something they do | The app or service the tool belongs to (what you asked, and what he filled in for it) | Settings → AI → Tools |
 | GitHub alerts | Every 3 minutes, only if you switch them on | GitHub, through the GitHub CLI with your own sign-in (your pull requests, reviews asked of you, and the main branch of repos you work in here) | Settings → Developers |
 
-**Read on your PC only:** the first pages of new PDFs and Word files in Downloads, to catch due dates (Settings → Buddy → Catch due dates; only a reminder you say yes to is kept). With classic Outlook open, today's and tomorrow's meeting times, titles, locations and Teams links (never the body), kept in memory.
+**Read on your PC only:** the first pages of new PDFs and Word files in Downloads, to catch due dates (Settings → My day → Catch due dates; only a reminder you say yes to is kept). With classic Outlook open, today's and tomorrow's meeting times, titles, locations and Teams links (never the body), kept in memory.
 
 **Stored only on your PC**, in `%APPDATA%\com.deskbud.app\`: settings (including any calendar link you add), notes, meetings, mood, and the optional activity diary (app and site names plus time spent, never window contents). Backups of the last 7 days and the last 6 hours sit next to it in `backups\`. AI models, the phone assistant's log and its newest 20 voice notes, and a log of crashes (only where in the code, never your text) are in `%LOCALAPPDATA%\Deskbud\`; downloaded updates are in `%LOCALAPPDATA%\Deskbud-updates\`.
 

@@ -24,7 +24,7 @@ export const FEATURES: Feature[] = [
   { id: "writing", icon: "pencil", title: "Text actions", text: "Select text, press {{kbd:writing}}: rephrase it, make it polite or shorter, explain or summarise it.",
     more: "The model only sees the text you selected, when you press the keys." },
   { id: "fix_in_place", icon: "check", title: "Fix where I'm typing", text: "{{kbd:fix}} fixes the spelling and grammar of the box you're typing in.",
-    more: "While it's on, {{fix}} is taken from other apps (Outlook uses Ctrl+Alt+F to forward as an attachment). You can change it in Shortcuts." },
+    more: "While it's on, {{fix}} is taken from other apps (Outlook uses Ctrl+Alt+F to forward as an attachment). You can change it in Hotkeys." },
   { id: "autofix", icon: "zap", title: "Fix typos as I type", text: "Obvious typos, fixed as you type. No download: it uses Windows' spell checker.",
     more: "It looks at the word you just typed, in memory only. {{autofix}} switches it off and on. Deskbud's own windows and password boxes are skipped." },
   { id: "tidy", icon: "folder", title: "Tidy folders with AI", text: "When no rule fits a file, the model reads it and picks where it goes.",

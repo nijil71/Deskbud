@@ -1,5 +1,5 @@
 // His hotkeys: what each does, the keys it starts with, and the ones you chose instead
-// (Settings → Shortcuts; settings.hotkeys). Rust takes them (src-tauri/src/hotkeys.rs). Any text that
+// (Settings → Him → Hotkeys; settings.hotkeys). Rust takes them (src-tauri/src/hotkeys.rs). Any text that
 // names one writes {{id}} and goes through withKeys(), so it always says the keys you really have.
 
 export const HOTKEYS = [

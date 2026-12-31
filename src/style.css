@@ -370,7 +370,6 @@ html, body {
 .i { width: 1em; height: 1em; display: inline-block; vertical-align: -0.14em; flex: none; }
 .bubble .ie { width: 1.05em; height: 1.05em; vertical-align: -0.17em; margin: 0 .05em; }
 .bubble button .i { width: 12px; height: 12px; vertical-align: -2px; }
-.bubble .ie-dot { color: var(--t-green); width: .8em; height: .8em; vertical-align: -0.05em; }
 
 /* ---- news card in the bubble ---- */
 .nw-h { display: flex; align-items: center; gap: 5px; font-size: var(--fs-1); font-weight: 800; color: #ff6600; text-transform: uppercase; letter-spacing: .03em; margin-bottom: 3px; }
@@ -589,21 +588,18 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
 .attn-close { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ui-muted); cursor: pointer; }
 .attn-close:hover { background: var(--ui-fill-2); color: var(--ui-ink); }
 .attn-close .i { width: 13px; height: 13px; stroke-width: 2.6; }
-.attn-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-.attn-row {
-  padding: 10px 12px; border: 0;
-  border-radius: 8px; background: var(--ui-fill);
-}
-.attn-row code.perm { background: var(--ui-bg); }
+.attn-list { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0 4px; }
+.attn-row { padding: 11px 0; border-top: 1px solid color-mix(in srgb, var(--ui-ink) 13%, transparent); }
+.attn-row:first-child { padding-top: 2px; border-top: 0; }
+.attn-row:last-child { padding-bottom: 2px; }
 .attn-top { display: flex; flex-wrap: nowrap; align-items: center; gap: 5px 6px; }
 .attn-tag, .attn-st, .attn-wait { flex: none; white-space: nowrap; }
-.attn-tag { font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px; background: var(--ui-fill-2); }
-.attn-top b { font-size: 12px; font-weight: 800; min-width: 0; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.attn-st { font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--ui-ink) 18%, transparent); }
+.attn-tag { font-size: 11px; color: var(--ui-muted); }
+.attn-top b { font-size: 12.5px; font-weight: 700; min-width: 0; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attn-st { font-size: 11px; font-weight: 650; padding: 1px 7px; border-radius: 999px; }
 .attn-st.waiting { color: #9a3412; background: color-mix(in srgb, #ff4500 14%, var(--ui-bg)); }
 .attn-st.stuck { color: #854d0e; background: color-mix(in srgb, #eab308 16%, var(--ui-bg)); }
-.attn-st.finished { color: var(--t-green); background: color-mix(in srgb, var(--t-green) 14%, var(--ui-bg)); }
-.attn-wait { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 800; font-size: 11px; color: var(--ui-muted); }
+.attn-wait { margin-left: auto; font-variant-numeric: tabular-nums; font-size: 11px; color: var(--ui-muted); }
 .attn-row p { margin: 3px 0 0; font-size: 11px; font-weight: 600; color: var(--ui-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attn-row .attn-title { margin-top: 5px; font-size: 12px; font-weight: 650; color: var(--ui-ink); }
 .attn-row .ask { margin-top: 8px; font-size: 11px; font-weight: 600; }
@@ -626,7 +622,7 @@ body.stunt .shelf-tag.show, body.stunt .chips { opacity: 0; pointer-events: none
   .attn-pill, .attn-pill:hover { transform: scale(var(--mz, 1)); }
 }
 @media (prefers-color-scheme: dark) {
-  .attn-st.waiting { color: #ffa27a; } .attn-st.stuck { color: #f0c14b; } .attn-st.finished { color: #6fd394; }
+  .attn-st.waiting { color: #ffa27a; } .attn-st.stuck { color: #f0c14b; }
 }
 
 /* he's in his own window (ui/inwindow.ts): nothing of him shows here */

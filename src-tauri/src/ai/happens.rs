@@ -527,7 +527,7 @@ pub fn blocked(m: &Moment) -> Option<String> {
     let say = |t: &str| Some(t.to_string());
     match m.on.as_str() {
         "battery_low" | "battery_full" | "plugged" | "unplugged" if !win::battery().0 => say("This PC has no battery, so that never comes."),
-        "meeting" if MEETINGS.lock().unwrap().is_none() => say("I don't know your meetings yet. Connect your calendar in Settings → Work day, then ask me again."),
+        "meeting" if MEETINGS.lock().unwrap().is_none() => say("I don't know your meetings yet. Connect your calendar in Settings → Calls and meetings → Meetings, then ask me again."),
         "claude_done" | "claude_asks" if !crate::cc::hooks_installed() => say("I can't tell what Claude Code is doing yet. Connect it in Settings → Developers, then ask me again."),
         "message" | "mail" => toasts().err(),
         "file" => match folder_of(m) {

@@ -75,13 +75,12 @@ function status(r: Report, moved: number, renamed: number) {
   };
   const did = [moved && `moved ${plural(moved, "file")}`, renamed && `renamed ${renamed}`].filter(Boolean).join(", ");
   switch (r.stage) {
-    case "running": line(`Looked at ${r.looked} of ${r.total}${did ? `: ${did}` : ""}`, r.note || "Everything stays on this PC."); break;
-    case "done": line(did ? `Done: ${did}` : "Done. Nothing needed moving.", r.left.length ? `${plural(r.left.length, "file")} stayed put. Nothing was sent anywhere.` : "Everything was done on this PC; nothing was sent anywhere."); break;
+    case "running": line(`Looked at ${r.looked} of ${r.total}${did ? `: ${did}` : ""}`, r.note); break;
+    case "done": line(did ? `Done: ${did}` : "Done. Nothing needed moving.", r.left.length ? `${plural(r.left.length, "file")} stayed put.` : ""); break;
     case "stopped": line(`Stopped${did ? ` after I ${did}` : ""}`, "The files I didn't get to stay where they are."); break;
     case "undone": line("Put back", "Every file is back where it was, under its old name."); break;
   }
   head.append(txt);
-  if (r.stage === "running") head.append(btn("Stop", "small", () => emit("org:stop")));
   box.append(head);
   if (r.stage === "running") {
     const bar = el("div", "bar");
@@ -151,7 +150,7 @@ function btn(text: string, cls: string, fn: () => void) {
 }
 
 function drawFoot(r: Report, changed: number) {
-  const list: HTMLElement[] = [el("span", "grow", r.stage === "running" ? "Nothing is deleted. You can undo it all." : r.stage === "undone" ? "" : "Nothing was deleted.")];
+  const list: HTMLElement[] = [el("span", "grow", r.stage === "running" ? "Nothing is deleted. You can undo it all." : r.stage === "undone" || !changed ? "" : "Nothing was deleted.")];
   if (r.stage === "running") list.push(btn("Stop", "", () => emit("org:stop")), btn("Hide", "primary", () => emit("org:close")));
   else {
     if (r.stage !== "undone" && changed) list.push(btn("Undo all", "", () => {

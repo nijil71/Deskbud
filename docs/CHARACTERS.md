@@ -1,15 +1,15 @@
 # Character packs
 
-Deskbud can wear a custom character instead of the built-in buddy. Settings → Buddy also includes six built-in ink characters: Ronin, Kaito, Sora, Nyx, Vesper and Sumi. Those six ride the same live rig as Default, so head turns, hair springs, blinking, eye tracking, expressions, hats and props still work. Walking, drag and drop, the right-click menu, speech bubbles, notifications and tools stay the same.
+Deskbud can wear a custom character instead of the built-in buddy. Settings → Him → His looks also includes six built-in ink characters: Ronin, Kaito, Sora, Nyx, Vesper and Sumi. Those six ride the same live rig as Default, so head turns, hair springs, blinking, eye tracking, expressions, hats and props still work. Walking, drag and drop, the right-click menu, speech bubbles, notifications and tools stay the same.
 
 Skins and the in-app customizer still apply to the **Default** buddy. Imported packs still use their own sprite drawings. See [SKINS.md](SKINS.md).
 
 ## Import a pack
 
-Settings → Buddy:
+Settings → Him → His looks:
 
 1. Drop a character **folder** or **`.zip`** on the import box, or
-2. Press **Import folder** or **Import .zip**
+2. Open **Add or make your own**, then press **Choose a folder** or **Choose a .zip**
 
 A skin `.json` dropped there is imported as a skin. The new character is selected right away. **Open folder** is there if you want to look at the installed packs.
 
@@ -60,4 +60,4 @@ Installed packs live in `%APPDATA%\com.deskbud.app\characters\`.
 
 ## Share a pack
 
-Zip the folder. The other person drops the zip on Settings → Buddy. Nothing is uploaded.
+Zip the folder. The other person drops the zip on Settings → Him → His looks. Nothing is uploaded.

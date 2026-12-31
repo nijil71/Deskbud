@@ -28,12 +28,13 @@ import { summarizeWeek, weeksWithData, weekStart, weekDays, addDays, timesheet, 
 import { comicSvg, comicPng } from "../comic/comic";
 import { icon } from "../shared/icons";
 import { BREAK_EVERY } from "../buddy/breaks";
+import { askTwice } from "../shared/sure";
 import { MENU_LINES, MENU_WATCH, menuShows, type MenuWatchId } from "../shared/menu";
 import type { Preview } from "./preview";
 import { mountHim } from "./him";
 import type { FocusState } from "../services/focus";
 import { NOISE_KINDS, type NoiseKind } from "../services/noise";
-import { linkName, type CalState } from "../services/calendar";
+import { joinMeeting, linkName, type CalState } from "../services/calendar";
 import { HELP, searchHelp } from "../shared/help";
 import { launchIcon, launchNote, launchRows, picturedBy, isSum, type App, type LaunchRow } from "../shared/launch";
 import { abbrProblem, hiddenShortcuts } from "../services/snippets";
@@ -191,7 +192,7 @@ tabsEl.addEventListener("keydown", (e) => {
 });
 
 /** where links that predate a tab's move land now (the tray, his menu, tips and the tour still say "reminders") */
-const MOVED: Record<string, string> = { reminders: "settings:day", "settings:menu": "settings:keys" };
+const MOVED: Record<string, string> = { reminders: "settings:breaks" };
 
 /** Copy, and say so only once it's really on the clipboard (another app can be holding it). */
 const copyText = (text: string, said = "Copied", btn?: HTMLElement | null) =>
@@ -204,6 +205,8 @@ function show(route: string) {
   if (route === "day" || route === "week" || route === "agents") { dayMode = route; dayIdx = weekIdx = 0; route = "day"; }
   const [tab, at] = route.split(":");
   if (tab === "settings") settingsAt = at ?? "";
+  const folded = PLACES[settingsAt]?.[1];
+  if (folded) openFolds.add(folded);
   if (current !== "settings") backTo = current;
   current = TABS.some((t) => t[0] === tab) ? tab as Tab : "focus";
   cleanup.forEach((f) => f()); cleanup = [];
@@ -304,8 +307,8 @@ async function focus() {
 
 // ------------------------------------------------------------------ Work day (a Settings section): breaks, calendar, brief
 
-const BREAKS: [keyof Settings["reminders"], string, string][] = [
-  ["water", "droplet", "Drink water"], ["stretch", "stretch", "Stand & stretch"], ["eyes", "eye", "Eye break (20-20-20)"], ["posture", "chair", "Posture check"],
+const BREAKS: [keyof Settings["reminders"], string][] = [
+  ["water", "Drink water"], ["stretch", "Stand & stretch"], ["eyes", "Eye break (20-20-20)"], ["posture", "Posture check"],
 ];
 
 /** the usual questions on forms; ai/forms.rs knows other ways to say them */
@@ -332,10 +335,12 @@ async function bindDetails() {
   };
   const keep = async () => {
     const all = [...box.querySelectorAll<HTMLElement>("[data-name]")].map((e) => [e.dataset.name!, e.querySelector("input")!.value.trim()]).filter((x) => x[1]);
-    try { await invoke("my_details_keep", { list: all }); toast("Saved on this PC"); } catch (e) { toast(String(e)); }
+    try { await invoke("my_details_keep", { list: all }); said(); toast("Saved on this PC"); } catch (e) { toast(String(e)); }
   };
   for (const [n, type] of DETAILS) line(n, list.find((x) => x[0] === n)?.[1] ?? "", type, false);
   for (const [n, v] of list) if (!DETAILS.some((x) => x[0] === n)) line(n, v, "text", true);
+  const said = () => { const n = [...box.querySelectorAll("input")].filter((i) => i.value.trim()).length; $("#mydet summary small").textContent = n ? `${n} saved` : "Nothing saved yet"; };
+  said();
   const add = () => {
     const k = $<HTMLInputElement>("#mdk"), n = k.value.trim();
     if (!n) { k.focus(); return; }
@@ -346,63 +351,12 @@ async function bindDetails() {
   $("#mdadd").onclick = add;
   $<HTMLInputElement>("#mdk").onkeydown = (e) => { if (e.key === "Enter") add(); };
 }
-function workdayHtml() {
-  const R = S.reminders;
-
-  return `
-    <section class="card">
-      <h3>Breaks</h3>
-      <div class="setting">
-        <span class="ico">${icon("clock")}</span><span class="grow">How often</span>
-        <select id="brevery" aria-label="How often he takes a break">${BREAK_EVERY.map((o) => `<option value="${o}" ${S.breakEvery === o ? "selected" : ""}>every ${o} min</option>`).join("")}</select>
-      </div>
-      ${BREAKS.map(([k, ic, label]) => `
-        <div class="setting">
-          <span class="ico">${icon(ic)}</span><span class="grow">${label}</span>
-          <button class="mini" data-test="${k}" title="See it" aria-label="See him do it: ${label.toLowerCase()}">${icon("play")}</button>
-          <label class="switch"><input type="checkbox" data-on="${k}" ${R[k].on ? "checked" : ""}><i></i></label>
-        </div>`).join("")}
-      <p class="muted">He does it himself, in one go, without a sound or a question: join in or carry on. Only while you're at the desk, never in calls or focus rounds, and always at a natural pause, like when you stop typing.</p>
-    </section>
-    <section class="card" id="calcard">
-      <h3>Meetings</h3>
-      <div class="setting"><span class="grow">Classic Outlook on this PC${hint("Reads today's meetings while Outlook is open.", "Times, titles and Teams links. Nothing leaves your PC, and I never open Outlook myself.")}</span><label class="switch"><input type="checkbox" id="cout" ${S.calendar.outlook ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">Calendar links<small>New Outlook, Google or iCloud: paste a published .ics link. <a href="#" id="calhow">How do I get one?</a></small></span></div>
-      <div class="row gap"><input id="curl" class="grow" placeholder="https://… .ics"><button class="btn" id="cadd">Add</button></div>
-      <p class="muted hidden" id="chow">
-        <b>New Outlook or Outlook on the web:</b> Settings → Calendar → Shared calendars → Publish a calendar → pick your calendar and "Can view all details" → Publish → copy the ICS link.<br>
-        <b>Google Calendar:</b> Settings → your calendar → Integrate calendar → "Secret address in iCal format".<br>
-        <b>iCloud:</b> Calendar → share icon next to the calendar → Public Calendar → copy the link.<br>
-        Keep the link private: anyone with it can see your calendar. It's stored only on this PC. Some companies switch publishing off; then classic Outlook is the way.
-      </p>
-      <ul class="list" id="csrc"></ul>
-      <ul class="list" id="ctoday"><li class="empty">Looking at your calendar…</li></ul>
-      <h4 class="sub-h">Add one by hand</h4>
-      <div class="row gap">
-        <input type="time" id="mt" aria-label="Meeting time" value="${nextHalfHour()}">
-        <input type="text" id="mn" aria-label="Meeting name" placeholder="Standup, 1:1, demo…" class="grow">
-        <button class="btn" id="madd">Add</button>
-      </div>
-      <ul class="list" id="ml"></ul>
-      <p class="muted">He tells you 5 min and 1 min before each meeting, with a <b>Join</b> button for Teams, Zoom, Meet and Webex links. Declined, cancelled and "free" ones are skipped.</p>
-    </section>
-    <section class="card">
-      <h3>Your place</h3>
-      <div class="setting"><span class="grow">Hold my place when I'm pulled away${hint("After a call or a break: where you were, and a button back.", "Window titles only, kept in memory: no pictures, nothing you type. Chats, mail, private windows, remote desktops and the words you ignore in My day are left out. While you're away, the window's name and your line are saved on this PC.")}</span><label class="switch"><input type="checkbox" id="plc" ${S.place ? "checked" : ""}><i></i></label></div>
-    </section>
-    <section class="card">
-      <h3>Start-of-day brief</h3>
-      <div class="setting"><span class="grow">Brief me when my day starts${hint("One bubble: meetings, free time, GitHub and unpushed work, weather.")}</span><label class="switch"><input type="checkbox" id="brf" ${S.brief ? "checked" : ""}><i></i></label></div>
-      <div class="setting"><span class="grow">End it with a fun fact${hint("From Wikipedia's \"Did you know\". They come with the app, so nothing is fetched.")}</span><label class="switch"><input type="checkbox" id="brff" ${S.briefFact ? "checked" : ""}><i></i></label></div>
-    </section>`;
-}
-
 /** the meetings you added by hand (today's and later) */
 function drawMeetings() {
   const el = document.getElementById("ml");
   if (!el) return;
   const meetings = S.meetings.filter((m) => m.date >= today()).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
-  el.innerHTML = meetings.map((m) => `<li><b>${m.time}</b><span class="grow">${esc(m.title)}</span><small>${m.date === today() ? "today" : m.date}</small><button class="mini" data-mdel="${m.id}" title="Remove">${icon("x")}</button></li>`).join("");
+  el.innerHTML = meetings.map((m) => `<li><b>${hm(+new Date(`${m.date}T${m.time}`))}</b><span class="grow">${esc(m.title)}</span><small>${m.date === today() ? "Today" : shortDate(m.date)}</small><button class="mini" data-mdel="${m.id}" title="Remove">${icon("x")}</button></li>`).join("");
   el.querySelectorAll<HTMLElement>("[data-mdel]").forEach((b) => (b.onclick = async () => {
     const li = b.closest("li");
     if (li) await collapseAway(li);
@@ -411,6 +365,9 @@ function drawMeetings() {
     drawMeetings();
   }));
 }
+
+/** a clock time, the way this PC writes them */
+const hm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 function bindWorkday() {
   const R = S.reminders;
@@ -440,7 +397,6 @@ function bindWorkday() {
 /** The Calendar card: sources (Outlook, links) with how each is doing, and today's meetings. */
 function bindCalendar() {
   const C = S.calendar;
-  const hm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   const count = (n: number) => `${n} meeting${n === 1 ? "" : "s"} today and tomorrow`;
   const render = (st: CalState | null) => {
     const src = $("#csrc"), list = $("#ctoday");
@@ -467,15 +423,16 @@ function bindCalendar() {
     const from = d.getTime(), to = from + 86_400_000;
     const todays = (st?.events ?? []).filter((e) => !e.allDay && e.start < to && e.end > from);
     list.innerHTML = !st ? `<li class="empty">Looking at your calendar…</li>`
-      : todays.length ? todays.map((e) => `<li class="${e.end < Date.now() ? "past" : ""}"><b>${hm(e.start)}</b><span class="grow">${esc(e.title)}${e.busy ? "" : " <small>free</small>"}</span>${e.url ? `<small>${icon("link")} Join link</small>` : ""}</li>`).join("")
+      : todays.length ? todays.map((e) => `<li class="${e.end < Date.now() ? "past" : ""}"><b>${hm(e.start)}</b><span class="grow">${esc(e.title)}${e.busy ? "" : " <small>free</small>"}</span>${e.url && e.end > Date.now() ? `<button class="btn" data-join="${esc(e.url)}">Join</button>` : ""}</li>`).join("")
       : `<li class="empty">No meetings today.</li>`;
+    list.querySelectorAll<HTMLElement>("[data-join]").forEach((b) => (b.onclick = () => void joinMeeting(b.dataset.join!).catch(() => false).then((ok) => { if (!ok) toast("Couldn't open the meeting link"); })));
   };
   render(null);
   listen<CalState>("calendar-state", (e) => render(e.payload)).then((u) => cleanup.push(u));
   emit("calendar-query");
   $<HTMLInputElement>("#cout").onchange = (e) => { C.outlook = (e.target as HTMLInputElement).checked; void save(); render(null); };
   $("#calhow").onclick = (e) => { e.preventDefault(); $("#chow").classList.toggle("hidden"); };
-    const add = async () => {
+  const add = async () => {
     const i = $<HTMLInputElement>("#curl"), v = i.value.trim();
     if (!v) { shake(i); return; }
     if (!/^(https|webcal):\/\//i.test(v)) { shake(i); i.dispatchEvent(new Event("blur")); return; }
@@ -598,7 +555,7 @@ async function notes() {
 async function clipboard() {
   let q = "";
   const row = (t: string, i: number, pinned: boolean) => `
-      <li class="clip${pinned ? " pinned" : ""}" data-i="${i}" tabindex="0" title="Click to copy">
+      <li class="clip" data-i="${i}" tabindex="0" title="Click to copy">
         <pre>${esc(t.length > 400 ? t.slice(0, 400) + "…" : t)}</pre>
         <button class="mini" data-copy title="Copy">${copySwap()}</button>
         <button class="mini pin" data-pin="${i}" title="${pinned ? "Unpin" : "Pin: keep it, even after a restart"}" aria-pressed="${pinned}">${icon("star")}</button>
@@ -610,7 +567,7 @@ async function clipboard() {
     const has = (t: string) => t.toLowerCase().includes(q.toLowerCase());
     const p = pins.filter(has), f = items.filter((t) => has(t) && !pins.includes(t));
     const all = [...p, ...f];
-    $("#cl").innerHTML = (p.length ? `<li class="clip-h">${icon("star")} Pinned</li>` + p.map((t, i) => row(t, i, true)).join("") + (f.length ? `<li class="clip-h">Recent</li>` : "") : "")
+    $("#cl").innerHTML = (p.length ? `<li class="clip-h">Pinned</li>` + p.map((t, i) => row(t, i, true)).join("") + (f.length ? `<li class="clip-h">Recent</li>` : "") : "")
       + (f.length ? f.map((t, i) => row(t, p.length + i, false)).join("")
         : p.length ? "" : `<li class="empty">${items.length ? "Nothing matches." : "Copy some text and it'll show up here (last 30, kept in memory only). Star one to keep it."}</li>`);
     const clips = $$("#cl .clip");
@@ -651,9 +608,9 @@ async function clipboard() {
     });
   };
   view.innerHTML = `
-    <div class="row gap"><input id="cq" class="grow" placeholder="Search clipboard history…"><button class="btn" id="cc" title="Hold to clear recent copies; pinned clips stay">Clear recent</button></div>
+    <div class="row gap"><input id="cq" class="grow" placeholder="Search what you copied"><button class="btn" id="cc" title="Hold to clear recent copies; pinned clips stay">Clear recent</button></div>
     <ul class="list clips" id="cl"></ul>
-    <div class="setting"><span class="grow">${keyCaps(keysOf("paste"))} pastes as plain text<small>Without fonts, colours or links. <a href="#" data-go="settings:keys">Change the keys</a></small></span><label class="switch"><input type="checkbox" id="pp" ${S.plainPaste ? "checked" : ""}><i></i></label></div>
+    <div class="setting"><span class="grow">${keyCaps(keysOf("paste"))} pastes as plain text<small>Without fonts, colours or links. <a href="#" data-go="settings:hotkeys">Change the keys</a></small></span><label class="switch"><input type="checkbox" id="pp" ${S.plainPaste ? "checked" : ""}><i></i></label></div>
     <div class="setting"><span class="grow">Smart clipboard${hint("When you copy a token, a timestamp or a colour, I say what it is.", "It all happens on this PC, and a token itself is never shown or stored. Click a note away twice and that kind stops.")}</span><label class="switch"><input type="checkbox" id="scl" ${S.smartClip ? "checked" : ""}><i></i></label></div>`;
   $<HTMLInputElement>("#pp").onchange = (e) => { S.plainPaste = (e.target as HTMLInputElement).checked; save(); };
   $<HTMLInputElement>("#scl").onchange = (e) => { S.smartClip = (e.target as HTMLInputElement).checked; save(); };
@@ -762,12 +719,10 @@ async function automations() {
       el<HTMLInputElement>("[data-on]").onchange = (e) => void invoke("auto_set", { id: a.id, on: (e.target as HTMLInputElement).checked });
       el("[data-try]").onclick = () => invoke("auto_try", { id: a.id }).then(() => toast("Trying it…"), (e) => toast(String(e)));
       el("[data-edit]").onclick = () => { fill(a.said); editing = a; go.textContent = "Update"; };
-      el("[data-del]").onclick = (e) => {
-        const b = e.currentTarget as HTMLElement;
-        if (!b.dataset.sure) { b.dataset.sure = "1"; b.classList.add("sure"); b.textContent = "Delete?"; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.classList.remove("sure"); b.innerHTML = icon("trash"); } }, 3000); return; }
+      askTwice(el("[data-del]"), "Delete?", () => {
         void invoke("auto_delete", { id: a.id });
         if (editing?.id === a.id) reset();
-      };
+      });
     });
   };
   listen("auto:changed", () => draw()).then((u) => cleanup.push(u));
@@ -791,7 +746,7 @@ let phoneRedrawText: (() => void) | null = null;
 let phoneDrawFiles: (() => void) | null = null;
 let phoneTake: ((paths: string[]) => void) | null = null;
 let phoneDragging: ((on: boolean) => void) | null = null;
-/** set while Settings → Buddy is open: import a dropped pack path */
+/** set while Settings is open: import a dropped pack path */
 let packTake: ((paths: string[]) => void) | null = null;
 let packDragging: ((on: boolean) => void) | null = null;
 
@@ -859,9 +814,8 @@ async function phone() {
   if (!t.linked) {
     view.innerHTML = `
       <section class="card ph-empty">
-        <div class="ph-hero">${icon("phone")}</div>
         <h3>Send things to your phone</h3>
-        <p class="muted">Text, links, photos and files go from this PC to your phone through a Telegram bot of your own, with no server in between. Whatever you send the bot comes back here. Setting it up takes about a minute.</p>
+        <p class="muted">Text, links, photos and files, both ways, through a Telegram bot of your own. Setting it up takes about a minute.</p>
         <button class="btn primary" id="phgo">Set up in Settings</button>
       </section>`;
     $("#phgo").onclick = () => openTelegramSettings();
@@ -1051,7 +1005,7 @@ async function phone() {
   });
 }
 
-/** Settings, scrolled to "Alerts on my phone". */
+/** Settings → Phone. */
 function openTelegramSettings() { show("settings:phone"); }
 
 // ------------------------------------------------------------------ My day: Day, Week and Agents
@@ -1132,7 +1086,7 @@ const barsHtml = (d: DayLog, all: boolean) => {
 };
 async function day() {
   // the tab you came from doesn't stay under "My day" while he writes the numbers out
-  if (!$(".day-nav")) view.innerHTML = "";
+  if (!$(".day-nav:not(.news-nav)")) view.innerHTML = "";
   // ask the buddy window to write out the latest numbers first (it owns the diary)
   const [H, usesAgents] = await Promise.all([flushDiary().then(loadHistory), loadAgents(isPreview())]);
   if (current !== "day") return; // switched tabs while loading
@@ -1153,9 +1107,8 @@ async function day() {
   if (!days.length) {
     view.innerHTML = dayBar(dayMode === "week" ? "This week" : "Today", agents) + `
       <section class="card empty-day">
-        <div class="ph-hero">${icon("comic")}</div>
         <h3>${!A.on ? "The diary is off" : dayMode === "week" ? "Your week starts here" : "Your day starts here"}</h3>
-        <p class="muted">${A.on ? "Work for a bit and he starts sketching: where your time went, your day as a comic, and standup notes for tomorrow." : "Turn it on and he keeps track of where your time goes, draws your day as a comic and writes your standup notes."} It stays on this PC.</p>
+        <p class="muted">${!A.on ? "Turn it on to see where your time goes, your day as a comic and standup notes." : dayMode === "week" ? "Work for a bit, and you'll see your hours each day and what you worked on." : "Work for a bit, and you'll see where your time went, your day as a comic and standup notes."} It stays on this PC.</p>
         ${A.on ? "" : `<button class="btn primary" id="aturn">Turn on</button>`}
       </section>`;
     bindDayBar(agents);
@@ -1311,7 +1264,7 @@ function appRows(d: DayLog): [string, number, string][] {
   });
 }
 
-/** My day's last line: where the diary is, and forgetting this day. The rest is in Settings → App. */
+/** My day's last line: where the diary is, and forgetting this day. The rest is in Settings → My day. */
 function privacyLine(A: Settings["activity"], dayKey: string) {
   return `
     <div class="day-foot">
@@ -1339,7 +1292,7 @@ function bindPrivacy(dayKey?: string) {
   const t = document.getElementById("aturn");
   if (t) t.onclick = () => { S.activity.on = true; save(); toast("Diary on"); day(); };
   const g = document.getElementById("aset");
-  if (g) g.onclick = () => show("settings:app");
+  if (g) g.onclick = () => show("settings:diary");
 }
 
 // ------------------------------------------------------------------ News (Hacker News)
@@ -1355,8 +1308,9 @@ function news() {
   const FEEDS: [Feed, string][] = [["top", "Top"], ["best", "Best"], ["new", "New"], ["show", "Show"], ["ask", "Ask"]];
   const open = (u: string) => invoke("shell_open", { target: u }).catch(() => toast("Couldn't open that"));
   view.innerHTML = `
-    <div class="news-bar">
-      <span class="seg">${FEEDS.map(([f, l]) => `<button class="segb ${N.feed === f ? "on" : ""}" data-feed="${f}">${l}</button>`).join("")}</span>
+    <div class="day-nav news-nav">
+      <h2>Hacker News</h2><span class="grow"></span>
+      <div class="seg" role="group" aria-label="Which stories">${FEEDS.map(([f, l]) => `<button class="segb ${N.feed === f ? "on" : ""}" data-feed="${f}" aria-pressed="${N.feed === f}">${l}</button>`).join("")}</div>
       <button class="mini" id="nrf" title="Refresh">${icon("refresh")}</button>
     </div>
     <ol class="stories" id="stories" aria-busy="true" aria-label="Hacker News stories">${newsSkeleton()}</ol>
@@ -1368,10 +1322,10 @@ function news() {
     let items: Story[] = [];
     try { items = await fetchNews(S.news.feed, 30, fresh); } catch { /* offline */ }
     list.removeAttribute("aria-busy");
-    if (!items.length) { list.innerHTML = `<li class="muted">Couldn't reach Hacker News. Check your connection and hit refresh.</li>`; return; }
+    if (!items.length) { list.innerHTML = `<li class="muted">Couldn't reach Hacker News. Are you online?<br><button type="button" class="btn" id="nagain">Try again</button></li>`; $("#nagain").onclick = () => void load(true); return; }
     list.innerHTML = items.map((st, i) => {
       const kw = matches(st.title, S.news.keywords);
-      return `<li class="story ${kw ? "hot" : ""}" tabindex="0" role="link" data-u="${esc(st.url)}" aria-label="${esc(st.title)}">
+      return `<li class="story" tabindex="0" role="link" data-u="${esc(st.url)}" aria-label="${esc(st.title)}">
         <span class="rank">${i + 1}</span>
         <div class="grow">
           <span class="story-title">${esc(st.title)}</span>${st.domain ? ` <small class="dom">${esc(st.domain)}</small>` : ""}
@@ -1397,11 +1351,11 @@ function news() {
   };
   $$("[data-feed]").forEach((b) => (b.onclick = () => {
     S.news.feed = b.dataset.feed as Feed; save();
-    $$("[data-feed]").forEach((x) => x.classList.toggle("on", x === b));
+    $$("[data-feed]").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
     load();
   }));
   $("#nrf").onclick = () => load(true);
-  $("#nset").onclick = (e) => { e.preventDefault(); show("settings:buddy"); };
+  $("#nset").onclick = (e) => { e.preventDefault(); show("settings:news"); };
   load();
 }
 
@@ -1537,6 +1491,16 @@ const row = (label: string, h: string, control: string, cls = "", id = "") => `<
 const subs = (id: string, on: boolean, html: string) => `<div class="subs ${on ? "" : "off"}" id="${id}">${html}</div>`;
 const reveal = (id: string, on: boolean) => document.getElementById(id)?.classList.toggle("off", !on);
 
+/** something most people never open: one line until you do. What you opened stays open. */
+const openFolds = new Set<string>();
+const fold = (id: string, title: string, note: string, body: string, found = false, cls = "") =>
+  `<details class="fold ${cls}" id="${id}"${found ? " data-found" : ""}${found || openFolds.has(id) ? " open" : ""}><summary><h3>${title}</h3><small>${note}</small>${icon("chevR")}</summary><div class="fold-in">${body}</div></details>`;
+view.addEventListener("click", (e) => {
+  const d = (e.target as HTMLElement).closest(".fold > summary")?.parentElement as HTMLDetailsElement | null;
+  if (!d || "found" in d.dataset) return; // (a search opened it, not you)
+  if (d.open) openFolds.delete(d.id); else openFolds.add(d.id);
+});
+
 // "More" / "Less" on every hint, wherever it is
 view.addEventListener("click", (e) => {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>(".more-b");
@@ -1549,35 +1513,39 @@ view.addEventListener("click", (e) => {
 });
 
 /** the helpers a Settings group added from elsewhere draws with */
-const GH = { row, hint, sw, subs, esc, icon, toast };
+const GH = { row, hint, sw, subs, fold, esc, icon, toast };
 /** Settings groups added from other parts of the app: each draws its cards, then wires them up
  *  (what `bind` returns runs when Settings closes). They sit after Phone. */
 interface ExtraGroup { id: string; label: string; icon: string; about: string; html: (h: typeof GH) => string; bind: (view: HTMLElement, h: typeof GH) => (() => void) | void }
 const EXTRA_GROUPS: ExtraGroup[] = [];
 EXTRA_GROUPS.push(...Object.values(import.meta.glob<{ group?: ExtraGroup }>("../ai/*.panel.ts", { eager: true })).flatMap((m) => (m.group ? [m.group] : [])));
 
-/** the sections, in the list's order: id, name, icon, and what's in it */
-const SGROUPS: [string, string, string, string][] = [
-  ["basics", "Basics", "gear", "The few things most people change."],
-  ["buddy", "Buddy", "faceSmile", "How he looks, and what he gets up to."],
-  ["day", "Work day", "briefcase", "Breaks, meetings and your morning brief."],
-  ["focus", "Focus", "headphones", "Fewer distractions while a round runs."],
-  ["calls", "Calls", "volume", "Staying Available, and calmer calls."],
-  ["keys", "Shortcuts", "keyboard", "Hotkeys, and short codes that become text."],
-  ["phone", "Phone", "phone", "Alerts and files, through a Telegram bot of your own."],
-  ...EXTRA_GROUPS.map((g): [string, string, string, string] => [g.id, g.label, g.icon, g.about]),
-  ["dev", "Developers", "terminal", "Claude Code, GitHub and your own scripts."],
-  ["app", "App", "monitor", "Privacy, updates and quitting."],
+/** the sections, in the list's order: id and name */
+const SGROUPS: [string, string][] = [
+  ["him", "Him"],
+  ["day", "My day"],
+  ["calls", "Calls and meetings"],
+  ["phone", "Phone"],
+  ...EXTRA_GROUPS.map((g): [string, string] => [g.id, g.label]),
+  ["dev", "Developers"],
 ];
-/** the Settings section to open ("settings:phone"); without one, the section you were last in */
+/** what's folded away in a section can be opened by name ("settings:hotkeys"): its section, and its fold.
+ *  (The names sections had before still work: links to them are in older notes and in the tray.) */
+const PLACES: Record<string, [string, string?]> = {
+  basics: ["him"], looks: ["him", "f-looks"], does: ["him", "f-does"], news: ["him", "f-news"], hotkeys: ["him", "f-keys"], menu: ["him", "f-menu"], updates: ["him", "f-app"],
+  breaks: ["day", "f-breaks"], focus: ["day", "f-focus"], diary: ["day", "f-diary"], text: ["day", "f-text"], details: ["day", "mydet"],
+  calendar: ["calls", "f-cal"], codex: ["dev", "f-codex"], git: ["dev", "f-git"], scripts: ["dev", "f-scripts"],
+  buddy: ["him", "f-looks"], keys: ["him", "f-keys"], app: ["him", "f-app"],
+};
+/** the Settings section or fold to open ("settings:phone"); without one, the section you were last in */
 let settingsAt = "";
-let sectionNow = "basics";
-/** the buddy trying on what you pick (Settings → Buddy) */
+let sectionNow = "him";
+/** the buddy trying on what you pick (Settings → Him → His looks) */
 let preview: Preview | null = null;
 
 async function settings() {
   const K = S.keep, N = S.news, A = S.activity;
-  const days = ["S", "M", "T", "W", "T", "F", "S"];
+  const R = S.reminders, days = ["S", "M", "T", "W", "T", "F", "S"];
   const tm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
   let auto = false;
   try { auto = await autoIs(); } catch { /* dev mode */ }
@@ -1599,9 +1567,8 @@ async function settings() {
   const mem = await loadMemory();
   if (current !== "settings") return; // switched tabs while loading
   const mv = mem.mood.v, me = mem.mood.e;
-  const [mIc, mTxt] = me < 0.3 ? ["faceSleep", "Sleepy"] : mv > 0.7 ? ["faceHappy", "Delighted"] : mv > 0.35 ? ["faceSmile", "Happy"] : mv > 0.05 ? ["faceCalm", "Content"] : mv > -0.25 ? ["faceMeh", "A bit bored"] : ["faceSad", "Missing you"];
-  const moodLabel = `${icon(mIc)} ${mTxt}`;
-  const lunch = mem.lunchMin == null ? "still learning" : `${String(Math.floor(mem.lunchMin / 60)).padStart(2, "0")}:${String(mem.lunchMin % 60).padStart(2, "0")}`;
+  const mood = me < 0.3 ? "sleepy" : mv > 0.7 ? "delighted" : mv > 0.35 ? "happy" : mv > 0.05 ? "content" : mv > -0.25 ? "a bit bored" : "missing you";
+  const together = Math.max(1, mem.daysTogether);
   const mutedN = Object.keys(mem.muted).length;
   const bday = S.birthday && /^\d{2}-\d{2}$/.test(S.birthday) ? `${new Date().getFullYear()}-${S.birthday}` : "";
   const group = (g: string, body: string) => {
@@ -1620,56 +1587,29 @@ async function settings() {
     <div class="sbody" tabindex="-1">
     <p class="muted sq-none" hidden>Nothing matches. Try a shorter word, or look in Help.</p>
 
-    ${group("basics", `
+    ${group("him", `
     <section class="card">
       ${row("How much he speaks up", hint("Meetings, and anything waiting for your answer, always get through.", "A lot: up to 5 things an hour, and he wanders and climbs your windows. Now and then: at most 2, and he stays on the taskbar. Hardly ever: quiet. He sits still, with no small talk, offers or break reminders."),
         `<span class="seg" role="radiogroup" aria-label="How much he speaks up">${([["chill", "A lot"], ["work", "Now and then"], ["quiet", "Hardly ever"]] as const).map(([m, l]) => `<button class="segb ${S.mode === m ? "on" : ""}" data-mode="${m}" role="radio" aria-checked="${S.mode === m}">${l}</button>`).join("")}</span>`)}
-      ${row("My work hours", hint("His day, your reminders and keep-alive follow these."),
-        `<span class="row gap"><input type="time" id="ks" aria-label="Work hours start" value="${tm(K.startMin)}"> – <input type="time" id="kn" aria-label="Work hours end" value="${tm(K.endMin)}"></span>`)}
       ${row("Start with Windows", "", sw("as", auto))}
       ${row("Hide from screen sharing", hint("Calls, recordings and screenshots won't see him. You still will.", "Turn this off to record or screenshot him."), sw("hcap", S.hideFromCapture))}
       ${row("Colours", hint("For his bubbles, his menu and this window."),
         `<span class="seg pick-c" role="radiogroup" aria-label="Colours">${([["light", "Light"], ["windows", "Match Windows"]] as const).map(([v, l]) => `<button type="button" class="segb${S.colours === v ? " on" : ""}" data-col-set="${v}" role="radio" aria-checked="${S.colours === v}">${l}</button>`).join("")}</span>`)}
       ${row("Hide during fullscreen & presentations", "", sw("hf", S.hideFullscreen))}
     </section>
-    <section class="card" id="mydet">
-      <h3>My details</h3>
-      <p class="muted">For filling in forms: select or drop a PDF form and say “fill this in”. He shows you every answer first. Kept encrypted on this PC. He only puts them in the copy he makes for you.</p>
-      <div id="mdl"></div>
-      <div class="row gap"><input id="mdk" placeholder="Something else, like Member number" aria-label="Name of a new detail" maxlength="60" style="flex:1"><button class="btn" id="mdadd">Add</button></div>
-    </section>`)}
-
-    ${group("buddy", `
-    <section class="card look-card">
+    <section class="card folds">
+      ${fold("f-looks", "His looks", "Character, skin, colours and size", `
+      <div class="look-card">
       <div class="try-on" id="tryon" aria-hidden="true"><i class="try-bar"></i></div>
       <div class="look-opts">
-        <h3>Appearance</h3>
         <h4 class="look-subhead">Character</h4>
         <div class="looks" id="chars">
           ${allCharacters().map((c) => (c.id === BUILTIN_CHARACTER ? { ...c, thumb: defaultFigure() } : c)).map((c) => `<button class="look ${S.character === c.id ? "on" : ""}" data-char="${esc(c.id)}" aria-pressed="${S.character === c.id}">${c.thumb ? `<img class="char-thumb" alt="" src="${charThumbSrc(c.thumb)}">` : ""}<span>${esc(c.name)}</span></button>`).join("")}
-        </div>
-        <div class="pack-drop drop-wrap" id="ch-drop">
-          <span>${icon("upload")} Drop a folder, .zip, or skin .json</span>
-          <div class="skin-acts">
-            <button type="button" class="btn" id="ch-folder">Import folder</button>
-            <button type="button" class="btn" id="ch-zip">Import .zip</button>
-            <button type="button" class="btn subtle" id="ch-open">Open folder</button>
-          </div>
-          <p class="muted" id="ch-msg" hidden></p>
-        </div>
-        <div class="skin-acts">
-          <button type="button" class="btn" id="ch-reload">Reload</button>
-          <button type="button" class="btn" id="ch-tmpl">Create starter character</button>
         </div>
         <div id="builtin-look" ${S.character !== BUILTIN_CHARACTER ? "hidden" : ""}>
         <h4 class="look-subhead">Skin</h4>
         <div class="looks" id="skins">
           ${allSkins().map((s) => `<button class="look ${S.skin === s.id ? "on" : ""}" data-skin="${esc(s.id)}" aria-pressed="${S.skin === s.id}" title="${esc(s.author ? `${s.name} · ${s.author}` : s.name)}"><i style="background:${s.palette.skin};border-color:${s.palette.ink}"><b style="background:${s.palette.hair}"></b></i>${esc(s.name)}</button>`).join("")}
-        </div>
-        <div class="skin-acts">
-          <button type="button" class="btn" id="sk-open">Open skins folder</button>
-          <button type="button" class="btn" id="sk-reload">Reload</button>
-          <button type="button" class="btn" id="sk-tmpl">Create starter template</button>
         </div>
         ${row("Hairstyle", "", `<select id="lk-hair" aria-label="Hairstyle">${HAIR_STYLES.map((v) => `<option value="${v}" ${S.look.hair === v ? "selected" : ""}>${HAIR_LABELS[v]}</option>`).join("")}</select>`)}
         ${row("Glasses", "", `<select id="lk-glass" aria-label="Glasses">${GLASSES_STYLES.map((v) => `<option value="${v}" ${S.look.glasses === v ? "selected" : ""}>${GLASSES_LABELS[v]}</option>`).join("")}</select>`)}
@@ -1687,130 +1627,156 @@ async function settings() {
         </div>
         ${row("Size", "", `<input type="range" id="sz" aria-label="Size" min="0.7" max="1.4" step="0.05" value="${S.size}">`)}
         ${row("Outline", hint("A light edge, so dark wallpapers don't swallow him."), sw("outl", S.outline))}
+        ${fold("packs", "Add or make your own", "Characters and skins", `
+          <div class="pack-drop drop-wrap" id="ch-drop">
+            <span>Drop a character folder, a .zip or a skin file here</span>
+            <div class="row-btns"><button type="button" class="btn" id="ch-folder">Choose a folder</button><button type="button" class="btn" id="ch-zip">Choose a .zip</button></div>
+            <p class="muted" id="ch-msg" hidden></p>
+          </div>
+          <h4 class="look-subhead">Characters</h4>
+          <div class="row-btns"><button type="button" class="btn" id="ch-tmpl">Start from an example</button><button type="button" class="btn" id="ch-open">Open folder</button><button type="button" class="btn" id="ch-reload">Reload</button></div>
+          <h4 class="look-subhead">Skins</h4>
+          <div class="row-btns"><button type="button" class="btn" id="sk-tmpl">Start from an example</button><button type="button" class="btn" id="sk-open">Open folder</button><button type="button" class="btn" id="sk-reload">Reload</button></div>`)}
       </div>
-    </section>
-
-    <section class="card buddy-card">
-      <h3>You & your buddy</h3>
-      <div class="stats">
-        <div><b>${moodLabel}</b><small>mood</small></div>
-        <div><b>${Math.max(1, mem.daysTogether)}</b><small>days together</small></div>
-        <div><b>${lunch}</b><small>your usual lunch</small></div>
-      </div>
-      ${row("Your name", hint("Used in greetings. Stays on this PC."), `<input id="un" placeholder="optional" value="${esc(S.userName)}" style="width:150px">`)}
-      ${row("Birthday", "", `<input type="date" id="bd" value="${bday}">`)}
-      ${mutedN ? row("Muted suggestions", hint(`${mutedN} kind${mutedN > 1 ? "s" : ""} of suggestion you told him not to show`), `<button class="btn" id="unmute">Unmute all</button>`) : ""}
-    </section>
-
-    <section class="card">
-      <h3>Behavior</h3>
+      </div>`)}
+      ${fold("f-does", "What he does", "Roaming, dancing, games, your desktop", `
       ${row("Roam around & climb windows", "", sw("ro", S.roam))}
       ${row("How much he moves", hint("Less: he sits still. No roaming, dancing or games.", "He still reacts briefly when something needs you."), `<select id="motion" aria-label="How much he moves">${([["windows", "Same as Windows"], ["less", "Less"], ["full", "Everything"]] as const).map(([v, l]) => `<option value="${v}" ${S.motion === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
       ${row("Smooth movement", hint("Turn off if walking or climbing looks odd."), sw("smv", S.smoothMove))}
       ${row("React to my desktop", hint("He grabs files you copy, catches downloads and screenshots, holds up a USB stick when you plug it in.", "Also the Recycle Bin, a nearly full drive, a lost connection and Caps Lock."), sw("desk", S.deskReact))}
-      ${row("Catch due dates", hint("A bill, contract or ticket lands in Downloads: he offers to remind you before its date.", "He reads new PDFs and Word files there, on this PC only."), sw("due", S.dueDates))}
-      ${row("Keep my snips", hint("Your last 24 screenshots and pinned snips stay in Capture Studio, encrypted on this PC.", "Only the ones you take from his menu; Copy text keeps none. Off: they're deleted."), sw("ksn", S.keepSnips))}
       ${row("Stay on one screen", hint("With more than one monitor, he stays where you put him."), sw("one", S.oneScreen))}
       ${row("Daily life", hint("He gets bored, curious or tired, and does something about it."), sw("life", S.life))}
       ${row("Dance to music", hint("Listens to this PC's sound output. Nothing is recorded or sent."), sw("dnc", S.dance))}
       ${row("Sing along", hint("The song's title and artist are sent to LRCLIB, a free lyrics site."), sw("sing", S.singAlong))}
       ${row("Cursor games", hint("Wiggle the cursor near him and he chases it."), sw("pcur", S.play.cursor))}
       ${row("Type along with me", hint("Counts keystrokes only, never which keys. Nothing is stored."), sw("ptyp", S.play.typing))}
-      <p class="muted">Also try: click his hair, glasses, nose, tummy or feet · drop a file, folder, link or text on him.</p>
-    </section>
-
-    <section class="card">
-      <h3>Weather</h3>
-      ${row("Your city", hint("Only the city is sent, to Open-Meteo (free, no account)."), `<span class="row gap"><input id="wc" placeholder="City" value="${esc(S.weather.city)}" style="width:130px"><select id="wu" aria-label="Temperature unit"><option value="c" ${S.weather.unit === "c" ? "selected" : ""}>°C</option><option value="f" ${S.weather.unit === "f" ? "selected" : ""}>°F</option></select></span>`)}
-    </section>
-
-    <section class="card">
-      <h3>News he shares</h3>
+      <p class="muted">Also try: click his hair, glasses, nose, tummy or feet · drop a file, folder, link or text on him.</p>`)}
+      ${fold("f-news", "Weather and news", "Your city, and stories he shares", `
+      ${row("Weather", hint("Only the city is sent, to Open-Meteo (free, no account)."), `<span class="row gap"><input id="wc" aria-label="Your city" placeholder="Your city" value="${esc(S.weather.city)}" style="width:130px"><select id="wu" aria-label="Temperature unit"><option value="c" ${S.weather.unit === "c" ? "selected" : ""}>°C</option><option value="f" ${S.weather.unit === "f" ? "selected" : ""}>°F</option></select></span>`)}
       ${row("Share Hacker News stories", hint("A big story, or a good read, every 20–40 minutes."), sw("non", N.on))}
       ${subs("nsubs", N.on, `
         ${row(`"Big" means at least`, "", `<select id="nms">${[100, 200, 300, 400, 600, 1000].map((v) => `<option value="${v}" ${N.minScore === v ? "selected" : ""}>${v} points</option>`).join("")}</select>`)}
         ${row("My interests", hint("Stories about these get through sooner. Comma separated."), "")}
-        <input id="nkw" class="full" placeholder="e.g. rust, tauri, claude, windows" value="${esc(N.keywords.join(", "))}">`)}
+        <input id="nkw" class="full" placeholder="e.g. rust, tauri, claude, windows" value="${esc(N.keywords.join(", "))}">`)}`)}
+      ${fold("f-you", "You and him", "Your name and birthday", `
+      <p class="muted">He's ${mood} today. You've been together for ${together} day${together === 1 ? "" : "s"}${mem.lunchMin == null ? "" : `, and you usually have lunch around ${fmtMin(mem.lunchMin)}`}.</p>
+      ${row("Your name", hint("Used in greetings. Stays on this PC."), `<input id="un" placeholder="optional" value="${esc(S.userName)}" style="width:150px">`)}
+      ${row("Birthday", "", `<input type="date" id="bd" value="${bday}">`)}
+      ${mutedN ? row("Muted suggestions", hint(`${mutedN} kind${mutedN > 1 ? "s" : ""} of suggestion you told him not to show`), `<button class="btn" id="unmute">Unmute all</button>`) : ""}`)}
+      ${fold("f-keys", "Hotkeys", "Change or switch off any of them", `
+      <p class="muted hk-p">They work in any app. Click the keys to change them.</p>
+      ${HOTKEYS.filter((h) => !("ai" in h)).map(hotkeyRow).join("")}
+      <h4 class="sub-h">AI helpers</h4>
+      <p class="muted hk-p">Each is only taken while its helper is on, in <a href="#" data-go="settings:ai">AI</a>.</p>
+      ${HOTKEYS.filter((h) => "ai" in h).map(hotkeyRow).join("")}`)}
+      ${fold("f-menu", "His menu", "Lines of your own", `
+      ${menuLinesHtml()}`)}
+      ${fold("f-app", "Updates", "Deskbud and your other apps", `
+      ${row("Check for Deskbud updates", hint("About twice a day, asks GitHub whether a newer version exists."), sw("upd", S.updates.check))}
+      ${subs("usubs", S.updates.check, row("Install updates automatically", hint("When your PC is locked or you've been away 10 minutes.", "Checked against the release's checksum first, and never during a call or focus round. Off: you get a Download button instead."), sw("updAuto", S.updates.auto)))}
+      ${watchRow("updates")}`)}
+    </section>
+    <section class="card">
+      <div class="row-btns"><button class="btn" id="summon">Bring him here</button><button class="btn" id="openlab">See his animations</button><button class="btn danger" id="quit">Quit Deskbud</button></div>
     </section>`)}
 
-    ${group("day", workdayHtml())}
-
-    ${group("focus", `
+    ${group("day", `
     <section class="card">
-      <h3>Timer</h3>
+      ${row("My work hours", hint("His day, your reminders and keep-alive follow these."),
+        `<span class="row gap"><input type="time" id="ks" aria-label="Work hours start" value="${tm(K.startMin)}"> – <input type="time" id="kn" aria-label="Work hours end" value="${tm(K.endMin)}"></span>`)}
+      <div class="setting"><span class="grow">Hold my place when I'm pulled away${hint("After a call or a break: where you were, and a button back.", "Window titles only, kept in memory: no pictures, nothing you type. Chats, mail, private windows, remote desktops and the words you ignore in My day are left out. While you're away, the window's name and your line are saved on this PC.")}</span><label class="switch"><input type="checkbox" id="plc" ${S.place ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Brief me when my day starts${hint("One bubble: meetings, free time, GitHub and unpushed work, weather.")}</span><label class="switch"><input type="checkbox" id="brf" ${S.brief ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">End it with a fun fact${hint("From Wikipedia's \"Did you know\". They come with the app, so nothing is fetched.")}</span><label class="switch"><input type="checkbox" id="brff" ${S.briefFact ? "checked" : ""}><i></i></label></div>
+      ${row("Catch due dates", hint("A bill, contract or ticket lands in Downloads: he offers to remind you before its date.", "He reads new PDFs and Word files there, on this PC only."), sw("due", S.dueDates))}
+      ${row("Keep my snips", hint("Your last 24 screenshots and pinned snips stay in Capture Studio, encrypted on this PC.", "Only the ones you take from his menu; Copy text keeps none. Off: they're deleted."), sw("ksn", S.keepSnips))}
+    </section>
+    <section class="card folds">
+      ${fold("f-breaks", "Breaks", "Water, stretching, eyes and posture", `
+      <div class="setting">
+        <span class="grow">How often${hint("He takes the break himself: join in or carry on.", "Without a sound or a question, only while you're at the desk, and at a natural pause, like when you stop typing. Never in calls or focus rounds.")}</span>
+        <select id="brevery" aria-label="How often he takes a break">${BREAK_EVERY.map((o) => `<option value="${o}" ${S.breakEvery === o ? "selected" : ""}>every ${o} min</option>`).join("")}</select>
+      </div>
+      ${BREAKS.map(([k, label]) => `
+        <div class="setting">
+          <span class="grow">${label}</span>
+          <button class="mini" data-test="${k}" title="See it" aria-label="See him do it: ${label.toLowerCase()}">${icon("play")}</button>
+          <label class="switch"><input type="checkbox" data-on="${k}" ${R[k].on ? "checked" : ""}><i></i></label>
+        </div>`).join("")}`)}
+      ${fold("f-focus", "Focus rounds", "Timer, distractions and background noise", `
+      <h4 class="sub-h">Timer</h4>
       ${[["fw", "Focus", S.focus.work], ["fs", "Short break", S.focus.short], ["fl", "Long break", S.focus.long]].map(([id, l, v]) => row(`${l}, minutes`, "", `<input type="text" id="${id}" value="${v}" aria-label="${l} length in minutes">`)).join("")}
       ${row("Rounds before a long break", "", `<input type="number" id="fr" min="2" max="8" value="${S.focus.rounds}" aria-label="Rounds before a long break">`)}
       ${row("Face", "", `<span class="seg pick-f" role="radiogroup" aria-label="Timer face">${FOCUS_FACES.map((f) => `<button type="button" class="segb${f === normalizeFocusFace(S.focusFace) ? " on" : ""}" data-face="${f}" role="radio" aria-checked="${f === normalizeFocusFace(S.focusFace)}">${FOCUS_FACE_LABEL[f]}</button>`).join("")}</span>`)}
       ${row("Dial", "", `<span class="seg pick-f" role="radiogroup" aria-label="Dial colour">${[["dark", "Dark"], ["ink", "Paper"]].map(([v, l]) => `<button type="button" class="segb${v === normalizeFocusDialTheme(S.focusDialTheme) ? " on" : ""}" data-dial="${v}" role="radio" aria-checked="${v === normalizeFocusDialTheme(S.focusDialTheme)}">${l}</button>`).join("")}</span>`)}
-    </section>
-    <section class="card">
-      <h3>Focus guard</h3>
+      <h4 class="sub-h">Focus guard</h4>
       ${row("Nudge me off distractions", hint("During a focus round, opening one gets a gentle \"hey\". Nothing is blocked.", "With Back to work, 5 more min or End focus."), sw("gon", S.guard.on))}
       ${subs("gsubs", S.guard.on, `
         ${row("My distractions", hint("Sites by name, programs by file name, like discord.exe. Comma separated."), "")}
         <input id="glist" class="full" placeholder="e.g. YouTube, Reddit, discord.exe" value="${esc(S.guard.list.join(", "))}">`)}
-    </section>
-    <section class="card">
-      <h3>Background noise</h3>
+      <h4 class="sub-h">Background noise</h4>
       ${row("Sound", hint("Made on the fly, so it never loops. Pauses for calls."), `<select id="nsnd">${NOISE_KINDS.map((k) => `<option value="${k.id}" ${S.noise.sound === k.id ? "selected" : ""}>${k.label}</option>`).join("")}</select><button class="mini" id="ntry" title="Play or stop">${icon("play")}</button>`)}
       ${row("Volume", "", `<input type="range" id="nvol" min="0.05" max="1" step="0.05" value="${S.noise.volume}">`)}
-      ${row("Play during focus rounds", hint("Starts with each round, stops for the break."), sw("nfoc", S.noise.inFocus))}
-    </section>`)}
-
-    ${group("calls", `
-    <section class="card">
-      <h3><span class="live"></span> Keep Teams green</h3>
-      ${row("Keep me Available while I step away", hint("Nudges the mouse 1 px before Teams marks you Away.", "Plus a tap of the invisible F15 key. Stops when the PC is locked."), sw("ke", K.enabled))}
-      ${subs("ksubs", K.enabled, `
-        ${row("Nudge after being idle for", "", `<select id="kt">${[60, 120, 180, 210, 240].map((s) => `<option value="${s}" ${K.thresholdS === s ? "selected" : ""}>${s < 120 ? s + " s" : s / 60 + " min"}</option>`).join("")}</select>`)}
-        ${row("Only during work hours", hint(`${tm(K.startMin)}–${tm(K.endMin)}, set in Basics`), sw("kw", K.workHoursOnly))}
-        <div class="setting sub ${K.workHoursOnly ? "" : "dim"}"><span class="grow muted">On these days</span>
-          <span class="days">${days.map((d, i) => `<button class="day ${K.days[i] ? "on" : ""}" data-d="${i}">${d}</button>`).join("")}</span></div>
-        ${row("Pause while I'm in a call", hint("A call is any app using your microphone."), sw("kc", K.pauseInCall))}`)}
-    </section>
-
-    <section class="card">
-      <h3>During calls</h3>
-      ${row("Pause music and videos", hint("Things you paused yourself stay paused."), sw("cpau", S.callPause))}
-      ${row("Turn down background apps", hint("Slows the apps below, so your call gets the CPU first.", "They go into Windows' Efficiency mode while your microphone is in use, and get their speed back after. Call apps, browsers and Windows itself are never touched."), sw("hon", S.hush.on))}
-      ${subs("hsubs", S.hush.on, `
-        ${row("Programs to turn down", hint("File names, comma separated."), `<button class="btn" id="hdef">Reset</button>`)}
-        <input id="hlist" class="full" placeholder="e.g. OneDrive.exe, steam.exe" value="${esc(S.hush.list.join(", "))}">`)}
-    </section>
-
-    <section class="card">
-      <h3>Hearing</h3>
-      ${row("Look after my hearing", hint(`Warns when your headphones have been too loud for too long.${hearWeek()}`, "Headphones only, against the WHO's safe amount. It reads Windows' volume meter, so the level is an estimate. Nothing is recorded or sent."), sw("hear", S.hearing))}
-    </section>`)}
-
-    ${group("keys", `
-    <section class="card">
-      <h3>Hotkeys</h3>
-      <p class="muted hk-p">They work in any app. Click the keys to change them.</p>
-      ${HOTKEYS.filter((h) => !("ai" in h)).map(hotkeyRow).join("")}
-    </section>
-
-    <section class="card">
-      <h3>AI helpers' hotkeys</h3>
-      <p class="muted hk-p">Each is only taken while its helper is on, in <a href="#" data-go="settings:ai">AI</a>.</p>
-      ${HOTKEYS.filter((h) => "ai" in h).map(hotkeyRow).join("")}
-    </section>
-
-    <section class="card">
-      <h3>Text shortcuts</h3>
+      ${row("Play during focus rounds", hint("Starts with each round, stops for the break."), sw("nfoc", S.noise.inFocus))}`)}
+      ${fold("f-diary", "Activity diary", "What My day is made from", `
+      ${row("Keep an activity diary", hint("Powers My day, the comic and standup notes. Stays on this PC.", "Project, document and site names and the time spent, never what's in a window. Private windows are skipped. Kept 90 days, then only weekly totals."), sw("aon", A.on))}
+      ${row("Never log windows containing", hint("Comma separated, e.g. a client name or \"salary\"."), "")}
+      <input id="aig" class="full" placeholder="optional" value="${esc(A.ignore.join(", "))}">
+      <div class="row-btns"><button class="btn danger" id="aclear">Clear the diary</button></div>`)}
+      ${fold("f-text", "Text shortcuts", "Short codes that become your text", `
       ${row("Expand shortcuts as I type", hint("Type a short code in any app and it turns into your text.", "To spot them I look at the last few characters you type, in memory only: nothing is saved or sent. Don't use a shortcut that could be part of a password."), sw("snon", S.snippets.on))}
       ${subs("snsubs", S.snippets.on, `
         <div id="snlist"></div>
         <div class="row gap"><button class="btn" id="snadd">${icon("pencil")} Add a shortcut</button></div>
         <p class="muted">Start them with a symbol like <code>;</code> so they never go off inside normal words. <code>{date}</code>, <code>{time}</code> and <code>{clipboard}</code> fill themselves in.</p>
-        <p class="muted warn" id="snwarn"></p>`)}
+        <p class="muted warn" id="snwarn"></p>`)}`)}
+      ${fold("mydet", "My details", "", `
+        <p class="muted">For filling in forms: select or drop a PDF form and say “fill this in”. He shows you every answer first, and only puts them in the copy he makes for you. Kept encrypted on this PC.</p>
+        <div id="mdl"></div>
+        <div class="row gap"><input id="mdk" class="grow" placeholder="Something else, like Member number" aria-label="Name of a new detail" maxlength="60"><button class="btn" id="mdadd">Add</button></div>`)}
+    </section>`)}
+
+    ${group("calls", `
+    <section class="card folds">
+      ${fold("f-cal", "Meetings", "Your calendar, and a warning before each one", `
+      <p class="muted">He tells you 5 minutes and 1 minute before each one, with a Join button. Declined, cancelled and “free” ones are skipped.</p>
+      <div class="setting"><span class="grow">Classic Outlook on this PC${hint("Reads today's meetings while Outlook is open.", "Times, titles and Teams links. Nothing leaves your PC, and I never open Outlook myself.")}</span><label class="switch"><input type="checkbox" id="cout" ${S.calendar.outlook ? "checked" : ""}><i></i></label></div>
+      <div class="setting"><span class="grow">Calendar links<small>New Outlook, Google or iCloud: paste a published .ics link. <a href="#" id="calhow">How do I get one?</a></small></span></div>
+      <div class="row gap"><input id="curl" class="grow" placeholder="https://… .ics"><button class="btn" id="cadd">Add</button></div>
+      <p class="muted hidden" id="chow">
+        <b>New Outlook or Outlook on the web:</b> Settings → Calendar → Shared calendars → Publish a calendar → pick your calendar and "Can view all details" → Publish → copy the ICS link.<br>
+        <b>Google Calendar:</b> Settings → your calendar → Integrate calendar → "Secret address in iCal format".<br>
+        <b>iCloud:</b> Calendar → share icon next to the calendar → Public Calendar → copy the link.<br>
+        Keep the link private: anyone with it can see your calendar. It's stored only on this PC. Some companies switch publishing off; then classic Outlook is the way.
+      </p>
+      <ul class="list" id="csrc"></ul>
+      <ul class="list" id="ctoday"><li class="empty">Looking at your calendar…</li></ul>
+      <h4 class="sub-h">Add one by hand</h4>
+      <div class="row gap">
+        <input type="time" id="mt" aria-label="Meeting time" value="${nextHalfHour()}">
+        <input type="text" id="mn" aria-label="Meeting name" placeholder="Standup, 1:1, demo…" class="grow">
+        <button class="btn" id="madd">Add</button>
+      </div>
+      <ul class="list" id="ml"></ul>`)}
     </section>
-    ${menuLinesHtml()}`)}
+    <section class="card">
+      ${row("Keep Teams green while I step away", hint("Nudges the mouse 1 px before Teams marks you Away.", "Plus a tap of the invisible F15 key. Stops when the PC is locked."), sw("ke", K.enabled))}
+      ${subs("ksubs", K.enabled, `
+        ${row("Nudge after being idle for", "", `<select id="kt">${[60, 120, 180, 210, 240].map((s) => `<option value="${s}" ${K.thresholdS === s ? "selected" : ""}>${s < 120 ? s + " s" : s / 60 + " min"}</option>`).join("")}</select>`)}
+        ${row("Only during work hours", hint(`${tm(K.startMin)}–${tm(K.endMin)}, set in My day`), sw("kw", K.workHoursOnly))}
+        <div class="setting sub ${K.workHoursOnly ? "" : "dim"}"><span class="grow muted">On these days</span>
+          <span class="days">${days.map((d, i) => `<button class="day ${K.days[i] ? "on" : ""}" data-d="${i}">${d}</button>`).join("")}</span></div>
+        ${row("Pause while I'm in a call", hint("A call is any app using your microphone."), sw("kc", K.pauseInCall))}`)}
+      ${row("Pause music and videos", hint("Things you paused yourself stay paused."), sw("cpau", S.callPause))}
+      ${row("Turn down background apps", hint("Slows the apps below, so your call gets the CPU first.", "They go into Windows' Efficiency mode while your microphone is in use, and get their speed back after. Call apps, browsers and Windows itself are never touched."), sw("hon", S.hush.on))}
+      ${subs("hsubs", S.hush.on, `
+        ${row("Programs to turn down", hint("File names, comma separated."), `<button class="btn" id="hdef">Reset</button>`)}
+        <input id="hlist" class="full" placeholder="e.g. OneDrive.exe, steam.exe" value="${esc(S.hush.list.join(", "))}">`)}
+      ${row("Look after my hearing", hint(`Warns when your headphones have been too loud for too long.${hearWeek()}`, "Headphones only, against the WHO's safe amount. It reads Windows' volume meter, so the level is an estimate. Nothing is recorded or sent."), sw("hear", S.hearing))}
+    </section>`)}
 
     ${group("phone", `
     <section class="card">
-      <h3>Alerts on my phone</h3>
-      <p class="muted">Alerts when you're away, and things sent both ways, through a Telegram bot of your own. No server in between.</p>
+      <p class="muted">Alerts on your phone when you're away, and things sent both ways, through a Telegram bot of your own. No server in between.</p>
       <div id="tg"><p class="muted">Checking…</p></div>
     </section>`)}
 
@@ -1829,69 +1795,53 @@ async function settings() {
           `<select id="cwait">${[["off", "Off"], ["chime", "A chime"], ["music", "Waiting music"]].map(([v, l]) => `<option value="${v}" ${S.claudeWait === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}`)}
       <p class="muted" id="cchMsg"></p>
     </section>
-
-    <section class="card">
-      <h3>Codex CLI</h3>
+    <section class="card folds">
+      ${fold("f-codex", "Codex CLI", "Alerts, and requests to answer", `
       ${row("Tell me when Codex finishes or needs me", hint("Adds hooks to ~/.codex/hooks.json (a backup is kept). After connecting, trust them with /hooks in Codex."), sw("cxh", cxOn))}
       ${subs("cxsubs", cxOn, row("Allow or deny Codex requests from my bubble", hint("Uses Codex's PermissionRequest hook. I never answer on my own."), sw("cxap", cxAp)))}
-      <p class="muted" id="cxMsg"></p>
-    </section>
-
-    <section class="card">
-      <h3>Cursor</h3>
+      <p class="muted" id="cxMsg"></p>`)}
+      ${fold("f-cursor", "Cursor", "Alerts, and requests to answer", `
       ${row("Tell me when Cursor finishes or needs me", hint("Adds hooks to ~/.cursor/hooks.json (a backup is kept)."), sw("cuh", cuOn))}
       ${subs("cusubs", cuOn, row("Allow or deny Cursor shell and MCP requests from my bubble", hint("Uses beforeShellExecution and beforeMCPExecution. Unanswered requests stay as Ask.", "This hook runs before each shell command or MCP tool, so leave it off unless you want Deskbud in that path."), sw("cuap", cuAp)))}
-      <p class="muted" id="cuMsg"></p>
-    </section>
-
-    <section class="card">
-      <h3>Git & GitHub</h3>
+      <p class="muted" id="cuMsg"></p>`)}
+      ${fold("f-git", "Git and GitHub", "Work not pushed, pull requests, failed checks", `
       ${row("End-of-day loose ends", hint("At wrap-up, lists repos with work that's only on this PC.", "In the folders your recent Claude Code sessions used, plus any you add. Nothing is changed."), sw("lon", S.looseEnds.on))}
       ${subs("lsubs", S.looseEnds.on, `<input id="lfold" class="full" placeholder="More folders, comma separated, e.g. C:\\code, D:\\work" value="${esc(S.looseEnds.folders.join(", "))}">`)}
       ${row("Pull request and check alerts", hint("Approvals, change requests, merges, failed checks and review requests.", "Uses the GitHub CLI with your own sign-in, so Deskbud never sees a token."), sw("ghon", S.github.on))}
-      ${subs("ghsubs", S.github.on, `<div class="setting"><span class="grow" id="ghst">Checking the GitHub CLI…</span><span class="row gap" id="ghbtn"></span></div>`)}
-    </section>
-
-    <section class="card">
-      <h3>Dev servers</h3>
+      ${subs("ghsubs", S.github.on, `<div class="setting"><span class="grow" id="ghst">Checking the GitHub CLI…</span><span class="row gap" id="ghbtn"></span></div>`)}`)}
+      ${fold("f-scripts", "Scripts and dev servers", "Let your own scripts call him", `
       ${watchRow("ports")}
-    </section>
-
-    <section class="card">
-      <h3>Scripts</h3>
       <p class="muted">Any script, build or agent on this PC can tap me on the shoulder, or ask a yes/no question and wait for your click. <button type="button" class="more-b">Show how</button><span class="more-t" hidden>
         <span class="cmd"><code id="cmdPage">${esc(`& "${exe}" --page "Build finished" --from CI`)}</code><button class="mini" data-copy="cmdPage" title="Copy">${copySwap()}</button></span>
         <span class="cmd"><code id="cmdAsk">${esc(`$a = & "${exe}" --ask "Deploy to prod?" --yes Deploy --no Wait`)}</code><button class="mini" data-copy="cmdAsk" title="Copy">${copySwap()}</button></span>
         PowerShell shown. Capture the output (<code>$a = …</code>, or <code>a=$(…)</code> in bash) so the shell waits for your answer: exit code 0 for yes, 1 for no, 2 for no answer.
-        Any CLI agent can also send activity: <code>deskbud --agent codex stop</code> or <code>deskbud --agent cursor stop</code>, with the hook JSON on stdin. Claude Code still uses <code>deskbud --cc …</code>.</span></p>
-    </section>`)}
-
-    ${group("app", `
-    <section class="card">
-      <h3>Activity diary</h3>
-      ${row("Keep an activity diary", hint("Powers My day, the comic and standup notes. Stays on this PC.", "Project, document and site names and the time spent, never what's in a window. Private windows are skipped. Kept 90 days, then only weekly totals."), sw("aon", A.on))}
-      ${row("Never log windows containing", hint("Comma separated, e.g. a client name or \"salary\"."), "")}
-      <input id="aig" class="full" placeholder="optional" value="${esc(A.ignore.join(", "))}">
-      <div class="row-btns"><button class="btn danger" id="aclear">${icon("trash")} Clear the diary</button></div>
-    </section>
-
-    <section class="card">
-      <h3>Your other apps</h3>
-      ${watchRow("updates")}
-    </section>
-
-    <section class="card">
-      <h3>App</h3>
-      ${row("Check for updates", hint("About twice a day, asks GitHub whether a newer version exists."), sw("upd", S.updates.check))}
-      ${subs("usubs", S.updates.check, row("Install updates automatically", hint("When your PC is locked or you've been away 10 minutes.", "Checked against the release's checksum first, and never during a call or focus round. Off: you get a Download button instead."), sw("updAuto", S.updates.auto)))}
-      <div class="row gap"><button class="btn" id="summon">Bring buddy here</button><button class="btn" id="openlab">${icon("film")} Animation lab</button><span class="grow"></span><button class="btn danger" id="quit">Quit Deskbud</button></div>
+        Any CLI agent can also send activity: <code>deskbud --agent codex stop</code> or <code>deskbud --agent cursor stop</code>, with the hook JSON on stdin. Claude Code still uses <code>deskbud --cc …</code>.</span></p>`)}
     </section>`)}
     </div></div>`;
 
+  /** he leaves his corner while he tries things on in His looks */
+  const looksOpen = () => sectionNow === "him" && $<HTMLDetailsElement>("#f-looks").open;
+  const himAt = () => him.page("settings", looksOpen() ? "looks" : sectionNow);
   // ---- the section list: one section at a time
   const body = $(".sbody");
+  /** scrolls the page itself, never the window around it (scrollIntoView moves both) */
+  const bringUp = (e: HTMLElement) => { body.scrollTop += e.getBoundingClientRect().top - body.getBoundingClientRect().top - 8; };
+  /** ...and keeps it there while lists above and in it load, until you scroll, click or type yourself */
+  let unhold = () => {};
+  const hold = (e: HTMLElement) => {
+    bringUp(e);
+    const ro = new ResizeObserver(() => bringUp(e));
+    ro.observe(e.closest(".sgroup")!);
+    const t = setTimeout(() => unhold(), 1500), ev = ["wheel", "pointerdown", "keydown"] as const;
+    unhold = () => { unhold = () => {}; clearTimeout(t); ro.disconnect(); ev.forEach((n) => window.removeEventListener(n, unholdNow)); };
+    const unholdNow = () => unhold();
+    ev.forEach((n) => window.addEventListener(n, unholdNow, { passive: true }));
+  };
+  cleanup.push(() => unhold());
   const open = (g: string) => {
-    if (!SGROUPS.some((x) => x[0] === g)) g = "basics";
+    let at: string | undefined;
+    if (PLACES[g]) [g, at] = PLACES[g];
+    if (!SGROUPS.some((x) => x[0] === g)) g = "him";
     const next = SGROUPS.findIndex((x) => x[0] === g);
     const dir = slideDir(lastSectionIdx, next);
     lastSectionIdx = next;
@@ -1905,9 +1855,11 @@ async function settings() {
     });
     setPill?.place();
     tabPill.place();
+    unhold();
     body.scrollTop = 0;
+    if (at) hold($(`#${at}`));
     tryOn();
-    him.page("settings", g);
+    himAt();
   };
   $(".sback").onclick = () => show(backTo);
   setPill?.destroy();
@@ -1933,7 +1885,7 @@ async function settings() {
   let previewLoad = false;
   const lookNow = (react?: "skin" | "hat" | "size") => preview?.look({ skin: S.skin, accessory: S.accessory, outline: S.outline, size: +($<HTMLInputElement>("#sz")?.value ?? S.size), look: S.look, character: S.character }, react);
   const tryOn = () => {
-    const box = $("#tryon"), seen = box.offsetParent !== null;
+    const box = $("#tryon"), seen = box.checkVisibility();
     if (preview) { preview.show(seen); return; }
     if (!seen || previewLoad) return;
     previewLoad = true;
@@ -1941,37 +1893,52 @@ async function settings() {
       if (!box.isConnected) return; // left Settings while he was loading
       preview = mountPreview(box);
       lookNow();
-      preview.show(box.offsetParent !== null);
+      preview.show(box.checkVisibility());
       him.fit();
     }).catch((e) => console.warn("preview:", e));
   };
   cleanup.push(() => { preview?.destroy(); preview = null; packTake = null; packDragging = null; });
+  $("#f-looks").addEventListener("toggle", () => { tryOn(); himAt(); });
   for (const g of EXTRA_GROUPS) { const off = g.bind(view, GH); if (off) cleanup.push(off); }
-  // ---- search: every word has to appear in a card's title or in one of its rows (hints included);
-  // a card whose title matches shows whole, otherwise only its matching rows
+  // ---- search: every word has to appear in a card's or a fold's title, or in one of its rows (hints included)
   const sq = $<HTMLInputElement>("#sq");
   const norm = (t: string) => t.toLowerCase().replace(/\s+/g, " ");
   sq.oninput = () => {
     const words = norm(sq.value).trim().split(" ").filter(Boolean);
     const has = (t: string) => words.every((w) => norm(t).includes(w));
     view.classList.toggle("searching", words.length > 0);
+    // what's folded is searched too
+    $$<HTMLDetailsElement>(".fold").forEach((d) => { d.toggleAttribute("data-found", words.length > 0); d.open = words.length > 0 || openFolds.has(d.id); });
     if (!words.length) { // done searching: back to the section you were in, whole
-      $$(".sgroup .card, .sgroup .setting, .sgroup > p.muted").forEach((el) => (el.hidden = false));
+      $$(".sgroup .card, .sgroup .setting, .sgroup .fold, .sgroup > p.muted").forEach((el) => { el.hidden = false; el.classList.remove("some"); });
       $$(".sj").forEach((b) => b.classList.remove("none"));
       $<HTMLElement>(".sq-none").hidden = true;
       return open(sectionNow);
     }
+    /** a card or a fold: whole when its title has the words, otherwise the rows and folds that do */
+    const look = (box: HTMLElement, whole: boolean): boolean => {
+      whole ||= has(box.querySelector(":scope > h3, :scope > summary")?.textContent ?? "");
+      const own = (sel: string) => [...box.querySelectorAll<HTMLElement>(sel)].filter((e) => e.parentElement!.closest(".fold, .card") === box);
+      const rows = own(".setting");
+      let hit = whole;
+      rows.forEach((r) => { const m = whole || has(r.textContent ?? ""); r.hidden = !m; hit ||= m; });
+      const inRows = hit;
+      own(".fold").forEach((f) => { if (look(f, whole)) hit = true; });
+      if (!inRows) { // its own words, without what's in its folds
+        const c = box.cloneNode(true) as HTMLElement;
+        c.querySelectorAll(".fold").forEach((f) => f.remove());
+        if (has(c.textContent ?? "")) { hit = whole = true; rows.forEach((r) => (r.hidden = false)); }
+      }
+      box.classList.toggle("some", !whole);
+      box.hidden = !hit;
+      return hit;
+    };
+    const all = words.join(" ");
     let any = false;
     $$(".sgroup").forEach((g) => {
+      const whole = norm(g.querySelector(".sg-h")?.textContent ?? "") === all;
       let gAny = false;
-      g.querySelectorAll<HTMLElement>(".card").forEach((c) => {
-        const rows = [...c.querySelectorAll<HTMLElement>(".setting")];
-        const whole = has(c.querySelector("h3")?.textContent ?? "") || has(g.querySelector(".sg-h")?.textContent ?? "");
-        let hit = whole;
-        rows.forEach((r) => { const m = whole || has(r.textContent ?? ""); r.hidden = !m; hit ||= m; });
-        if (!hit && has(c.textContent ?? "")) { hit = true; rows.forEach((r) => (r.hidden = false)); }
-        c.hidden = !hit; gAny ||= hit;
-      });
+      g.querySelectorAll<HTMLElement>(".card").forEach((c) => { if (look(c, whole)) gAny = true; });
       g.querySelectorAll<HTMLElement>(":scope > p.muted").forEach((p) => (p.hidden = true));
       g.hidden = !gAny; any ||= gAny;
       $(`.sj[data-j="${g.dataset.g}"]`).classList.toggle("none", !gAny);
@@ -2076,7 +2043,14 @@ async function settings() {
     if (zone) playDropFx(zone, paths.map(formatChip), zone);
     if (paths[0]) void importPath(paths[0]);
   };
-  packDragging = (on) => document.getElementById("ch-drop")?.classList.toggle("over", on);
+  packDragging = (on) => {
+    const zone = document.getElementById("ch-drop");
+    if (on && zone && !zone.checkVisibility() && sectionNow === "him") { // (folded: show where it goes)
+      for (const id of ["#f-looks", "#packs"]) $<HTMLDetailsElement>(id).open = true;
+      bringUp(zone);
+    }
+    zone?.classList.toggle("over", on);
+  };
   $("#ch-folder").onclick = async () => {
     const path = await invoke<string>("characters_pick_folder").catch(() => "");
     if (path) void importPath(path);
@@ -2336,7 +2310,7 @@ function hotkeyRow(h: (typeof HOTKEYS)[number]) {
     ${on ? `<label class="switch"><input type="checkbox" aria-label="${h.label}" ${S[on] ? "checked" : ""}><i></i></label>` : ""}</div>`;
 }
 
-/** Settings → Shortcuts: change a hotkey by pressing the new one. Rust says which ones other apps have. */
+/** Settings → Him → Hotkeys: change a hotkey by pressing the new one. Rust says which ones other apps have. */
 function bindHotkeys() {
   type St = { id: HotkeyId; state: "on" | "taken" | "off"; types: string | null };
   let states: St[] = [];
@@ -2427,14 +2401,11 @@ function bindHotkeys() {
 
 const menuSwitch = (kind: "ml" | "mw", m: { id: string; label: string; hint: string }, on: boolean) =>
   `<div class="setting"><span class="grow">${m.label}${hint(m.hint)}</span><label class="switch"><input type="checkbox" data-${kind}="${m.id}" ${on ? "checked" : ""}><i></i></label></div>`;
-/** Settings → Shortcuts: his menu is short on purpose, so this only adds lines to it. */
+/** Settings → Him → His menu: it is short on purpose, so this only adds lines to it. */
 const menuLinesHtml = () => `
-    <section class="card">
-      <h3>Lines of your own in his menu</h3>
       <p class="muted">Right-click him and type “weather” or “clipboard”, and it's there. What you use a lot can have a line of its own, under Reminders, meetings, more.</p>
       ${MENU_LINES.map((m) => menuSwitch("ml", m, S.menuLines.includes(m.id))).join("")}
-      <p class="muted"><a href="#" data-go="launcher">Apps, folders and sites you pinned</a></p>
-    </section>`;
+      <p class="muted"><a href="#" data-go="launcher">Apps, folders and sites you pinned</a></p>`;
 /** One thing he keeps an eye on: its switch sits with the settings it belongs to. */
 const watchRow = (id: MenuWatchId) => { const m = MENU_WATCH.find((x) => x.id === id)!; return menuSwitch("mw", m, menuShows(S.menu, id)); };
 
@@ -2447,7 +2418,7 @@ function bindMenuEditor() {
   $$<HTMLInputElement>("[data-mw]").forEach((c) => (c.onchange = () => { S.menu = { ...S.menu, [c.dataset.mw!]: c.checked }; save(); }));
 }
 
-/** Settings → Shortcuts → Text shortcuts: the list, edited in place (saved as you go). */
+/** Settings → My day → Text shortcuts: the list, edited in place (saved as you go). */
 function bindSnippets() {
   const SN = S.snippets;
   const list = $("#snlist");
@@ -2458,26 +2429,29 @@ function bindSnippets() {
         <textarea class="sntx" data-i="${i}" rows="${Math.min(4, s.text.split("\n").length)}" placeholder="What it becomes" aria-label="Text">${esc(s.text)}</textarea>
         <button class="mini" data-del="${i}" title="Delete">${icon("x")}</button>
       </div>`).join("") || `<p class="muted">No shortcuts yet.</p>`;
+    const shown = [...SN.list]; // a row keeps its own shortcut, also while another one is on its way out
     const hidden = hiddenShortcuts(SN.list);
     $("#snwarn").textContent = hidden.map((h) => `"${h.abbr}" can't be typed: "${h.by}" goes off first.`).join(" ");
     $$<HTMLInputElement>(".snab").forEach((el) => (el.onchange = () => {
-      const i = +el.dataset.i!;
+      const it = shown[+el.dataset.i!];
       const p = abbrProblem(el.value);
-      if (p) { toast(p); shake(el); el.value = SN.list[i].abbr; return; }
-      if (SN.list.some((s, j) => j !== i && s.abbr === el.value.trim())) { toast("You already have that one"); shake(el); el.value = SN.list[i].abbr; return; }
-      SN.list[i].abbr = el.value.trim();
+      if (p) { toast(p); shake(el); el.value = it.abbr; return; }
+      if (SN.list.some((s) => s !== it && s.abbr === el.value.trim())) { toast("You already have that one"); shake(el); el.value = it.abbr; return; }
+      it.abbr = el.value.trim();
       save(); draw();
     }));
     $$<HTMLTextAreaElement>(".sntx").forEach((el) => (el.onchange = () => {
-      const i = +el.dataset.i!;
-      if (!el.value) { toast("Give it some text"); shake(el); el.value = SN.list[i].text; return; }
-      SN.list[i].text = el.value.slice(0, 4000);
+      const it = shown[+el.dataset.i!];
+      if (!el.value) { toast("Give it some text"); shake(el); el.value = it.text; return; }
+      it.text = el.value.slice(0, 4000);
       save();
     }));
     $$<HTMLButtonElement>("[data-del]").forEach((b) => (b.onclick = async () => {
       const row = b.closest<HTMLElement>(".snip-row");
       if (row) await collapseAway(row);
-      SN.list.splice(+b.dataset.del!, 1); save(); draw();
+      const at = SN.list.indexOf(shown[+b.dataset.del!]);
+      if (at < 0) return; // (a double click: it's gone already)
+      SN.list.splice(at, 1); save(); draw();
     }));
   };
   $<HTMLInputElement>("#snon").onchange = (e) => { SN.on = (e.target as HTMLInputElement).checked; save(); toast(SN.on ? "Shortcuts on. Try typing ;date" : "Shortcuts off"); };
@@ -2571,7 +2545,7 @@ function bindTelegram() {
       try { await invoke("tg_test"); toast("Sent. Check your phone"); } catch (e) { toast(String(e).slice(0, 120)); }
       void render();
     };
-    $("#tgun").onclick = async () => { toast(await invoke("tg_unlink").then(() => "Telegram unlinked", () => "Couldn't unlink Telegram. Try again.")); void render(); };
+    askTwice($("#tgun"), "Unlink it?", async () => { toast(await invoke("tg_unlink").then(() => "Telegram unlinked", () => "Couldn't unlink Telegram. Try again.")); void render(); });
   };
   const wait = (c: { bot: string; url: string }) => {
     box.innerHTML = `
@@ -2638,7 +2612,7 @@ let helpQuery = "";
 function help() {
   view.innerHTML = `
     <section class="card help-top">
-      <div class="row gap"><input id="hq" class="grow" placeholder="Search help, e.g. mute, pdf" value="${esc(helpQuery)}" autocomplete="off"><button class="btn primary" id="htour">${icon("user")} Set me up again</button></div>
+      <div class="row gap"><input id="hq" class="grow" placeholder="Search help, e.g. mute, pdf" aria-label="Search help" value="${esc(helpQuery)}" autocomplete="off"><button class="btn" id="htour">Set me up again</button></div>
     </section>
     <div id="hlist"></div>`;
   const list = $("#hlist");
@@ -2646,19 +2620,14 @@ function help() {
     const found = searchHelp(helpQuery);
     if (!found.length) { list.innerHTML = `<section class="card"><p class="muted">Nothing about "${esc(helpQuery)}" yet. Try another word, or right-click your buddy and look around.</p></section>`; return; }
     const groups = [...new Set(found.map((h) => h.group))];
-    list.innerHTML = groups.map((g) => `
-      <section class="card">
-        <h3>${esc(g)}</h3>
-        ${found.filter((h) => h.group === g).map((h) => {
+    list.innerHTML = `<section class="card folds">${groups.map((g, i) => fold(`help-${i}-${g[0]}`, esc(g), "", found.filter((h) => h.group === g).map((h) => {
           const nav = !!(h.try && "tab" in h.try);
           return `
           <div class="help-it${nav ? " help-go" : ""}"${nav ? ` role="button" tabindex="0" data-try="${h.id}"` : ""}>
-            <span class="ico">${icon(h.icon)}</span>
             <span class="grow"><b>${esc(h.title)}</b><span class="help-tx">${esc(withKeys(h.text))}</span><small>${esc(withKeys(h.how))}</small></span>
             ${h.try ? (nav ? `<span class="help-chev" aria-hidden="true">${icon("chevR")}</span>` : `<button class="btn" data-try="${h.id}">${esc(h.try.label ?? "Open")}</button>`) : ""}
           </div>`;
-        }).join("")}
-      </section>`).join("");
+        }).join(""), !!helpQuery.trim())).join("")}</section>`;
     const runTry = (id: string) => {
       const t = HELP.find((h) => h.id === id)?.try;
       if (!t) return;
@@ -2719,7 +2688,7 @@ const WS_LABEL: Record<string, string> = {
 };
 
 function workCard() {
-  return `<section class="card" id="ws"><h3><span class="live"></span>What I think you're doing</h3>
+  return `<section class="card" id="ws"><h3>What I think you're doing</h3>
     <div class="ws-now"><b id="ws-state">…</b><span id="ws-for" class="muted"></span></div>
     <div class="ws-meter" title="How OK it is to interrupt you"><i id="ws-score"></i></div>
     <p class="muted" id="ws-why">Waiting for the buddy…</p>

@@ -1,6 +1,6 @@
 # Skins
 
-Deskbud can wear a different palette, and optionally a small SVG overlay, hat or accessory. Animations, expressions and props stay the same. Settings → Buddy can also change hair, glasses, outfit, extras and colours on the built-in buddy, and **Save as skin** writes that palette here. To swap the whole drawing, use a [character pack](CHARACTERS.md).
+Deskbud can wear a different palette, and optionally a small SVG overlay, hat or accessory. Animations, expressions and props stay the same. Settings → Him → His looks can also change hair, glasses, outfit, extras and colours on the built-in buddy, and **Save as skin** writes that palette here. To swap the whole drawing, use a [character pack](CHARACTERS.md).
 
 ## Where skins live
 
@@ -13,7 +13,7 @@ Each skin is either:
 - a folder with `skin.json` (and optional `.svg` files next to it), or
 - a single `.json` pack in that folder.
 
-Settings → Buddy → **Open skins folder** creates the folder if it is missing. **Reload** picks up files you just added. **Create starter template** writes `skins\my-first-skin\` with a documented example.
+Settings → Him → His looks → **Add or make your own** has a row of buttons for skins. **Open folder** creates the folder if it is missing. **Reload** picks up files you just added. **Start from an example** writes `skins\my-first-skin\` with a documented example.
 
 If the selected custom skin is deleted or invalid, Deskbud falls back to **Default**.
 
@@ -57,7 +57,7 @@ If the selected custom skin is deleted or invalid, Deskbud falls back to **Defau
 
 A layer can be SVG markup or the name of an `.svg` file in the same folder.
 
-Built-in looks: **Default** (classic ink), **Night**, **Color**, **Neon**, **Paper**.
+Built-in looks: **Default** (classic ink), **Night**, **Colour**, **Neon**, **Paper**.
 
 ## Safe SVG
 

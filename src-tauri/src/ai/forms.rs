@@ -1,4 +1,4 @@
-//! "Fill this in": a PDF form, with the details you saved (Settings → Basics → My details), or once for every
+//! "Fill this in": a PDF form, with the details you saved (Settings → My day → My details), or once for every
 //! row of a spreadsheet. form.rs finds the boxes and puts the answers in.
 //!
 //! No model: a box is only filled in when its label is one of the ways to say what it asks for, word for
@@ -293,9 +293,9 @@ fn write(form: &Path, all: &[Field], what: &[(usize, String)], dst: &Path) -> Re
 fn one(form: PathBuf, mine: Vec<(String, String)>, phone: bool) -> Did {
     let (_, all) = match read(&form) { Ok(x) => x, Err(e) => return Did::Cant(format!("{e}.")) };
     if mine.is_empty() {
-        if phone { return Did::Cant("I don't know your details yet. Add them on your PC first: Settings → Basics → My details.".into()) }
+        if phone { return Did::Cant("I don't know your details yet. Add them on your PC first: Settings → My day → My details.".into()) }
         return Did::Choose("I don't know your details yet. Add them once, and I can fill in any form. They stay on this PC, encrypted.".into(), vec![
-            ("Add them".into(), Box::new(|| { if let Some(a) = super::voice::app() { crate::open_panel_inner(a, "settings:basics") } Did::Done("Fill in what you like there, then ask me again.".into()) })),
+            ("Add them".into(), Box::new(|| { if let Some(a) = super::voice::app() { crate::open_panel_inner(a, "settings:details") } Did::Done("Fill in what you like there, then ask me again.".into()) })),
             ("Not now".into(), Box::new(|| Did::Cant("OK, I left it.".into()))),
         ]);
     }

@@ -1,5 +1,5 @@
 // How much he moves. Windows' "Animation effects" (Settings → Accessibility → Visual effects) reaches the
-// page as prefers-reduced-motion; Settings → Buddy can overrule it either way.
+// page as prefers-reduced-motion; Settings → Him → What he does can overrule it either way.
 export type Motion = "windows" | "less" | "full";
 
 let mode: Motion = "windows";

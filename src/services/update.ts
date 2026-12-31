@@ -2,13 +2,13 @@
 //  1. Local (developers): `npm run release` builds a new installer into <project>/releases. The buddy
 //     finds it (src-tauri/src/update.rs) and offers an "Update" button that installs it and relaunches.
 //  2. GitHub Releases (everyone else): about twice a day the buddy asks GitHub for the latest release.
-//     With "Install updates automatically" (Settings → App, on by default) the new installer is
+//     With "Install updates automatically" (Settings → Him → Updates, on by default) the new installer is
 //     downloaded in the background and checked against the release's SHA256SUMS.txt; it runs the
 //     next time you step away, and he's back a few seconds later. He doesn't mention it: a row in the
 //     right-click menu ("Update Deskbud · v2.1") does it at once if you want it sooner.
 //     Copies that can't update themselves (MSI installs) and people who switched it off hear about a
 //     version once, in a bubble that goes by itself; after that it's the same row in the menu, which
-//     opens the release page. Turn checks off in Settings → App.
+//     opens the release page. Turn checks off in Settings → Him → Updates.
 import { PRIO } from "../ui/prio.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";

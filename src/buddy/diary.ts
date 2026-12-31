@@ -37,7 +37,7 @@ export class Diary {
   }
   save(): DiarySave { return { days: this.days }; }
 
-  /** follows Settings → Privacy → Diary: paused, he notes nothing new */
+  /** follows Settings → My day → Activity diary: paused, he notes nothing new */
   on = true;
 
   /** Forget one day (YYYY-MM-DD) or everything, with the activity diary. */

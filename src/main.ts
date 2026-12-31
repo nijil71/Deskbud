@@ -277,7 +277,7 @@ document.addEventListener("contextmenu", (e) => e.preventDefault());
 
 // closing a bubble only closes it. "Don't show these" (behind its ···) is the one thing that stops a kind
 ui.canMute = (key) => !!voice?.canMute(key);
-ui.onMute = (key) => { voice.mute(key); ui.fold("check", "You won't see these. Settings → Buddy brings them back"); };
+ui.onMute = (key) => { voice.mute(key); ui.fold("check", "You won't see these. Settings → Him → You and him brings them back"); };
 ui.onUse = (key) => voice?.engaged(key);
 buddy.count = (left, secs) => { if (!brain?.focus.running) ui.setRing(left !== null, left ?? 0, left === null ? "" : String(Math.ceil(left * secs)), "break"); };
 
@@ -307,7 +307,7 @@ async function tellTaken() {
   const keys = takenKeys(all, keysOf), sig = keys.join(" ");
   if (!sig || localStorage.getItem(HK_TOLD) === sig || ui.bubbleVisible || ui.menuOpen || buddy.hidden || brain.presence.locked || !voice.offer("hotkeys-taken")) return;
   localStorage.setItem(HK_TOLD, sig);
-  ui.say(takenLine(keys), { key: "hotkeys-taken", buttons: [{ label: "Change it", primary: true, fn: () => openPanel("settings:keys") }] });
+  ui.say(takenLine(keys), { key: "hotkeys-taken", buttons: [{ label: "Change it", primary: true, fn: () => openPanel("settings:hotkeys") }] });
 }
 
 /** What the right-click menu shows right now. Re-run on every settings change while it's open. */

@@ -1380,7 +1380,7 @@ fn capture_clear() {
     capture::clear()
 }
 
-/// Settings → Buddy → Keep my snips. Off also deletes the ones kept so far.
+/// Settings → My day → Keep my snips. Off also deletes the ones kept so far.
 #[tauri::command(async)]
 fn capture_keep(on: bool) {
     capture::set_keep(on)

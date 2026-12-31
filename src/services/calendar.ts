@@ -1,4 +1,4 @@
-// Your calendar, for meeting warnings with a Join button. Two sources (Settings → Reminders → Calendar):
+// Your calendar, for meeting warnings with a Join button. Two sources (Settings → Calls and meetings → Meetings):
 //  • classic Outlook, read on this PC while it's open (src-tauri/src/calendar.rs), no setup
 //  • calendar links (.ics) that Outlook on the web, Google Calendar or iCloud can publish
 // Only today and tomorrow are kept, in memory. Hand-added meetings (settings.meetings) still work.
@@ -154,7 +154,7 @@ export class Calendar {
   private outlookNote = "";
   private linkNotes = new Map<string, string>();
 
-  /** For Settings → Work day → Meetings. */
+  /** For Settings → Calls and meetings → Meetings. */
   publish() {
     const s: CalState = { at: this.at, events: this.events, sources: this.sources };
     return emit("calendar-state", s).catch(() => {});

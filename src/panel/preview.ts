@@ -1,4 +1,4 @@
-// The real buddy in a box of the panel: Settings → Buddy, wearing what you pick as you pick it, and the
+// The real buddy in a box of the panel: Settings → Him → His looks, wearing what you pick as you pick it, and the
 // window's own corner (him.ts). Loaded on demand, and his loop stops while he can't be seen.
 import "../buddy/rig.css";
 import { Buddy } from "../buddy/buddy";

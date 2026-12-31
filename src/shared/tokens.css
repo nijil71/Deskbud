@@ -24,7 +24,7 @@
   --no-bg: #ffdcd3; --no-ink: #b32c11;
 
   /* type: five steps. Everything else is a rounding error that made the panel feel unplanned. */
-  --fs-1: 10.5px;           /* captions, badges, hints under tiles */
+  --fs-1: 11px;             /* captions, badges, hints under tiles */
   --fs-2: 11.5px;           /* secondary rows, chips, buttons in bubbles */
   --fs-3: 12.5px;           /* body: menu items, bubbles, settings */
   --fs-4: 14px;             /* card titles */
@@ -45,6 +45,10 @@
     0 8px 20px rgba(28, 25, 23, 0.10),
     0 18px 40px rgba(28, 25, 23, 0.08);
 }
+/* one slim scrollbar everywhere, without Windows' arrows (a list that hides its own still does) */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, currentColor 24%, transparent); border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, currentColor 40%, transparent); }
 @media (prefers-color-scheme: dark) {
   :root { --yes-bg: #145750; --yes-ink: #adf0dd; --no-bg: #6e2920; --no-ink: #fbd3cb; }
 }

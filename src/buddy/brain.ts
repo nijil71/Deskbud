@@ -1096,11 +1096,11 @@ export class Brain {
     const html = `<div class="shelf brief"><small>${greetWord()}${name}! ${asked ? "The rest of your day" : "Here's your day"}</small>${rowHtml}</div>`;
     const act = (a: string | undefined) => {
       const next = this.nextMeeting();
-      if (a === "calendar") void invoke("open_panel", { tab: "reminders" });
+      if (a === "calendar") void invoke("open_panel", { tab: "settings:calendar" });
       else if (a === "join" && next) this.joinButton(next).fn();
       else if (a === "github") this.briefHooks?.showGh();
       else if (a === "loose") this.showLoose(true);
-      else if (a === "city") void invoke("open_panel", { tab: "settings:buddy" });
+      else if (a === "city") void invoke("open_panel", { tab: "settings:news" });
       else if (a === "fact" && input.fact) void invoke("shell_open", { target: input.fact.url });
     };
     if (!asked) this.b.play("coffee", undefined, { force: true });
