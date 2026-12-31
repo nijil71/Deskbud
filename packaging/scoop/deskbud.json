@@ -1,12 +1,12 @@
 {
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "A hand-drawn desktop buddy for Windows that lives on your taskbar.",
     "homepage": "https://github.com/nijil71/Deskbud",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/nijil71/Deskbud/releases/download/v2.0.0/Deskbud_2.0.0_x64-setup.exe",
-            "hash": "ea7edb007193f889aa16a98352e1dec6fd0a0591efd1c0838e96cfea21c2ddfb"
+            "url": "https://github.com/nijil71/Deskbud/releases/download/v2.1.0/Deskbud_2.1.0_x64-setup.exe",
+            "hash": "23631e2e41ae1e958404954cf968bf3f588c1397c2cd767273d376569ff8aa0b"
         }
     },
     "innosetup": false,

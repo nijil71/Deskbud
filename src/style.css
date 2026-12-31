@@ -253,6 +253,15 @@ html, body {
 .menu .mlen { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 5px 5px 5px 11px; font-weight: 600; }
 .menu .mlen input { width: 52px; height: 30px; box-sizing: border-box; padding: 0 6px; margin: 0 2px; border: 1.5px solid color-mix(in srgb, var(--ui-ink) 48%, var(--ui-bg)); border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: center; outline: 0; }
 .menu .mlen input:focus { border-color: var(--ui-ink); }
+.menu .mnote { padding: 3px 4px 4px; }
+.menu .mnote textarea {
+  display: block; width: 100%; height: 84px; box-sizing: border-box; padding: 8px 10px; resize: none; outline: 0; user-select: text;
+  border: 1.5px solid color-mix(in srgb, var(--ui-ink) 48%, var(--ui-bg)); border-radius: 9px; background: transparent; color: inherit; font: inherit; line-height: 21px;
+}
+.menu .mnote textarea:focus { border-color: var(--ui-ink); }
+.menu .mnote textarea::placeholder { color: var(--ui-muted); opacity: 1; }
+.menu .mnote div { display: flex; align-items: center; justify-content: space-between; margin-top: 7px; }
+.menu .mnote small { padding-left: 7px; font-size: 13px; color: var(--ui-muted); }
 .menu .mlen small { flex-basis: 100%; font-size: 13px; line-height: 17px; font-weight: 400; color: var(--ui-red); }
 
 /* a call, a meeting about to start: what you'd want for it */
@@ -260,16 +269,16 @@ html, body {
 .menu .now > b { display: block; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu .now > small { display: block; font-size: 13px; line-height: 17px; color: var(--ui-muted); }
 .menu .now-b { display: flex; gap: 6px; margin-top: 7px; }
-.menu .now-b button, .menu .mlen button {
+.menu :is(.now-b, .mlen, .mnote) button {
   min-height: 32px; padding: 0 12px; border: 1.5px solid var(--ui-ink); border-radius: 9px; background: none; color: inherit; cursor: pointer;
   font: inherit; font-size: 14px; font-weight: 600; transition: transform var(--press) var(--ease-out);
 }
 .menu .now-b button { flex: 1; }
-.menu .now-b button:first-child { background: var(--ui-ink); color: var(--ui-bg); }
-.menu .now-b button:active, .menu .mlen button:active { transform: scale(.97); }
+.menu .now-b button:first-child, .menu .mnote button { background: var(--ui-ink); color: var(--ui-bg); }
+.menu :is(.now-b, .mlen, .mnote) button:active { transform: scale(.97); }
 .menu :is(.now-b, .mlen) button:hover { background: color-mix(in srgb, var(--ui-ink) 12%, var(--ui-bg)); color: var(--ui-ink); }
-.menu .now-b button:first-child:hover { background: color-mix(in srgb, var(--ui-ink) 85%, var(--ui-bg)); color: var(--ui-bg); }
-.menu :is(.now-b, .mlen) button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.menu .now-b button:first-child:hover, .menu .mnote button:hover { background: color-mix(in srgb, var(--ui-ink) 85%, var(--ui-bg)); color: var(--ui-bg); }
+.menu :is(.now-b, .mlen, .mnote) button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 
 /* ---- focus ring ---- */
 .ring { position: absolute; left: 0; top: 0; width: 44px; height: 44px; opacity: 0; transition: opacity .3s; pointer-events: none; }

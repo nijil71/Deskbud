@@ -8,7 +8,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { enable as autoOn, disable as autoOff, isEnabled as autoIs } from "@tauri-apps/plugin-autostart";
 import {
-  loadSettings, saveSettings, loadNotes, saveNotes, uid, today, onSettings, loadMemory, saveMemory, assignDeep, HUSH_DEFAULTS,
+  loadSettings, saveSettings, loadNotes, saveNotes, NOTE_DRAFT as DRAFT, NOTE_COLOR, uid, today, onSettings, loadMemory, saveMemory, assignDeep, HUSH_DEFAULTS,
   type Settings, type Note,
 } from "../shared/settings";
 import { allSkins, refreshCustomSkins, resolveSkinId } from "../shared/skins";
@@ -462,10 +462,8 @@ function nextHalfHour() {
 
 // ------------------------------------------------------------------ Notes
 
-const COLORS = ["#fff4a8", "#ffd6e0", "#cdeffd", "#d7f5d0", "#eadcff"];
+const COLORS = [NOTE_COLOR, "#ffd6e0", "#cdeffd", "#d7f5d0", "#eadcff"];
 const COLOR_NAMES = ["Yellow", "Pink", "Blue", "Green", "Lilac"];
-// a half-typed note survives another tab, and closing the window
-const DRAFT = "deskbud.notedraft";
 async function notes() {
   let list = await loadNotes();
   if (current !== "notes") return; // switched tabs while loading

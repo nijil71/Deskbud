@@ -6,7 +6,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Changed
-- **How much he speaks up** says the same everywhere: A lot, Now and then or Hardly ever, in Settings as in the welcome (it was Chill, Work and Quiet). The tray's Quiet mode is **Don't disturb me**, as in his menu.
 - **His window is calmer.** Lists are plain rows with a line between them instead of boxes, headings that repeated the line under them are gone, and buttons are no longer as heavy as headings. Help opens as eight topics instead of one long page.
 - **Settings has six sections instead of ten**: Him, My day, Calls and meetings, Phone, AI and Developers. What most people change is open; the rest is one line each (His looks, Hotkeys, Breaks, Focus rounds…) that opens when you click it, and a search looks inside them all. Every setting is still there.
 - **Join** next to today's meetings in Settings → Calls and meetings opens the meeting. It looked like a link before, but did nothing.
@@ -21,8 +20,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Capture Studio no longer says "Take a snip" while the ones you took are still loading.
 - The tidy-up report no longer says nothing was sent anywhere: with a cloud model of your own, the files it reads do go there.
 - In a narrow window, wide choices in Settings go under their words instead of squeezing them.
-- What he says goes away completely when your mouse is near it. It used to stay on screen, faint, like a ghost.
-- An agent with a long command still running isn't called stuck any more, and **Go to it** takes a stuck one off his sign, as it already did for a finished one.
 
 ## 2.1.0 - 2026-12-30
 
@@ -68,7 +65,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Say no to Claude from your phone and tell it what to do instead: reply to its permission request.
 - Screenshots on your phone come with buttons: a new one, each screen, and the buttons of a question that's open on the PC.
 - Phone assistant: "open gmail on brave and send me a screenshot", "open vs code on screen 2", "what tabs are open in chrome", "how much claude usage is left".
-- My day: a cross-agent attention inbox for Claude Code, Codex and Cursor. Waiting, stuck and finished sessions share one local queue, with Go to it, Allow / Deny when a permission is pending, and Dismiss.
+- My day: a cross-agent attention inbox for Claude Code, Codex and Cursor. Waiting, stuck and finished sessions share one local queue, with Go to it, Allow / Deny when a permission is pending, and Dismiss. Stuck means nothing new for 8 minutes, or 30 while a command is still running.
 - The taskbar buddy shows a live attention pill whenever that inbox has something waiting, stuck or finished. Click it for a compact quick-inbox above him, with the same actions, without opening the panel.
 - My day: a shareable agent day card (tasks finished, approvals, longest run, agent mix) with your current character, Dark / Paper themes, Copy image and Save PNG. Built only from hook logs on this PC.
 - Menus, buttons and lists feel quieter: soft layered shadows, grouped right-click actions, a press scale, inline Save / Saved on the button, Undo after deleting a note or clip, scroll-edge fades, and magnetic snap when you drag him or a pinned snip near an edge.
@@ -141,6 +138,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Built-in characters have rounded sloping shoulders, short necks under raised collars, Kaito's curved fringe, and Sora's clean hoodie hem with collar headphones. The Character picker shows those live-rig drawings, labels Character and Skin, and centers imported pack thumbnails.
 
 ### Changed
+- **Take a note** without leaving his menu: write it right there and press Enter. A half-written one is kept. Or type "note call the bank" in the box at the top.
+- **How much he speaks up** says the same everywhere: A lot, Now and then or Hardly ever, in Settings as in the welcome (it was Chill, Work and Quiet). The tray's Quiet mode is **Don't disturb me**, as in his menu.
 - "2 finished" no longer sits beside him all day. It shows for a minute while you're at the PC, or until you open the list, and "Go to it" takes a finished session off the list. "1 waiting" stays until you deal with it.
 - One look for everything he shows you: the "1 finished" tab, the list of your agents, the sign when he points something out, and the small labels round him are drawn in the same pen line as his bubble.
 - Your other Claude Code sessions are small clay blocks at his feet now, instead of white smileys that looked like more of him.

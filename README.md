@@ -18,7 +18,7 @@ runs your focus timer, converts files you drop on him, and has a personality of 
 
 </div>
 
-<p align="center"><b>Free and open source.</b> No account, no tracking, no ads, no subscription. About 3 MB to download.</p>
+<p align="center"><b>Free and open source.</b> No account, no tracking, no ads, no subscription. About 5 MB to download.</p>
 
 ---
 
@@ -30,7 +30,11 @@ runs your focus timer, converts files you drop on him, and has a personality of 
 
 That's it. He can start with Windows too: he asks in those first questions, and it's a switch in Settings.
 
-**winget:** once the package is accepted in the Windows Package Manager catalogue, `winget install nijil71.Deskbud`. Until then, use the installer above or Scoop.
+**winget:**
+
+```powershell
+winget install nijil71.Deskbud
+```
 
 **Scoop:**
 
@@ -106,7 +110,7 @@ scoop install https://raw.githubusercontent.com/nijil71/Deskbud/main/packaging/s
 - **Skins.** Default, Night, Colour, Neon, Paper, or a pack you drop in the skins folder. Settings → Him → His looks. [Make a skin →](docs/SKINS.md)
 - **Looks.** Change his hair, glasses, outfit, extras and colours in Settings → Him → His looks, or switch to Ronin, Kaito, Sora, Nyx, Vesper or Sumi. Drop a character folder or `.zip` there, or open **Add or make your own** and choose one. [Make a character →](docs/CHARACTERS.md)
 - **Keyboard, screen readers and less motion.** <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>J</kbd> takes you to his bubble to answer him without the mouse, screen readers are told what he says, and he can sit still if you'd rather he didn't move about.
-- **Light on your PC.** An installer of about 3 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
+- **Light on your PC.** An installer of about 5 MB, and about 1 ms of work per frame. He slows to 20 frames per second when idle, 10 while asleep, and stops completely when hidden. (Measured with `npm run bench`.)
 
 **AI helpers (optional, off until you turn them on)**
 

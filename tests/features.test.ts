@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { isVideoLink } from "../src/shared/links.ts";
 import { ClaudeWatcher, WaitAlarm, WAIT_SOUND_AFTER, DONE_SHOW_MS, fmtDur, countLabel, type ClaudeEvent } from "../src/services/claude.ts";
 import { MENU_LINES, MENU_WATCH, menuShows, shorterMenu } from "../src/shared/menu.ts";
-import { isSum, launchRows, menuFits } from "../src/shared/launch.ts";
+import { isSum, launchRows, menuFits, typedNote } from "../src/shared/launch.ts";
 import { HOTKEYS, comboFrom, takenKeys, takenLine, useHotkeys, withKeys } from "../src/shared/hotkeys.ts";
 import { topLine, type TopInput } from "../src/ui/topline.ts";
 import { POSES } from "../src/buddy/anims/poses.ts";
@@ -119,6 +119,8 @@ test("the box in the menu: what fits, and in what order", () => {
   const words = [{ label: "Don't disturb me", words: "mute silent" }, { label: "Things you copied", words: "clipboard history" }];
   assert.deepEqual(menuFits("clipboard", words).map((m) => m.label), ["Things you copied"], "by another word for it");
   assert.deepEqual(menuFits("mute my mic", words), [], "every word has to fit");
+  for (const [v, note] of [["note call the bank", "call the bank"], ["Take a note: milk", "milk"], ["new note  buy eggs, bread", "buy eggs, bread"], ["add note: ring 5:30", "ring 5:30"],
+    ["note", ""], ["notepad", ""], ["note pad", ""], ["notes about budget", ""], ["take a note", ""], ["note:", ""], ["send a note to Anna", ""]]) assert.equal(typedNote(v), note, v);
   assert.equal(isSum("12% of 80") && !isSum("2026-12-29"), true);
 });
 

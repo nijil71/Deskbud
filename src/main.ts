@@ -31,7 +31,7 @@ import { GitHubWatch } from "./services/ghwatch";
 import { alertText, type GhAlert } from "./services/github";
 import { devServers, portName, portQuery, type Listener } from "./services/ports";
 import { HELP } from "./shared/help";
-import { isSum, launchRows, menuFits, type LaunchFrom, type LaunchRow } from "./shared/launch";
+import { isSum, launchRows, menuFits, typedNote, type LaunchFrom, type LaunchRow } from "./shared/launch";
 import { AppUpdateWatch, appName, type AppUpdate } from "./services/appupdates";
 import { lineAt, parseLrc, pickLyrics, searchQuery, type Lyric } from "./services/lyrics";
 import { addHeard, hoursText, hoursAllowed, recentLevel, LOUD_DB, SAFE_DB, EMPTY as HEAR_EMPTY, type HearState, type Warn } from "./services/hearing";
@@ -54,7 +54,7 @@ import { HOTKEYS, keysOf, takenKeys, takenLine, type HotkeyId } from "./shared/h
 import { topLine } from "./ui/topline";
 import { joinMeeting } from "./services/calendar";
 import { repairPlan, movingOnPurpose } from "./buddy/repair";
-import { loadSettings, onSettings, patchSettings, type Settings } from "./shared/settings";
+import { addNote, loadNotes, loadSettings, NOTE_DRAFT, onSettings, patchSettings, type Settings } from "./shared/settings";
 import { refreshCustomSkins, resolveSkin, resolveSkinId } from "./shared/skins";
 import { applyLookVars, normalizeLook } from "./shared/look";
 import { findCharacter, refreshCustomCharacters, resolveCharacterId } from "./shared/characters";
@@ -377,6 +377,7 @@ function menuModel(): MenuModel {
   const line = (id: MenuLineId): MenuRow[] => lines[id] ? [{ ...lines[id], words: MENU_LINES.find((m) => m.id === id)!.words }] : [];
   const added = MENU_LINES.filter((m) => settings.menuLines.includes(m.id)).flatMap((m) => line(m.id));
 
+  const allNotes: MenuRow = { label: "All your notes", value: noteCount ? String(noteCount) : undefined, words: "sticky", fn: panel("notes") };
   const waiting = menuWaiting();
   const usage = brain.usageLabel;
   return {
@@ -388,7 +389,7 @@ function menuModel(): MenuModel {
       ...(waiting.length > 2 ? [waiting[0], { label: `${waiting.length - 1} more waiting`, opens: "waiting", fn() {} }] : waiting).map((r) => ({ ...r, waits: true })),
       ...(waiting.length ? ["line" as const] : []),
       focus,
-      { label: "Take a note", pose: "note", words: "write remember", fn: panel("notes") },
+      { label: "Take a note", pose: "note", words: "write remember", opens: "note", fn() {} },
       { label: "Take a screenshot", pose: "camera", words: "snip capture photo picture screen", fn: () => snip(oops) },
       { label: "Copy text from a picture", pose: "words", words: "ocr read words video screen qr", fn: () => void ocrSnip(buddy, ui) },
       "line",
@@ -404,6 +405,10 @@ function menuModel(): MenuModel {
     ],
     screens: {
       length: { title: "Focus for how long?", rows: lengths, minutes: { value: settings.focus.work, fn: start } },
+      note: { title: "New note", rows: [allNotes], note: {
+        text: localStorage.getItem(NOTE_DRAFT) ?? "", typed: (v) => localStorage.setItem(NOTE_DRAFT, v),
+        save: (v) => keepNote(v, () => localStorage.removeItem(NOTE_DRAFT)),
+      } },
       quiet: { title: "Don't disturb me", rows: [
         { label: "For an hour", small: `I talk again at ${until(hour)}`, pose: "quiet", fn: hush(`Okay. Quiet until ${until(hour)}, except for meetings.`, till(hour)) },
         { label: "Until tomorrow", small: "I talk again in the morning", pose: "sleep", fn: hush("Okay. Quiet until tomorrow, except for meetings.", till(morning.getTime())) },
@@ -424,6 +429,7 @@ function menuModel(): MenuModel {
       waiting: { title: "Waiting for you", rows: waiting },
     },
     also: [
+      allNotes,
       ...MENU_LINES.filter((m) => !settings.menuLines.includes(m.id)).flatMap((m) => line(m.id)),
       ...extraMenu.flatMap((x) => x() ?? []).filter((r) => r.on === undefined && !r.waits),
       ...(claude && countLabel(claude.counts()) ? [{ label: "Claude sessions", words: "agents working", fn: showClaudeSessions }] : []),
@@ -432,6 +438,14 @@ function menuModel(): MenuModel {
       ...(!f.running ? [] : [{ label: "Focus: pause, or 5 more minutes", pose: "focus" as const, fn: showFocusControls }]),
     ],
   };
+}
+
+let noteCount = 0;
+void loadNotes().then((n) => { noteCount = n.length; }).catch(() => {});
+void listen<unknown[]>("notes-changed", (e) => { noteCount = e.payload.length; ui.refreshMenu(); });
+/** Written in the menu. `kept`: only once it's really saved, so a failed one is still there to try again. */
+function keepNote(text: string, kept?: () => void) {
+  addNote(text).then(() => { kept?.(); ui.done("Noted"); }, () => ui.say("I couldn't save your note. Try again?", { ms: 5000 }));
 }
 
 /** Right now you're in a call, muted, or about to be in a meeting: what you'd want for that, at the top. */
@@ -532,7 +546,8 @@ function findRows(v: string, M: MenuModel): MenuRow[] {
   // a sum, a whole sentence and the answer to his question come before the menu's entries; everything else after
   const at = rest.findIndex((r) => r.k !== "sum" && !(r.k === "ask" && (found.told.open || v.split(/\s+/).length >= 3)));
   const n = at < 0 ? rest.length : at;
-  return [...rest.slice(0, n).map((r) => r.row), ...mine, ...rest.slice(n).map((r) => r.row)];
+  const note = found.told.open ? "" : typedNote(v);
+  return [...(note ? [{ label: `Note: “${note}”`, value: "Save", pose: "note" as const, fn: () => keepNote(note) }] : []), ...rest.slice(0, n).map((r) => r.row), ...mine, ...rest.slice(n).map((r) => r.row)];
 }
 
 /** Something from the Launcher, as a line of the menu. */
