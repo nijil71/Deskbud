@@ -18,6 +18,8 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# hears his name (ai/tiny.rs): speech recognition with no dependencies of its own
+tinyasr = { path = "vendor/tinyasr" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-store = "2"
 tauri-plugin-autostart = "2"
@@ -119,6 +121,9 @@ strip = true
 
 # Built for size ("z") to keep the installer small, except the image codecs: under "z",
 # converting a full-HD picture to GIF took 5.4 s instead of 1.9 s. These stay at "s" (as before).
+# It listens all day: speed is the point of it.
+[profile.release.package.tinyasr]
+opt-level = 3
 [profile.release.package.image]
 opt-level = "s"
 [profile.release.package.color_quant]

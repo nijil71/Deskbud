@@ -1373,6 +1373,7 @@ async function boot() {
   setInterval(() => { chipsTick(); void singTick(); }, 250);
   await listen<UpdProgress>("app-update-progress", (e) => onUpdProgress(e.payload));
   invoke("hearing_set", { on: settings.hearing }).catch(() => {});
+  invoke("skip_ads_set", { on: settings.skipAds }).catch(() => {});
   invoke("capture_keep", { on: settings.keepSnips }).catch(() => {});
   setInterval(() => void hearTick(), 10_000);
   await listen<boolean>("visibility", (e) => { brain.userVisible = e.payload; buddy.setHidden(!e.payload); });
@@ -1457,6 +1458,7 @@ async function boot() {
     if (menuShows(s.menu, "ports") !== menuShows(settings.menu, "ports")) setTimeout(() => void refreshPorts(), 0);
     if (menuShows(s.menu, "updates") && !menuShows(settings.menu, "updates")) updates?.soon();
     if (s.keepSnips !== settings.keepSnips) invoke("capture_keep", { on: s.keepSnips }).catch(() => {});
+    if (s.skipAds !== settings.skipAds) invoke("skip_ads_set", { on: s.skipAds }).catch(() => {});
     if (s.hearing !== settings.hearing) invoke("hearing_set", { on: s.hearing }).catch(() => {});
     if (!s.singAlong && ui.currentKey === "♪") ui.hideBubble();
     settings = s;

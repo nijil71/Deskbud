@@ -372,6 +372,32 @@ export class Overlay {
     this.show(entry);
   };
 
+  /** Words that are still coming in: the same balloon, growing with them. Nothing fades or jumps, and
+   *  what doesn't fit scrolls up. False: something with a question is up, and that stays. */
+  write(key: string, text: string, prio: number): boolean {
+    if (this.asks) return false;
+    const opts: SayOpts = { key, prio, over: true, thought: true, live: true, ms: 12_000 };
+    if (!this.bubbleVisible || this.currentKey !== key || !this.current?.opts.live) { this.show({ text, opts, at: Date.now() }); return true; }
+    const from = { w: this.bubble.offsetWidth, h: this.bubble.offsetHeight };
+    this.current = { text, opts, at: this.current.at };
+    this.fillLive(text);
+    this.measure();
+    this.place();
+    cancelAnimationFrame(this.inkTween);
+    this.drawInk();
+    this.stretchInk(from, false);
+    this.hideAt = Date.now() + opts.ms!;
+    this.resumeHide();
+    return true;
+  }
+  /** …and they were nothing to him after all. */
+  unwrite(key: string) { if (this.current?.opts.live && this.currentKey === key) this.hideBubble(); }
+  private fillLive(text: string) {
+    const words = document.createElement("span");
+    words.textContent = text;
+    this.bubbleText.replaceChildren(words);
+  }
+
   /** Put a bubble in line: highest priority first, then oldest. `front` puts it ahead of its equals. */
   private enqueue(q: Queued, front = false) {
     const p = q.opts.prio ?? PRIO.normal;
@@ -461,11 +487,11 @@ export class Overlay {
   }
 
   /** One remark after another: the balloon stretches to the new words instead of jumping. */
-  private stretchInk(from: { w: number; h: number }) {
+  private stretchInk(from: { w: number; h: number }, words = true) {
     if (still() || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const w = this.bubble.offsetWidth, h = this.bubble.offsetHeight, t0 = performance.now();
     if (Math.abs(from.w - w) + Math.abs(from.h - h) < 3) return;
-    this.glides.push(this.bubbleText.animate([{ opacity: 0 }, { opacity: 0, offset: .3 }, {}], { duration: 190, easing: "linear" }));
+    if (words) this.glides.push(this.bubbleText.animate([{ opacity: 0 }, { opacity: 0, offset: .3 }, {}], { duration: 190, easing: "linear" }));
     const step = () => {
       const k = Math.min(1, (performance.now() - t0) / 190), e = 1 - (1 - k) ** 3;
       this.drawInk(from.w + (w - from.w) * e, from.h + (h - from.h) * e);
@@ -579,7 +605,9 @@ export class Overlay {
     this.form = opts.thought || opts.key === "♪" ? "talk" : formOf({ buttons: opts.buttons?.length ?? 0, rich, chars: said.length, fold: opts.fold });
     if (formWas !== this.form) from = null;
     this.bubble.classList.toggle("talk", this.form === "talk");
-    this.bubble.classList.toggle("wide", this.form === "talk" && said.length > 64);
+    this.bubble.classList.toggle("wide", this.form === "talk" && !opts.live && said.length > 64);
+    this.bubble.classList.toggle("live", !!opts.live);
+    if (opts.live) this.fillLive(text);
     const acts = (opts.buttons ?? []).filter((x) => x.fn || (x.primary && opts.buttons!.length === 1));
     // buttons to click: he stays where he is so they don't walk off (at most a minute: one left
     // unanswered for hours shouldn't keep him rooted to the spot)
@@ -665,8 +693,8 @@ export class Overlay {
     if (tucked) this.setTuck(true);
     // (one you opened yourself stays open)
     else if (this.sticky && !ms && opts.prio !== PRIO.you) this.armTuck(tuckMs(chars));
-    this.announce(opts);
-    if (!this.sticky && opts.key !== "♪" && !opts.fold) this.lastSaid = { text, opts, at };
+    if (!opts.live) this.announce(opts); // (a screen reader would talk over you)
+    if (!this.sticky && !opts.live && opts.key !== "♪" && !opts.fold) this.lastSaid = { text, opts, at };
     // another bubble took the place of the one you were in
     if (this.bubbleKeys) this.bubble.focus({ preventScroll: true });
     if (ms > 0 && !this.hovering && !this.bubbleKeys && !this.menuOpen) this.hideTimer = window.setTimeout(() => this.hideBubble(), ms);

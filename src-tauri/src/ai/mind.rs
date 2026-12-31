@@ -241,6 +241,7 @@ fn up() -> bool {
             args.extend(["--lora".to_string(), a.to_string_lossy().to_string(), "--lora-init-without-apply".to_string()]);
         }
         WITH_ADDON.store(addon.is_some(), Ordering::SeqCst);
+        given(None);
         match engine::spawn(&engine::Launch { port: PORT, args: &args, background: false }) {
             Ok(c) => *s = Some(engine::Server(c)),
             Err(e) => {
@@ -333,7 +334,7 @@ pub fn short(t: &str) -> String {
 }
 
 /// The screen, read ahead (when he's called, and after he's done something): the order needn't wait
-/// for it. (when, the window in front then, its lines, the controls that didn't fit in them)
+/// for it. It stops for the accurate recogniser (hold_off), and goes on where it was. (when, the window in front then, its lines, the controls that didn't fit in them)
 static AHEAD: Mutex<Option<(Instant, isize, String, Vec<String>)>> = Mutex::new(None);
 pub fn look_ahead(after: Duration) {
     if !on() {
@@ -343,8 +344,14 @@ pub fn look_ahead(after: Duration) {
     std::thread::spawn(move || {
         std::thread::sleep(after);
         let fg = crate::win::foreground_hwnd();
-        if let Some((s, more)) = screen_lines() {
+        // (stopped a moment ago: the same screen)
+        let same = AHEAD.lock().unwrap().as_ref().filter(|(t, h, ..)| t.elapsed() < Duration::from_secs(4) && *h == fg).map(|x| x.2.clone());
+        let new = || {
+            let (s, more) = screen_lines()?;
             *AHEAD.lock().unwrap() = Some((Instant::now(), fg, s.clone(), more));
+            Some(s)
+        };
+        if let Some(s) = same.or_else(new) {
             if super::voice::listening() {
                 read_ahead(&s, n);
             }
@@ -362,25 +369,69 @@ fn prompt(s: &str) -> String {
 }
 /// Goes up when something's asked, or the screen is read again: what was being read ahead is dropped.
 static AHEAD_OF: AtomicU64 = AtomicU64::new(0);
+/// What the model has read of a start: the text, and as many of its tokens as it was given. A shorter
+/// piece than it has makes it forget the rest, so it goes on from here.
+static HAS: Mutex<(String, Vec<serde_json::Value>)> = Mutex::new((String::new(), Vec::new()));
+/// It's given something else to read (None: anything), and may not have that start any more.
+fn given(prompt: Option<&str>) {
+    let mut h = HAS.lock().unwrap();
+    if prompt.is_none_or(|p| !p.starts_with(&h.0)) {
+        *h = Default::default();
+    }
+}
+/// How many of these it has already.
+fn has(toks: &[serde_json::Value]) -> usize {
+    HAS.lock().unwrap().1.iter().zip(toks).take_while(|(a, b)| a == b).count()
+}
+/// You've stopped talking, and the accurate recogniser is at it: the two together take a second longer
+/// than one after the other, with fewer threads or a lower priority too (2026-12-31). What was read stays.
+pub fn hold_off() {
+    AHEAD_OF.fetch_add(1, Ordering::SeqCst);
+}
+/// What voice.rs does on the listener's events, on a made-up screen (another for every `i`). Gives how long the
+/// order took, once it's heard. Only reads: nothing is done.
+#[cfg(test)]
+pub fn drill(ev: &str, i: usize, heard: &str) -> Option<Duration> {
+    let screen = format!("front: Brave | Inbox - Gmail {i}\nopen: Brave (YouTube {i}, Docs, Calendar), Teams (General), Notepad, File Explorer (Downloads)\nview: button Compose | link Inbox | link Starred | link Sent | link Drafts | edit Search mail | button Settings | button Reply {i} | button Forward | link Invoice 2041 is overdue | link Lunch on Thursday | link Build failed on main | link Your boarding pass | button Archive | button Delete | tab Primary | tab Promotions | tab Social | link More | button Refresh page | check Select all | button Older | button Newer");
+    match ev {
+        "wake" | "unsure" => {
+            let n = AHEAD_OF.fetch_add(1, Ordering::SeqCst) + 1;
+            std::thread::spawn(move || read_ahead(&screen, n));
+        }
+        "hold" => hold_off(),
+        "heard" => return ask(0.0, || Some(format!("{}\nasked: -\nheard: {}", start(&screen), heard.to_lowercase()))).map(|r| r.took),
+        _ => {}
+    }
+    None
+}
 /// The model reads that start while you're still talking, and keeps it: then only your words are left
 /// to read. (Reading was most of the 5 s an order took, 2026-12-23.) A piece at a time, since the model
-/// finishes what it's given: an order never waits on more than half a second of an old screen.
+/// finishes what it's given: an order never waits on more than a moment of an old screen.
 fn read_ahead(screen: &str, n: u64) {
     if !up() {
         return;
     }
     let t = Instant::now();
-    let text = json!({ "content": prompt(&start(screen)), "add_special": true, "parse_special": true }).to_string();
+    let whole = prompt(&start(screen));
+    let text = json!({ "content": whole, "add_special": true, "parse_special": true }).to_string();
     let Ok(v) = engine::post_json(PORT, "/tokenize", &text, Duration::from_secs(5)) else { return };
     let Some(toks) = v["tokens"].as_array() else { return };
     // the last ones could join up with what comes after them, and it keeps only an exact start
     let all = toks.len().saturating_sub(2);
-    let (mut at, mut read) = (0, 0);
+    let had = has(&toks[..all]);
+    let (mut at, mut read) = (had, 0);
     while at < all && AHEAD_OF.load(Ordering::SeqCst) == n {
-        at = (at + 48).min(all);
+        at = (at + 24).min(all);
         let body = json!({ "prompt": toks[..at], "n_predict": 0, "temperature": 0, "cache_prompt": true }).to_string();
         match engine::post_json(PORT, "/completion", &body, Duration::from_secs(20)) {
-            Ok(v) => read += v["timings"]["prompt_n"].as_u64().unwrap_or(0),
+            Ok(v) => {
+                read += v["timings"]["prompt_n"].as_u64().unwrap_or(0);
+                let mut h = HAS.lock().unwrap();
+                // (stopped meanwhile: an order may be next in line, and this no longer what it has)
+                if AHEAD_OF.load(Ordering::SeqCst) == n {
+                    *h = (whole.clone(), toks[..at].to_vec());
+                }
+            }
             Err(e) => return super::agent::log(&format!("mind: reading ahead: {e}")),
         }
     }
@@ -786,6 +837,7 @@ pub fn tell(text: &str, task: &str, most: u32, on: &mut dyn FnMut(&str) -> bool)
     if !up() {
         return Err("Deskbud Mind isn't running".into());
     }
+    given(None);
     let body = json!({ "messages": [{ "role": "system", "content": super::textfx::SYSTEM }, { "role": "user", "content": super::textfx::user_turn(text, task) }], "temperature": 0, "max_tokens": most, "stream": true, "chat_template_kwargs": { "enable_thinking": false } });
     // (a question about the text isn't one of the add-on's jobs)
     let body = if task == super::textfx::SUMMARY { for_text(body) } else { body }.to_string();
@@ -810,6 +862,7 @@ pub fn form(system: &str, user: &str, schema: serde_json::Value, most: u32) -> O
     if !up() {
         return None;
     }
+    given(None);
     let body = json!({ "messages": [{ "role": "system", "content": system }, { "role": "user", "content": user }], "temperature": 0, "max_tokens": most, "chat_template_kwargs": { "enable_thinking": false },
         "response_format": { "type": "json_schema", "json_schema": { "name": "out", "schema": schema } } }).to_string();
     let v = engine::post_json(PORT, "/v1/chat/completions", &body, Duration::from_secs(45)).ok()?;
@@ -846,6 +899,7 @@ fn ask_from(start: &str, least: f32, talks: bool, s: impl FnOnce() -> Option<Str
     }
     let s = s()?;
     let prompt = format!("{}<|im_end|>\n<|im_start|>assistant\n{start}", prompt(&s));
+    given(Some(&prompt));
     let body = json!({ "prompt": prompt, "n_predict": if can("long") { 240 } else { 120 }, "temperature": 0, "stop": ["<|im_end|>"], "n_probs": 1, "cache_prompt": true, "stream": true }).to_string();
     let (mut lp, mut text, mut n, mut end) = (0.0f64, start.to_string(), 0, json!({}));
     let mut pick = (!start.is_empty()).then_some(1.0f32);
@@ -1104,6 +1158,20 @@ mod tests {
         let r = ask(0.0, || Some("front: Notepad | notes\nopen: -\nview: button File\nbefore: -\nlearned: -\nasked: -\nheard: close it".into())).unwrap();
         println!("AHEAD changed screen: {} ms {:?}", r.took.as_millis(), r.lines);
         h.join().unwrap();
+        // stopped halfway, and on again: nothing is read twice; nor after an order on the same screen
+        let go = move |i: usize| {
+            let n = AHEAD_OF.fetch_add(1, Ordering::SeqCst) + 1;
+            let t = Instant::now();
+            read_ahead(&screen(i), n);
+            t.elapsed().as_millis()
+        };
+        let h = std::thread::spawn(move || go(78));
+        std::thread::sleep(Duration::from_millis(1500));
+        hold_off();
+        let first = h.join().unwrap();
+        let (rest, again) = (go(78), go(78));
+        let r = ask(0.0, || Some(format!("{}\nasked: -\nheard: close the browser", start(&screen(78))))).unwrap();
+        println!("AHEAD stopped after {first} ms, the rest {rest} ms, once more {again} ms, the order {} ms, after it {} ms", r.took.as_millis(), go(78));
     }
 
     /// What he makes of many orders on a made-up screen. Only reads: nothing is done. MIND_ORDERS: a file

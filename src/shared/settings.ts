@@ -96,6 +96,8 @@ export interface Settings {
   /** sing along: while a song plays he shows its lyrics in time, from LRCLIB (sends the song's
    *  title and artist there, so it's off until you switch it on) */
   singAlong: boolean;
+  /** press YouTube's Skip button on ads */
+  skipAds: boolean;
   /** hearing safety: counts loud headphone listening against the WHO weekly allowance (on this PC only) */
   hearing: boolean;
   /** app updates (winget): versions you chose to skip, by package id (a newer version shows again) */
@@ -220,6 +222,7 @@ export const DEFAULTS: Settings = {
   place: true,
   briefFact: true,
   singAlong: false,
+  skipAds: false,
   hearing: true,
   appUpdates: { skip: {} },
   weather: { city: "", lat: null, lon: null, unit: "c" },

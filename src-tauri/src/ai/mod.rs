@@ -4,6 +4,7 @@
 //! for a part that's off. docs/AI.md says what each part reads and where it runs.
 
 mod addr;
+pub mod ads;
 pub mod agent;
 pub mod aicfg;
 pub mod auto;
@@ -46,6 +47,7 @@ pub mod reword;
 pub mod screen;
 pub mod sessions;
 mod sherpa;
+mod tiny;
 mod tasks;
 pub mod textfx;
 pub mod toolbox;

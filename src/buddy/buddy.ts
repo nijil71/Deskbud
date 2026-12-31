@@ -19,6 +19,8 @@ export interface SayOpts {
   over?: boolean;
   ms?: number;                     // auto-hide after; 0 = stay until dismissed
   thought?: boolean;               // cloud-style thought bubble
+  /** the words are still coming in (Overlay.write) */
+  live?: boolean;
   /** One without `fn` only closes the bubble. The × does that already, so it's drawn only when it is the
    *  one thing to press ("Got it", primary).
    *  `num`: 1–9 picks it while the bubble has the keyboard. For choices only, never for allowing something. */

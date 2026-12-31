@@ -1646,6 +1646,7 @@ async function settings() {
       ${row("Daily life", hint("He gets bored, curious or tired, and does something about it."), sw("life", S.life))}
       ${row("Dance to music", hint("Listens to this PC's sound output. Nothing is recorded or sent."), sw("dnc", S.dance))}
       ${row("Sing along", hint("The song's title and artist are sent to LRCLIB, a free lyrics site."), sw("sing", S.singAlong))}
+      ${row("Skip ads on YouTube", hint("He presses YouTube's Skip button within a couple of seconds. Ads that can't be skipped still play."), sw("skad", S.skipAds))}
       ${row("Cursor games", hint("Wiggle the cursor near him and he chases it."), sw("pcur", S.play.cursor))}
       ${row("Type along with me", hint("Counts keystrokes only, never which keys. Nothing is stored."), sw("ptyp", S.play.typing))}
       <p class="muted">Also try: click his hair, glasses, nose, tummy or feet · drop a file, folder, link or text on him.</p>`)}
@@ -2147,6 +2148,7 @@ async function settings() {
   chk("#life", (v) => (S.life = v));
   chk("#dnc", (v) => (S.dance = v));
   chk("#sing", (v) => (S.singAlong = v));
+  chk("#skad", (v) => (S.skipAds = v));
   chk("#pcur", (v) => (S.play.cursor = v));
   chk("#ptyp", (v) => (S.play.typing = v));
   sel("#wu", (v) => (S.weather.unit = v as "c" | "f"));

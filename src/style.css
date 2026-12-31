@@ -60,6 +60,10 @@ html, body {
 .bubble.talk.wide { max-width: min(256px, var(--room, 272px)); font-size: 14px; }
 .bubble.talk .bubble-text { text-wrap: balance; overflow-wrap: anywhere; }
 .bubble.talk.show { pointer-events: none; }
+/* what you're saying, while you say it: the last three lines. It grows to its full width before a second
+   line begins, so a line you've read never breaks anew */
+.bubble.talk.live { text-align: left; max-width: min(256px, var(--room, 272px)); }
+.bubble.talk.live .bubble-text { display: flex; flex-direction: column; justify-content: flex-end; max-height: 3.9em; overflow: hidden; text-wrap: wrap; }
 .bubble.talk .bubble-ink { display: block; }
 .bubble.talk > :is(.bubble-back, .bubble-btns, .bubble-rest, .bubble-x) { display: none; }
 /* you're working right there: it fades back so you see what's behind it

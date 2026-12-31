@@ -193,12 +193,7 @@ pub fn on_page(q: &str, f: &Front) -> Option<String> {
 }
 fn in_text(q: &str, name: &str, seen: &str) -> Option<String> {
     let t = Instant::now();
-    let mut lines: Vec<String> = Vec::new();
-    for l in seen.lines().flat_map(sentences) {
-        if lines.last() != Some(&l) {
-            lines.push(l);
-        }
-    }
+    let lines = readable(seen);
     let at = about(&lines, q, 1100);
     if at.is_empty() {
         return None;
@@ -211,6 +206,24 @@ fn in_text(q: &str, name: &str, seen: &str) -> Option<String> {
         return None;
     }
     Some(super::doer::clip(&n.iter().filter_map(|i| part.get(i - 1)).cloned().collect::<Vec<_>>().join(" "), 300))
+}
+/// A page's text in lines he could answer with. A picture stands in it as a sign of its own (U+FFFC), and
+/// icons as letters no font shows: "is there a share button on this page" was answered with only that.
+fn readable(seen: &str) -> Vec<String> {
+    let seen: String = seen.chars().map(|c| if matches!(c, '\u{fffc}' | '\u{fffd}' | '\u{200b}' | '\u{feff}' | '\u{e000}'..='\u{f8ff}') { ' ' } else { c }).collect();
+    let mut lines: Vec<String> = Vec::new();
+    for l in seen.lines().flat_map(sentences).filter(|l| l.chars().any(char::is_alphanumeric)) {
+        if lines.last() != Some(&l) {
+            lines.push(l);
+        }
+    }
+    lines
+}
+/// It says something you didn't say yourself. "Share" is no answer to "is there a share button".
+pub fn adds(answer: &str, q: &str) -> bool {
+    let words = |t: &str| t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    let q = words(q);
+    words(answer).iter().any(|w| !SMALL.contains(&w.as_str()) && !q.iter().any(|x| akin(x, w)))
 }
 /// A long paragraph in its sentences, so the answer is only the one that says it.
 fn sentences(l: &str) -> Vec<String> {
@@ -326,6 +339,14 @@ pub fn look(ask: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_has_words() {
+        assert_eq!(readable("Share\n\u{fffc}\n \u{fffc} \u{fffc}\n\u{e123} Save\n•\n4.5\n一緒に"), ["Share", "Save", "4.5", "一緒に"]);
+        assert!(!adds("Share", "is there a share button on this page") && !adds("\u{fffc}", "is there a share button"));
+        assert!(adds("Gate B12", "what gate is it") && adds("Soup 4.50", "how much is the soup"));
+    }
+
     fn b(text: &str, x: f32, y: i32, h: i32) -> Bit {
         Bit { text: text.into(), x, y, h }
     }
@@ -360,8 +381,10 @@ mod tests {
     fn questions() {
         let trip = "Scratch Planner\nTrip to Lisbon. Flight TP1234 leaves on 14 March at 09:40 from gate 22. The hotel costs 480 euros for four nights. Bring the passport and the charger.\nSave\nArchive\nSend\nDelete\nCancel\nExport report\nNight mode\nSearch";
         let cafe = "Home\nMenu\nContact\nCorner Cafe\nA small cafe by the river. Family run since 1987.\nOpening hours\nMonday to Friday\n8:00 to 18:00\nSaturday\n9:00 to 16:00\nSunday\nclosed\nMenu\nTomato soup\n$6.50\nGrilled cheese\n$8.00\nLemon cake\n$4.25\nContact\nCall us on 555 0142 or write to hello@corner.example.\n12 River Street\nBook a table\nPrivacy policy";
+        let video = "Skip navigation\nSearch\nCreate\nNotifications\n0:04 / 28:22\nHow To Build A Fast Bike\nWorkshop Wren\n2.1M subscribers\nJoin\nSubscribe\n57K\nShare\nAsk\nSave\n3.4M views  21 hours ago\nEverything here was built in one week.\n3,500 Comments\nSort by\nAdd a comment...\nPinned by @WorkshopWren\nwhat's the cheapest bike you've ever ridden?\n156 replies\n@tomato1000\nHey, wanna help me record a video\n21:29\nI Tested 42 Years of Tyres\nWorkshop Wren\n9M views\n1 month ago\n33:36\nIs This Airport Realistic?\nAny Osprey\n4.7M views\n2 weeks ago";
         let (mut ok, mut n) = (0, 0);
         for (page, q, want) in [
+            (video, "who made this video", "Wren"), (video, "how many views does this video have", "3.4M"), (video, "when was this posted", "21 hours"), (video, "how long is this video", "28:22"), (video, "whose channel is this", "Wren"),
             (trip, "When does my flight leave?", "09:40"), (trip, "What gate is it?", "22"), (trip, "how much is the hotel", "480"), (trip, "what do i need to bring", "passport"), (trip, "who is the president of France", ""), (trip, "how long is a flight to Tokyo", ""),
             (cafe, "when is this place open", "8:00"), (cafe, "what's their phone number", "555"), (cafe, "how much is the soup", "6.50"), (cafe, "are they open on sundays", "closed"), (cafe, "what's the address here", "River Street"), (cafe, "does this place have parking", ""),
             (cafe, "what is the capital of France", ""), (cafe, "who invented soup", ""), (cafe, "what's the weather like", ""), (cafe, "how much is the lemon cake", "4.25"),

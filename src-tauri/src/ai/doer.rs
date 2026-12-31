@@ -2771,6 +2771,31 @@ pub(super) mod ui {
         (0..arr.Length().unwrap_or(0)).filter_map(|i| arr.GetElement(i).ok()).collect()
     }
 
+    /// The buttons of a window with what they carry (class, id, name), asked for in one go: it's looked at
+    /// every two seconds.
+    unsafe fn buttons_with_ids(hwnd: isize) -> Option<Vec<(String, String, IUIAutomationElement)>> {
+        let (a, w) = root(hwnd)?;
+        let c = a.CreatePropertyCondition(UIA_ControlTypePropertyId, &windows::Win32::System::Variant::VARIANT::from(UIA_ButtonControlTypeId.0)).ok()?;
+        let r = a.CreateCacheRequest().ok()?;
+        for p in [UIA_ClassNamePropertyId, UIA_AutomationIdPropertyId, UIA_NamePropertyId] {
+            r.AddProperty(p).ok()?;
+        }
+        let l = w.FindAllBuildCache(TreeScope_Descendants, &c, &r).ok()?;
+        Some((0..l.Length().unwrap_or(0)).filter_map(|i| l.GetElement(i).ok()).map(|e| (e.CachedClassName().map(|x| x.to_string()).unwrap_or_default(), e.CachedAutomationId().map(|x| x.to_string()).unwrap_or_default(), e)).collect())
+    }
+    /// YouTube's Skip button, when it's there to be pressed.
+    pub fn skip_button(hwnd: isize) -> Option<IUIAutomationElement> {
+        unsafe {
+            buttons_with_ids(hwnd)?.into_iter().map(|(c, i, e)| (super::super::ads::is_skip(&c, &i, &e.CachedName().map(|x| x.to_string()).unwrap_or_default()), e)).find(|(yes, e)| {
+                *yes && e.CurrentIsEnabled().is_ok_and(|b| b.as_bool()) && e.CurrentBoundingRectangle().is_ok_and(|r| r.right > r.left && r.bottom > r.top)
+            }).map(|x| x.1)
+        }
+    }
+    #[cfg(test)]
+    pub fn buttons_like(hwnd: isize, class: &str) -> Vec<String> {
+        unsafe { buttons_with_ids(hwnd) }.unwrap_or_default().into_iter().filter(|b| b.0.contains(class)).map(|b| b.0).collect()
+    }
+
     fn root(hwnd: isize) -> Option<(IUIAutomation, IUIAutomationElement)> {
         if super::is_remote_win(hwnd) {
             return None;

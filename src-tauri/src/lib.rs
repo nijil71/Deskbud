@@ -2146,6 +2146,7 @@ pub fn run() {
             hotkeys::hotkeys_status,
             hotkeys::hotkeys_pause,
             hotkeys::hotkey_check,
+            ai::ads::skip_ads_set,
             ai::auto::auto_list,
             ai::auto::auto_draft,
             ai::auto::auto_save,

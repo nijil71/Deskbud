@@ -4,9 +4,10 @@
 //!
 //! Built like Siri's voice trigger, in stages, each one only awake when the one before says so:
 //!   1. a tiny voice detector (Silero, 0.6 MB): is anyone speaking at all?
-//!   2. a fast recogniser (Moonshine) on the last two seconds: is he being called? (callname.rs)
-//!   3. then each request goes to an accurate one (Parakeet). A long request
-//!      leaves it hundreds of MB bigger for good: when you're done with him it's loaded afresh.
+//!   2. a fast recogniser (tinyasr, tiny.rs) on the last two seconds: is he being called? (callname.rs)
+//!   3. what you want is read by the quick one while you say it. An order it's sure of, and that's
+//!      easily put back, is done on that (sure(); 114 of 115 right on orders it never heard, where
+//!      Parakeet had 112). Anything else goes to an accurate one (Parakeet). A long request leaves it hundreds of MB bigger for good: when you're done with him it's loaded afresh.
 //! Called once, he stays: what you say next is for him too, until it's been quiet for a while.
 //!
 //! Sound stays in memory (the last few seconds) and is never written to disk, logged or sent.
@@ -20,8 +21,11 @@ use std::time::{Duration, Instant};
 
 use super::callname::{self, plain};
 use super::sherpa::{Asr, Lib, Vad};
+use super::tiny::Tiny;
 
 const RATE: usize = 16000;
+/// The quick recogniser's file, in voice\fast (models.json).
+const FAST_MODEL: &str = "en-es-it-pt.tzf.gz";
 /// What the voice detector takes at a time (32 ms).
 const FRAME: usize = 512;
 /// When, into what's being said, to look for his name; after that, every EVERY for as long as
@@ -38,6 +42,23 @@ const QUIET: f32 = 0.45;
 const QUIET_ELSE: f32 = 1.05;
 /// …and this much when it can't be all ("search YouTube for…").
 const QUIET_MORE: f32 = 1.7;
+/// What you're saying is shown while you say it: a new look at it this often (longer on a slow PC)…
+const LIVE: f32 = 0.3;
+/// …and at once when you stop for this long, so the last word is there too.
+const LIVE_END: f32 = 0.16;
+/// Longer than this, and the part before a quiet moment is left as it was read: a look costs the same
+/// after a minute as after five seconds.
+const LIVE_MOST: f32 = 6.0;
+/// What was shown is an order already: the accurate recogniser starts on it after this much quiet, and
+/// he still does nothing before QUIET. If you go on, it's thrown away.
+const SOON: f32 = 0.2;
+/// This sure that you've finished, from how you said it, and an order the quick one is sure of is done
+/// after SOON (it said so of 2 in 150 orders cut in the middle)…
+const DONE: f32 = 0.7;
+/// …this sure, and after QUIET.
+const DONE_MAYBE: f32 = 0.5;
+/// The small order model this sure of what the quick one heard.
+const SURE: f32 = 0.9;
 /// …and an order of ten steps can take this long to say.
 const LONGEST: f32 = 45.0;
 /// The key is held: this much quiet, and what was said so far is read already (after a shorter
@@ -127,9 +148,11 @@ unsafe fn capture(tx: &Sender<In>, on: &AtomicBool) -> Result<(), String> {
     };
     let (dev, id) = default().ok_or("I can't find a microphone")?;
     let client: IAudioClient = dev.Activate(CLSCTX_ALL, None).map_err(e)?;
-    // Windows' own processing for speech where the PC has it: less echo of what's playing, less noise
+    // Windows' own processing for speech where the PC has it: less echo of what's playing, less noise.
+    // (EARS_RAW=1: without any, or a test voice from this PC's own speakers is taken for echo)
     if let Ok(c2) = client.cast::<IAudioClient2>() {
-        let p = AudioClientProperties { cbSize: std::mem::size_of::<AudioClientProperties>() as u32, bIsOffload: false.into(), eCategory: AudioCategory_Speech, Options: AUDCLNT_STREAMOPTIONS_NONE };
+        let raw = std::env::var_os("EARS_RAW").is_some();
+        let p = AudioClientProperties { cbSize: std::mem::size_of::<AudioClientProperties>() as u32, bIsOffload: false.into(), eCategory: AudioCategory_Speech, Options: if raw { AUDCLNT_STREAMOPTIONS_RAW } else { AUDCLNT_STREAMOPTIONS_NONE } };
         let _ = c2.SetClientProperties(&p);
     }
     let f = WAVEFORMATEX { wFormatTag: 3, nChannels: 1, nSamplesPerSec: RATE as u32, nAvgBytesPerSec: RATE as u32 * 4, nBlockAlign: 4, wBitsPerSample: 32, cbSize: 0 }; // 3: float
@@ -234,10 +257,37 @@ impl Good {
     }
 }
 
+/// What you're saying, as the quick recogniser reads it meanwhile. Only ever shown (and a sign that an
+/// order may be complete): what he does comes from the accurate one.
+struct Live {
+    /// the request it's about: where that starts
+    of: usize,
+    /// what's read again each time starts here; what was said before that
+    from: usize,
+    fixed: String,
+    /// how far it was read, and when to look again
+    to: usize,
+    next: usize,
+    /// all of it as last read, and what's on the screen
+    text: String,
+    shown: String,
+    /// the pause after this voice was read whole, how likely it is that you've finished, and whether
+    /// what it says is done without a second look
+    ended: usize,
+    done: f32,
+    sure: bool,
+}
+
+impl Live {
+    fn new(of: usize) -> Live {
+        Live { of, from: of, fixed: String::new(), to: of, next: 0, text: String::new(), shown: String::new(), ended: 0, done: 0.0, sure: false }
+    }
+}
+
 /// Everything the helper knows. Positions count samples since it started.
 struct Ears<'a> {
     vad: Vad<'a>,
-    fast: Asr<'a>,
+    fast: Tiny,
     good: Good,
     say: Box<dyn Fn(Value) + 'a>,
     /// what's on the Start menu, as words: ["google", "chrome"]
@@ -288,6 +338,11 @@ struct Ears<'a> {
     once: bool,
     /// the key is still down, and it's gone quiet: how far it was read already, and what was said
     early: Option<(usize, String)>,
+    live: Live,
+    /// Deskbud Mind was told to stop reading the screen
+    held: bool,
+    /// the pause he looked thoughtful for already
+    thought: usize,
 }
 
 fn median(mut v: Vec<f32>, at: f32) -> f32 {
@@ -303,7 +358,7 @@ impl<'a> Ears<'a> {
         let d = dir();
         let e = Ears {
             vad: lib.vad(&d.join("silero_vad.onnx"))?,
-            fast: lib.moonshine(&d.join("fast"), 1)?,
+            fast: Tiny::open(&d.join("fast").join(FAST_MODEL))?,
             good: Good { lib, now: Some(Good::load(lib)?), coming: None, used: Instant::now(), longest: 0, late: false },
             say: Box::new(say),
             apps: super::agent::start_apps().iter().map(|(n, _)| plain(n).split(' ').map(str::to_string).collect()).collect(),
@@ -333,6 +388,8 @@ impl<'a> Ears<'a> {
             leave: 0,
             once: false,
             early: None,
+            live: Live::new(usize::MAX), held: false,
+            thought: 0,
         };
         // the first use of a model is slow: get it over with
         e.fast.text(&vec![0.0; RATE]);
@@ -396,6 +453,7 @@ impl<'a> Ears<'a> {
                 self.req = None;
                 self.so_far.clear();
                 self.leave = self.leave.max(self.base + self.buf.len() + n(WAIT));
+                (self.say)(json!({ "ev": "hears", "text": "" }));
                 (self.say)(json!({ "ev": "listen" }));
             }
             Mode::Waiting => {}
@@ -457,6 +515,7 @@ impl<'a> Ears<'a> {
                 if self.req.is_some_and(|r| self.fed - r.0 > n(60.0)) {
                     self.release(true);
                 } else {
+                    self.follow();
                     self.read_early();
                 }
             }
@@ -482,12 +541,14 @@ impl<'a> Ears<'a> {
                 let t = self.fast.text(&clip);
                 let mut hey = self.called_in(&t, whole, ended);
                 look(&t, "fast");
-                // The fast one writes "a body" or nothing for his name with many voices. The good one
+                // The fast one writes "a body" for his name with many voices. The good one
                 // costs four times as much: it's asked when that happened, and once about the start
                 // of anything said. In the middle of talk only "hey buddy" counts, and a look every
                 // GOOD_EVERY has all of it: more often is only the processor running hot in a meeting.
                 let start = whole && !self.twice && said > n(1.1);
-                let maybe = if whole { callname::nearly(&t) } else { callname::nearly_hey(&t) && self.fed - self.asked_good > n(GOOD_EVERY) };
+                // (Nothing at all is no sign of him: the quick one often has no word yet for the first
+                // moment of any talk, and asking each time was a third of the good one's work.)
+                let maybe = !t.is_empty() && if whole { callname::nearly(&t) } else { callname::nearly_hey(&t) && self.fed - self.asked_good > n(GOOD_EVERY) };
                 if hey.is_none() && (maybe || start || (whole && ended && !self.twice)) {
                     let t = self.read(&clip);
                     look(&t, "good");
@@ -527,6 +588,127 @@ impl<'a> Ears<'a> {
         })
     }
 
+    /// Show what you're saying, as you say it.
+    fn follow(&mut self) {
+        #[cfg(test)]
+        if tests::NO_EARLY.get() {
+            return;
+        }
+        let Some((start, named)) = self.req else { return };
+        if self.live.of != start {
+            self.live = Live::new(start);
+        }
+        let stopped = self.quiet() >= n(LIVE_END);
+        if self.fed - start < n(0.5) {
+            return;
+        }
+        // (somebody else in the room, after he's done something for you: not for him, nor for the screen)
+        let yours = named || self.called || self.mode != Mode::Here;
+        let near = yours || self.loudness(start, self.last_voice) > self.you - 12.0;
+        // (once more when you stop: all of it, and whether that was all)
+        let mut before = String::new();
+        if if stopped { self.live.ended != self.last_voice } else { self.last_voice > self.live.to && self.fed >= self.live.next } {
+            let t = Instant::now();
+            if self.fed - self.live.from > n(LIVE_MOST) {
+                let cut = self.lull(self.live.from + n(2.0), self.fed - n(2.0));
+                let head = self.fast.text(&self.clip(self.live.from, cut));
+                self.live.fixed = joined(&self.live.fixed, &head);
+                self.live.from = cut;
+            }
+            let clip = self.clip(self.live.from, self.fed);
+            let (text, done) = if stopped { self.fast.text_and_end(&clip) } else { (self.fast.text(&clip), 0.0) };
+            let text = joined(&self.live.fixed, &text);
+            self.live.to = self.fed;
+            self.live.next = self.fed + n(LIVE.max(t.elapsed().as_secs_f32() * 2.0));
+            before = std::mem::replace(&mut self.live.text, callname::request(&text, named));
+            let steps = super::orders::read(&self.live.text);
+            self.live.sure = false;
+            if stopped {
+                self.called |= callname::find(&text, true, true).is_some();
+                (self.live.ended, self.live.done) = (self.last_voice, done);
+                self.live.sure = self.sure(&steps);
+            }
+            // (the rules know all of it: nobody has to read the screen for that)
+            if self.complete(&self.live.text) {
+                self.hush();
+            } else if !stopped && near {
+                self.go_on();
+            }
+        } else if !stopped {
+            return;
+        }
+        // half a word reads as another one ("find the inv" is "find the inverse"): a word is shown once it was
+        // read twice, and all of it when you stop
+        let show = if stopped { self.live.text.clone() } else { agreed(&before, &self.live.text) };
+        if show == self.live.shown || noise(&show) || (!stopped && show.split(' ').count() < self.live.shown.split(' ').count()) {
+            return;
+        }
+        if near {
+            (self.say)(json!({ "ev": "hears", "text": show, "named": yours }));
+        }
+        self.live.shown = show;
+    }
+    /// The quietest moment between two positions: between words, if there is a between.
+    fn lull(&self, from: usize, to: usize) -> usize {
+        const LONG: usize = 5; // frames, 0.16 s
+        let (a, b) = ((from - self.base) / FRAME, ((to - self.base) / FRAME).min(self.loud.len()));
+        let sum = |i: usize| self.loud[i..i + LONG].iter().sum::<f32>();
+        let at = (a..b.saturating_sub(LONG)).min_by(|x, y| sum(*x).total_cmp(&sum(*y))).unwrap_or(a);
+        self.base + (at + LONG / 2) * FRAME
+    }
+    /// What was heard live is all he needs: a short order he's sure of, at a normal pace, and nothing
+    /// lost if it's the wrong one (tasks::at_once).
+    fn sure(&self, steps: &[super::orders::Step]) -> bool {
+        let t = &self.live.text;
+        (1..=3).contains(&steps.len())
+            && self.live.fixed.is_empty()
+            && !unfinished(t)
+            && self.pace(self.live.of) <= FAST
+            && steps.iter().all(|s| s.sure >= if super::tasks::harmless(s) { 0.8 } else { SURE } && super::tasks::at_once(s) && (s.intent != "open" || self.has_app(&format!("open {}", s.slot("app")))))
+    }
+    /// A sentence that isn't an order he knows, but you sound finished. (Not what you want typed, nor a
+    /// long story: people stop between its sentences too.)
+    fn said_it_all(&self, from: usize) -> bool {
+        let p = plain(&self.so_far);
+        self.live.of == from && self.live.ended == self.last_voice && self.live.done >= DONE && p.split(' ').count() <= 12 && !["type", "write"].iter().any(|w| p.starts_with(w))
+    }
+    /// The accurate recogniser is about to read, or nothing else is needed: Deskbud Mind stops reading
+    /// the screen. The two together take a second longer than one after the other.
+    fn hush(&mut self) {
+        if !std::mem::replace(&mut self.held, true) {
+            (self.say)(json!({ "ev": "hold" }));
+        }
+    }
+    /// …and it goes on where it was.
+    fn go_on(&mut self) {
+        if std::mem::take(&mut self.held) {
+            (self.say)(json!({ "ev": "unsure" }));
+        }
+    }
+    /// The words of the request that begins there, when that's enough.
+    fn quick_words(&self, from: usize) -> Option<String> {
+        (self.live.of == from && self.live.ended == self.last_voice && self.live.sure).then(|| self.live.text.clone())
+    }
+    /// Words a second, as far as the quick one heard them.
+    fn pace(&self, from: usize) -> f32 {
+        let secs = self.last_voice.saturating_sub(from) as f32 / RATE as f32 - 0.4;
+        if self.live.of == from { self.live.text.split_whitespace().count() as f32 / secs.max(0.3) } else { 0.0 }
+    }
+    /// For the accurate one: said fast, it's made slower first. That takes it half as long again, and at
+    /// a normal pace it heard as well without (145 of 150 orders, and 144).
+    fn for_good(&self, from: usize, to: usize) -> Vec<f32> {
+        let clip = self.clip(from, to);
+        padded(if self.live.of != from || self.live.text.is_empty() || self.pace(from) > BRISK { slower(&clip, SLOWER) } else { clip })
+    }
+    /// What was shown so far is an order he knows, with nothing missing.
+    fn may_be_all(&self) -> bool {
+        let t = &self.live.text;
+        self.req.is_some_and(|r| r.0 == self.live.of) && !t.is_empty() && !unfinished(t) && self.complete(t)
+    }
+    fn complete(&self, t: &str) -> bool {
+        super::voice::whole(&super::voice::mend(t)) || self.has_app(&super::voice::bare(t))
+    }
+
     fn for_request(&mut self) {
         // the next thing you say (his name needn't be in it)
         if self.req.is_none() {
@@ -543,28 +725,44 @@ impl<'a> Ears<'a> {
                 }
             }
         }
+        self.follow();
         let Some((from, named)) = self.req else { return };
         let long = self.fed - from > n(LONGEST);
-        if self.quiet() < n(QUIET) && !long {
+        let stopped = self.quiet() >= n(QUIET) || long;
+        let quick = self.quick_words(from);
+        if !stopped && !(self.quiet() >= n(SOON) && (quick.is_some() || self.may_be_all() || self.live.of == from && self.live.ended == self.last_voice && self.live.done >= DONE)) {
             // you went on: it was only a breath
             if self.seen != 0 && self.seen != self.last_voice && std::mem::take(&mut self.paused) {
                 (self.say)(json!({ "ev": "listen" }));
             }
             return;
         }
-        if self.seen != self.last_voice {
-            self.seen = self.last_voice;
+        if stopped && self.thought != self.last_voice {
+            self.thought = self.last_voice;
             self.paused = true;
             (self.say)(json!({ "ev": "think" }));
+        }
+        if let Some(q) = quick.filter(|_| self.seen != self.last_voice) {
+            self.seen = self.last_voice;
+            self.mark = q.trim_end().chars().last().filter(|c| ".?!".contains(*c)).map(String::from).unwrap_or_default();
+            self.until = if self.live.done >= DONE { SOON } else if self.live.done >= DONE_MAYBE || self.complete(&q) { QUIET } else { QUIET_ELSE };
+            self.so_far = q;
+            self.other.clear();
+            self.took = 0;
+        }
+        if self.seen != self.last_voice {
+            self.seen = self.last_voice;
+            self.hush();
             let t = Instant::now();
-            let clip = padded(slower(&self.clip(from, self.last_voice + n(0.3)), SLOWER));
-            let text = self.read(&clip);
+            let text = self.read(&self.for_good(from, self.last_voice + n(0.3)));
+            // (his name again while he's still here: it's cut off, but it was for him)
+            self.called |= callname::find(&text, true, true).is_some();
             self.so_far = callname::request(&text, named);
             self.mark = text.trim_end().chars().last().filter(|c| ".?!".contains(*c)).map(String::from).unwrap_or_default();
             // something he doesn't know, and short: the other one may have heard an order he does
             // (it takes a tenth of a second)
             let few = self.so_far.split_whitespace().count();
-            if (1..=7).contains(&few) && !noise(&self.so_far) && !super::voice::whole(&super::voice::mend(&self.so_far)) && !self.has_app(&super::voice::bare(&self.so_far)) && !unfinished(&self.so_far) {
+            if (1..=7).contains(&few) && !noise(&self.so_far) && !self.complete(&self.so_far) && !unfinished(&self.so_far) {
                 let other = callname::request(&self.fast.text(&self.clip(from, self.last_voice + n(0.3))), named);
                 if super::voice::whole(&other) && super::voice::alike(&other, &self.so_far) {
                     self.so_far = other;
@@ -591,14 +789,23 @@ impl<'a> Ears<'a> {
                 return;
             }
             let o = plain(&self.so_far);
-            self.until = if unfinished(&self.so_far) { QUIET_MORE } else if super::voice::whole(&super::voice::mend(&self.so_far)) || self.has_app(&super::voice::bare(&self.so_far)) { QUIET } else { QUIET_ELSE };
+            self.until = if unfinished(&self.so_far) { QUIET_MORE } else if self.complete(&self.so_far) || self.said_it_all(from) { QUIET } else { QUIET_ELSE };
             // "type" and a thought: the words are still to come
             if ["type", "write"].contains(&o.as_str()) {
                 self.until = 2.2;
             }
+            // (while he waits to be sure that was all)
+            if !self.complete(&self.so_far) && self.quiet() < n(self.until) {
+                self.go_on();
+            }
         }
         // (what was said meanwhile is in `fed` already, and began its own quiet)
         if self.quiet() >= n(self.until) || long {
+            if self.thought != self.last_voice {
+                self.thought = self.last_voice;
+                (self.say)(json!({ "ev": "think" }));
+            }
+            self.paused = false;
             self.heard(self.took);
         } else if self.until > QUIET_ELSE && std::mem::take(&mut self.paused) {
             (self.say)(json!({ "ev": "listen" }));
@@ -609,6 +816,7 @@ impl<'a> Ears<'a> {
         let Some((from, named)) = self.req.take() else { return };
         let named = std::mem::take(&mut self.called) || named;
         let near = named || self.loudness(from, self.last_voice) > self.you - 12.0;
+        self.held = false; // (it's asked now, or reads on when that's done)
         self.onset = None;
         self.done_to = self.last_voice;
         self.busy = true;
@@ -626,6 +834,7 @@ impl<'a> Ears<'a> {
         }
     }
     fn leave_now(&mut self) {
+        self.held = false;
         (self.say)(json!({ "ev": "bye" }));
         self.mode = Mode::Waiting;
         self.called = false;
@@ -667,8 +876,13 @@ impl<'a> Ears<'a> {
             return;
         }
         let to = self.fed;
-        let clip = padded(slower(&self.clip(from, to), SLOWER));
-        let text = self.read(&clip);
+        let text = self.quick_words(from).unwrap_or_else(|| {
+            self.hush();
+            self.read(&self.for_good(from, to))
+        });
+        if !self.complete(&callname::request(&text, false)) {
+            self.go_on();
+        }
         self.early = Some((to, text));
     }
     /// Nothing was said after this: not even softly, where the voice detector hears nothing. (It goes
@@ -684,9 +898,9 @@ impl<'a> Ears<'a> {
         // a tap isn't a request, and a model given nothing makes something up
         if self.fed - from > n(0.5) {
             (self.say)(json!({ "ev": "think" }));
-            let text = self.early.take().filter(|e| self.all_by(e.0)).map(|e| e.1).unwrap_or_else(|| {
-                let clip = padded(slower(&self.clip(from, self.fed), SLOWER));
-                self.read(&clip)
+            let text = self.early.take().filter(|e| self.all_by(e.0)).map(|e| e.1).or_else(|| self.quick_words(from)).unwrap_or_else(|| {
+                self.hush();
+                self.read(&self.for_good(from, self.fed))
             });
             self.other.clear();
             self.mark = text.trim_end().chars().last().filter(|c| ".?!".contains(*c)).map(String::from).unwrap_or_default();
@@ -711,6 +925,8 @@ impl<'a> Ears<'a> {
 
 /// Words a second: faster than this is listened to twice. (People talk at 2.5 to 3.5.)
 const FAST: f32 = 4.5;
+/// …and faster than this is slowed down for the accurate one.
+const BRISK: f32 = 3.5;
 /// How much longer what you said is made before the accurate one reads it (slower()).
 const SLOWER: f32 = 1.5;
 
@@ -762,9 +978,21 @@ fn slower(a: &[f32], by: f32) -> Vec<f32> {
     out
 }
 
+/// Two bits of what was said, one after the other.
+fn joined(a: &str, b: &str) -> String {
+    [a, b].iter().map(|t| t.trim()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// How `new` begins, as far as `old` said the same.
+fn agreed(old: &str, new: &str) -> String {
+    let (a, b): (Vec<&str>, Vec<&str>) = (old.split_whitespace().collect(), new.split_whitespace().collect());
+    let same = a.iter().zip(&b).take_while(|(x, y)| plain(x) == plain(y)).count();
+    b[..same].join(" ")
+}
+
 /// With a little silence around it: the recogniser drops or bends the first word when the talking
 /// starts right at the edge (80% → 85% of commands exactly right).
-fn padded(v: Vec<f32>) -> Vec<f32> {
+pub(super) fn padded(v: Vec<f32>) -> Vec<f32> {
     let q = n(0.3);
     let mut o = vec![0.0; q];
     o.extend(v);
@@ -920,6 +1148,11 @@ mod tests {
         for t in ["open Chrome", "search YouTube for cats", "turn it on", "mute", "what time is it"] {
             assert!(!unfinished(t), "{t}");
         }
+        assert_eq!(agreed("find the inverse", "find the invoice from"), "find the");
+        assert_eq!(agreed("at Nine", "at nine, to"), "at nine,");
+        assert_eq!(agreed("", "open") + &agreed("open", ""), "");
+        assert_eq!(joined("", " open "), "open");
+        assert_eq!(joined("open Chrome", "and mute"), "open Chrome and mute");
         assert!(noise("Uh.") && noise("") && !noise("5") && !noise("stop"));
     }
 
@@ -955,12 +1188,22 @@ mod tests {
         let lib: &'static Lib = Box::leak(Box::new(Lib::open(&dir().join("bin")).unwrap()));
         for good in [false, true] {
             for th in [1, 2, 4] {
-                let m = if good { lib.parakeet(&dir().join("good"), th) } else { lib.moonshine(&dir().join("fast"), th) }.unwrap();
-                m.text(&a[..RATE]);
+                // (the quick one always takes one thread)
+                if !good && th > 1 {
+                    continue;
+                }
+                let m: Box<dyn Fn(&[f32]) -> String> = if good {
+                    let m = lib.parakeet(&dir().join("good"), th).unwrap();
+                    Box::new(move |a| m.text(a))
+                } else {
+                    let m = Tiny::open(&dir().join("fast").join(FAST_MODEL)).unwrap();
+                    Box::new(move |a| m.text(a))
+                };
+                m(&a[..RATE]);
                 std::thread::sleep(Duration::from_millis(500));
                 let (c, t) = (cpu(), Instant::now());
                 for i in 0..20 {
-                    m.text(&a[i * n(2.0)..i * n(2.0) + n(2.3)]);
+                    m(&a[i * n(2.0)..i * n(2.0) + n(2.3)]);
                 }
                 println!("COST {} {th} threads: {:.0} ms, {:.0} ms of processor", if good { "good" } else { "fast" }, t.elapsed().as_millis() as f32 / 20.0, (cpu() - c) * 50.0);
             }
@@ -1073,6 +1316,76 @@ mod tests {
             // ("nine" may be written "9")
             assert_eq!(texts[0].split(' ').count(), texts[1].split(' ').count());
         }
+    }
+    /// "Hey buddy, …" for each .wav in EARS_HELD, with a clock that goes on while he reads: what's heard
+    /// and how long after the last word, with the live words and without; and how those came in.
+    #[test]
+    #[ignore]
+    fn as_you_speak() {
+        let lib: &'static Lib = Box::leak(Box::new(Lib::open(&dir().join("bin")).unwrap()));
+        super::super::orders::start(|_| {});
+        let mut files: Vec<PathBuf> = std::fs::read_dir(std::env::var("EARS_HELD").unwrap()).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+        files.sort();
+        let (clock, got) = (Cell::new((Instant::now(), 0.0f32)), RefCell::new(Vec::<(f32, Value)>::new()));
+        let now = || clock.get().1 + clock.get().0.elapsed().as_secs_f32();
+        // EARS_MIND=1: in real time, with Deskbud Mind reading the screen beside it; 0: only when it's asked
+        let mind = std::env::var("EARS_MIND").ok();
+        let nth = Cell::new(std::process::id() as usize % 9000);
+        let mut ears = Ears::new(lib, |v| {
+            if v["ev"] != "level" {
+                if mind.as_deref() == Some("1") && v["ev"] != "heard" {
+                    super::super::mind::drill(v["ev"].as_str().unwrap(), nth.get(), "");
+                }
+                got.borrow_mut().push((now(), v));
+            }
+        })
+        .unwrap();
+        for f in &files {
+            let mut a = vec![0.0; n(0.5)];
+            a.extend(wav(f));
+            let last = a.iter().rposition(|x| x.abs() > 0.02).unwrap_or(0);
+            a.truncate(last + 1);
+            a.resize(last + n(4.0), 0.0);
+            let end = last as f32 / RATE as f32;
+            for live in [false, true].into_iter().filter(|l| *l || std::env::var("EARS_NOW").is_err()) {
+                NO_EARLY.set(!live);
+                ears.mode = Mode::Waiting;
+                ears.gap();
+                ears.floor = -50.0;
+                got.borrow_mut().clear();
+                let (mut fed, mut at, mut spent) = (0, 0.0f32, 0.0f32);
+                while fed < a.len() && !got.borrow().iter().any(|e| e.1["ev"] == "heard") {
+                    if mind.is_some() {
+                        std::thread::sleep(Duration::from_secs_f32(((fed + RATE / 50) as f32 / RATE as f32 - at).max(0.0)));
+                    }
+                    at = at.max((fed + RATE / 50) as f32 / RATE as f32);
+                    let to = n(at).min(a.len());
+                    clock.set((Instant::now(), at));
+                    ears.hear(&a[fed..to]);
+                    let took = clock.get().0.elapsed().as_secs_f32();
+                    at += took;
+                    spent += took;
+                    fed = to;
+                }
+                let g = got.borrow();
+                let heard = g.iter().find(|e| e.1["ev"] == "heard");
+                // (what was really said, in a .txt beside it: did it come to the same?)
+                let jobs = |t: &str| super::super::orders::read(t).iter().map(|s| format!("{} {}", s.intent, s.slots.iter().map(|x| plain(&x.1)).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>().join(" + ");
+                let text = heard.map_or("-", |h| h.1["text"].as_str().unwrap());
+                let truth = std::fs::read_to_string(f.with_extension("txt")).unwrap_or_default();
+                let how = if heard.is_some_and(|h| h.1["ms"] == 0) { "quick" } else { "good" };
+                println!("SPEAK {}\t{}\t{:.1}\t{:.2}\t{:.2}\t{text}\t{how}\t{}\t{}\t{truth}", f.file_stem().unwrap().to_string_lossy(), if live { "live" } else { "before" }, end, heard.map_or(99.0, |h| h.0 - end), spent, jobs(text), jobs(&truth));
+                if let (true, Some(h)) = (mind.is_some(), heard) {
+                    let took = super::super::mind::drill("heard", nth.get(), text).unwrap_or_default().as_secs_f32();
+                    println!("MIND {}\t{:.2}\t{took:.2}\t{:.2}\t{text}", f.file_stem().unwrap().to_string_lossy(), h.0 - end, h.0 - end + took);
+                }
+                nth.set(nth.get() + 1);
+                for (t, v) in g.iter().filter(|e| ["hears", "hold", "unsure"].contains(&e.1["ev"].as_str().unwrap())) {
+                    println!("    {t:.2} {}", v["text"].as_str().map_or(format!("[{}]", v["ev"].as_str().unwrap()), String::from));
+                }
+            }
+        }
+        NO_EARLY.set(false);
     }
     /// What this process has for itself, in MB.
     fn mine() -> u64 {

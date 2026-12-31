@@ -24,10 +24,11 @@ interface Ctx {
   menu: (f: () => MenuRow | null) => void;
 }
 interface Ear {
-  ev: "wake" | "level" | "think" | "listen" | "heard" | "doing" | "done" | "huh" | "ask" | "bye" | "act" | "brief" | "timer" | "loading" | "error" | "point" | "unpoint" | "auto" | "auto_did";
+  ev: "wake" | "level" | "hears" | "think" | "listen" | "heard" | "doing" | "done" | "huh" | "ask" | "bye" | "act" | "brief" | "timer" | "loading" | "error" | "point" | "unpoint" | "auto" | "auto_did";
   v?: number; text?: string; step?: boolean; options?: string[]; action?: string; ms?: number;
   x?: number; y?: number; w?: number; h?: number;
   typed?: boolean;
+  named?: boolean;
 }
 
 const KEY = "voice";
@@ -50,12 +51,14 @@ export function init(ctx: object) {
   let line: { state?: VoiceState; then?: () => void }[] = [];
   let aside = 0;             // he's busy performing: his body isn't the listener's until then
   let asking = false;        // the bubble up is a question of his
+  let reading = 0;           // a long answer of his is up until then: other talk in the room leaves it alone
 
   const say = (text: string, o: { ms?: number; thought?: boolean; buttons?: { label: string; primary?: boolean; fn: () => void }[] } = {}) => {
     if (b.hidden) return;
     // a question of his is over once he says anything else
     if (asking) c.ui.drop(KEY);
     asking = !!o.buttons?.length;
+    reading = !o.thought && text.length > 80 ? Date.now() + 25_000 : 0;
     c.ui.say(text, { key: KEY, prio: c.PRIO.you, over: true, ms: o.ms ?? Math.min(text.length > 160 ? 25_000 : 9000, 2600 + text.length * 45), thought: o.thought, buttons: o.buttons });
   };
 
@@ -154,10 +157,18 @@ export function init(ctx: object) {
     }
   }
 
+  /** What you're saying, while you say it. None: it wasn't for him after all. */
+  function hears(text: string, named = false) {
+    if (!text) return c.ui.unwrite(KEY);
+    if (b.hidden || !on || !named && Date.now() < reading) return;
+    if (c.ui.write(KEY, text, c.PRIO.you)) reading = 0;
+  }
+
   void listen<Ear>("ears", ({ payload: e }) => {
     switch (e.ev) {
       case "wake": return called(e.typed);
       case "level": now.level = now.state === "listen" ? e.v ?? 0 : 0; return;
+      case "hears": return hears(e.text ?? "", e.named);
       case "think": cut(); return then("think", () => { if (e.text) say(e.text, { ms: 12_000, thought: true }); });
       case "listen": return then("listen");
       case "heard": return then(undefined, () => { showing = Date.now() + 700; say(`“${e.text}”`, { ms: 8000, thought: true }); });

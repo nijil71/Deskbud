@@ -241,6 +241,16 @@ fn drop_old_minds(base: &Path) {
     }
 }
 
+/// What listened for his name up to 2.1.0 (Moonshine, 141 MB), once its successor is here. Only the
+/// files we put there.
+fn drop_old_ears(base: &Path) {
+    if pack("ears").is_some_and(|p| p.files.iter().all(|f| have_in(base, f))) {
+        for f in ["encoder_model.ort", "decoder_model_merged.ort", "tokens.txt", "cpu.cfg"] {
+            let _ = std::fs::remove_file(at(base, "voice/fast").join(f)); // (in use: next start)
+        }
+    }
+}
+
 /// Where a file comes down to before it's checked.
 fn part_in(base: &Path, f: &FileSpec) -> PathBuf {
     if f.unzip {
@@ -610,6 +620,7 @@ pub fn ensure(app: &AppHandle, resume: bool) {
     std::thread::spawn(move || {
         let fetched = run(&app);
         drop_old_minds(&engine::base_dir());
+        drop_old_ears(&engine::base_dir());
         {
             let mut g = st().lock().unwrap();
             g.running = false;
@@ -728,6 +739,7 @@ pub fn setup(app: &AppHandle) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(30));
         drop_old_minds(&engine::base_dir());
+        drop_old_ears(&engine::base_dir());
         ensure(&a, false);
     });
 }
@@ -756,6 +768,32 @@ mod tests {
                 assert_eq!(f.unzip, f.check.is_some(), "{}", p.id);
             }
         }
+    }
+
+    #[test]
+    fn the_old_ears_go_once_the_new_ones_are_here() {
+        let base = std::env::temp_dir().join(format!("deskbud-ears-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let fast = at(&base, "voice/fast");
+        std::fs::create_dir_all(&fast).unwrap();
+        for n in ["encoder_model.ort", "decoder_model_merged.ort", "tokens.txt", "cpu.cfg", "mine.txt"] {
+            std::fs::write(fast.join(n), "x").unwrap();
+        }
+        drop_old_ears(&base);
+        assert!(fast.join("encoder_model.ort").exists(), "the new one isn't here yet");
+        for f in &pack("ears").unwrap().files {
+            let p = at(&base, f.check.as_ref().unwrap_or(&f.save));
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::File::create(p).unwrap().set_len(f.size).unwrap();
+        }
+        drop_old_ears(&base);
+        let mut left: Vec<String> = std::fs::read_dir(&fast).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        left.sort();
+        // (the accurate one's own tokens.txt is in another folder)
+        let good = at(&base, "voice/good/tokens.txt").exists();
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(left, ["en-es-it-pt.tzf.gz", "mine.txt"]);
+        assert!(good);
     }
 
     #[test]

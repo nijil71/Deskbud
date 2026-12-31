@@ -333,6 +333,17 @@ pub fn mine(s: &Step) -> bool {
 pub fn harmless(s: &Step) -> bool {
     ["volume_ask", "top", "disk", "ip", "uptime", "wifi_info", "status", "timers", "clock", "weather", "file_ask", "is_on", "calc", "table", "where", "read", "next", "scroll_down", "scroll_up", "scroll_top", "scroll_bottom", "zoom_in", "zoom_out"].contains(&s.intent.as_str())
 }
+/// Done on what the quick recogniser heard, without the slower second one: you see at once what it
+/// did, and it's as easily put back. Nothing that closes, deletes, sends, presses or writes something
+/// belongs here, nor what you'd only find out later (a reminder at the wrong time, a microphone that's on).
+pub fn at_once(s: &Step) -> bool {
+    harmless(s)
+        || [
+            "volume_set", "volume_up", "volume_down", "mute", "unmute", "bright_set", "bright_up", "bright_down", "dark_on", "dark_off", "media_toggle", "media_next", "media_prev", "play", "win_min", "win_max", "win_focus", "snap_left",
+            "snap_right", "other_screen", "show_desktop", "settings", "folder", "open", "find", "search", "web", "screenshot", "tab_new", "tab_next", "tab_prev", "tab_go", "tab_reopen", "page_back", "page_forward", "clipboard", "mic_mute", "screen_off", "bt_on", "wifi_on", "switch_on",
+        ]
+        .contains(&s.intent.as_str())
+}
 /// What it says is what you asked for.
 pub fn tells(s: &Step) -> bool {
     ["volume_ask", "top", "disk", "ip", "uptime", "wifi_info", "status", "clipboard", "timers", "clock", "file_ask", "is_on", "calc", "table", "read"].contains(&s.intent.as_str())
@@ -504,9 +515,7 @@ pub fn run(s: &Step) -> Did {
         "zoom_out" => key(Key::ZoomOut),
         "full_screen" => {
             let Some(f) = front else { return Did::Cant("There's no window in front.".into()) };
-            if f.youtube() {
-                press("f", "Done.")
-            } else if f.browser() {
+            if f.browser() {
                 key(Key::FullScreen)
             } else if ["vlc", "mpc-hc64", "mpv", "media.player", "video.ui"].contains(&f.exe.as_str()) {
                 press(if f.exe == "vlc" || f.exe == "mpv" { "f" } else { "f11" }, "Done.")
@@ -656,6 +665,15 @@ fn wait(n: &str) -> Did {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_cant_be_put_back_is_heard_twice() {
+        let s = |i: &str| Step { said: String::new(), intent: i.into(), slots: vec![], sure: 0.99 };
+        for i in ["win_close", "tab_close", "kill", "file_trash", "file_move", "file_rename", "empty_bin", "clear_text", "delete_text", "send", "message", "email", "reply", "forward", "share", "call", "click", "key", "type", "paste", "remind", "timers_stop", "mic_unmute", "wifi_off", "bt_off", "shutdown", "restart", "signout", "sleep", "lock", "install", "use", "pc", "chat", "multi", "claude", "watch", "some_new_one"] {
+            assert!(!at_once(&s(i)), "{i}");
+        }
+        assert!(at_once(&s("open")) && at_once(&s("volume_up")) && at_once(&s("weather")));
+    }
 
     fn step(intent: &str, slots: &str) -> Step {
         let slots = slots.split('|').filter_map(|s| s.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();

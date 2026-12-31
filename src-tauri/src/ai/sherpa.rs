@@ -179,15 +179,6 @@ impl Lib {
         if r.is_null() { Err("the speech model didn't load".into()) } else { Ok(Asr { api: &self.0, r }) }
     }
 
-    /// Moonshine v2 (encoder + merged decoder).
-    pub fn moonshine(&self, dir: &Path, threads: i32) -> Result<Asr<'_>, String> {
-        self.recognizer(dir, threads, path(dir, "tokens.txt"), |k| {
-            let m = &mut k.model;
-            m.moonshine.encoder = path(dir, "encoder_model.ort");
-            m.moonshine.merged = path(dir, "decoder_model_merged.ort");
-        })
-    }
-
     /// NVIDIA Parakeet TDT (a NeMo transducer), leaning a little towards what people say to him
     /// (exactly right on 86% of spoken commands, 80% without it and the silence in ears.rs;
     /// measured 2026-12-16 on 152 clips). A score of 2 and up makes it repeat itself.

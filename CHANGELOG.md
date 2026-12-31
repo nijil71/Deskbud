@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Skip ads on YouTube.** He can press the Skip button for you, a second or two after it shows up. Switch it on in Settings → Him → What he does.
+- **Your words as you say them.** After "Hey buddy" (or while you hold the talk key) his bubble shows what he hears while you're still talking. Short, clear orders like "open Chrome" or "next song" are done almost as soon as you stop talking: he acts on those words, and can tell from your voice that you've finished. What closes, deletes, sends or types something is still listened to a second time first.
+
 ### Changed
 - **His window is calmer.** Lists are plain rows with a line between them instead of boxes, headings that repeated the line under them are gone, and buttons are no longer as heavy as headings. Help opens as eight topics instead of one long page.
 - **Settings has six sections instead of ten**: Him, My day, Calls and meetings, Phone, AI and Developers. What most people change is open; the rest is one line each (His looks, Hotkeys, Breaks, Focus rounds…) that opens when you click it, and a search looks inside them all. Every setting is still there.
@@ -12,11 +16,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Double-clicking × on a text shortcut deletes that one only. It used to take the next one with it.
 - Unlinking Telegram and removing an AI tool ask once more first.
 - The agents waiting for you, beside his head, are rows in one list, and "Finished" is said once.
+- **"Hey buddy"** hears his name more often in a noisy room or while somebody else is talking, and listening takes about 130 MB less memory. The first time you start this version he downloads a new 32 MB listening model, and "Hey buddy" is back as soon as it's here. The old one (141 MB) is deleted.
 
 ### Fixed
 - The first meeting warning says how long you really have. If the PC woke up 3 minutes before, he still said 5.
 - **Join** works with the new short Teams links (teams.microsoft.com/meet/…), and a site that only sounds like Zoom, Whereby or GoToMeeting no longer gets a Join button.
 - If he crashes during a call, the apps he had slowed down get their speed back when he starts again. They used to stay slow until you restarted them.
+- Asked about the page in front of you, he no longer answers with an empty bubble.
+- Say "Hey buddy" and something new while his question is still open, and he does the new thing. He used to ignore it.
+- "Who made this video?" gets a name. He used to offer to click it.
+- "Full screen" or "maximize the video" on YouTube makes the video full screen. It used to make only the browser bigger.
 - Capture Studio no longer says "Take a snip" while the ones you took are still loading.
 - The tidy-up report no longer says nothing was sent anywhere: with a cloud model of your own, the files it reads do go there.
 - In a narrow window, wide choices in Settings go under their words instead of squeezing them.

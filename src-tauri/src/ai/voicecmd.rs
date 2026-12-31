@@ -944,6 +944,10 @@ fn key(p: Part, ctx: &Ctx) -> Option<Key> {
     if browser_exe(&ctx.front).is_some() && (t.contains("full screen") || t.contains("fullscreen")) && w.iter().all(|x| full.contains(x)) {
         return Some(FullScreen);
     }
+    // on YouTube a bigger video is a full-screen one, not a bigger window
+    if browser_exe(&ctx.front).is_some() && ctx.title.contains("YouTube") && ["maximize video", "maximise video", "enlarge video", "expand video", "make video bigger", "make video larger", "make video big", "make video full", "make video fill screen"].contains(&t.as_str()) {
+        return Some(FullScreen);
+    }
     // "go to the third tab", "tab 3"
     let r: Vec<&str> = w.iter().copied().filter(|x| !["go", "to", "switch", "open", "number", "move", "show", "me"].contains(x)).collect();
     let n = match r[..] {
@@ -1459,6 +1463,16 @@ fn press(k: Key) -> Did {
     if HELD.iter().any(|k| expand::down(*k)) {
         return Did::Cant("Let go of the keys, then ask me again.".into());
     }
+    // a video on YouTube has a full screen of its own; F11 only makes the browser bigger around it
+    let keys = match k {
+        Key::FullScreen if super::screen::on_a_video(h) => {
+            if super::doer::ui::typing_spot() {
+                return Did::Cant("You're in a text box there. Click the video, then ask me again.".into());
+            }
+            vec![letter('F')]
+        }
+        _ => keys,
+    };
     let mut seq: Vec<_> = keys.iter().map(|v| expand::vk(*v, false)).collect();
     seq.extend(keys.iter().rev().map(|v| expand::vk(*v, true)));
     // looked at again, right before: you may have switched windows
@@ -1713,6 +1727,13 @@ mod tests {
             ("make it full screen", k(FullScreen)),
             ("go full screen", k(FullScreen)),
         ]);
+        // "maximize the video" is about the video, but only where there is one
+        let yt = Ctx { front: "chrome.exe".into(), title: "A song - YouTube - Google Chrome".into(), ..Ctx::default() };
+        for t in ["full screen in the video", "maximize the video", "make the video bigger", "make this video full screen"] {
+            assert_eq!(parse(t, &yt), Some(Act::Key(FullScreen)), "{t}");
+        }
+        assert_eq!(parse("maximize the window", &yt), None);
+        assert_eq!(parse("maximize the video", &Ctx { front: "chrome.exe".into(), title: "News - Google Chrome".into(), ..Ctx::default() }), None);
         // another app's full screen is control.rs's
         assert_eq!(parse("make it full screen", &Ctx { front: "notepad.exe".into(), ..Ctx::default() }), None);
     }

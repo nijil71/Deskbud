@@ -38,8 +38,12 @@ impl Front {
         BROWSERS.contains(&self.exe.as_str())
     }
     pub fn youtube(&self) -> bool {
-        self.browser() && self.title.to_lowercase().contains("youtube")
+        is_youtube(&self.exe, &self.title)
     }
+}
+/// A browser window that shows YouTube.
+pub fn is_youtube(exe: &str, title: &str) -> bool {
+    BROWSERS.contains(&exe.to_lowercase().trim_end_matches(".exe")) && title.to_lowercase().contains("youtube")
 }
 
 /// The window in front; when that's him, the bare desktop or one that's just been minimized (Windows
@@ -1299,6 +1303,10 @@ fn video(f: &Front, p: &Pick) -> Did {
     }
 }
 
+/// A YouTube video is open in this window. (In full screen there's no address to read: then it is.)
+pub fn on_a_video(h: isize) -> bool {
+    front().is_some_and(|f| f.hwnd == h && f.youtube()) && ui::url(h).is_none_or(|u| u.trim().is_empty() || vid(&u.to_lowercase()).is_some())
+}
 /// Which video an address is: "YTD5qIUjHZk". None: not a video (the Shorts page in the menu).
 fn vid(u: &str) -> Option<String> {
     // (YouTube; Vimeo, Twitch, Dailymotion, TikTok, Netflix and the many that name it like them)

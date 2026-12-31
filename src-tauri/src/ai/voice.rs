@@ -144,6 +144,9 @@ fn on_event(v: Value) {
                 agent::brain::prewarm_voice(false);
             }
         }
+        // the accurate recogniser needs the processor, or what you say needs no screen; and it's over
+        "hold" => super::mind::hold_off(),
+        "unsure" => super::mind::look_ahead(Duration::ZERO),
         "bye" => {
             TALKING.store(false, Ordering::SeqCst);
             OWES.store(false, Ordering::SeqCst);
@@ -838,6 +841,7 @@ fn finish(end: End) {
         }
         End::NotMine => {
             log("voice: not for him");
+            show(json!({ "ev": "hears", "text": "" })); // (what you were saying was on show)
             if PENDING.load(Ordering::SeqCst) == 0 && !super::doer::busy() {
                 show(json!({ "ev": "listen" }));
             }
@@ -951,7 +955,7 @@ fn answer(h: &Heard) -> End {
         }
         match w {
             // none of the answers: the question stands, unless it's a new order
-            Wait::Pick(v) if choice(&v.iter().map(|x| plain(&x.0)).collect::<Vec<_>>(), &h.text).is_none() && !(sure && (all_known || small)) && !by_hand() => {
+            Wait::Pick(v) if !by_hand() && stands(&v.iter().map(|x| plain(&x.0)).collect::<Vec<_>>(), &h.text, h.named, sure && (all_known || small)) => {
                 *WAITING.lock().unwrap() = Some((since, Wait::Pick(v)));
                 return End::NotMine;
             }
@@ -1202,6 +1206,8 @@ fn mind_reads(h: &Heard) -> Option<End> {
         agent::keep_words(&format!("  mind (talk): {}", r.lines.join(" / ")));
         // (what's in front of you may say it: that's better than anything of his own)
         let page = (!matches!(c, Chat::Fact(_)) && agent::is_question(&h.text)).then(|| screen::front().and_then(|f| super::look::on_page(&h.text, &f))).flatten();
+        // (he has words of his own for it, and the page only says yours back)
+        let page = page.filter(|p| !matches!(c, Chat::Said) || super::look::adds(p, &h.text));
         if let Some(t) = page.or_else(|| answered(c, &r, &h.text)) {
             show(json!({ "ev": "heard", "text": h.text }));
             *TALKED.lock().unwrap() = Some(Instant::now());
@@ -1237,14 +1243,26 @@ fn mind_reads(h: &Heard) -> Option<End> {
         }
         _ => {}
     }
+    let slot = |k: &str| slots.iter().find(|s| s.0 == k).map(|s| s.1.clone()).unwrap_or_default();
+    // "who made this video" was "Click Mrwhosetheboss?": the right name, but you only wanted to know it
+    let to_know = act == "click" && r.lines.len() == 1 && only_asks(&h.text) && !agent::names_it(&h.text, &slot("q"));
     // a question it can't place, or that's for its own knowledge: does what's in front of you say it?
-    if (r.sure < NEARLY || super::mind::talk(&act) && act != "say") && agent::is_question(&h.text) {
-        if let Some(t) = screen::front().and_then(|f| super::look::on_page(&h.text, &f)) {
+    if (r.sure < NEARLY || to_know || super::mind::talk(&act) && act != "say") && agent::is_question(&h.text) {
+        let f = screen::front();
+        if let Some(t) = f.as_ref().and_then(|f| super::look::on_page(&h.text, f)).filter(|t| !to_know || super::look::adds(t, &h.text)) {
             log("voice: the window in front says it");
+            show(json!({ "ev": "heard", "text": h.text }));
             return Some(End::Done(t));
         }
+        if to_know {
+            MIND_KNEW.set(false); // (it knew a button, not what you asked)
+            let who = ["who", "whos"].contains(&plain(&h.text).split(' ').next().unwrap_or_default());
+            let name = f.filter(|f| who && r.sure >= NEARLY && !f.remote).and_then(|f| there(f.hwnd, &slot("q")))?;
+            log("voice: a name on the screen, said as a guess");
+            show(json!({ "ev": "heard", "text": h.text }));
+            return Some(End::Done(format!("I think it's {}.", super::doer::clip(&name, 60))));
+        }
     }
-    let slot = |k: &str| slots.iter().find(|s| s.0 == k).map(|s| s.1.clone()).unwrap_or_default();
     if r.sure >= NEARLY {
         match act.as_str() {
             // a few words of his own: "You're in Brave on screen 2."
@@ -1572,12 +1590,32 @@ fn button(named: bool, whole: bool, there: Option<String>, near: impl FnOnce() -
         Some(_) if named => Button::Yours,
         Some(l) => Button::His(l),
         None => match near() {
-            Some(l) => Button::His(l),
+            Some(l) => Button::His(l.lines().next().unwrap_or_default().trim().to_string()),
             // (words he can only read off the screen: `screen::click` does that)
             None if named && !whole => Button::Yours,
             None => Button::Nowhere,
         },
     }
+}
+/// What the control he means is really called.
+fn there(hwnd: isize, q: &str) -> Option<String> {
+    if q.is_empty() {
+        return None;
+    }
+    let l = super::doer::ui::named(hwnd, q).and_then(super::doer::ui::mark_label).or_else(|| super::board::in_view(hwnd, q))?;
+    l.lines().map(str::trim).find(|l| !l.is_empty()).map(String::from)
+}
+/// You want to know something, and nothing pressed: "who made this", "how much is it". ("What do I
+/// press to save" and "where's the share button" are about a button.)
+fn only_asks(text: &str) -> bool {
+    let p = plain(&bare(text));
+    let w: Vec<&str> = p.split(' ').collect();
+    let asks = match w[..] {
+        ["who" | "whos" | "what" | "whats" | "when" | "whens" | "why" | "which" | "whose", ..] => true,
+        ["how", x, ..] => ["much", "many", "long", "old", "far", "big", "often"].contains(&x),
+        _ => false,
+    };
+    asks && !w.contains(&"i") && !point::claims(text)
 }
 /// "Put it where it belongs" isn't an order to press Sent, however sure Deskbud Mind is, and "Click make it a
 /// pdf?" is no question. One click on its own gets the button's real name. true: he has to ask first.
@@ -1589,12 +1627,11 @@ fn real_button(steps: &mut [Step], said: &str) -> Option<bool> {
     }
     let Some(f) = screen::front().filter(|f| !f.remote) else { return Some(false) };
     let q = s.slot("q").to_string();
-    let there = if q.is_empty() { None } else { super::doer::ui::named(f.hwnd, &q).and_then(super::doer::ui::mark_label).or_else(|| super::board::in_view(f.hwnd, &q)) };
+    let there = there(f.hwnd, &q);
     let whole = plain(&q).split(' ').count() > 2 && plain(said).ends_with(&plain(&q));
-    match button(agent::names_it(said, &q), whole, there.filter(|l| !l.trim().is_empty()), || point::nearest(&f, if q.is_empty() { said } else { &q })) {
+    match button(agent::names_it(said, &q), whole, there, || point::nearest(&f, if q.is_empty() { said } else { &q })) {
         Button::Yours => Some(false),
         Button::His(l) => {
-            let l = l.lines().next().unwrap_or_default().trim().to_string();
             log("voice: a button you didn't name: he asks");
             s.slots.retain(|x| x.0 != "q");
             s.slots.push(("q".into(), l));
@@ -1898,6 +1935,12 @@ fn reply(w: Wait, text: &str) -> Option<End> {
             Some(after(v.swap_remove(choice(&labels, text)?).1()))
         }
     }
+}
+
+/// What was said over his question is neither an answer nor for him, so he goes on waiting. Said with
+/// his name, or an order he knows, it's something new ("Hey buddy, who made this video?").
+fn stands(labels: &[String], text: &str, named: bool, order: bool) -> bool {
+    !named && !order && choice(labels, text).is_none()
 }
 
 /// Which of the answers was that? "yes", "the second one", "two", or its name.
@@ -3077,6 +3120,12 @@ mod tests {
         assert_eq!(button(true, false, l("Save (Ctrl+S)"), no), Button::Yours);
         // "put it where it belongs" → Sent; "make it a pdf" → Save as PDF
         assert_eq!(button(false, false, l("Sent"), no), Button::His("Sent".into()));
+        for t in ["who made this video", "Who's the author?", "what's the price of this", "how much is it", "when was this posted"] {
+            assert!(only_asks(t), "{t}");
+        }
+        for t in ["what do I press to save", "where's the share button", "how do I share this", "make it a pdf", "can you like this video", "put it where it belongs"] {
+            assert!(!only_asks(t), "{t}");
+        }
         assert_eq!(button(true, true, None, || l("Export")), Button::His("Export".into()));
         // nothing for that: never "Click make it a pdf?"
         assert_eq!(button(true, true, None, || None), Button::Nowhere);
@@ -3205,6 +3254,9 @@ mod tests {
         for t in ["please compress cv.pdf", "please convert the last two photos to pdf", "go to settings"] {
             assert_eq!(choice(&yn, t), None, "{t}");
         }
+        // talk near him leaves his question open; called by name, or a known order, it's a new one
+        assert!(stands(&yn, "who made this video", false, false));
+        assert!(!stands(&yn, "who made this video", true, false) && !stands(&yn, "open Chrome", false, true) && !stands(&yn, "yes", false, false));
         // a new request isn't the answer to "Shall I remind you?", and a question left for a minute has none
         let pick = Wait::Pick(vec![("Yes".into(), Box::new(String::new) as Do), ("No".into(), Box::new(String::new) as Do)]);
         let now = Instant::now();
