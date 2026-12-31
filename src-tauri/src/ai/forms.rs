@@ -312,9 +312,12 @@ fn one(form: PathBuf, mine: Vec<(String, String)>, phone: bool) -> Did {
     if what.len() > 12 && !phone { q += &format!("…and {} more\n", what.len() - 12) }
     if !empty.is_empty() { q += &format!("Left for you: {}", some(&empty, 5)) }
     yes_or_no(q.trim_end(), move || {
-        let dst = filedo::free(form.with_file_name(format!("{} (filled).pdf", form.file_stem().unwrap_or_default().to_string_lossy())));
+        let dst = match filedo::take(form.with_file_name(format!("{} (filled).pdf", form.file_stem().unwrap_or_default().to_string_lossy()))) { Ok(p) => p, Err(e) => return Did::Cant(format!("{e}.")) };
         match write(&form, &all, &what, &dst) {
-            Err(e) => Did::Cant(format!("{e}.")),
+            Err(e) => {
+                let _ = std::fs::remove_file(&dst);
+                Did::Cant(format!("{e}."))
+            }
             Ok(bad) => {
                 filejobs::note(&dst);
                 let n = what.len() - bad.len();
@@ -358,8 +361,8 @@ fn many(form: PathBuf, rows: &Path, phone: bool) -> Did {
             for (k, j) in jobs.iter().enumerate().filter(|j| !j.1.is_empty()) {
                 let name: String = j.iter().find(|x| x.0 == who).map(|x| x.1.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { ' ' } else { c }).take(60).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
                 let name = name.trim_matches(['.', ' ']);
-                let dst = filedo::free(dir.join(if name.is_empty() { format!("{stem} {}.pdf", k + 1) } else { format!("{stem} {name}.pdf") }));
-                match write(&form, &all, j, &dst) {
+                let dst = filedo::take(dir.join(if name.is_empty() { format!("{stem} {}.pdf", k + 1) } else { format!("{stem} {name}.pdf") }));
+                match dst.and_then(|dst| write(&form, &all, j, &dst).inspect_err(|_| { let _ = std::fs::remove_file(&dst); })) {
                     Ok(b) => { done += 1; if !b.is_empty() { bad.push(format!("row {}: {}", k + 1, some(&b, 2))) } }
                     Err(e) => bad.push(format!("row {}: {e}", k + 1)),
                 }

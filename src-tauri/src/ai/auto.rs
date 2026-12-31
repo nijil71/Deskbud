@@ -606,7 +606,7 @@ pub fn hear(text: &str, phone: bool, now: Act) -> Option<Did> {
         return Some(Did::Done(t));
     }
     if let Some(a) = all().into_iter().find(|a| a.on && a.when.iter().any(|m| m.on == "phrase" && plain(&m.of) == plain(&voice::bare(text)))) {
-        fire(&a, It::just(format!("You said “{}”.", voice::bare(text))), false);
+        fire(&a, It::just(format!("You said “{}”.", voice::bare(text))), false, "");
         return Some(Did::Done(format!("On it: {}.", do_says(&a))));
     }
     show(make(text), phone, now)
@@ -744,7 +744,7 @@ pub fn manage(text: &str) -> Option<String> {
                 if delete {
                     remove(a.id);
                 } else if run {
-                    fire(a, It::just("You asked for it."), true);
+                    fire(a, It::just("You asked for it."), true, "");
                 } else {
                     set_on(a.id, turn_on && !turn_off);
                 }
@@ -774,6 +774,8 @@ struct Job {
     at: Instant,
     /// you pressed "Try it"
     hand: bool,
+    /// the limit on the moment that set it off
+    only: String,
 }
 static JOBS: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
 /// What the steps under way set off themselves (an app they open, a file they copy), for a few
@@ -858,18 +860,18 @@ fn mute(steps: &[Step], secs: u64) {
 }
 
 /// Is the limit you put on it so ("only on weekdays")?
-fn allowed(m: &Moment) -> bool {
-    if m.only.is_empty() {
+fn allowed(only: &str) -> bool {
+    if only.is_empty() {
         return true;
     }
-    let Some((l, not)) = when::limits(&m.only) else { return false };
+    let Some((l, not)) = when::limits(only) else { return false };
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     let (has, _, ac) = win::battery();
     l.holds(t.wDayOfWeek as u32, t.wHour as u32 * 60 + t.wMinute as u32, has && !ac, win::mic_in_use()) != not
 }
 
 /// It came: in line it goes.
-fn fire(a: &Auto, it: It, hand: bool) {
+fn fire(a: &Auto, it: It, hand: bool, only: &str) {
     if !hand {
         let mut l = LATELY.lock().unwrap();
         let q = l.get_or_insert_with(HashMap::new).entry(a.id).or_default();
@@ -892,7 +894,7 @@ fn fire(a: &Auto, it: It, hand: bool) {
         return;
     }
     agent::log(&format!("automations: {} came", a.when.first().map_or("", |m| m.on.as_str())));
-    j.push_back(Job { auto: a.clone(), it, at: Instant::now(), hand });
+    j.push_back(Job { auto: a.clone(), it, at: Instant::now(), hand, only: only.into() });
 }
 /// Something another part of Deskbud noticed (Claude's done, a check failed, a copy).
 pub fn event(on: &str, it: It) {
@@ -901,8 +903,8 @@ pub fn event(on: &str, it: It) {
     }
     for a in all().iter().filter(|a| a.on) {
         if let Some(m) = a.when.iter().find(|m| m.on == on) {
-            if (on != "copy" || happens::is_copied(&m.of, &it.text)) && allowed(m) {
-                fire(a, it.clone(), false);
+            if (on != "copy" || happens::is_copied(&m.of, &it.text)) && allowed(&m.only) {
+                fire(a, it.clone(), false, &m.only);
             }
         }
     }
@@ -937,8 +939,8 @@ fn watching() {
         for a in &autos {
             for (i, m) in a.when.iter().enumerate() {
                 for it in happens::look(m, seen.entry((a.id, i)).or_default(), &now) {
-                    if !muted(&m.on) && allowed(m) {
-                        fire(a, it, false);
+                    if !muted(&m.on) && allowed(&m.only) {
+                        fire(a, it, false, &m.only);
                     }
                 }
             }
@@ -961,8 +963,8 @@ fn on_time(autos: &[Auto]) {
             if !a.every {
                 remove(a.id);
             }
-        } else if allowed(m) {
-            fire(a, It::just(format!("It's {}.", clock())), false);
+        } else if allowed(&m.only) {
+            fire(a, It::just(format!("It's {}.", clock())), false, &m.only);
         }
     }
 }
@@ -1028,6 +1030,11 @@ fn ready(j: &Job) -> bool {
     // windows: not on a locked PC, and not under your hands
     !j.auto.steps.iter().any(on_screen) || !win::is_locked() && win::your_idle_ms() >= if j.auto.when.iter().any(|m| m.on == "phrase") { 0 } else { 2500 }
 }
+/// It came while your limit was so ("unless I'm in a call"), and waited for you to be done: it's looked
+/// at once more. Not between its steps: one of them may be what starts the call.
+fn too_late_for(j: &Job) -> Option<String> {
+    (!j.hand && !allowed(&j.only)).then(|| format!("It came, but by the time I could start, your “{}” was in the way.", j.only))
+}
 fn running() {
     loop {
         std::thread::sleep(Duration::from_millis(400));
@@ -1048,6 +1055,14 @@ fn running() {
         let Some(mut j) = job else { continue };
         // switched off or deleted while it waited
         if !j.hand && !all().iter().any(|a| a.id == j.auto.id && a.on) {
+            continue;
+        }
+        if let Some(why) = too_late_for(&j) {
+            record(&j.auto, false, &why, false);
+            // (its one time has been; what waits for something to happen waits on)
+            if !j.auto.every && j.auto.when.iter().any(|m| m.on == "time") {
+                remove(j.auto.id);
+            }
             continue;
         }
         if let Some(f) = &mut j.it.file {
@@ -1380,7 +1395,7 @@ pub fn auto_try(id: u64) -> Result<(), String> {
     if file.is_none() && a.when.iter().any(|m| ["download", "file", "screenshot", "usb", "message", "mail", "copy"].contains(&m.on.as_str())) && a.steps.iter().any(|s| about_it(s)) {
         return Err("There's nothing to try it with yet. It runs by itself when the moment comes.".into());
     }
-    fire(&a, It { what: "You tried it out.".into(), file, ..Default::default() }, true);
+    fire(&a, It { what: "You tried it out.".into(), file, ..Default::default() }, true, "");
     Ok(())
 }
 fn about_it(s: &Step) -> bool {
@@ -1466,6 +1481,24 @@ mod tests {
             Made::Either(a) => format!("either: {}", card(&[a])),
             Made::Cards { now, autos } => format!("{}{}", if now.is_empty() { String::new() } else { format!("{now} >> ") }, card(&autos)),
         }
+    }
+
+    /// The limit is looked at again when its turn comes, and never when you started it yourself.
+    #[test]
+    fn a_limit_still_counts_after_the_wait() {
+        let day = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wDayOfWeek as usize;
+        let on = |d: usize| format!("only on {}", ["sundays", "mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays"][d % 7]);
+        let job = |only: &str, hand| Job { auto: Auto::default(), it: It::just("x"), at: Instant::now(), hand, only: only.into() };
+        for d in 0..7 { assert!(when::limits(&on(d)).is_some(), "{}", on(d)) }
+        assert!(too_late_for(&job("", false)).is_none() && too_late_for(&job(&on(day), false)).is_none());
+        assert!(too_late_for(&job(&on(day + 3), false)).unwrap().contains(&on(day + 3)));
+        assert!(too_late_for(&job(&on(day + 3), true)).is_none());
+        // and the job knows its limit
+        let a = Auto { id: u64::MAX - 77, on: true, every: true, ..Default::default() };
+        fire(&a, It::just("x"), false, &on(day));
+        let mut q = JOBS.lock().unwrap();
+        let i = q.iter().position(|j| j.auto.id == a.id).unwrap();
+        assert_eq!(q.remove(i).unwrap().only, on(day));
     }
 
     /// The rules alone, as on a PC without Deskbud Mind.

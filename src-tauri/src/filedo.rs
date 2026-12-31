@@ -832,10 +832,35 @@ pub fn free(p: PathBuf) -> PathBuf {
     let (stem, ext) = (p.file_stem().unwrap_or_default().to_string_lossy().to_string(), p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
     (1..).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).unwrap()
 }
-/// Next to the original: "report (pages 3-5).pdf".
-fn beside(src: &Path, add: &str, ext: &str) -> PathBuf {
+/// The first of these names nobody has, and it's yours at once: an empty file, until yours is written over
+/// it. A video takes minutes, and a file that comes in meanwhile (OneDrive, a download) must not be
+/// written over. When it doesn't work out, the empty file has to go.
+pub fn claim(names: impl IntoIterator<Item = PathBuf>) -> Result<PathBuf, String> {
+    for p in names {
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+            Ok(_) => return Ok(p),
+            Err(_) if p.exists() => continue,
+            Err(e) => return Err(format!("Couldn't save it: {e}")),
+        }
+    }
+    Err("Couldn't save it: no name is free".into())
+}
+pub fn take(p: PathBuf) -> Result<PathBuf, String> {
+    claim(std::iter::repeat_with(|| free(p.clone())))
+}
+/// Saved under the first name that's free.
+pub fn put(names: impl IntoIterator<Item = PathBuf>, data: &[u8]) -> Result<PathBuf, String> {
+    let p = claim(names)?;
+    std::fs::write(&p, data).map_err(|e| { let _ = std::fs::remove_file(&p); format!("Couldn't save it: {e}") })?;
+    Ok(p)
+}
+/// Next to the original: "report (pages 3-5).pdf". Claimed: put it in `made`.
+fn beside(src: &Path, add: &str, ext: &str) -> Result<PathBuf, String> {
+    take(beside_name(src, add, ext))
+}
+fn beside_name(src: &Path, add: &str, ext: &str) -> PathBuf {
     let stem = src.file_stem().unwrap_or_default().to_string_lossy();
-    free(src.parent().unwrap_or(Path::new(".")).join(format!("{stem}{add}.{ext}")))
+    src.parent().unwrap_or(Path::new(".")).join(format!("{stem}{add}.{ext}"))
 }
 fn len(p: &Path) -> u64 {
     std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
@@ -918,9 +943,18 @@ pub fn run(paths: &[String], want: &Want) -> Result<Out, String> {
             if stopped() {
                 return Err(STOPPED.to_string());
             }
+            let had = made.0.len();
             match each(f, want, &mut made, &mut out) {
                 Err(e) if !many || e == STOPPED || e.starts_with("need:") => return Err(e),
-                Err(e) => out.failed.push(format!("{}: {e}", called(f))),
+                Err(e) => {
+                    for p in made.0.drain(had..) {
+                        let _ = std::fs::remove_file(p);
+                    }
+                    if made.1.as_ref().is_some_and(|d| std::fs::remove_dir(d).is_ok()) {
+                        made.1 = None; // (only goes if it's empty)
+                    }
+                    out.failed.push(format!("{}: {e}", called(f)));
+                }
                 Ok(()) => {}
             }
         }
@@ -995,7 +1029,7 @@ fn join(files: &[PathBuf], want: &Want, made: &mut Made, out: &mut Out) -> Resul
     }
     fit_pdf(&mut d, want, out)?;
     let n = pdf::pages(&d);
-    let dst = beside(&files[0], if kind(&files[0]) == Kind::Pdf { " merged" } else { "" }, "pdf");
+    let dst = beside(&files[0], if kind(&files[0]) == Kind::Pdf { " merged" } else { "" }, "pdf")?;
     made.0.push(dst.clone());
     pdf::save(d, &dst)?;
     out.notes.insert(0, format!("{} files, {n} pages, in order of their names", files.len()));
@@ -1011,7 +1045,7 @@ fn each(f: &Path, want: &Want, made: &mut Made, out: &mut Out) -> Result<(), Str
                 pdf::turn(&mut d, want.turn);
             }
             fit_pdf(&mut d, want, out)?;
-            let dst = beside(f, "", "pdf");
+            let dst = beside(f, "", "pdf")?;
             made.0.push(dst.clone());
             pdf::save(d, &dst).map(|_| ())
         }
@@ -1033,7 +1067,7 @@ fn each(f: &Path, want: &Want, made: &mut Made, out: &mut Out) -> Result<(), Str
                 pdf::turn(&mut d, want.turn);
             }
             fit_pdf(&mut d, want, out)?;
-            let dst = beside(f, "", "pdf");
+            let dst = beside(f, "", "pdf")?;
             made.0.push(dst.clone());
             pdf::save(d, &dst).map(|_| ())
         }
@@ -1103,7 +1137,7 @@ fn a_pdf(f: &Path, want: &Want, made: &mut Made, out: &mut Out) -> Result<(), St
         if (Want { to: String::new(), pages: String::new(), without: false, ..want.clone() }) != Want::default() {
             return Err("I can turn it into Word, but not the rest of that".into());
         }
-        let dst = beside(f, "", "docx");
+        let dst = beside(f, "", "docx")?;
         made.0.push(dst.clone());
         if want.pages.is_empty() {
             return convert::by_office(f, &dst, "docx");
@@ -1134,7 +1168,7 @@ fn a_pdf(f: &Path, want: &Want, made: &mut Made, out: &mut Out) -> Result<(), St
     let said = want.pages.replace(',', ", ").replace("last", "last ").replace("last ,", "last,");
     let said = if said.chars().any(|c| "-, ".contains(c)) || said.parse::<u32>().is_err() { format!("pages {}", said.trim()) } else { format!("page {said}") };
     let add = if cut && want.without { format!(" (without {said})") } else if cut { format!(" ({said})") } else if want.turn != 0 { " turned".into() } else { " small".into() };
-    let dst = beside(f, &add, "pdf");
+    let dst = beside(f, &add, "pdf")?;
     made.0.push(dst.clone());
     let got = pdf::save(d, &dst)?;
     if !cut && want.turn == 0 && got as f64 > len(f) as f64 * 0.97 {
@@ -1266,9 +1300,8 @@ fn a_picture(mut img: DynamicImage, f: &Path, at: Option<&Path>, want: &Want, ma
         return Err("The new picture came out the wrong size, so I didn't keep it".into());
     }
     let add = if want.w > 0 && want.h > 0 { format!(" {}x{}", want.w, want.h) } else if sized { format!(" {}x{}", back.width(), back.height()) } else if squeeze { " small".into() } else if want.turn != 0 { " turned".into() } else { String::new() };
-    let dst = match at { Some(a) => free(PathBuf::from(format!("{}.{to}", a.display()))), None => beside(f, &add, &to) };
-    std::fs::write(&dst, &b).map_err(|e| format!("Couldn't save it: {e}"))?;
-    made.0.push(dst);
+    let dst = match at { Some(a) => PathBuf::from(format!("{}.{to}", a.display())), None => beside_name(f, &add, &to) };
+    made.0.push(put(std::iter::repeat_with(|| free(dst.clone())), &b)?);
     Ok(())
 }
 /// The best-looking JPEG that isn't bigger than this. `fixed`: its size in pixels is yours, so only the quality gives.
@@ -1405,7 +1438,7 @@ fn a_recording(f: &Path, want: &Want, made: &mut Made, out: &mut Out) -> Result<
         vf.push(format!("scale=trunc(iw*{0}/200)*2:trunc(ih*{0}/200)*2", want.percent));
     }
     let add = if cut { " cut".to_string() } else if small { " small".into() } else if look { if want.turn != 0 { " turned" } else { " resized" }.into() } else if want.mute { " no sound".into() } else { String::new() };
-    let dst = beside(f, &add, &to);
+    let dst = beside(f, &add, &to)?;
     made.0.push(dst.clone());
     let end = dst.to_string_lossy().to_string();
     let s = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
@@ -1534,6 +1567,39 @@ mod tests {
         Some(x)
     }
     const MB: u64 = 1_000_000;
+
+    /// A file that comes in while he's working keeps its name and what's in it.
+    #[test]
+    fn a_name_is_his_from_the_start() {
+        let d = std::env::temp_dir().join(format!("deskbud-claim-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("film.mp4");
+        // it came in right after he looked: he takes the next name
+        let mut looked = [p.clone(), d.join("film (1).mp4")].into_iter().inspect(|n| if *n == p { std::fs::write(&p, b"yours").unwrap() });
+        assert_eq!(put(&mut looked, b"his").unwrap(), d.join("film (1).mp4"));
+        assert_eq!((std::fs::read(&p).unwrap(), std::fs::read(d.join("film (1).mp4")).unwrap()), (b"yours".to_vec(), b"his".to_vec()));
+        // two jobs at once never get the same one, and somebody else can't make it either
+        let (a, b) = (take(p.clone()).unwrap(), take(p.clone()).unwrap());
+        assert_eq!((a.clone(), b), (d.join("film (2).mp4"), d.join("film (3).mp4")));
+        assert!(std::fs::OpenOptions::new().write(true).create_new(true).open(&a).is_err());
+        assert!(take(d.join("not there").join("x.pdf")).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// One of several that doesn't work leaves nothing behind.
+    #[test]
+    fn a_failed_one_leaves_no_empty_file() {
+        let d = std::env::temp_dir().join(format!("deskbud-failed-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        image::RgbImage::new(20, 20).save(d.join("good.png")).unwrap();
+        std::fs::write(d.join("bad.png"), b"nope").unwrap();
+        let out = go(&[&d.join("good.png"), &d.join("bad.png")], "to jpg").unwrap();
+        assert_eq!((out.files.len(), out.failed.len()), (1, 1));
+        assert!(crate::convert::convert(&d.join("bad.png").to_string_lossy(), "jpg").is_err());
+        let mut left: Vec<String> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+        left.sort();
+        assert_eq!(left, ["bad.png", "good.jpg", "good.png"]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn what_people_say() {

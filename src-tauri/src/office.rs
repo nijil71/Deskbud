@@ -91,7 +91,7 @@ fn reason(t: &str) -> Option<String> {
     let t = t.trim().trim_end_matches('.');
     (t.contains(' ') && t.chars().count() < 200 && !t.contains("0x") && !t.contains("RPC")).then(|| t.to_string())
 }
-/// `dst` must not exist yet.
+/// `dst` is yours already, and empty (filedo::claim). When it doesn't work, clearing it away is yours too.
 pub fn convert(src: &Path, dst: &Path, to: &str, stop: &dyn Fn() -> bool) -> Result<(), String> {
     let from = crate::convert::ext_of(src);
     let (app, n) = way(&from, to).ok_or("Office can't do that one")?;
@@ -127,12 +127,10 @@ pub fn convert(src: &Path, dst: &Path, to: &str, stop: &dyn Fn() -> bool) -> Res
         for pid in said.lock().unwrap().iter().filter_map(|l| l.strip_prefix("pid ")?.trim().parse::<u32>().ok()) {
             let _ = Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).creation_flags(0x0800_0000).stdout(Stdio::null()).stderr(Stdio::null()).status();
         }
-        let _ = std::fs::remove_file(dst);
         return Err(why);
     }
     let _ = reader.join();
-    if said.lock().unwrap().iter().any(|l| l.trim() == "done") && dst.is_file() { return Ok(()) }
-    let _ = std::fs::remove_file(dst);
+    if said.lock().unwrap().iter().any(|l| l.trim() == "done") && dst.metadata().is_ok_and(|m| m.len() > 0) { return Ok(()) }
     let why = said.lock().unwrap().iter().find_map(|l| l.strip_prefix("why ").and_then(reason));
     Err(why.map_or(format!("{app} couldn't open or save it"), |w| format!("{app} says: {w}")))
 }
@@ -181,17 +179,20 @@ mod tests {
         std::fs::write(&c, "what,amount\r\nfood,12\r\nrent,950\r\n").unwrap();
         for (f, to) in [(&t, "pdf"), (&t, "docx"), (&c, "pdf"), (&c, "xlsx")] {
             let o = d.join(format!("{}.{to}", f.file_stem().unwrap().to_string_lossy()));
+            std::fs::write(&o, b"").unwrap(); // (claimed, as filedo does)
             let t0 = Instant::now();
             println!("{to}: {:?} {:?}", convert(f, &o, to, &|| false), t0.elapsed());
-            assert!(o.is_file());
+            assert!(o.metadata().unwrap().len() > 0);
         }
         let p = d.join("größe ’n lijst.pdf");
         let o = d.join("back.docx");
+        std::fs::write(&o, b"").unwrap();
         let t0 = Instant::now();
         println!("pdf → docx: {:?} {:?} {} bytes", convert(&p, &o, "docx", &|| false), t0.elapsed(), o.metadata().map_or(0, |m| m.len()));
-        assert!(o.is_file());
+        assert!(o.metadata().unwrap().len() > 0);
         // a deck, from what PowerPoint makes itself, isn't here: it shares the one you have open
         let txt = d.join("back.txt");
+        std::fs::write(&txt, b"").unwrap();
         convert(&o, &txt, "txt", &|| false).unwrap();
         let s = std::fs::read_to_string(&txt).unwrap();
         assert!(s.contains("950 a month für"), "{s}");

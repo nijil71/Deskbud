@@ -403,7 +403,8 @@ fn unzip(s: &Step) -> Did {
 fn zip(s: &Step) -> Did {
     filejobs::one(s, "Which one should I zip?", std::sync::Arc::new(|p: PathBuf| {
         let Some(dir) = p.parent() else { return Did::Cant("I won't zip a whole drive.".into()) };
-        let out = free(dir, &p.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), ".zip");
+        let stem = p.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let out = match crate::filedo::claim(std::iter::repeat_with(|| free(dir, &stem, ".zip"))) { Ok(o) => o, Err(e) => return Did::Cant(format!("{e}.")) };
         match run(&tar(), &["-a", "-cf", &out.to_string_lossy(), "-C", &dir.to_string_lossy(), "--", &file_label(&p)], "", 600) {
             Some(_) => {
                 made(&out, "the zip");

@@ -2,7 +2,8 @@
 $ErrorActionPreference = 'Stop'
 try {
   Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-  $zip = [IO.Compression.ZipFile]::Open($env:DESKBUD_ZIP_OUT, 'Create', [Text.Encoding]::UTF8)
+  # (over the empty file that holds its name)
+  $zip = New-Object IO.Compression.ZipArchive ([IO.File]::Open($env:DESKBUD_ZIP_OUT, 'Create')), 'Create', $false, ([Text.Encoding]::UTF8)
   $used = @{}
   function Add-One([string]$file, [string]$name) {
     # two files of the same name from different folders both go in

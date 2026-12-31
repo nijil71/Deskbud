@@ -176,13 +176,7 @@ pub fn zip(paths: &[String]) -> Result<String, String> {
     } else {
         dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Files".into())
     };
-    let mut out = dir.join(format!("{stem}.zip"));
-    for n in 2..100 {
-        if !out.exists() {
-            break;
-        }
-        out = dir.join(format!("{stem} ({n}).zip"));
-    }
+    let out = crate::filedo::claim((1..).map(|n| dir.join(if n == 1 { format!("{stem}.zip") } else { format!("{stem} ({n}).zip") })))?;
     // the paths go in through an environment variable, one per line: no quoting to get wrong
     let ps = include_str!("zip.ps1");
     let mut cmd = std::process::Command::new("powershell");
@@ -193,8 +187,8 @@ pub fn zip(paths: &[String]) -> Result<String, String> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let o = cmd.output().map_err(|e| e.to_string())?;
-    if !o.status.success() || !out.exists() {
+    let o = cmd.output().map_err(|e| { let _ = std::fs::remove_file(&out); e.to_string() })?;
+    if !o.status.success() {
         let _ = std::fs::remove_file(&out); // no half a zip left behind
         let e = String::from_utf8_lossy(&o.stderr);
         return Err(e.lines().find(|l| !l.trim().is_empty()).unwrap_or("Windows couldn't zip it").trim().chars().take(160).collect());

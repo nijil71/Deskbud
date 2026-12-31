@@ -656,7 +656,9 @@ fn reply_with(m: &Value, text: &str, buttons: Option<Value>) {
 fn choose(m: &Value, question: &str, acts: Vec<Act>) {
     set_options(&acts);
     let list: Vec<String> = acts.iter().enumerate().take(12).map(|(i, a)| format!("{}. {}", i + 1, a.label())).collect();
-    remember(false, &format!("{question} Options: {}", list.join("; ")));
+    // (a long message in the question leaves room for the choices: a typed "yes" is looked up there)
+    let q: String = question.chars().take(200).collect();
+    remember(false, &format!("{q} Options: {}", list.join("; ")));
     show_page(m, question, acts, 0);
 }
 
@@ -4857,6 +4859,18 @@ mod tests {
             assert!(notify::fake::take().iter().any(|x| x.1["text"].as_str().is_some_and(|t| t.starts_with(left))), "{left}");
         }
         new.iter().for_each(|d| { pending().lock().unwrap().remove(&id(d)); });
+    }
+
+    /// The whole message is in the question, and a typed yes still answers it.
+    #[test]
+    fn a_long_question_takes_a_typed_yes() {
+        let _one = notify::fake::ONE.lock().unwrap();
+        notify::fake::take();
+        let q = format!("Send “{}” to Asha?", "see you at nine ".repeat(60));
+        ask_then(&Value::Null, &q, vec![("Yes".into(), Box::new(|| super::super::tasks::Did::Done("ok".into())))]);
+        assert!(notify::fake::take().iter().any(|x| x.1["text"] == q.as_str()));
+        assert!(matches!(typed_answer(true), Some(Some(Act::Then { .. }))));
+        set_options(&[]);
     }
 
     /// A question that never reached you can't be answered by the next "yes" you type.

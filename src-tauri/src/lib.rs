@@ -633,8 +633,8 @@ async fn table_ideas(path: String) -> Option<Vec<(String, String)>> {
 #[tauri::command]
 fn table_save(path: String, answer: sheet::Answer) -> Result<String, String> {
     let p = std::path::Path::new(&path);
-    let dst = filedo::free(p.with_file_name(format!("{} answer.csv", p.file_stem().unwrap_or_default().to_string_lossy())));
-    std::fs::write(&dst, sheet::to_csv(&answer)).map_err(|e| format!("Couldn't save it: {e}"))?;
+    let dst = p.with_file_name(format!("{} answer.csv", p.file_stem().unwrap_or_default().to_string_lossy()));
+    let dst = filedo::put(std::iter::repeat_with(|| filedo::free(dst.clone())), sheet::to_csv(&answer).as_ref())?;
     Ok(dst.to_string_lossy().to_string())
 }
 
@@ -1480,13 +1480,7 @@ fn capture_save_png(name: String, bytes: Vec<u8>) -> Result<String, String> {
         safe
     };
     let stem = if stem.is_empty() { "deskbud-capture".into() } else { stem };
-    let mut path = dir.join(format!("{stem}.png"));
-    let mut n = 2;
-    while path.exists() {
-        path = dir.join(format!("{stem}-{n}.png"));
-        n += 1;
-    }
-    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    let path = filedo::put((1..).map(|n| dir.join(if n == 1 { format!("{stem}.png") } else { format!("{stem}-{n}.png") })), &bytes)?;
     Ok(path.to_string_lossy().into_owned())
 }
 

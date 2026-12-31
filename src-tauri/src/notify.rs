@@ -1711,8 +1711,7 @@ fn receive(c: &Cfg, m: &Value) {
             let data = crate::net::get(&format!("https://api.telegram.org/file/bot{}/{fp}", c.token), MAX_IN as usize + 1024, Duration::from_secs(300))?;
             let dir = crate::win::downloads_dir();
             let _ = std::fs::create_dir_all(&dir);
-            let path = free_path(&dir, &f.name);
-            std::fs::write(&path, data).map_err(|e| format!("Couldn't save it in Downloads: {e}"))?;
+            let path = crate::filedo::put(std::iter::repeat_with(|| free_path(&dir, &f.name)), data.as_ref()).map_err(|e| e.replace("save it", "save it in Downloads"))?;
             Ok(path)
         })();
         match got {

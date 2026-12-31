@@ -518,9 +518,31 @@ fn which_one(s: &Step, l: Vec<String>) -> Did {
 
 // ------------------------------------------------------------------ sending
 
+/// The same words, however the app spaces them.
+fn squash(t: &str) -> String {
+    t.replace(['\u{200b}', '\u{200e}', '\u{feff}'], "").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+/// Your words are in there (a mail has a signature under them).
+fn holds(v: &str, text: &str) -> bool {
+    let flat = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let (f, s) = (flat(text), squash(text));
+    if f.is_empty() { !s.is_empty() && squash(v).contains(&s) } else { flat(v).contains(&f) }
+}
+/// What goes out, all of it: you may be on your phone, where you can't see the box. `there`: what the
+/// box holds. In a chat Enter sends that, an old draft in front of your words included.
+fn shown(text: &str, there: Option<&str>, chat: bool) -> String {
+    let t = there.filter(|v| chat && squash(v) != squash(text)).map_or(text.to_string(), squash);
+    // (Telegram takes 4096, counted like this)
+    let mut n = 0;
+    let c: String = t.chars().take_while(|c| { n += c.len_utf16(); n <= 3600 }).collect();
+    let left = t.chars().count() - c.chars().count();
+    if left > 0 { format!("{c}… (and {left} more letters: read those on the PC before you say yes)") } else { c }
+}
 /// Your words are in the box: the last look is yours.
 fn sure_then_send(h: isize, text: String, who: String, app: String, sure: bool, keys: &'static str) -> Did {
-    let q = format!("Send “{}” to {who} on {app}?{}", brief(&text), if sure { "" } else { " I can't tell for sure who's open: check the name at the top." });
+    // what you say yes to. None: this app doesn't let him read its box (or it's files that go)
+    let then = (0..3).find_map(|i| { if i > 0 { pause(200) } ui::focused_value().filter(|v| holds(v, &text)) });
+    let q = format!("Send “{}” to {who} on {app}?{}", shown(&text, then.as_deref(), keys == "enter"), if sure { "" } else { " I can't tell for sure who's open: check the name at the top." });
     let named = theirs(h, &who);
     Did::Choose(q, vec![
         ("Yes".into(), Box::new(move || {
@@ -538,9 +560,12 @@ fn sure_then_send(h: isize, text: String, who: String, app: String, sure: bool, 
             if named && !theirs(h, &who) {
                 return Did::Cant(format!("{who}'s chat isn't open any more, so I didn't send it."));
             }
-            let flat = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
-            let holds = || ui::focused_value().is_some_and(|v| !flat(&text).is_empty() && flat(&v).contains(&flat(&text)));
-            let there = holds();
+            let holds = || ui::focused_value().is_some_and(|v| holds(&v, &text));
+            // your yes was for those words, not for what somebody put there since
+            if then.as_ref().is_some_and(|t| !(0..5).any(|i| { if i > 0 { pause(150) } ui::focused_value().is_some_and(|v| squash(&v) == squash(t)) })) {
+                return Did::Cant("What's in the box isn't what you said yes to any more, so I didn't send it.".into());
+            }
+            let there = then.is_some() || holds();
             if !ui::keys(keys).starts_with("Pressed") {
                 return Did::Cant("It didn't take the key, so it isn't sent.".into());
             }
@@ -657,7 +682,12 @@ trait Renamed {
 }
 impl Renamed for Did {
     fn renamed(self, a: &str, b: &str) -> Did {
-        if let Did::Choose(q, v) = self { Did::Choose(q.replace(a, b), v) } else { self }
+        let Did::Choose(mut q, v) = self else { return self };
+        // (the last one: the same words may be in your message)
+        if let Some(i) = q.rfind(a) {
+            q.replace_range(i..i + a.len(), b);
+        }
+        Did::Choose(q, v)
     }
 }
 /// The mail window, filled in. Through the app that writes your mail, or Gmail.
@@ -1159,6 +1189,31 @@ pub fn question(s: &Step) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn you_see_all_of_what_goes_out() {
+        let long = "Grüße, see you at the station at nine 🚆 ".repeat(20);
+        assert_eq!(shown(&long, None, true), long);
+        // an app that spaces it differently, a signature under a mail: your words
+        assert_eq!(shown("See you at nine", Some("See you\u{a0}at nine\u{200b}\r\n"), true), "See you at nine");
+        assert_eq!(shown("See you at nine", Some("See you at nine\r\n\r\nKind regards, Asha"), false), "See you at nine");
+        // an old draft goes out with them
+        assert_eq!(shown("See you at nine", Some("I hate this. See you at nine"), true), "I hate this. See you at nine");
+        // too long for a phone message: it says so
+        let huge = shown(&"🚆a".repeat(3000), None, true);
+        assert!(huge.encode_utf16().count() < 3800 && huge.contains("(and 3600 more letters"), "{}", &huge[huge.len() - 90..]);
+    }
+    #[test]
+    fn his_words_are_in_the_box() {
+        assert!(holds("Hi Asha,\r\nI'm late.\r\n-- \r\nBo", "Hi Asha, I'm late."));
+        assert!(!holds("https://web.whatsapp.com/", "Hi Asha"));
+        assert!(holds("👍", "👍") && !holds("👎", "👍") && !holds("anything", ""));
+        assert_ne!(squash("Yes, send 100"), squash("Yes, send 1000"));
+    }
+    #[test]
+    fn only_the_question_is_reworded() {
+        let d = Did::Choose("Send “are you on email?” to a@b.c on email?".into(), vec![]).renamed(" on email?", " by email?");
+        assert!(matches!(d, Did::Choose(q, _) if q == "Send “are you on email?” to a@b.c by email?"));
+    }
     #[test]
     fn me_is_you() {
         let s = |to: &str, said: &str, intent: &str| Step { said: said.into(), intent: intent.into(), slots: vec![("name".into(), "invoice".into()), ("to".into(), to.into())], sure: 1.0 };

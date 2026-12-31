@@ -262,7 +262,7 @@ pub fn convert(path: &str, to: &str) -> Result<String, String> {
     }
     let ext = ext_of(src);
     let e = ext.as_str();
-    let dst = out_path(src, &to);
+    let dst = crate::filedo::claim(std::iter::repeat_with(|| out_path(src, &to)))?;
 
     let res = if e == "pdf" || crate::office::can(e, &to) {
         by_office(src, &dst, &to)
@@ -286,8 +286,11 @@ pub fn convert(path: &str, to: &str) -> Result<String, String> {
     };
 
     match res {
-        Ok(()) if dst.is_file() => Ok(dst.to_string_lossy().into_owned()),
-        Ok(()) => Err("The converter finished but didn't write a file".into()),
+        Ok(()) if dst.metadata().is_ok_and(|m| m.len() > 0) => Ok(dst.to_string_lossy().into_owned()),
+        Ok(()) => {
+            let _ = std::fs::remove_file(&dst);
+            Err("The converter finished but didn't write a file".into())
+        }
         Err(err) => {
             let _ = std::fs::remove_file(&dst); // don't leave half-written files behind
             Err(err)

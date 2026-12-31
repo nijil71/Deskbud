@@ -20,6 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **"Hey buddy"** hears his name more often in a noisy room or while somebody else is talking, and listening takes about 130 MB less memory. The first time you start this version he downloads a new 32 MB listening model, and "Hey buddy" is back as soon as it's here. The old one (141 MB) is deleted.
 
 ### Fixed
+- Before he sends a message for you, the question shows all of it, also on your phone. If the words in the box changed before you said yes, he doesn't send them.
+- An automation with a limit, like "unless I'm in a call", checks it again when it's about to start. It could wait for you to be done and then run in the middle of the call.
+- A file that arrives while he's converting, zipping or filling in another one is never written over, even when both get the same name.
 - An old **Allow** button in your Telegram chat does nothing after he restarts. It could answer a new question instead of its own. A question that couldn't be sent is dropped too, so your next "yes" can't answer it.
 - The first meeting warning says how long you really have. If the PC woke up 3 minutes before, he still said 5.
 - **Join** works with the new short Teams links (teams.microsoft.com/meet/…), and a site that only sounds like Zoom, Whereby or GoToMeeting no longer gets a Join button.
