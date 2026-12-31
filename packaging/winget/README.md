@@ -1,28 +1,26 @@
 # winget
 
 Lets people install Deskbud with `winget install Deskbud` (or `winget install nijil71.Deskbud`) and get
-updates with `winget upgrade`. The manifests here track the latest GitHub release (`nijil71/Deskbud`).
-They are for the package's first submission to
-[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs); after that, the `winget` job in
-`.github/workflows/release.yml` opens the update pull request for each new release when the
-`WINGET_TOKEN` secret is set. Until that first submission is accepted, `winget install` will not
-find Deskbud yet — use the GitHub installer or Scoop instead.
+updates with `winget upgrade`. The package was accepted in
+[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) in December 2026. Every new release
+needs a pull request there: the `winget` job in `.github/workflows/release.yml` opens it when the
+`WINGET_TOKEN` secret is set; without the secret, submit it by hand. A new version can be installed
+once Microsoft has merged its pull request.
 
-## First submission (once)
+## Submitting a version by hand
 
-1. Make the manifest point at the latest published release. Copy the newest folder here, rename it to
-   the new version, and update `PackageVersion`, `ReleaseDate`, `InstallerUrl`, `InstallerSha256`
-   (from the release's `SHA256SUMS.txt`, **not** a local build) and `ReleaseNotesUrl`.
+1. Copy the newest folder here, rename it to the new version, and update `PackageVersion`,
+   `ReleaseDate`, `InstallerUrl`, `InstallerSha256` (from the release's `SHA256SUMS.txt`, **not** a
+   local build) and `ReleaseNotesUrl`.
 2. Check it: `winget validate --manifest packaging/winget/nijil71.Deskbud/<version>`
-3. Submit it with Microsoft's tool, which forks winget-pkgs and opens the pull request for you:
+3. Submit it with Microsoft's tool, which opens the pull request for you:
    ```
    winget install Microsoft.WingetCreate
-   wingetcreate submit --token <github token> packaging/winget/nijil71.Deskbud/<version>
+   wingetcreate submit packaging/winget/nijil71.Deskbud/<version>
    ```
-   The token needs the `public_repo` scope. Microsoft's bots test the installer; a person reviews
-   it, usually within a few days.
+   It asks you to sign in to GitHub. Microsoft's bots test the installer before it is merged.
 
-## Automatic updates (after the first version is accepted)
+## Automatic updates
 
 1. Fork [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) to the same GitHub account.
 2. Create a classic token with the `public_repo` scope and add it to this repository as the

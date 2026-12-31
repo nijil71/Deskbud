@@ -30,7 +30,11 @@ runs your focus timer, converts files you drop on him, and has a personality of 
 
 That's it. He can start with Windows too: he asks in those first questions, and it's a switch in Settings.
 
-**winget:** once the package is accepted in the Windows Package Manager catalogue, `winget install nijil71.Deskbud`. Until then, use the installer above or Scoop.
+**winget:**
+
+```powershell
+winget install nijil71.Deskbud
+```
 
 **Scoop:**
 
