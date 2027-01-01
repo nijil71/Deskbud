@@ -20,6 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **"Hey buddy"** hears his name more often in a noisy room or while somebody else is talking, and listening takes about 130 MB less memory. The first time you start this version he downloads a new 32 MB listening model, and "Hey buddy" is back as soon as it's here. The old one (141 MB) is deleted.
 
 ### Fixed
+- Turning off automatic updates also stops an already-downloaded update from installing unattended, including while the session is being saved.
+- Failed update checks say they could not check instead of claiming the app is current; transient failures retry sooner.
+- Recurring calendar meetings combine weekday and month-day limits correctly, support negative month days in daily rules, and apply yearly set positions across all selected months.
 - Words that set off an automation keep its limit too: "when I say start the backup, unless I'm in a call" ran in a call.
 - A tool of another app that says it only looks things up asks you the first time. It could be wrong about that.
 - If the AI settings file is damaged, the AI helpers start switched off. On a PC set up long ago they could all come back on.

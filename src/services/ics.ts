@@ -214,23 +214,43 @@ const dayOf = (w: Wall) => Math.floor(w / DAY) * DAY;
 const tod = (w: Wall) => w - dayOf(w);
 const daysInMonth = (y: number, m: number) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
 
-/** The days in month (y, m) that BYDAY / BYMONTHDAY pick (or the start's day of month). */
-function monthDays(y: number, m: number, r: Rule, startDom: number): number[] {
-  const n = daysInMonth(y, m);
-  let days: number[] = [];
-  if (r.bymonthday.length) {
-    days = r.bymonthday.map((d) => (d > 0 ? d : n + d + 1)).filter((d) => d >= 1 && d <= n);
-  } else if (r.byday.length) {
-    for (const { n: ord, wd } of r.byday) {
-      const all: number[] = [];
-      for (let d = 1; d <= n; d++) if (new Date(Date.UTC(y, m, d)).getUTCDay() === wd) all.push(d);
-      if (!ord) days.push(...all);
-      else { const d = ord > 0 ? all[ord - 1] : all[all.length + ord]; if (d) days.push(d); }
+interface MonthDaysOptions {
+  year: number;
+  monthIndex: number;
+  rule: Rule;
+  startDayOfMonth: number;
+}
+
+/** Apply positions to the complete frequency interval, before COUNT and UNTIL. */
+function selectPositions(candidates: number[], positions: number[]): number[] {
+  const sorted = [...new Set(candidates)].sort((first: number, second: number): number => first - second);
+  if (!positions.length) return sorted;
+  const selected = positions
+    .map((position: number): number | undefined => sorted[position > 0 ? position - 1 : sorted.length + position])
+    .filter((candidate: number | undefined): candidate is number => candidate !== undefined);
+  return [...new Set(selected)].sort((first: number, second: number): number => first - second);
+}
+
+/** BYMONTHDAY and BYDAY constrain the same set of days when both are present. */
+function monthDays(options: MonthDaysOptions): number[] {
+  const { year, monthIndex, rule, startDayOfMonth } = options;
+  const monthLength = daysInMonth(year, monthIndex);
+  const weekdayDays = new Set<number>();
+  for (const { n: ordinal, wd: weekday } of rule.byday) {
+    const matches: number[] = [];
+    for (let dayOfMonth = 1; dayOfMonth <= monthLength; dayOfMonth += 1) {
+      if (new Date(Date.UTC(year, monthIndex, dayOfMonth)).getUTCDay() === weekday) matches.push(dayOfMonth);
     }
-  } else if (startDom <= n) days = [startDom];
-  days = [...new Set(days)].sort((a, b) => a - b);
-  if (r.bysetpos.length) days = [...new Set(r.bysetpos.map((p) => (p > 0 ? days[p - 1] : days[days.length + p])).filter((d): d is number => d !== undefined))].sort((a, b) => a - b);
-  return days;
+    for (const selectedDay of selectPositions(matches, ordinal ? [ordinal] : [])) weekdayDays.add(selectedDay);
+  }
+  if (rule.bymonthday.length) {
+    return [...new Set(rule.bymonthday
+      .map((monthDay: number): number => monthDay > 0 ? monthDay : monthLength + monthDay + 1)
+      .filter((monthDay: number): boolean => monthDay >= 1 && monthDay <= monthLength && (!rule.byday.length || weekdayDays.has(monthDay))))]
+      .sort((first: number, second: number): number => first - second);
+  }
+  if (rule.byday.length) return [...weekdayDays].sort((first: number, second: number): number => first - second);
+  return startDayOfMonth <= monthLength ? [startDayOfMonth] : [];
 }
 
 /**
@@ -259,7 +279,8 @@ function expandRule(start: Wall, r: Rule, from: Wall, to: Wall, untilOk: ((w: Wa
       const d = dayOf(start) + k * r.interval * DAY;
       const dt = new Date(d);
       if ((!r.byday.length || r.byday.some((b) => b.wd === dt.getUTCDay())) && (!r.bymonth.length || r.bymonth.includes(dt.getUTCMonth() + 1))
-        && (!r.bymonthday.length || r.bymonthday.includes(dt.getUTCDate()))) cands = [d + t];
+        && (!r.bymonthday.length || r.bymonthday.some((monthDay: number): boolean =>
+          (monthDay > 0 ? monthDay : daysInMonth(dt.getUTCFullYear(), dt.getUTCMonth()) + monthDay + 1) === dt.getUTCDate()))) cands = [d + t];
     } else if (r.freq === "WEEKLY") {
       // the week (from WKST) that holds the start, then every interval-th week
       const s = dayOf(start), back = (new Date(s).getUTCDay() - r.wkst + 7) % 7;
@@ -271,14 +292,13 @@ function expandRule(start: Wall, r: Rule, from: Wall, to: Wall, untilOk: ((w: Wa
       }
     } else if (r.freq === "MONTHLY") {
       const mi = m0 + k * r.interval, y = y0 + Math.floor(mi / 12), m = ((mi % 12) + 12) % 12;
-      if (!r.bymonth.length || r.bymonth.includes(m + 1)) cands = monthDays(y, m, r, dom0).map((d) => Date.UTC(y, m, d) + t);
+      if (!r.bymonth.length || r.bymonth.includes(m + 1)) cands = monthDays({ year: y, monthIndex: m, rule: r, startDayOfMonth: dom0 }).map((d) => Date.UTC(y, m, d) + t);
     } else {
       const y = y0 + k * r.interval;
       const months = r.bymonth.length ? r.bymonth.map((x) => x - 1) : [m0];
-      const rr = !r.bymonth.length && !r.byday.length && !r.bymonthday.length ? r : { ...r, bysetpos: [] };
-      for (const m of months.sort((a, b) => a - b)) cands.push(...monthDays(y, m, rr, dom0).map((d) => Date.UTC(y, m, d) + t));
+      for (const m of months.sort((a, b) => a - b)) cands.push(...monthDays({ year: y, monthIndex: m, rule: r, startDayOfMonth: dom0 }).map((d) => Date.UTC(y, m, d) + t));
     }
-    for (const c of cands) {
+    for (const c of selectPositions(cands, r.bysetpos)) {
       if (c < start) continue;
       if (untilOk && !untilOk(c)) return out;
       if (r.count !== null && emitted >= r.count) return out;
