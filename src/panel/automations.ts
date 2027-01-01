@@ -254,7 +254,8 @@ export function mountAutomations(options: AutomationOptions): () => void {
     ++generation;
     const hadDraft = editorState.autos.length > 0;
     editorState = draftForGoal(editorState, goal.value);
-    if (hadDraft) { drawEditor(); message.textContent = "Goal changed. Review it to create a new draft before saving."; }
+    if (hadDraft) drawEditor();
+    if (hadDraft || draftingGoal) message.textContent = "Goal changed. Review it to create a new draft before saving.";
   }
   query<HTMLFormElement>("#automation-goal-form").onsubmit = draftGoal;
   goal.oninput = updateGoal;
