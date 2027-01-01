@@ -357,7 +357,8 @@ export const group = {
             const details = q<HTMLDetailsElement>("#aiDownloads")!;
             details.open = true;
             details.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
-            view.scrollTo({ top: view.scrollTop + details.getBoundingClientRect().top - view.getBoundingClientRect().top, behavior: "instant" });
+            const scrollContainer = details.closest<HTMLElement>(".sbody") ?? view;
+            scrollContainer.scrollTo({ top: scrollContainer.scrollTop + details.getBoundingClientRect().top - scrollContainer.getBoundingClientRect().top, behavior: "instant" });
             return;
           }
           void emit(button.dataset.downloadAction === "cancel" ? "ai:dl-cancel" : "ai:dl-retry");
