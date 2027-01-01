@@ -34,11 +34,11 @@ rqrr = { version = "0.11.0", default-features = false }
 # PDFs taken apart and put together (filedo.rs): merge, pages, smaller pictures inside
 lopdf = { version = "0.48.0", default-features = false }
 # spreadsheets read (sheet.rs): xlsx, xls, ods; the sums are ours
-calamine = { version = "0.33", features = ["chrono"] }
+calamine = { version = "0.41", features = ["chrono"] }
 chrono = { version = "0.4", default-features = false }
 
 [dependencies.windows]
-version = "0.62"
+version = "0.101"
 features = [
   "Win32_Foundation",
   "Win32_UI_WindowsAndMessaging",
@@ -176,4 +176,4 @@ codegen-units = 256
 [dev-dependencies]
 qrcode = { version = "0.15.0", default-features = false }
 # tests only: drive a real File Explorer drop target without a mouse (win::drag_tests)
-windows = { version = "0.62", features = ["Win32_System_SystemServices"] }
+windows = { version = "0.101", features = ["Win32_System_SystemServices"] }
