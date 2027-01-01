@@ -485,6 +485,24 @@ fn escape_attr(t: &str) -> String {
 }
 
 /// Strip scripts, handlers, foreignObject, external images/uses, and javascript: URIs.
+// Standalone SVG images are parsed as XML, so approved SVG names retain their canonical case.
+fn canonical_svg_name(name: &str) -> &str {
+    match name {
+        "viewbox" => "viewBox",
+        "preserveaspectratio" => "preserveAspectRatio",
+        "gradientunits" => "gradientUnits",
+        "gradienttransform" => "gradientTransform",
+        "markerwidth" => "markerWidth",
+        "markerheight" => "markerHeight",
+        "refx" => "refX",
+        "refy" => "refY",
+        "clippath" => "clipPath",
+        "lineargradient" => "linearGradient",
+        "radialgradient" => "radialGradient",
+        _ => name,
+    }
+}
+
 pub fn sanitize_svg(input: &str) -> String {
     let mut s = input.trim().to_string();
     if s.is_empty() || s.len() > MAX_SVG {
@@ -528,7 +546,7 @@ pub fn sanitize_svg(input: &str) -> String {
         if closing {
             if let Some((name, drop)) = stack.pop() {
                 if !drop && !dropping(&stack) {
-                    out.push_str(&format!("</{name}>"));
+                    out.push_str(&format!("</{}>", canonical_svg_name(&name)));
                 }
             }
             continue;
@@ -550,14 +568,14 @@ pub fn sanitize_svg(input: &str) -> String {
                 if n == "href" || n == "xlink:href" {
                     has_href = true;
                 }
-                kept.push(format!("{}=\"{}\"", n, escape_attr(&safe)));
+                kept.push(format!("{}=\"{}\"", canonical_svg_name(&n), escape_attr(&safe)));
             }
         }
         if tag == "use" && !has_href {
             continue;
         }
         out.push('<');
-        out.push_str(&tag);
+        out.push_str(canonical_svg_name(&tag));
         if !kept.is_empty() {
             out.push(' ');
             out.push_str(&kept.join(" "));
@@ -571,7 +589,7 @@ pub fn sanitize_svg(input: &str) -> String {
     }
     while let Some((name, drop)) = stack.pop() {
         if !drop {
-            out.push_str(&format!("</{name}>"));
+            out.push_str(&format!("</{}>", canonical_svg_name(&name)));
         }
     }
     let cleaned = out.trim().to_string();
@@ -648,6 +666,18 @@ fn parse_attrs(rest: &str) -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn standalone_svg_preserves_case_sensitive_geometry() {
+        let source = r##"<svg viewBox="0 0 200 100" preserveAspectRatio="xMidYMax meet"><defs><linearGradient id="paint" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff"/></linearGradient><clipPath id="crop"><rect width="10" height="10"/></clipPath></defs><rect width="200" height="100" fill="url(#paint)"/></svg>"##;
+        let clean = super::sanitize_svg(source);
+        assert!(clean.contains("viewBox="));
+        assert!(clean.contains("gradientUnits="));
+        assert!(clean.contains("<linearGradient"));
+        assert!(clean.contains("</linearGradient>"));
+        assert!(clean.contains("<clipPath"));
+        assert_eq!(super::sanitize_svg(&clean), clean);
+    }
+
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 

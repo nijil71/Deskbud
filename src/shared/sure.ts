@@ -1,12 +1,19 @@
 /** A button that throws something away asks once more, in place: the first press turns it into the question,
  *  and after 3 seconds it is itself again. */
-export function askTwice(b: HTMLElement, ask: string, go: () => void) {
-  const was = b.innerHTML;
-  let armed = 0;
-  b.onclick = () => {
-    if (armed) { clearTimeout(armed); armed = 0; go(); return; }
-    b.textContent = ask;
-    b.classList.add("sure");
-    armed = window.setTimeout(() => { armed = 0; b.classList.remove("sure"); b.innerHTML = was; }, 3000);
-  };
+export function askTwice(button: HTMLElement, question: string, run: () => void): void {
+  const originalHtml = button.innerHTML;
+  let armedTimer = 0;
+  function reset(): void {
+    window.clearTimeout(armedTimer);
+    armedTimer = 0;
+    button.classList.remove("sure");
+    button.innerHTML = originalHtml;
+  }
+  function handleConfirmation(): void {
+    if (armedTimer) { reset(); run(); return; }
+    button.textContent = question;
+    button.classList.add("sure");
+    armedTimer = window.setTimeout(reset, 3000);
+  }
+  button.onclick = handleConfirmation;
 }

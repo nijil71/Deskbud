@@ -3,6 +3,7 @@
 // and holds up "Your turn" while it waits for you. One glance tells you busy, stuck or waiting.
 // The brain plays "claudeWork" with a getter for the session he follows (brain.ts claudeShown);
 // the action ends itself when that changes, and the brain starts the next one, so poses blend.
+import type { CharacterState } from "../../shared/character-state.ts";
 import type { Buddy, Action, Fps } from "../buddy";
 import type { Pose } from "../pose";
 import type { Act } from "../../services/claude";
@@ -192,6 +193,7 @@ export function registerClaude(b: Buddy) {
     const key = first?.key ?? "";
     let last = first;
     return {
+      characterState: (shown === "wait" ? "permission" : shown === "think" ? "thinking" : "working") satisfies CharacterState,
       name: "claudeWork", dur: Infinity, fps: st.fps ?? "idle", priority: 1, blend: 0.4,
       noLook: st.look === 0, lookWeight: st.look, scene: st.scene,
       update(b, t, dt, p) {

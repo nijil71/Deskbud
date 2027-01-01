@@ -1,11 +1,13 @@
 // Bring-your-own character packs: a folder with character.json (or pack.json) and state images.
 // Missing states fall back to idle. Paths stay inside the pack; SVG is sanitised.
 
+import { characterStateForAction, type CharacterState } from "./character-state.ts";
+import { normalizeCharacterGeometry, type CharacterGeometry } from "./character-geometry.ts";
 import { isSkinId, sanitizeSvg } from "./skins.ts";
 import { BUILTIN_CAST_IDS, builtinCast, findBuiltinCast } from "./builtin-chars.ts";
 
 export const BUILTIN_CHARACTER = "builtin";
-export const CHAR_STATES = ["idle", "walk", "working", "happy", "sleep", "alert"] as const;
+export const CHAR_STATES = ["idle", "walk", "working", "happy", "sleep", "alert", "listening", "thinking", "permission", "success", "failure"] as const;
 export type CharState = (typeof CHAR_STATES)[number];
 
 export const MAX_CHAR_JSON = 32_000;
@@ -28,6 +30,7 @@ export interface CharacterPack {
   scale: number;
   flipOnLeft: boolean;
   pixelated: boolean;
+  geometry?: CharacterGeometry;
   states: Partial<Record<CharState, CharAsset>>;
 }
 
@@ -105,6 +108,7 @@ export function parseCharacter(raw: unknown, fallbackId = ""): CharacterPack | n
     name: str(o.name, 40) || id,
     author: str(o.author, 40),
     version: str(o.version, 20) || "1.0.0",
+    geometry: normalizeCharacterGeometry(o.geometry),
     scale: clampScale(o.scale),
     flipOnLeft: o.flipOnLeft !== false,
     pixelated: o.pixelated === true,
@@ -115,7 +119,7 @@ export function parseCharacter(raw: unknown, fallbackId = ""): CharacterPack | n
 /** Manifest-only parse used by tests: states are file names, idle is required. */
 export function parseManifest(raw: unknown, fallbackId = ""): {
   id: string; name: string; author: string; version: string;
-  scale: number; flipOnLeft: boolean; pixelated: boolean;
+  scale: number; flipOnLeft: boolean; pixelated: boolean; geometry: CharacterGeometry;
   files: Partial<Record<CharState, string>>;
 } | null {
   const o = asObj(raw);
@@ -134,6 +138,7 @@ export function parseManifest(raw: unknown, fallbackId = ""): {
     name: str(o.name, 40) || id,
     author: str(o.author, 40),
     version: str(o.version, 20) || "1.0.0",
+    geometry: normalizeCharacterGeometry(o.geometry),
     scale: clampScale(o.scale),
     flipOnLeft: o.flipOnLeft !== false,
     pixelated: o.pixelated === true,
@@ -141,10 +146,15 @@ export function parseManifest(raw: unknown, fallbackId = ""): {
   };
 }
 
-export function stateAsset(pack: CharacterPack, state: string): CharAsset {
-  const key = isCharState(state) ? state : "idle";
-  return pack.states[key] ?? pack.states.idle!;
+const STATE_FALLBACKS: Partial<Record<CharState, CharState>> = { listening: "alert", thinking: "working", permission: "alert", success: "happy", failure: "alert" };
+export const BEHAVIOR_ASSET_STATE: Record<CharacterState, CharState> = { neutral: "idle", walking: "walk", listening: "listening", thinking: "thinking", working: "working", permission: "permission", attention: "alert", success: "success", failure: "failure", resting: "sleep" };
+export function resolvedAssetState(pack: CharacterPack, state: string): CharState {
+  const requested = isCharState(state) ? state : "idle";
+  if (pack.states[requested]) return requested;
+  const fallback = STATE_FALLBACKS[requested];
+  return fallback && pack.states[fallback] ? fallback : "idle";
 }
+export function stateAsset(pack: CharacterPack, state: string): CharAsset { return pack.states[resolvedAssetState(pack, state)]!; }
 
 export function assetUrl(asset: CharAsset): string {
   if (asset.kind === "img") return asset.src;
@@ -152,14 +162,9 @@ export function assetUrl(asset: CharAsset): string {
 }
 
 /** Map a buddy action / pose onto a pack state. Unknown actions use idle. */
-export function stateForAction(action: string, opts: { sleeping?: boolean; walking?: boolean; happy?: boolean; alert?: boolean } = {}): CharState {
-  const a = action.toLowerCase();
-  if (opts.sleeping || /sleep|nap|doze/.test(a)) return "sleep";
-  if (opts.alert || /alert|ask|page|meet|notify|claudeask|sign/.test(a)) return "alert";
-  if (opts.happy || /happy|pet|cheer|celebrat|dance|wave|hop|party/.test(a)) return "happy";
-  if (/work|type|laptop|claude|build|read|hammer|flask/.test(a)) return "working";
-  if (opts.walking || /walk|roam|climb|visit|stroll/.test(a)) return "walk";
-  return "idle";
+export function stateForAction(action: string, options: { sleeping?: boolean; walking?: boolean; happy?: boolean; alert?: boolean } = {}): CharState {
+  const legacy: Record<CharacterState, CharState> = { neutral: "idle", walking: "walk", listening: "alert", thinking: "working", working: "working", permission: "alert", attention: "alert", success: "happy", failure: "alert", resting: "sleep" };
+  return legacy[characterStateForAction({ action, ...options })];
 }
 
 let custom: CharacterPack[] = [];

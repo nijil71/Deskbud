@@ -17,25 +17,23 @@ import type { Overlay } from "../ui/overlay";
 import { flushBeforeQuit } from "./session";
 import { loadSettings, store } from "../shared/settings";
 import { isNewer } from "../shared/version";
+import { installPreparedUpdate, ReleaseChecker, type RemoteUpdate } from "./releasecheck.ts";
+import { UPDATE_DOWNLOAD_RETRY_MS, UPDATE_REPOSITORY } from "./update.constants.ts";
 
 /** The GitHub repository releases are published to. */
-export const REPO = "nijil71/Deskbud";
+export const REPO = UPDATE_REPOSITORY;
 
 interface LocalUpdate { version: string; current: string; path: string }
-interface RemoteUpdate { version: string; current: string; url: string }
 interface Ready { version: string; current: string; path: string; url: string }
 /** what the rest of the app knows: are you away (a good moment to restart), or busy (a call, a focus round)? */
 export type When = () => { away: boolean; busy: boolean };
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-const GITHUB_EVERY_MS = 12 * 3600_000;
-const FETCH_RETRY_MS = 3600_000;
+const RELEASE_CHECKER = new ReleaseChecker({ getCurrentVersion: getVersion });
 
 /** the version he has told you about: once each, also after a restart */
 const TOLD_KEY = "deskbud.updateTold";
 let waiting: { local: LocalUpdate | null; remote: RemoteUpdate | null } | null = null; // for the menu's row
-let ghChecked = 0;                           // last GitHub request (epoch ms)
-let ghFound: RemoteUpdate | null = null;     // its answer, reused between requests
 let ready: Ready | null = null;              // downloaded and checked, waiting for a good moment
 let fetching = false;
 let fetchFailed: { version: string; at: number; error: string } | null = null;
@@ -47,23 +45,6 @@ async function localUpdate(): Promise<LocalUpdate | null> {
   catch (e) { console.warn("local update check", e); return null; }
 }
 
-async function githubUpdate(force: boolean): Promise<RemoteUpdate | null> {
-  if (!force && Date.now() - ghChecked < GITHUB_EVERY_MS) return ghFound;
-  ghChecked = Date.now();
-  try {
-    const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: "application/vnd.github+json" } });
-    if (!r.ok) return (ghFound = null); // 404 = no releases yet
-    const rel = await r.json();
-    const version = String(rel.tag_name ?? "").replace(/^v/, "");
-    const current = await getVersion();
-    ghFound = isNewer(version, current) ? { version, current, url: String(rel.html_url) } : null;
-  } catch (e) {
-    console.warn("github update check", e); // offline: try again next time
-    ghChecked = 0;
-  }
-  return ghFound;
-}
-
 async function canSelfUpdate() {
   if (selfUpdate === null) selfUpdate = await invoke<boolean>("update_can_install").catch(() => false);
   return selfUpdate;
@@ -73,7 +54,7 @@ async function canSelfUpdate() {
 async function prepare(u: RemoteUpdate, manual: boolean): Promise<Ready | null> {
   if (ready?.version === u.version) return ready;
   if (fetching) return null;
-  if (!manual && fetchFailed?.version === u.version && Date.now() - fetchFailed.at < FETCH_RETRY_MS) return null;
+  if (!manual && fetchFailed?.version === u.version && Date.now() - fetchFailed.at < UPDATE_DOWNLOAD_RETRY_MS) return null;
   fetching = true;
   try {
     const path = await invoke<string>("update_fetch", { version: u.version });
@@ -89,7 +70,12 @@ async function prepare(u: RemoteUpdate, manual: boolean): Promise<Ready | null> 
 export async function checkForUpdate(b: Buddy, ui: Overlay, manual = false) {
   const local = await localUpdate();
   const settings = await loadSettings();
-  const remote = local ? null : (manual || settings.updates.check) ? await githubUpdate(manual) : null;
+  const result = !local && (manual || settings.updates.check) ? await RELEASE_CHECKER.check(manual) : null;
+  if (manual && result?.error) {
+    ui.say("I couldn't check for updates. Please try again in a few minutes.", { ms: 6000 });
+    return;
+  }
+  const remote = result?.update ?? null;
   const u = local ?? remote;
   waiting = u ? { local, remote } : null;
   if (!u) { if (manual) ui.say("I'm the newest version ✓", { ms: 2500 }); return; }
@@ -117,7 +103,7 @@ export async function checkForUpdate(b: Buddy, ui: Overlay, manual = false) {
 
 /** The version that's waiting, for the right-click menu: what a click does, and what the hint says. */
 export function updateWaiting(b: Buddy, ui: Overlay): { version: string; fn: () => void; tip: string } | null {
-  if (ready) return { version: ready.version, fn: () => void installReady(b, ui, true), tip: "It's downloaded. Click to restart into it now, or I'll do it when you step away" };
+  if (ready) return { version: ready.version, fn: () => void installReady(b, ui, true), tip: "It's downloaded. Click to restart into it now" };
   const { local, remote } = waiting ?? {};
   if (local) return { version: local.version, fn: () => void install(b, ui, local), tip: "Click to update. It takes a few seconds" };
   if (!remote || fetching) return null;
@@ -126,7 +112,7 @@ export function updateWaiting(b: Buddy, ui: Overlay): { version: string; fn: () 
 
 /** You asked, and it's downloaded. */
 function sayReady(b: Buddy, ui: Overlay, r: Ready) {
-  ui.say(`<b class="b-title">Deskbud v${esc(r.version)} is ready</b><small>It takes a few seconds. Or I'll do it when you step away.</small>`, {
+  ui.say(`<b class="b-title">Deskbud v${esc(r.version)} is ready</b><small>It takes a few seconds. You can update now or keep working.</small>`, {
     html: true, ms: 0, key: "!update", prio: PRIO.you, once: true,
     buttons: [
       { label: "Update now", primary: true, fn: () => void installReady(b, ui, true) },
@@ -140,12 +126,18 @@ async function installReady(b: Buddy, ui: Overlay, manual: boolean) {
   if (!r || installing) return;
   installing = true;
   if (manual) b.play("wave", { text: `Updating to v${r.version}… brb` }, { force: true });
-  await flushBeforeQuit(); // short-term memory: a running focus timer, today's tracking
-  try { await invoke("update_install", { path: r.path, version: r.version }); }
-  catch (e) {
-    installing = false;
+  try {
+    await installPreparedUpdate({
+      manual,
+      readPreferences: async (): Promise<{ auto: boolean }> => (await loadSettings()).updates,
+      flushBeforeQuit,
+      install: async (): Promise<void> => { await invoke("update_install", { path: r.path, version: r.version }); },
+    });
+  } catch (error: unknown) {
     ready = null;
-    if (manual) ui.say(`Update failed<br><small>${esc(String(e)).slice(0, 140)}</small>`, { html: true, ms: 6000 });
+    if (manual) ui.say(`Update failed<br><small>${esc(String(error)).slice(0, 140)}</small>`, { html: true, ms: 6000 });
+  } finally {
+    installing = false;
   }
 }
 

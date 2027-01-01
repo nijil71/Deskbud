@@ -247,6 +247,7 @@ pub fn has(f: Feature) -> bool {
 
 /// Change it (`patch` holds the fields to change), save it, and tell everyone.
 pub fn update(app: &AppHandle, patch: &Value) {
+    let configuration_guard = super::modelstate::change_guard();
     let now = {
         let mut g = cell().write().unwrap();
         let mut v = serde_json::to_value(&*g).unwrap_or_default();
@@ -273,6 +274,9 @@ pub fn update(app: &AppHandle, patch: &Value) {
         (before, c)
     };
     let (before, now) = now;
+    if before.models != now.models || before.on != now.on { super::modelstate::changed(); }
+    drop(configuration_guard);
+    if before.models != now.models || before.on != now.on { std::thread::spawn(super::index::retire_old_models); }
     save(&now);
     resync_hotkeys();
     // a role's model changed: stop what runs the old one (the next use starts the right one)
@@ -309,27 +313,40 @@ pub fn setup(app: &AppHandle) {
         if !["writing", "brain", "embed"].contains(&role) {
             return;
         }
+        let configuration_guard = super::modelstate::change_guard();
         let r = super::keys::set(role, v["key"].as_str().unwrap_or_default());
+        if r.is_ok() { super::modelstate::changed(); }
+        drop(configuration_guard);
         let _ = a.emit("ai:key-saved", serde_json::json!({ "role": role, "error": r.err() }));
         send(&a);
     });
     // the Test button: {role} → ai:tested {role, ok, ms, text, sees, cloud | error}
     let a = app.clone();
     app.listen_any("ai:test", move |e| {
-        let role = serde_json::from_str::<Value>(e.payload()).ok().and_then(|v| v["role"].as_str().map(str::to_string)).unwrap_or_default();
+        let request = serde_json::from_str::<Value>(e.payload()).unwrap_or_default();
+        let role = request["role"].as_str().unwrap_or_default().to_string();
+        let request_id = request["requestId"].as_str().unwrap_or_default().to_string();
         let r = match role.as_str() {
             "writing" => Role::Writing,
             "brain" => Role::Brain,
             "embed" => Role::Embed,
             _ => return,
         };
+        let snapshot = super::modelstate::snapshot(r);
         let a = a.clone();
         std::thread::spawn(move || {
-            let mut out = match super::provider::test(r) {
+            let result = snapshot.and_then(|snapshot| {
+                snapshot.current()?;
+                let answer = super::modelcheck::test(&a, r)?;
+                snapshot.current()?;
+                Ok(answer)
+            });
+            let mut out = match result {
                 Ok(v) => v,
                 Err(e) => serde_json::json!({ "ok": false, "error": e }),
             };
             out["role"] = serde_json::json!(role);
+            out["requestId"] = serde_json::json!(request_id);
             let _ = a.emit("ai:tested", out);
         });
     });

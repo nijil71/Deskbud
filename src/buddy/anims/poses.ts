@@ -1,6 +1,7 @@
 // What he does while you point at a line in his menu: he shows you what it is before you pick it.
 // Each is one of his own actions, held at the moment that says it (`hold`, seconds in), going round a part
 // of it (`loop`), or carrying on. Silent, and on the spot: the menu stands beside him.
+import { characterStateForAction } from "../../shared/character-state.ts";
 import type { Action, Buddy } from "../buddy";
 
 /** a small landscape, for the photo he holds up */
@@ -45,6 +46,7 @@ export function posed(b: Buddy, { pose, away }: PoseArgs): Omit<Action, "name" |
   // his actions may say a line of their own: not for pointing at something
   const hush = (f: () => void) => { const say = b.say; b.say = undefined; try { f(); } finally { b.say = say; } };
   const me: Omit<Action, "name" | "priority"> = {
+    characterState: a.characterState ?? characterStateForAction({ action: P.play }),
     dur: Infinity, fps: a.fps, blend: Math.min(a.blend ?? 0.22, 0.3), scene: a.scene,
     noLook: a.noLook, noBlink: a.noBlink, lookWeight: a.lookWeight,
     enter() { hush(() => a.enter?.(b)); if (away) b.facing = away; },

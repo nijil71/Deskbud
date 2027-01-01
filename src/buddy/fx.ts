@@ -45,6 +45,7 @@ export class Fx {
   private pool: P[] = [];
   constructor(private layer: SVGGElement) {}
 
+  get needsMidFrame(): boolean { return this.pool.some((particle: P): boolean => particle.on && particle.kind !== "z"); }
   get active() { return this.pool.some((p) => p.on); }
 
   emit(kind: FxKind, x: number, y: number, o: EmitOpts = {}) {

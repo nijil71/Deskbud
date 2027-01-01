@@ -27,28 +27,7 @@ export function shake(el: HTMLElement | null | undefined) {
 }
 
 /** Fade a row out and collapse its height so the ones below glide up. */
-export function collapseAway(el: HTMLElement): Promise<void> {
-  if (reducedMotion()) { el.remove(); return Promise.resolve(); }
-  const h = el.getBoundingClientRect().height;
-  const cs = getComputedStyle(el);
-  el.style.height = `${h}px`;
-  el.style.marginTop = cs.marginTop;
-  el.style.marginBottom = cs.marginBottom;
-  el.style.overflow = "hidden";
-  el.classList.add("collapsing");
-  return new Promise((res) => {
-    requestAnimationFrame(() => {
-      el.style.height = "0px";
-      el.style.marginTop = "0px";
-      el.style.marginBottom = "0px";
-      el.style.paddingTop = "0px";
-      el.style.paddingBottom = "0px";
-      el.style.opacity = "0";
-      el.style.borderWidth = "0px";
-      window.setTimeout(() => { el.remove(); res(); }, COLLAPSE_MS);
-    });
-  });
-}
+export function collapseAway(element: HTMLElement): Promise<void> { element.remove(); return Promise.resolve(); }
 
 export interface PillHandle { place: (snap?: boolean) => void; destroy: () => void }
 
@@ -189,10 +168,11 @@ export function bindHold(btn: HTMLButtonElement, fire: () => void, hint: string)
   void HOLD_MS; void HOLD_DRAIN_MS;
 }
 
+const TOOLTIP_SPACE_PATTERN = /\s+/g;
 const TIP_SEL = "button[title], button[data-tip], .mini[title], .mini[data-tip], nav button, .sj, .look, .sw, .hk-keys, .chip, [data-tip]";
 
 /** Warm-up tooltips for compact controls: first hover waits, neighbours follow at once. */
-export function mountTips(root: ParentNode = document) {
+export function mountTips(root: ParentNode = document): () => void {
   let tip = document.querySelector<HTMLElement>(".warm-tip");
   if (!tip) {
     tip = document.createElement("div");
@@ -200,16 +180,25 @@ export function mountTips(root: ParentNode = document) {
     tip.setAttribute("role", "tooltip");
     document.body.appendChild(tip);
   }
+  tip.id = tip.id || `deskbud-tip-${crypto.randomUUID()}`;
+  tip.hidden = true;
   let warmth: TipWarmth = { visible: false, leftAt: 0 };
   let timer = 0;
   let current: HTMLElement | null = null;
 
-  const visibleOf = (el: HTMLElement) => (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+  const visibleOf = (element: HTMLElement): string => (element.innerText || element.textContent || "").replace(TOOLTIP_SPACE_PATTERN, " ").trim();
+  const preserveName = (element: HTMLElement): void => {
+    if (!element.matches("button, [role=button], a[href]")) return;
+    if (visibleOf(element) || element.hasAttribute("aria-label") || element.hasAttribute("aria-labelledby")) return;
+    const label = element.getAttribute("title") ?? element.dataset.tip;
+    if (label) element.setAttribute("aria-label", label);
+  };
   const textOf = (el: HTMLElement) =>
     (el.dataset.tip || el.getAttribute("title") || el.getAttribute("aria-label") || "").trim();
   /** it says no more than the label does; a label that's cut off still needs it */
   const repeats = (el: HTMLElement, text: string) => tipRestatesLabel(text, visibleOf(el)) && el.scrollWidth <= el.clientWidth + 1;
-  const useful = (el: HTMLElement) => {
+  const useful = (el: HTMLElement): string => {
+    preserveName(el);
     const text = textOf(el);
     if (!text) return "";
     if (repeats(el, text)) {
@@ -225,6 +214,13 @@ export function mountTips(root: ParentNode = document) {
     clearTimeout(timer);
     if (tip!.classList.contains("show")) warmth = tipLeave(performance.now());
     tip!.classList.remove("show");
+    tip!.hidden = true;
+    tip!.textContent = "";
+    if (current) {
+      const descriptions = (current.getAttribute("aria-describedby") ?? "").split(" ").filter((id: string): boolean => !!id && id !== tip!.id);
+      if (descriptions.length) current.setAttribute("aria-describedby", descriptions.join(" "));
+      else current.removeAttribute("aria-describedby");
+    }
     current = null;
   };
 
@@ -236,6 +232,13 @@ export function mountTips(root: ParentNode = document) {
       el.removeAttribute("title");
     }
     tip!.textContent = text;
+    tip!.hidden = false;
+    const name = el.getAttribute("aria-label") ?? visibleOf(el);
+    if (!tipRestatesLabel(text, name)) {
+      const descriptions = new Set((el.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean));
+      descriptions.add(tip!.id);
+      el.setAttribute("aria-describedby", [...descriptions].join(" "));
+    }
     const r = el.getBoundingClientRect();
     tip!.classList.add("show");
     const tw = tip!.offsetWidth, th = tip!.offsetHeight;
@@ -273,18 +276,29 @@ export function mountTips(root: ParentNode = document) {
   };
   root.addEventListener("pointerover", over);
   root.addEventListener("pointerout", out);
-  root.addEventListener("focusin", (e) => {
-    const el = pick(e.target);
-    if (el && (e.target as HTMLElement).matches?.(":focus-visible")) toward(el);
-  });
-  root.addEventListener("focusout", () => hide());
-  const mo = new MutationObserver(() => {
-    root.querySelectorAll<HTMLElement>("[title]").forEach((el) => {
-      const title = el.getAttribute("title")!;
-      if (repeats(el, title)) { el.removeAttribute("title"); return; }
-      if (!el.dataset.tip) el.dataset.tip = title;
+  const onFocusIn = (event: Event): void => {
+    const element = pick(event.target);
+    if (element && (event.target as HTMLElement).matches(":focus-visible")) toward(element);
+  };
+  const onFocusOut = (): void => hide();
+  root.addEventListener("focusin", onFocusIn);
+  root.addEventListener("focusout", onFocusOut);
+  const prepareTitles = (): void => {
+    root.querySelectorAll<HTMLElement>("[title]").forEach((element: HTMLElement): void => {
+      preserveName(element);
+      const title = element.getAttribute("title")!;
+      if (repeats(element, title)) { element.removeAttribute("title"); return; }
+      if (!element.dataset.tip) element.dataset.tip = title;
     });
-  });
+  };
+  prepareTitles();
+  const mo = new MutationObserver(prepareTitles);
   mo.observe(root instanceof Document ? root.body : root as Node, { childList: true, subtree: true, attributes: true, attributeFilter: ["title"] });
-  return () => { hide(); mo.disconnect(); };
+  return (): void => {
+    hide(); mo.disconnect();
+    root.removeEventListener("pointerover", over);
+    root.removeEventListener("pointerout", out);
+    root.removeEventListener("focusin", onFocusIn);
+    root.removeEventListener("focusout", onFocusOut);
+  };
 }

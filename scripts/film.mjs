@@ -14,12 +14,12 @@ const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? proces
 const anims = process.argv[2] && !process.argv[2].startsWith("--") ? process.argv[2] : "wave";
 const OUT = arg("--out", join(tmpdir(), "deskbud-film"));
 const NAME = arg("--name", "film");
-const qs = new URLSearchParams({ a: anims, fps: arg("--fps", "30"), every: arg("--every", "2"), cell: arg("--cell", "0.42"), max: arg("--max", "28"), lead: arg("--lead", "0.6"), onion: process.argv.includes("--onion") ? "1" : "0" });
+const qs = new URLSearchParams({ a: anims, seconds: arg("--seconds", "0"), fps: arg("--fps", "30"), every: arg("--every", "2"), cell: arg("--cell", "0.42"), max: arg("--max", "28"), lead: arg("--lead", "0.6"), onion: process.argv.includes("--onion") ? "1" : "0" });
 
 if (arg("--bg")) qs.set("bg", arg("--bg"));       // white, dark or busy
 if (arg("--view")) qs.set("view", arg("--view")); // x,y,w,h of his drawing, for actions that leave his box
 
-const EDGE = ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe"].find(existsSync);
+const EDGE = ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"].find(existsSync);
 if (!EDGE) { console.error("Microsoft Edge not found"); process.exit(1); }
 
 const server = await createServer({ server: { port: 1434, strictPort: false }, logLevel: "error" });
@@ -31,9 +31,11 @@ const edge = spawn(EDGE, ["--headless=new", `--remote-debugging-port=${port}`, `
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const cleanup = async () => {
+  if (process.platform === "win32") {
   try { execFileSync("taskkill", ["/PID", String(edge.pid), "/T", "/F"], { stdio: "ignore" }); } catch {}
   const ps = `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -like '*${profile.replace(/'/g, "''")}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
   try { execFileSync("powershell", ["-NoProfile", "-Command", ps], { stdio: "ignore" }); } catch {}
+  } else edge.kill("SIGTERM");
   await server.close();
   await wait(1200);
   try { rmSync(profile, { recursive: true, force: true }); } catch {}

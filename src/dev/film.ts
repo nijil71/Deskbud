@@ -22,6 +22,8 @@ await import("../style.css");
 
 const q = new URLSearchParams(location.search);
 const fps = +(q.get("fps") ?? 30), every = +(q.get("every") ?? 2), cell = +(q.get("cell") ?? 0.42), max = +(q.get("max") ?? 28);
+const CAPTURE_SECONDS = Number(q.get("seconds"));
+const FRAME_LIMIT = Number.isFinite(CAPTURE_SECONDS) && CAPTURE_SECONDS > 0 ? Math.min(600, Math.ceil(CAPTURE_SECONDS * fps)) : 600;
 const onion = q.get("onion") === "1";
 const lead = +(q.get("lead") ?? 0.6); // seconds of idle before the action, so blend-in shows
 const view = (q.get("view") ?? `0,40,${W},${H - 60}`).split(",").map(Number);
@@ -92,7 +94,7 @@ for (const entry of list) {
   const glows = new Map<SVGSVGElement, HTMLCanvasElement>();
   const times: number[] = [];
   let f = 0, after = 0;
-  while (f < 600 && after < 0.5 * fps) {
+  while (f < FRAME_LIMIT && after < 0.5 * fps) {
     b.time += dt;
     tick(dt);
     await null; // promises settle between frames, as they do live

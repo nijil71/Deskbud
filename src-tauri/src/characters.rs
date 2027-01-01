@@ -6,6 +6,7 @@ use crate::skins;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -16,7 +17,7 @@ const MAX_PACK: u64 = 2_000_000;
 const MAX_PACKS: usize = 40;
 const MAX_ZIP: u64 = 4_000_000;
 const MAX_ZIP_FILES: usize = 32;
-const STATES: &[&str] = &["idle", "walk", "working", "happy", "sleep", "alert"];
+const STATES: &[&str] = &["idle", "walk", "working", "happy", "sleep", "alert", "listening", "thinking", "permission", "success", "failure"];
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +37,7 @@ pub struct CharacterPack {
     pub scale: f64,
     pub flip_on_left: bool,
     pub pixelated: bool,
+    pub geometry: Value,
     pub states: serde_json::Map<String, Value>,
 }
 
@@ -211,6 +213,32 @@ fn clamp_scale(v: Option<&Value>) -> f64 {
     n.clamp(0.4, 2.2)
 }
 
+fn normalize_geometry(raw: Option<&Value>) -> Value {
+    fn number(raw: Option<&Value>, fallback: f64) -> f64 {
+        raw.and_then(Value::as_f64).filter(|value| value.is_finite()).unwrap_or(fallback)
+    }
+    let field = |key: &str| raw.and_then(|value| value.get(key));
+    let anchor = field("anchor");
+    let mut geometry = serde_json::json!({
+        "width": number(field("width"), 200.0).clamp(40.0, 400.0),
+        "height": number(field("height"), 250.0).clamp(40.0, 400.0),
+        "anchor": {
+            "x": number(anchor.and_then(|value| value.get("x")), 0.5).clamp(0.0, 1.0),
+            "y": number(anchor.and_then(|value| value.get("y")), 1.0).clamp(0.0, 1.0)
+        }
+    });
+    if let Some(area) = field("hitArea") {
+        let left = number(area.get("x"), 0.0).clamp(0.0, 1.0);
+        let top = number(area.get("y"), 0.0).clamp(0.0, 1.0);
+        let width = number(area.get("w"), 1.0).clamp(0.0, 1.0 - left);
+        let height = number(area.get("h"), 1.0).clamp(0.0, 1.0 - top);
+        if width > 0.0 && height > 0.0 {
+            geometry["hitArea"] = serde_json::json!({ "x": left, "y": top, "w": width, "h": height });
+        }
+    }
+    geometry
+}
+
 fn manifest_path(dir: &Path) -> Option<PathBuf> {
     let a = dir.join("character.json");
     if a.is_file() {
@@ -321,6 +349,7 @@ pub fn parse_pack(raw: &Value, fallback_id: &str, dir: &Path) -> Option<Characte
         name,
         author,
         version,
+        geometry: normalize_geometry(obj.get("geometry")),
         scale: clamp_scale(obj.get("scale")),
         flip_on_left: obj.get("flipOnLeft").and_then(|v| v.as_bool()).unwrap_or(true),
         pixelated: obj.get("pixelated").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -507,22 +536,99 @@ fn copy_pack_files(src: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn install_pack_dir(src: &Path) -> Result<ImportResult, String> {
-    let root = pack_root(src)?;
-    let pack = load_pack_dir(&root).ok_or("That folder isn't a valid character pack.")?;
-    let dest_root = ensure_characters_dir()?;
-    let dest = dest_root.join(&pack.id);
-    if dest.exists() {
-        fs::remove_dir_all(&dest).map_err(|e| e.to_string())?;
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewResult {
+    pub pack: CharacterPack,
+    pub token: String,
+}
+
+// A change detector for the reviewed, normalized assets; not an authentication token.
+fn review_token(pack: &CharacterPack) -> Result<String, String> {
+    let bytes = serde_json::to_vec(pack).map_err(|error| error.to_string())?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    Ok(format!("{:016x}", hasher.finish()))
+}
+
+fn temporary_import(parent: &Path) -> PathBuf {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos()).unwrap_or(0);
+    parent.join(format!(".deskbud-import-{}-{stamp}", std::process::id()))
+}
+
+fn with_pack_source<T>(path: &Path, operation: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
+    if !path.exists() { return Err("That file or folder isn't there anymore.".into()); }
+    if path.is_dir() { return operation(path); }
+    if path.extension().and_then(|value| value.to_str()).unwrap_or("").eq_ignore_ascii_case("zip") {
+        let temporary = temporary_import(&std::env::temp_dir());
+        let result = extract_zip_to(path, &temporary).and_then(|()| operation(&temporary));
+        let _ = fs::remove_dir_all(temporary);
+        return result;
     }
-    copy_pack_files(&root, &dest)?;
-    let installed = load_pack_dir(&dest).ok_or("The pack copied, but Deskbud couldn't read it.")?;
-    Ok(ImportResult {
-        kind: "character".into(),
-        id: installed.id,
-        name: installed.name,
+    Err("Choose a character folder or a .zip.".into())
+}
+
+/// Reads a source without changing the installed library or current selection.
+pub fn preview_path(path: &Path) -> Result<PreviewResult, String> {
+    with_pack_source(path, |source| {
+        let root = pack_root(source)?;
+        let original = load_pack_dir(&root).ok_or("That isn't a valid character pack.")?;
+        let temporary = temporary_import(&std::env::temp_dir());
+        let staged = temporary.join(&original.id);
+        // Preview exactly the same sanitized copy that installation will validate.
+        let result = (|| {
+            copy_pack_files(&root, &staged)?;
+            let pack = load_pack_dir(&staged).ok_or("Couldn't read the character preview.")?;
+            Ok(PreviewResult { token: review_token(&pack)?, pack })
+        })();
+        let _ = fs::remove_dir_all(&temporary);
+        result
     })
 }
+
+fn install_pack_in(source: &Path, library: &Path, review: Option<&str>) -> Result<ImportResult, String> {
+    let root = pack_root(source)?;
+    let pack = load_pack_dir(&root).ok_or("That folder isn't a valid character pack.")?;
+    fs::create_dir_all(library).map_err(|error| error.to_string())?;
+    let temporary = temporary_import(library);
+    let staged = temporary.join(&pack.id);
+    // Never delete an installed pack before a complete, readable replacement exists.
+    let prepared: Result<CharacterPack, String> = (|| {
+        copy_pack_files(&root, &staged)?;
+        let installed = load_pack_dir(&staged).ok_or("Couldn't read the copied character pack.")?;
+        if let Some(expected) = review {
+            if review_token(&installed)? != expected {
+                return Err("That pack changed after preview. Preview it again before importing.".into());
+            }
+        }
+        Ok(installed)
+    })();
+    let installed = match prepared {
+        Ok(installed) => installed,
+        Err(error) => { let _ = fs::remove_dir_all(&temporary); return Err(error); }
+    };
+    let destination = library.join(&pack.id);
+    let backup = temporary.join(".previous");
+    let had_previous = destination.exists();
+    if had_previous {
+        if let Err(error) = fs::rename(&destination, &backup) {
+            let _ = fs::remove_dir_all(&temporary);
+            return Err(format!("Couldn't replace the installed pack: {error}"));
+        }
+    }
+    if let Err(error) = fs::rename(&staged, &destination) {
+        if had_previous && fs::rename(&backup, &destination).is_err() {
+            // Leave the backup intact if restoration is blocked by another process.
+            return Err(format!("Couldn't install the pack ({error}). Your previous pack is saved at {}", backup.display()));
+        }
+        let _ = fs::remove_dir_all(&temporary);
+        return Err(format!("Couldn't install the pack: {error}"));
+    }
+    let _ = fs::remove_dir_all(&temporary);
+    Ok(ImportResult { kind: "character".into(), id: installed.id, name: installed.name })
+}
+
 
 fn u16_at(b: &[u8], i: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?))
@@ -665,37 +771,12 @@ fn import_skin_json(path: &Path) -> Result<ImportResult, String> {
 }
 
 /// Import a dropped or picked folder, .zip, or skin .json.
-pub fn import_path(path: &Path) -> Result<ImportResult, String> {
-    if !path.exists() {
-        return Err("That file or folder isn't there anymore.".into());
-    }
-    if path.is_dir() {
-        return install_pack_dir(path);
-    }
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if ext == "json" {
+pub fn import_path(path: &Path, review: Option<&str>) -> Result<ImportResult, String> {
+    if path.is_file() && path.extension().and_then(|value| value.to_str()).unwrap_or("").eq_ignore_ascii_case("json") {
         return import_skin_json(path);
     }
-    if ext == "zip" {
-        let tmp = std::env::temp_dir().join(format!(
-            "deskbud-import-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        let result = (|| {
-            extract_zip_to(path, &tmp)?;
-            install_pack_dir(&tmp)
-        })();
-        let _ = fs::remove_dir_all(&tmp);
-        return result;
-    }
-    Err("Drop a character folder, a .zip, or a skin .json.".into())
+    let token = review.ok_or("Preview this character pack before importing it.")?;
+    with_pack_source(path, |source| install_pack_in(source, &ensure_characters_dir()?, Some(token)))
 }
 
 pub fn create_starter() -> Result<PathBuf, String> {
@@ -822,6 +903,52 @@ mod tests {
         let root = tmp();
         assert!(parse_pack(&raw, "x", &root).is_none());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reviewed_replacement_preserves_previous_on_failure() {
+        let root = tmp();
+        let source = root.join("source");
+        let library = root.join("library");
+        let manifest = r#"{"id":"safe-pack","states":{"idle":"idle.svg"}}"#;
+        write_pack(&source, manifest, r#"<svg><circle r="4"/></svg>"#);
+        let review = preview_path(&source).unwrap();
+        assert!(!library.exists());
+        install_pack_in(&source, &library, Some(&review.token)).unwrap();
+        let original = fs::read(library.join("safe-pack/idle.svg")).unwrap();
+        fs::write(source.join("idle.svg"), r#"<svg><circle r="9"/></svg>"#).unwrap();
+        assert!(install_pack_in(&source, &library, Some(&review.token)).is_err());
+        assert_eq!(fs::read(library.join("safe-pack/idle.svg")).unwrap(), original);
+        fs::create_dir(source.join("unsupported-subfolder")).unwrap();
+        assert!(install_pack_in(&source, &library, None).is_err());
+        assert_eq!(fs::read(library.join("safe-pack/idle.svg")).unwrap(), original);
+        fs::remove_dir(source.join("unsupported-subfolder")).unwrap();
+        let updated = preview_path(&source).unwrap();
+        install_pack_in(&source, &library, Some(&updated.token)).unwrap();
+        assert_ne!(fs::read(library.join("safe-pack/idle.svg")).unwrap(), original);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reviewed_svg_entities_match_the_staged_copy() {
+        let root = tmp();
+        let source = root.join("source");
+        write_pack(&source, r#"{"id":"text-cat","states":{"idle":"idle.svg"}}"#, r#"<svg viewBox="0 0 200 100"><text x="10" y="20">One &amp; Two</text></svg>"#);
+        let preview = preview_path(&source).unwrap();
+        install_pack_in(&source, &root.join("library"), Some(&preview.token)).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn geometry_and_optional_states_survive_loading() {
+        let root = tmp();
+        write_pack(&root, r#"{"id":"geometry-cat","geometry":{"width":900,"anchor":{"x":-2,"y":0.8},"hitArea":{"x":0.2,"y":0.1,"w":0.6,"h":0.8}},"states":{"idle":"idle.svg","thinking":"idle.svg","failure":"idle.svg"}}"#, "<svg><circle r=\"3\"/></svg>");
+        let pack = load_pack_dir(&root).unwrap();
+        assert_eq!(pack.geometry["width"], 400.0);
+        assert_eq!(pack.geometry["anchor"]["x"], 0.0);
+        assert!(pack.states.contains_key("thinking"));
+        assert!(pack.states.contains_key("failure"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     fn crc32(data: &[u8]) -> u32 {

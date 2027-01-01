@@ -2,9 +2,9 @@
 
 <img src="src-tauri/icons/128x128@2x.png" width="128" alt="Deskbud logo: an ink-drawn character with round glasses">
 
-# Deskbud
+# Deskbud — Free Windows Desktop Companion with Local AI
 
-**A hand-drawn little buddy who lives on your Windows taskbar.** Built with **Rust** and **Tauri 2**, with **more than 50 tools** and a **Claude Code** companion.
+**A free, open-source desktop companion for Windows 10 and 11.** A hand-drawn buddy on your taskbar with optional **local AI**, **Claude Code, Codex and Cursor alerts**, focus timers, OCR, and file tools. Built with **Rust**, **TypeScript** and **Tauri 2**.
 
 He keeps you showing as Available while you grab a coffee, reminds you to drink water and rest your eyes,<br>
 runs your focus timer, converts files you drop on him, and has a personality of his own.
@@ -21,6 +21,15 @@ runs your focus timer, converts files you drop on him, and has a personality of 
 <p align="center"><b>Free and open source.</b> No account, no tracking, no ads, no subscription. About 5 MB to download.</p>
 
 ---
+
+## Find your workflow
+
+| What you need | Start here |
+|---|---|
+| A Windows desktop buddy with focus timers and break reminders | [Install Deskbud](#install) and choose your goals during setup |
+| A Claude Code, Codex or Cursor companion | [Coding-agent alerts and setup](docs/CODING-AGENTS.md) |
+| A local AI assistant for writing, files and voice commands | [AI helpers, model requirements and privacy](docs/AI.md) |
+| OCR, file conversion, clipboard tools or meeting reminders | [Every feature and how to use it](docs/FEATURES.md) |
 
 ## Install
 

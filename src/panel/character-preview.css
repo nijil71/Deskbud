@@ -1,0 +1,15 @@
+dialog.character-sheet { width:min(560px, calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow-y:auto; }
+.character-controls { display:flex; flex-wrap:wrap; gap:10px; padding:12px 0; }
+.character-controls label { display:flex; flex-direction:column; gap:4px; flex:1 1 130px; font-size:12px; }
+.character-controls select { width:100%; min-height:34px; }
+.character-stage { position:relative; height:300px; overflow:hidden; border:1px solid #8886; border-radius:12px; isolation:isolate; color:#252525; }
+.character-stage[data-background="light"] { background:#f5f2eb; }
+.character-stage[data-background="dark"] { background:#121722; }
+.character-stage[data-background="busy"] { background:repeating-linear-gradient(45deg,#335d50 0 40px,#d9ab61 40px 80px,#88414e 80px 120px); }
+.character-stage #stage { position:absolute; left:0; top:0; transform-origin:0 0; }
+.character-notice { font-size:12px; min-height:2em; }
+.character-coverage { font-size:12px; padding-bottom:12px; }
+.character-coverage p { max-width:70ch; }
+.character-coverage table { width:100%; border-collapse:collapse; margin-top:10px; }
+.character-coverage th,.character-coverage td { text-align:left; padding:5px 8px; border-bottom:1px solid #8883; }
+.character-coverage summary { cursor:pointer; }
