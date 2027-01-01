@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { emptyAutomation, automationMatches, momentDetailFields, type AutomationShown } from "../src/panel/automation-data.ts";
 import { normalizePanelTextSize } from "../src/panel/display.ts";
-import { JOB_LABELS, jobLabel, jobNeedsAttention } from "../src/shared/jobs.ts";
+import { JOB_LABELS, jobIsActive, jobLabel, jobNeedsAttention } from "../src/shared/jobs.ts";
 
 test("new automation drafts do not share mutable trigger or step state", (): void => {
   const first = emptyAutomation();
@@ -35,4 +35,8 @@ test("job status vocabulary distinguishes approval, skipped and failure", (): vo
   assert.equal(jobNeedsAttention("interrupted"), true);
   assert.equal(jobNeedsAttention("skipped"), false);
   assert.equal(jobLabel("future-status"), "Unknown status");
+});
+test("queued and blocked runs remain active while terminal outcomes do not", (): void => {
+  for (const state of ["queued", "running", "waiting", "approval", "blocked"]) assert.equal(jobIsActive(state), true);
+  for (const state of ["skipped", "failed", "succeeded", "cancelled", "interrupted"]) assert.equal(jobIsActive(state), false);
 });

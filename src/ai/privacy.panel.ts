@@ -35,6 +35,7 @@ export const group = {
     let tools: ToolServer[] | null = null;
     let phone: PhoneStatus | null = null;
     let screenAutomations: number | null = null;
+    let accessLoaded = false;
     const query = <ElementType extends HTMLElement>(selector: string): ElementType => view.querySelector<ElementType>(selector)!;
     const { esc } = helpers;
 
@@ -141,7 +142,8 @@ export const group = {
       tools = results[0].status === "fulfilled" ? results[0].value : null;
       phone = results[1].status === "fulfilled" ? results[1].value : null;
       screenAutomations = results[2].status === "fulfilled" ? results[2].value : null;
-      if (previousAccess !== JSON.stringify({ tools, phone, screenAutomations })) drawAccess();
+      if (!accessLoaded || previousAccess !== JSON.stringify({ tools, phone, screenAutomations })) drawAccess();
+      accessLoaded = true;
     }
     void loadAccess().catch((error: unknown): void => { if (!disposed) query<HTMLElement>("#privacy-access").textContent = String(error); });
     void refreshIndex();

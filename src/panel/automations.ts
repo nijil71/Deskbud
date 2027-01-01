@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { askTwice } from "../shared/sure";
-import { jobLabel, jobNeedsAttention } from "../shared/jobs.ts";
+import { jobIsActive, jobLabel, jobNeedsAttention } from "../shared/jobs.ts";
 import { openSheet } from "./viewer";
 import {
   AUTOMATION_IDEAS, AUTOMATION_TRIGGERS, MOMENT_DETAIL_LABELS, momentDetailFields, automationMatches, emptyAutomation,
@@ -20,6 +20,7 @@ export function mountAutomations(options: AutomationOptions): () => void {
   let autos: AutomationShown[] = [];
   let refreshVersion = 0;
   let listFingerprint = "";
+  let activeRuns = new Map<number, string>();
   const query = <ElementType extends HTMLElement>(selector: string): ElementType => view.querySelector<ElementType>(selector)!;
   view.innerHTML = `<section class="card au-new"><h3><label for="automation-goal">What would you like Deskbud to do?</label></h3>
     <form id="automation-goal-form" class="row gap"><input id="automation-goal" class="grow" maxlength="400" autocomplete="off" placeholder="When my call ends, unmute the sound"><button class="btn primary">Review goal</button></form>
@@ -28,7 +29,7 @@ export function mountAutomations(options: AutomationOptions): () => void {
     <section aria-label="Saved automations"><label for="automation-search">Find an automation</label><input id="automation-search" type="search" placeholder="Search trigger or action"><ul class="list au-list" id="automation-list"></ul></section>
     <section class="card"><div class="row gap"><h3 class="grow">Run history</h3><button class="btn" id="automation-history-clear">Clear history</button></div>
     <p class="muted">On this PC: latest 100 runs, up to 7 days, with at most 32 events per run. No message contents, file paths or action output in this journal. Clearing it leaves queued and active actions running, but removes their journal entries.</p><div id="automation-history"></div></section>
-    <p class="muted">Deskbud must be open. Missed event triggers are not replayed. A scheduled action may catch up once within 2 hours (power actions: 2 minutes). Times use Windows local time. Sending and deleting ask each run; power actions have a 30-second cancellation countdown. Repeated failures and loops pause the automation.</p>`;
+    <p class="muted">Deskbud must be open. Missed event triggers are not replayed. A scheduled action may catch up once within 2 hours (power actions: 2 minutes). Times use Windows local time. Pause stops future triggers; an action already running may finish. Sending and deleting ask each run; power actions have a 30-second cancellation countdown. Repeated failures and loops pause the automation.</p>`;
   const message = query<HTMLElement>("#automation-message");
   const goal = query<HTMLInputElement>("#automation-goal");
   goal.value = editorState.sentence;
@@ -195,7 +196,7 @@ export function mountAutomations(options: AutomationOptions): () => void {
     const activeElement = document.activeElement as HTMLElement | null;
     const focusedRowId = activeElement?.closest<HTMLElement>("[data-automation]")?.dataset.automation;
     const focusedAction = activeElement ? ["data-enabled", "data-preview", "data-run", "data-edit", "data-delete"].find((attribute: string): boolean => activeElement.hasAttribute(attribute)) : undefined;
-    query<HTMLElement>("#automation-list").innerHTML = filtered.length ? filtered.map((automation: AutomationShown): string => `<li data-automation="${automation.id}" class="${automation.on ? "" : "off"}"><span class="grow"><b>${esc(automation.when)}</b><span class="au-do">${esc(automation.doing)}</span><small>${automation.on ? "Enabled" : "Paused"} · ${automation.every ? "Repeating" : "Once"}${automation.next && automation.on ? ` · Next: ${esc(new Date(automation.next * 1000).toLocaleString())}` : ""}</small>${automation.note ? `<p class="muted">${esc(automation.note)}</p>` : ""}${automation.last ? `<p class="${automation.last.ok ? "muted" : "au-bad"}">Last result: ${esc(automation.last.text)}</p>` : ""}</span><span class="au-foot"><label class="switch"><input data-enabled type="checkbox" ${automation.on ? "checked" : ""} aria-label="Enable ${esc(automation.when)}"><i></i></label><button class="btn" data-preview>Preview</button><button class="btn" data-run>Run now</button><button class="btn" data-edit>Edit</button><button class="btn" data-delete>Delete</button></span></li>`).join("") : `<li>No matching automations. Create one above.</li>`;
+    query<HTMLElement>("#automation-list").innerHTML = filtered.length ? filtered.map((automation: AutomationShown): string => `<li data-automation="${automation.id}" class="${automation.on ? "" : "off"}"><span class="grow"><b>${esc(automation.when)}</b><span class="au-do">${esc(automation.doing)}</span><small>${!automation.every && activeRuns.has(automation.id) ? "One-time run in progress" : automation.on ? "Enabled" : "Paused"} · ${automation.every ? "Repeating" : "Once"}${activeRuns.has(automation.id) ? ` · ${esc(jobLabel(activeRuns.get(automation.id)!))}` : ""}${automation.next && automation.on ? ` · Next: ${esc(new Date(automation.next * 1000).toLocaleString())}` : ""}</small>${automation.note ? `<p class="muted">${esc(automation.note)}</p>` : ""}${automation.last ? `<p class="${automation.last.ok ? "muted" : "au-bad"}">Last result: ${esc(automation.last.text)}</p>` : ""}</span><span class="au-foot"><label class="switch"><input data-enabled type="checkbox" ${automation.on ? "checked" : ""} aria-label="Enable ${esc(automation.when)}"><i></i></label><button class="btn" data-preview>Preview</button><button class="btn" data-run>Run now</button><button class="btn" data-edit>Edit</button><button class="btn" data-delete>Delete</button></span></li>`).join("") : `<li>No matching automations. Create one above.</li>`;
     query<HTMLElement>("#automation-list").querySelectorAll<HTMLElement>("[data-automation]").forEach((row: HTMLElement): void => {
       const automation = autos.find((candidate: AutomationShown): boolean => candidate.id === Number(row.dataset.automation))!;
       const toggle = row.querySelector<HTMLInputElement>("[data-enabled]")!;
@@ -224,7 +225,9 @@ export function mountAutomations(options: AutomationOptions): () => void {
       const [list, history] = await Promise.all([invoke<{ autos: AutomationShown[]; edit: string }>("auto_list"), invoke<RunEntry[]>("auto_history", { clear: false })]);
       if (disposed || version !== refreshVersion) return;
       autos = list.autos;
-      const fingerprint = JSON.stringify(autos);
+      activeRuns = new Map<number, string>();
+      for (const entry of history) { if (jobIsActive(entry.state) && !activeRuns.has(entry.automation)) activeRuns.set(entry.automation, entry.state); }
+      const fingerprint = JSON.stringify({ autos, active: [...activeRuns] });
       if (listFingerprint !== fingerprint) { listFingerprint = fingerprint; drawList(); }
       if (list.edit) { goal.value = list.edit; editorState.sentence = list.edit; goal.focus(); }
       const openRuns = new Set(Array.from(view.querySelectorAll<HTMLDetailsElement>("[data-run-id][open]"), (details: HTMLDetailsElement): string => details.dataset.runId!));
