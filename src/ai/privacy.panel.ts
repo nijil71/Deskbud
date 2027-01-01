@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
-import { onAiCfg, setAi, type AiCfg } from "./aicfg";
+import { onAiCfg, setAi, type AiCfg, type Choice, type Role } from "./aicfg";
 import { providerDisclosure } from "./modelmanager.ts";
 import { loadSettings, onSettings, patchSettings, type Settings } from "../shared/settings";
 import { jobLabel } from "../shared/jobs.ts";
@@ -15,7 +15,13 @@ interface IndexStatus {
 interface ToolServer { id: number; name: string; on: boolean; tools: { name: string }[] }
 interface PhoneStatus { linked: boolean; chat?: number; bot?: string }
 
-export const group = {
+const LOCAL_PROVIDER_DISCLOSURE = "Runs on this PC using a local model.";
+
+function modelDestination(choice: Choice, role: Role): string {
+  return choice.kind === "default" || choice.kind === "file" ? LOCAL_PROVIDER_DISCLOSURE : providerDisclosure(choice, role);
+}
+
+const PRIVACY_GROUP = {
   id: "privacy", label: "Privacy and data", icon: "eye",
   about: "See what is enabled, where data goes and how to stop it.",
   html(_helpers: Helpers): string {
@@ -46,9 +52,9 @@ export const group = {
     function drawAccess(): void {
       if (disposed || !settings || !configuration) return;
       const microphone = configuration.on && configuration.talk;
-      const aiData = providerDisclosure(configuration.models.brain, "brain") || "Runs on this PC using a local model.";
-      const searchData = providerDisclosure(configuration.models.embed, "embed") || "Runs on this PC using a local model.";
-      const writingData = providerDisclosure(configuration.models.writing, "writing") || "Runs on this PC using a local model.";
+      const aiData = modelDestination(configuration.models.brain, "brain");
+      const searchData = modelDestination(configuration.models.embed, "embed");
+      const writingData = modelDestination(configuration.models.writing, "writing");
       query<HTMLElement>("#privacy-access").innerHTML =
         accessRow({ label: "Microphone", state: microphone ? "Voice commands enabled" : "Voice commands off", description: "Voice commands listen on this PC. Windows microphone permission is managed separately; call detection checks whether an app is using the microphone.", control: `<button class="btn" data-disable="talk" ${microphone ? "" : "disabled"}>Turn voice off</button>` }) +
         accessRow({ label: "Screen and captures", state: screenAutomations === null ? "Automation status unavailable" : `${screenAutomations} screen-text automation(s); capture history ${settings.keepSnips ? "on" : "off"}`, description: "OCR uses the screen when requested or by an enabled screen-text automation. Capture history stays encrypted on this PC. AI actions on captures use your chosen provider.", control: `<div class="privacy-actions"><button class="btn" data-stop-screen ${screenAutomations ? "" : "disabled"}>Pause screen automations</button><button class="btn" data-stop-captures ${settings.keepSnips ? "" : "disabled"}>Delete history and stop saving</button></div>` }) +
@@ -152,3 +158,5 @@ export const group = {
     return (): void => { disposed = true; stopAi(); stopSettings?.(); window.clearInterval(timer); };
   },
 };
+
+export { PRIVACY_GROUP as group };

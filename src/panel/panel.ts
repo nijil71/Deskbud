@@ -1493,7 +1493,7 @@ async function settings() {
     <section class="card">
       ${row("How much he speaks up", hint("Meetings, and anything waiting for your answer, always get through.", "A lot: up to 5 things an hour, and he wanders and climbs your windows. Now and then: at most 2, and he stays on the taskbar. Hardly ever: quiet. He sits still, with no small talk, offers or break reminders."),
         `<span class="seg" role="radiogroup" aria-label="How much he speaks up">${([["chill", "A lot"], ["work", "Now and then"], ["quiet", "Hardly ever"]] as const).map(([m, l]) => `<button class="segb ${S.mode === m ? "on" : ""}" data-mode="${m}" role="radio" aria-checked="${S.mode === m}">${l}</button>`).join("")}</span>`)}
-      ${row("Panel text size", "Comfortable is the default. Compact fits more; Large makes controls easier to read.", `<select id="panel-text-size">${PANEL_TEXT_SIZES.map(([value, label]): string => `<option value="${value}" ${normalizePanelTextSize(S.panelTextSize) === value ? "selected" : ""}>${label}</option>`).join("")}</select>`)}
+      ${row("Panel text size", "Comfortable is the default. Compact fits more; Large makes controls easier to read.", `<select id="panel-text-size">${PANEL_TEXT_SIZES.map(([value, label]: [Settings["panelTextSize"], string]): string => `<option value="${value}" ${normalizePanelTextSize(S.panelTextSize) === value ? "selected" : ""}>${label}</option>`).join("")}</select>`)}
       ${row("Start with Windows", "", sw("as", auto))}
       ${row("Hide from screen sharing", hint("Calls, recordings and screenshots won't see him. You still will.", "Turn this off to record or screenshot him."), sw("hcap", S.hideFromCapture))}
       ${row("Colours", hint("For his bubbles, his menu and this window."),

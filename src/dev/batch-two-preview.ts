@@ -23,8 +23,8 @@ function shown(automation: Automation): AutomationShown {
     doing: automation.doing, every: automation.every, timed: moment.on === "time", next: automation.next, runs: automation.runs, last: automation.last, note: "", kind: moment.on };
 }
 function preview(automation: Automation): AutomationPreview {
-  return { conditions: automation.when.map((moment): AutomationPreview["conditions"][number] => ({ trigger: shown(automation).when, condition: moment.only, passesNow: true, folder: moment.on === "download" ? "C:\\Users\\Preview\\Downloads" : moment.folder || null })),
-    steps: automation.steps.map((step): AutomationPreview["steps"][number] => ({ description: step.said, approval: step.intent === "file_trash", countdown: step.intent === "shutdown" })),
+  return { conditions: automation.when.map((moment: Automation["when"][number]): AutomationPreview["conditions"][number] => ({ trigger: shown(automation).when, condition: moment.only, passesNow: true, folder: moment.on === "download" ? "C:\\Users\\Preview\\Downloads" : moment.folder || null })),
+    steps: automation.steps.map((step: Automation["steps"][number]): AutomationPreview["steps"][number] => ({ description: step.said, approval: step.intent === "file_trash", countdown: step.intent === "shutdown" })),
     note: "Preview does not execute actions, read file contents or load a model. Conditions are checked again when a real trigger arrives." };
 }
 function review(automation: Automation): AutomationCard {
