@@ -1,9 +1,9 @@
 // Pure helpers for the five panel micro-interactions. DOM wiring lives next to the UI.
 
 export const DUST_MS = 220;
-export const SQUISH_MS = 520;
-export const ODO_MS = 520;
-export const CHIP_MS = 780;
+export const SQUISH_MS = 180;
+export const ODO_MS = 0;
+export const CHIP_MS = 200;
 
 /** The diary's own categories (see `categorize` in buddy/brain.ts), in the order the bar shows them. */
 export const CAT_ORDER = ["code", "terminal", "browser", "office", "mail", "teams", "files", "video", "other"] as const;

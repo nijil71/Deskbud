@@ -1,9 +1,8 @@
 // DOM wiring for the time bar, the odometer and dust delete. Pure logic lives in shared/motion.ts.
 import {
-  DUST_MS, ODO_MS, canFilter, catApps, daySlices, dustPalette, odoDigits, reelMove, type CatId,
+  canFilter, catApps, daySlices, odoDigits, type CatId,
 } from "../shared/motion";
 import { fmtDur, type DayLog } from "../services/activity";
-import { reducedMotion } from "./micro-ui";
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -78,127 +77,10 @@ export function odoHtml(text: string): string {
   return `<span class="odo" data-odo="${esc(text)}"><span class="sr-only">${esc(text)}</span><span class="odo-v" aria-hidden="true">${inner}</span></span>`;
 }
 
-/** Where each reel is heading (0–19), and the timer that brings it back to the first half. */
-const reels = new WeakMap<HTMLElement, { at: number; settle: number }>();
-const shapeOf = (text: string) => text.replace(/[0-9]/g, "0");
-
-/** Roll the digits that changed. A number with another shape (9m → 10m) is simply shown. */
-export function setOdo(host: HTMLElement, text: string) {
-  const odo = host.querySelector<HTMLElement>(".odo");
-  const prev = odo?.dataset.odo ?? "";
-  if (prev === text) return;
-  if (!odo || shapeOf(prev) !== shapeOf(text) || reducedMotion()) { host.innerHTML = odoHtml(text); return; }
-  odo.dataset.odo = text;
-  odo.querySelector(".sr-only")!.textContent = text;
-  const nodes = [...odo.querySelectorAll<HTMLElement>(".odo-reel")];
-  const was = prev.match(/[0-9]/g) ?? [], now = text.match(/[0-9]/g) ?? [];
-  nodes.forEach((reel, i) => {
-    if (was[i] === now[i]) return;
-    const old = reels.get(reel);
-    window.clearTimeout(old?.settle);
-    const go = (pos: number, snap: boolean) => {
-      reel.style.transition = snap ? "none" : "";
-      reel.style.transform = `translateY(${-pos * 1.2}em)`;
-    };
-    const move = reelMove(old?.at ?? Number(was[i]), Number(now[i]));
-    go(move.to, move.jump);
-    const state = { at: move.to, settle: 0 };
-    if (move.to !== move.settle) state.settle = window.setTimeout(() => { go(move.settle, true); state.at = move.settle; }, ODO_MS + 40);
-    reels.set(reel, state);
-  });
+/** Statistics update immediately, preserving their accessible text. */
+export function setOdo(host: HTMLElement, text: string): void {
+  if (host.querySelector<HTMLElement>(".odo")?.dataset.odo === text) return;
+  host.innerHTML = odoHtml(text);
 }
-
-// ------------------------------------------------------------------ dust
-
-interface Speck { x: number; y: number; vx: number; vy: number; s: number; c: string; life: number }
-
-/** Particle dissolve + collapse. Canvas is removed as soon as the specks die. */
-export function dustAway(el: HTMLElement): Promise<void> {
-  if (reducedMotion()) { el.remove(); return Promise.resolve(); }
-  const host = el.parentElement ?? el;
-  const hr = host.getBoundingClientRect();
-  const rr = el.getBoundingClientRect();
-  const cs = getComputedStyle(document.documentElement);
-  const palette = dustPalette((name) => cs.getPropertyValue(name) || getComputedStyle(el).getPropertyValue(name));
-  const dpr = window.devicePixelRatio || 1;
-  const pad = 28;
-  const cv = document.createElement("canvas");
-  cv.className = "dust-cv";
-  cv.setAttribute("aria-hidden", "true");
-  const w = Math.round(Math.max(hr.width, rr.width) + pad * 2);
-  const h = Math.round(rr.height + pad * 2);
-  cv.width = Math.round(w * dpr);
-  cv.height = Math.round(h * dpr);
-  cv.style.width = `${w}px`;
-  cv.style.height = `${h}px`;
-  cv.style.left = `${Math.round(rr.left - pad)}px`;
-  cv.style.top = `${Math.round(rr.top - pad)}px`;
-  document.body.appendChild(cv);
-  const ctx = cv.getContext("2d");
-  const parts: Speck[] = [];
-  const cols = Math.max(4, Math.ceil(rr.width / 8));
-  const rows = 5;
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++) {
-      if (Math.random() < 0.28) continue;
-      parts.push({
-        x: pad + (x + Math.random()) * (rr.width / cols),
-        y: pad + (y + Math.random()) * (rr.height / rows),
-        vx: 0.45 + Math.random() * 1.5,
-        vy: -1.05 + Math.random() * 1.2,
-        s: 1.3 + Math.random() * 1.7,
-        c: palette[Math.floor(Math.random() * palette.length)]!,
-        life: -((x / cols) * 70) - Math.random() * 18,
-      });
-    }
-  }
-  el.classList.add("dusting");
-  const h0 = rr.height;
-  const st = getComputedStyle(el);
-  el.style.height = `${h0}px`;
-  el.style.marginTop = st.marginTop;
-  el.style.marginBottom = st.marginBottom;
-  el.style.overflow = "hidden";
-  el.classList.add("collapsing");
-
-  let raf = 0;
-  const t0 = performance.now();
-  let last = t0;
-  const tick = (now: number) => {
-    if (!ctx) return;
-    const dt = Math.max(0, now - last), k = dt / (1000 / 60); // the same dust at 30 or 144 Hz
-    last = now;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    let alive = 0;
-    for (const p of parts) {
-      p.life += dt;
-      if (p.life < 0) { alive++; continue; }
-      const t = p.life / DUST_MS;
-      if (t >= 1) continue;
-      alive++;
-      p.x += p.vx * k; p.y += p.vy * k + 0.03 * k * k; p.vy += 0.06 * k; p.vx *= 0.97 ** k;
-      ctx.globalAlpha = 1 - t * t;
-      ctx.fillStyle = p.c;
-      const s = p.s * (1 - t * 0.5);
-      ctx.fillRect(p.x, p.y, s, s);
-    }
-    ctx.globalAlpha = 1;
-    if (alive && now - t0 < DUST_MS + 160) raf = requestAnimationFrame(tick);
-    else { cancelAnimationFrame(raf); cv.remove(); }
-  };
-  raf = requestAnimationFrame(tick);
-
-  return new Promise((res) => {
-    requestAnimationFrame(() => {
-      el.style.height = "0px";
-      el.style.marginTop = "0px";
-      el.style.marginBottom = "0px";
-      el.style.paddingTop = "0px";
-      el.style.paddingBottom = "0px";
-      el.style.opacity = "0";
-      el.style.borderWidth = "0px";
-      window.setTimeout(() => { cv.remove(); el.remove(); res(); }, DUST_MS + 40);
-    });
-  });
-}
+/** Callers retain their existing Undo. There is no decorative delay before deletion. */
+export function dustAway(element: HTMLElement): Promise<void> { element.remove(); return Promise.resolve(); }

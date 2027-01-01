@@ -221,6 +221,10 @@ const ALLOWED_ATTR = new Set([
   "markerwidth", "markerheight", "refx", "refy", "xmlns", "role", "aria-hidden",
 ]);
 
+// SVG loaded through <img> is XML: unlike inline HTML, names are case sensitive.
+const SVG_CANONICAL_NAMES: Readonly<Record<string, string>> = { viewbox: "viewBox", preserveaspectratio: "preserveAspectRatio", gradientunits: "gradientUnits", gradienttransform: "gradientTransform", markerwidth: "markerWidth", markerheight: "markerHeight", refx: "refX", refy: "refY", clippath: "clipPath", lineargradient: "linearGradient", radialgradient: "radialGradient" };
+function canonicalSvgName(name: string): string { return SVG_CANONICAL_NAMES[name] ?? name; }
+
 function decodeEntities(s: string): string {
   return s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (all, e: string) => {
     if (e[0] === "#") {
@@ -305,7 +309,7 @@ export function sanitizeSvg(input: unknown): string {
 
     if (closing) {
       const top = stack.pop();
-      if (top && !top.drop && !dropping()) out.push(`</${top.tag}>`);
+      if (top && !top.drop && !dropping()) out.push(`</${canonicalSvgName(top.tag)}>`);
       continue;
     }
 
@@ -328,18 +332,18 @@ export function sanitizeSvg(input: unknown): string {
       const value = am[2] ?? am[3] ?? am[4] ?? "";
       const safe = safeAttr(name, value);
       if (safe == null) continue;
-      attrs.push(`${name.toLowerCase()}="${safe.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`);
+      attrs.push(`${canonicalSvgName(name.toLowerCase())}="${safe.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`);
     }
     // <use> / leftover href must be a fragment; drop the node if it pointed elsewhere
     if (tag === "use" && !attrs.some((a) => a.startsWith("href=") || a.startsWith("xlink:href="))) continue;
 
-    const open = `<${tag}${attrs.length ? " " + attrs.join(" ") : ""}${self ? " /" : ""}>`;
+    const open = `<${canonicalSvgName(tag)}${attrs.length ? " " + attrs.join(" ") : ""}${self ? " /" : ""}>`;
     out.push(open);
     if (!self) stack.push({ tag, drop: false });
   }
   while (stack.length) {
     const top = stack.pop()!;
-    if (!top.drop) out.push(`</${top.tag}>`);
+    if (!top.drop) out.push(`</${canonicalSvgName(top.tag)}>`);
   }
   const cleaned = out.join("").trim();
   return cleaned.length > MAX_SVG ? "" : cleaned;

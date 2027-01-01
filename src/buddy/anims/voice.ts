@@ -4,6 +4,7 @@
 //
 // The state can change at any moment, so no pose is ever cut to: each state only says where things
 // should be, and a spring per channel takes them there from wherever they are.
+import { characterStateForVoice, type CharacterState } from "../../shared/character-state.ts";
 import type { Action, Buddy } from "../buddy";
 import type { VoiceNow, VoiceState } from "../aura";
 import { Spring, arc, env, seg, type Pose } from "../pose";
@@ -21,6 +22,7 @@ export function registerVoice(b: Buddy) {
     let st: VoiceState = "listen", at = 0, lvl = 0;
     let tilt = 1; // which way he tilts his head to listen: the other way each turn
     return {
+      characterState: (): CharacterState => characterStateForVoice(st),
       name: "voice", dur: Infinity, fps: "high", priority: 5, blend: 0.14, noLook: true,
       enter(b) { if (!a.calm) { b.rig.impulse("hair", 0.8); b.rig.impulse("glasses", 0.5); } b.blinkNow(); },
       update(b, t, dt, p) {

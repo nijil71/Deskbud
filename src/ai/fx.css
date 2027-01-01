@@ -159,3 +159,10 @@ body { font-family: var(--font); color: var(--ink); user-select: none; cursor: d
   #card, #card.fold { transform: none !important; }
   #nib { display: none; }
 }
+
+/* Frequently opened writing controls are immediate, including keyboard invocation. */
+#card { opacity: 1; transform: none; transition: none; }
+#card.out, #card.fold { opacity: 0; transform: none; transition: none; }
+.inner { transition: none; }
+.chip, .act { opacity: 1; transform: none; animation: none; }
+#pick.gone .chip, #pick.gone #ask { animation: none; opacity: 0; }

@@ -27,28 +27,7 @@ export function shake(el: HTMLElement | null | undefined) {
 }
 
 /** Fade a row out and collapse its height so the ones below glide up. */
-export function collapseAway(el: HTMLElement): Promise<void> {
-  if (reducedMotion()) { el.remove(); return Promise.resolve(); }
-  const h = el.getBoundingClientRect().height;
-  const cs = getComputedStyle(el);
-  el.style.height = `${h}px`;
-  el.style.marginTop = cs.marginTop;
-  el.style.marginBottom = cs.marginBottom;
-  el.style.overflow = "hidden";
-  el.classList.add("collapsing");
-  return new Promise((res) => {
-    requestAnimationFrame(() => {
-      el.style.height = "0px";
-      el.style.marginTop = "0px";
-      el.style.marginBottom = "0px";
-      el.style.paddingTop = "0px";
-      el.style.paddingBottom = "0px";
-      el.style.opacity = "0";
-      el.style.borderWidth = "0px";
-      window.setTimeout(() => { el.remove(); res(); }, COLLAPSE_MS);
-    });
-  });
-}
+export function collapseAway(element: HTMLElement): Promise<void> { element.remove(); return Promise.resolve(); }
 
 export interface PillHandle { place: (snap?: boolean) => void; destroy: () => void }
 

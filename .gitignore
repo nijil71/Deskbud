@@ -47,3 +47,6 @@ ml/
 
 # launch videos, gallery pictures and write-ups: large, kept on this PC
 /marketing/
+
+# Renderer regression artifacts (uploaded by CI)
+/test-results/

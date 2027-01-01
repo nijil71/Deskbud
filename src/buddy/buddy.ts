@@ -1,5 +1,8 @@
 // The living core: frame loop, action playback with blending, and the always-on
 // "alive" layers (breathing, blinking, looking, facing).
+import { FRAME_FPS as FPS, frameTier, type Fps } from "./frame-budget.ts";
+import type { CharacterRect } from "../shared/character-geometry.ts";
+import { characterStateForAction, CHARACTER_STATE_LABELS, type CharacterState } from "../shared/character-state.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { Rig } from "./rig";
 import { SpriteView } from "./sprite";
@@ -12,7 +15,7 @@ import { Mood } from "./mood";
 import { still } from "../shared/stillness";
 import { basePose, blendPose, copyPose, easeInOut, rand, Spring, clamp, Inertializer, INERT_KEYS as INERT_CHANNELS, type Pose } from "./pose";
 
-export type Fps = "high" | "mid" | "idle" | "low";
+export type { Fps } from "./frame-budget.ts";
 
 export interface SayOpts {
   /** an answer to something you just said: it may cover a bubble with buttons, which comes back after */
@@ -47,6 +50,7 @@ export interface SayOpts {
 
 export interface Action {
   name: string;
+  characterState?: CharacterState | (() => CharacterState);
   /** seconds; Infinity = until finished by update() returning true or interrupted */
   dur: number;
   fps?: Fps;
@@ -66,7 +70,7 @@ export type ActionFactory = (args?: any) => Action;
 interface Running { a: Action; t: number; resolve: (ok: boolean) => void; }
 
 // Divisors of 60 Hz, so frames are evenly spaced on a 60 Hz display (40 and 24 weren't).
-const FPS: Record<Fps, number> = { high: 60, mid: 30, idle: 20, low: 10 };
+
 
 export class Buddy {
   rig: Rig;
@@ -80,6 +84,7 @@ export class Buddy {
   private blendDur = 0.22;
   private inert = new Inertializer();
   private inertStart = false;
+  private lastCharacterState: CharacterState | null = null;
   private cur: Running | null = null;
   private registry: Record<string, ActionFactory> = {};
   private lastFrame = 0;
@@ -157,7 +162,7 @@ export class Buddy {
   /** you typed within the last `s` seconds */
   typedWithin(s: number) { return this.time - this.keyAt < s; }
 
-  constructor(host: HTMLElement) {
+  constructor(private host: HTMLElement) {
     this.rig = new Rig(host);
     this.sprite = new SpriteView(host);
     this.fx = new Fx(this.rig.fx);
@@ -189,6 +194,11 @@ export class Buddy {
   /** One of his actions, not started: for another one that plays it its own way (anims/poses.ts). */
   make(name: string, args?: any): Action | null { return this.registry[name]?.(args) ?? null; }
   get actionName() { return this.cur?.a.name ?? ""; }
+  get characterState(): CharacterState {
+    const explicit = this.cur?.a.characterState;
+    if (explicit) return typeof explicit === "function" ? explicit() : explicit;
+    return characterStateForAction({ action: this.actionName, walking: Math.abs(this.world.vx) > 20 });
+  }
   get priority() { return this.cur?.a.priority ?? 0; }
 
   /** Play an action. Resolves true when it completes, false if interrupted/refused. */
@@ -271,7 +281,7 @@ export class Buddy {
     const o = this.world.windowOrigin(), s = this.world.scale;
     const x = (this.cursorScreen.x - o.x) / s, y = (this.cursorScreen.y - o.y) / s;
     const b = this.sprite.active ? this.sprite.bbox(this.pose) : this.rig.bbox(this.pose);
-    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) this.overUntil = this.time + 0.4;
+    if (this.sprite.active ? this.sprite.contains(this.pose, { x, y }) : x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) this.overUntil = this.time + 0.4;
     return this.time < this.overUntil;
   }
 
@@ -304,11 +314,7 @@ export class Buddy {
 
   private fpsNow(): Fps {
     if (this.forceFps) return this.forceFps;
-    if (this.dragging || this.glow || this.world.surface.kind === "air") return "high";
-    let f: Fps = this.cur?.a.fps ?? "idle";
-    if (this.blendT < 1 && f !== "high") f = "mid";
-    if (this.fx.active && (f === "idle" || f === "low")) f = "mid";
-    return f;
+    return frameTier({ action: this.cur?.a.fps ?? "idle", urgent: this.dragging || Boolean(this.glow) || this.world.surface.kind === "air", blending: this.blendT < 1, fastEffects: this.fx.needsMidFrame });
   }
 
   /** Display refresh interval (ms), learned from back-to-back frames. 60 Hz until measured. */
@@ -524,10 +530,12 @@ export class Buddy {
 
     this.rig.talking = this.time < this.talkUntil;
     this.rig.render(this.pose, dt);
-    if (this.sprite.active) {
-      const walking = /walk|roam|climb/.test(this.cur?.a.name ?? "") || Math.abs(this.world.vx) > 20;
-      this.sprite.render(this.pose, this.cur?.a.name ?? "", walking, this.pose.eyeMode === "closed");
+    const state = this.characterState;
+    if (state !== this.lastCharacterState) {
+      this.lastCharacterState = state; this.host.dataset.characterState = state; this.host.title = CHARACTER_STATE_LABELS[state];
+      this.rig.svg.setAttribute("role", "img"); this.rig.svg.setAttribute("aria-label", CHARACTER_STATE_LABELS[state]);
     }
+    if (this.sprite.active) this.sprite.render(this.pose, state);
     this.glow?.(dt);
     this.fx.update(dt);
 
@@ -549,13 +557,14 @@ export class Buddy {
   private lastHitAt = 0;
   /** Resent every second even when unchanged: Rust lets clicks through if it stops hearing from us. */
   syncHitbox(extra: { x: number; y: number; width: number; height: number }[] = [], lock = false) {
-    const b = this.sprite.active ? this.sprite.bbox(this.pose) : this.rig.bbox(this.pose);
+    const spriteRects = this.sprite.active ? this.sprite.hitRects(this.pose) : [];
+    const b = this.sprite.active ? (spriteRects[0] ?? { x: 0, y: 0, w: 0, h: 0 }) : this.rig.bbox(this.pose);
     const o = this.world.windowOrigin();
     const s = this.world.scale;
     const px = (x: number, y: number, w: number, h: number) => ({ x: Math.round(o.x + x * s), y: Math.round(o.y + y * s), w: Math.round(w * s), h: Math.round(h * s) });
     // he and each thing beside him on its own: one box around them all would swallow clicks on what shows between
     const hb = this.inWindow ? { x: 0, y: 0, w: 0, h: 0, more: [], lock: false }
-      : { ...px(b.x, b.y, b.w, b.h), more: extra.map((r) => px(r.x, r.y, r.width, r.height)), lock };
+      : { ...px(b.x, b.y, b.w, b.h), more: [...spriteRects.slice(1).map((rect: CharacterRect): ReturnType<typeof px> => px(rect.x, rect.y, rect.w, rect.h)), ...extra.map((r) => px(r.x, r.y, r.width, r.height))], lock };
     const key = JSON.stringify(hb);
     const now = performance.now();
     if (key === this.lastHit && now - this.lastHitAt < 1000) return;

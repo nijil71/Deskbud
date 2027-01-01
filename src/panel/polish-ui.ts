@@ -132,12 +132,6 @@ export function bindPatient(
   };
 }
 
-export function slideView(el: HTMLElement, dir: SlideDir) {
-  el.classList.remove("enter", "slide-fwd", "slide-back");
-  if (dir === "none" || reducedMotion()) return;
-  void el.offsetWidth;
-  el.classList.add(dir === "forward" ? "slide-fwd" : "slide-back");
-  window.setTimeout(() => el.classList.remove("slide-fwd", "slide-back"), SLIDE_MS + 40);
-}
+export function slideView(element: HTMLElement, _direction: SlideDir): void { element.classList.remove("enter", "slide-fwd", "slide-back"); }
 
 export { SLIDE_PX };

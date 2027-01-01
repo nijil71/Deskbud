@@ -704,7 +704,7 @@ main:not(.two) .go-set a:hover { color: var(--ink); text-decoration-color: curre
 .copied .ico-to { opacity: 1; filter: none; color: var(--green); }
 .btn .ico-swap { margin: -1px 3px -1px 0; vertical-align: -2px; }
 
-.collapsing { pointer-events: none; transition: height .2s var(--ease-out), margin .2s var(--ease-out), padding .2s var(--ease-out), opacity .16s var(--ease-out), border-width .2s var(--ease-out); }
+.collapsing { pointer-events: none; transition: none; }
 .note.collapsing { transform: none; }
 
 .hold { position: relative; overflow: hidden; isolation: isolate; }
@@ -827,7 +827,7 @@ button.rt-leg { cursor: pointer; }
 .odo-d { display: inline-block; width: 1ch; overflow: hidden; height: 1.2em;
   -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16%, #000 84%, transparent);
   mask-image: linear-gradient(to bottom, transparent, #000 16%, #000 84%, transparent); }
-.odo-reel { display: block; transition: transform 520ms cubic-bezier(.2,.9,.25,1.06); }
+.odo-reel { display: block; transition: none; }
 .odo-reel::before { content: "0\a 1\a 2\a 3\a 4\a 5\a 6\a 7\a 8\a 9\a 0\a 1\a 2\a 3\a 4\a 5\a 6\a 7\a 8\a 9"; display: block; white-space: pre; line-height: 1.2em; text-align: center; }
 .odo-u::before { content: attr(data-ch); display: block; line-height: 1.2em; }
 

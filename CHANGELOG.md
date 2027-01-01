@@ -6,12 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Character compatibility preview (audit Batch 3).** Try every state, fallback, background, size, direction and lean before importing or selecting a custom pack. Optional richer states and canvas/anchor/pointer metadata remain compatible with legacy packs.
 - **Understandable automations and background work (audit Batch 2).** Review editable When/Only if/Do/Repeat fields, preview without execution, separately review real Run now targets, and inspect bounded local run history. Settings → Privacy and data shows configured access, provider destinations and index status with pause/rebuild/delete controls. Comfortable panel text is now the default, with Compact/Large options and visible navigation overflow controls.
 - **Model management in Settings → AI.** See the saved provider for each role, the download sizes, remaining bytes, available disk space and estimated free-space requirement. Cancel or resume downloads from the top of the page. Test built-in models, your own GGUF files and model servers with a fixed sample; downloaded files are no longer described as models running in memory. The page explains which everyday features still work with AI off.
 - **Skip ads on YouTube.** He can press the Skip button for you, a second or two after it shows up. Switch it on in Settings → Him → What he does.
 - **Your words as you say them.** After "Hey buddy" (or while you hold the talk key) his bubble shows what he hears while you're still talking. Short, clear orders like "open Chrome" or "next song" are done almost as soon as you stop talking: he acts on those words, and can tell from your voice that you've finished. What closes, deletes, sends or types something is still listened to a second time first.
 
 ### Changed
+- Repeated writing, page navigation, deletion, drop acknowledgements and statistics updates respond immediately; held character acting stays expressive.
 - **Refresh** under a screenshot on your phone updates that picture and shows the time, instead of sending another one. A picture of one window stays on that window.
 - **His window is calmer.** Lists are plain rows with a line between them instead of boxes, headings that repeated the line under them are gone, and buttons are no longer as heavy as headings. Help opens as eight topics instead of one long page.
 - **Settings has six sections instead of ten**: Him, My day, Calls and meetings, Phone, AI and Developers. What most people change is open; the rest is one line each (His looks, Hotkeys, Breaks, Focus rounds…) that opens when you click it, and a search looks inside them all. Every setting is still there.
@@ -22,6 +24,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **"Hey buddy"** hears his name more often in a noisy room or while somebody else is talking, and listening takes about 130 MB less memory. The first time you start this version he downloads a new 32 MB listening model, and "Hey buddy" is back as soon as it's here. The old one (141 MB) is deleted.
 
 ### Fixed
+- Sleep keeps its 10 fps budget while Z effects are active. Awake closed-eye poses no longer select sleeping sprites; custom pointer bounds follow the artwork transform and transparent margins.
+- Character imports validate staged replacements before changing the library and reject sources changed since preview. Sanitized standalone SVGs retain case-sensitive viewBox, gradient and clipping names.
 - Automation changes are saved as one transaction. Failed writes keep the previous rules and show an error; edits work at the rule limit without changing a rule's identity or enabling a paused rule.
 - Icon buttons keep their accessible names when tooltips appear. Capture Studio uses separate selection and action buttons, and crop, box and cover areas can be edited with keyboard-accessible pixel fields.
 - Model processes and search results track the selected provider and model file. Requests from an old selection are discarded, and a missing selected GGUF no longer silently switches to a built-in model.

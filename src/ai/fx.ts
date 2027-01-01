@@ -295,7 +295,7 @@ async function close(after?: () => void) {
   card.classList.remove("in");
   card.classList.add("out");
   erase(160);
-  await wait(170);
+  await wait(0);
   cur = null;
   if (after) after(); else void send("fx:close");
   if (demo) setTimeout(() => location.reload(), 600);
@@ -312,7 +312,6 @@ async function run(a: Act | null, custom = "") {
   void send("fx:mood", warm ? "writing" : "waking"); // the buddy acts it out (textfx.main.ts)
   pick.classList.add("gone");
   [...chips.children, ask].forEach((c, i) => (c as HTMLElement).style.setProperty("--i", String(i)));
-  await wait(140);
   pick.hidden = true;
   out.hidden = false;
   what.textContent = a ? a.label : custom.length > 34 ? custom.slice(0, 32) + "…" : custom;
@@ -639,7 +638,7 @@ function fail(msg: string) {
 async function copy() {
   void send("fx:copy", { text: result });
   note.textContent = "copied"; note.classList.add("on");
-  await wait(420);
+  await wait(100);
   void close();
 }
 
@@ -657,7 +656,7 @@ async function replace() {
   card.classList.remove("in");
   card.classList.add("fold");
   erase(260);
-  await wait(r ? 300 : 200);
+  await wait(0);
   // the original and what was done go to the rewrites history (Writing help); a Fix's changed words
   // count as typos fixed in My day
   const how = lastAct ? lastAct.label : lastAsk.length > 40 ? `“${lastAsk.slice(0, 38)}…”` : `“${lastAsk}”`;

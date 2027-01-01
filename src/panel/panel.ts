@@ -19,8 +19,9 @@ import {
   LOOK_COLORS, OUTFIT_LABELS, OUTFITS, lookAsSkin, normalizeLook, paletteWithLook, resetLookColors,
 } from "../shared/look";
 import {
-  BUILTIN_CHARACTER, allCharacters, refreshCustomCharacters, resolveCharacterId,
+  BUILTIN_CHARACTER, allCharacters, refreshCustomCharacters, resolveCharacterId, parseCharacter, isReservedCharId,
 } from "../shared/characters";
+import { openCharacterPreview } from "./character-preview";
 import { geocode } from "../services/weather";
 import { fetchNews, matches, hnThread, ago, type Feed, type Story } from "../services/news";
 import { loadActivity, loadHistory, standup, appBreakdown, fmtDur, fmtMin, type DayLog } from "../services/activity";
@@ -1509,6 +1510,7 @@ async function settings() {
         <div class="looks" id="chars">
           ${allCharacters().map((c) => (c.id === BUILTIN_CHARACTER ? { ...c, thumb: defaultFigure() } : c)).map((c) => `<button class="look ${S.character === c.id ? "on" : ""}" data-char="${esc(c.id)}" aria-pressed="${S.character === c.id}">${c.thumb ? `<img class="char-thumb" alt="" src="${charThumbSrc(c.thumb)}">` : ""}<span>${esc(c.name)}</span></button>`).join("")}
         </div>
+        <button type="button" class="btn" id="ch-preview">Preview states and compatibility</button>
         <div id="builtin-look" ${S.character !== BUILTIN_CHARACTER ? "hidden" : ""}>
         <h4 class="look-subhead">Skin</h4>
         <div class="looks" id="skins">
@@ -1898,13 +1900,27 @@ async function settings() {
   $<HTMLInputElement>("#bd").onchange = (e) => { const v = (e.target as HTMLInputElement).value; S.birthday = v ? v.slice(5) : ""; save(); };
   const um = document.getElementById("unmute");
   if (um) um.onclick = async () => { const m = await loadMemory(); m.muted = {}; m.dismissed = {}; await saveMemory(m); await emit("unmute-all"); /* he keeps his own copy */ toast("All suggestions unmuted"); settings(); };
-  $$("#chars .look").forEach((b) => (b.onclick = () => {
-    S.character = b.dataset.char || BUILTIN_CHARACTER;
-    $$("#chars .look").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+  const applyCharacter = async (id: string): Promise<void> => {
+    const previous = S.character;
+    S.character = id;
+    try { await save(); }
+    catch (error: unknown) { S.character = previous; throw error; }
+    $$("#chars .look").forEach((button: HTMLElement): void => {
+      const selected = button.dataset.char === id;
+      button.classList.toggle("on", selected); button.setAttribute("aria-pressed", String(selected));
+    });
     const box = document.getElementById("builtin-look");
-    if (box) box.hidden = S.character !== BUILTIN_CHARACTER;
-    lookNow("skin"); save();
-  }));
+    if (box) box.hidden = id !== BUILTIN_CHARACTER;
+    lookNow("skin");
+  };
+  const previewCharacter = (): void => { openCharacterPreview({ character: S.character, settings: S, apply: applyCharacter }); };
+  const chooseCharacter = (event: MouseEvent): void => {
+    const id = (event.currentTarget as HTMLElement).dataset.char ?? BUILTIN_CHARACTER;
+    if (!isReservedCharId(id)) { openCharacterPreview({ character: id, settings: S, apply: applyCharacter }); return; }
+    void applyCharacter(id).catch((): void => toast("Couldn't save this character. Try again."));
+  };
+  $$("#chars .look").forEach((button: HTMLElement): void => { button.onclick = chooseCharacter; });
+  $("#ch-preview").onclick = previewCharacter;
   $$("#skins .look").forEach((b) => (b.onclick = () => {
     S.skin = b.dataset.skin || "ink";
     $$("#skins .look").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
@@ -1926,26 +1942,36 @@ async function settings() {
     el.classList.toggle("bad", bad);
     if (bad) shake(document.getElementById("ch-drop"));
   };
-  const importPath = async (path: string) => {
+  const importPath = async (path: string): Promise<void> => {
     try {
-      const got = await invoke<{ kind: string; id: string; name: string }>("characters_import", { path });
-      if (got.kind === "skin") {
-        await refreshCustomSkins();
-        S.skin = got.id;
-        S.character = BUILTIN_CHARACTER;
-        await save();
-        await emit("skins-changed");
-        sayImport(`Imported skin ${got.name}`);
-      } else {
-        await refreshCustomCharacters();
-        S.character = got.id;
-        await save();
-        await emit("characters-changed");
-        sayImport(`Imported ${got.name}`);
+      const skinFilePattern = /\.json$/i;
+      if (!skinFilePattern.test(path)) {
+        const source = await invoke<{ pack: unknown; token: string }>("characters_preview", { path });
+        const pack = parseCharacter(source.pack);
+        if (!pack) throw new Error("That isn't a valid character pack.");
+        const importReviewed = async (): Promise<void> => {
+          const result = await invoke<{ id: string; name: string }>("characters_import", { path, review: source.token });
+          await refreshCustomCharacters();
+          await applyCharacter(result.id);
+          await emit("characters-changed");
+          sayImport(`Imported ${result.name}`);
+          settings();
+        };
+        openCharacterPreview({ character: pack.id, pack, settings: S, apply: importReviewed });
+        return;
       }
+      const result = await invoke<{ id: string; name: string }>("characters_import", { path });
+      await refreshCustomSkins();
+      const previousSkin = S.skin;
+      S.skin = result.id;
+      try { await applyCharacter(BUILTIN_CHARACTER); }
+      catch (error: unknown) { S.skin = previousSkin; throw error; }
+      await emit("skins-changed");
+      sayImport(`Imported skin ${result.name}`);
       settings();
-    } catch (e) {
-      sayImport(String(e).replace(/^Error:\s*/, "") || "That isn't a character pack.", true);
+    } catch (error: unknown) {
+      const importErrorPattern = /^Error:\s*/;
+      sayImport(String(error).replace(importErrorPattern, "") || "That isn't a character pack.", true);
     }
   };
   packTake = (paths) => {

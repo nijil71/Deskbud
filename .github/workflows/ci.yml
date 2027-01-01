@@ -39,6 +39,25 @@ jobs:
       - name: Type-check and build frontend
         run: npm run build
 
+      - name: Character renderer and sleep budget regressions
+        run: npm run test:characters
+
+      - name: Character filmstrips at 30 and 10 fps
+        shell: pwsh
+        run: |
+          npm run film -- 'menuHold:{"pose":"drink"},menuHold:{"pose":"sleep"},menuHold:{"pose":"thumb"}' --fps 30 --every 15 --max 12 --out test-results/characters --name poses-30fps
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run film -- 'menuHold:{"pose":"drink"},menuHold:{"pose":"sleep"},menuHold:{"pose":"thumb"}' --fps 10 --every 5 --max 12 --out test-results/characters --name poses-10fps
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Keep character verification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deskbud-character-checks
+          path: test-results/characters/
+          if-no-files-found: warn
+
       - name: Rust tests
         working-directory: src-tauri
         run: cargo test --locked --profile local

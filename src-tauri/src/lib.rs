@@ -716,8 +716,15 @@ fn characters_create_starter() -> Result<String, String> {
 
 /// Import a dropped or picked folder, .zip, or skin .json.
 #[tauri::command]
-fn characters_import(path: String) -> Result<characters::ImportResult, String> {
-    characters::import_path(std::path::Path::new(&path))
+async fn characters_import(path: String, review: Option<String>) -> Result<characters::ImportResult, String> {
+    tauri::async_runtime::spawn_blocking(move || characters::import_path(std::path::Path::new(&path), review.as_deref()))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn characters_preview(path: String) -> Result<characters::PreviewResult, String> {
+    tauri::async_runtime::spawn_blocking(move || characters::preview_path(std::path::Path::new(&path)))
+        .await.map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -2223,6 +2230,7 @@ pub fn run() {
             characters_open_folder,
             characters_create_starter,
             characters_import,
+            characters_preview,
             characters_pick_folder,
             characters_pick_zip,
             local_update,
