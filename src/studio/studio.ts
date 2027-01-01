@@ -236,7 +236,7 @@ function renderSide() {
 }
 
 const now = (): Work => structuredClone({ redacts, marks, crop });
-function pushUndo() { undo.push(now()); if (undo.length > 100) undo.shift(); redo = []; renderTools(); }
+function pushUndo(refreshControls = true): void { undo.push(now()); if (undo.length > 100) undo.shift(); redo = []; if (refreshControls) renderTools(); }
 function step(from: Work[], to: Work[]) {
   const w = from.pop();
   if (!w) return;
@@ -247,11 +247,12 @@ function step(from: Work[], to: Work[]) {
   paint(); renderSide();
 }
 
-function paint() {
+function paint(refreshControls = true): void {
   if (!image || !current) {
     canvas.hidden = true;
     empty.hidden = loading; // (not "take a snip" while the ones you took are still loading)
-    renderTools(); renderOver();
+    if (refreshControls) renderTools();
+    renderOver();
     return;
   }
   empty.hidden = true;
@@ -267,10 +268,14 @@ function paint() {
   const sx = rect.width / lay.canvasW;
   const sy = rect.height / lay.canvasH;
   imgView = { x: rect.left + lay.imgX * sx, y: rect.top + lay.imgY * sy, w: lay.imgW * sx, h: lay.imgH * sy };
-  renderTools(); renderOver();
+  if (refreshControls) renderTools();
+  renderOver();
 }
 
 function renderTray() {
+  const focusedButton = document.activeElement?.closest<HTMLButtonElement>(".shot button[data-act]");
+  const focusedCapture = focusedButton?.closest<HTMLElement>(".shot")?.dataset.id;
+  const focusedAction = focusedButton?.dataset.act;
   listEl.innerHTML = captures.map((capture: CaptureMeta): string => `
     <div class="shot${current?.id === capture.id ? " on" : ""}" data-id="${esc(capture.id)}">
       <button type="button" class="shot-select" data-act="select" aria-label="${esc(`${appName(capture)}, ${taken(capture)}`)}" aria-pressed="${current?.id === capture.id}" title="${esc(capture.name)}">
@@ -283,7 +288,7 @@ function renderTray() {
         <button type="button" class="mini" data-act="reveal" aria-label="Save the original to Downloads" title="Save the original to Downloads">${icon("folder")}</button>
         <button type="button" class="mini" data-act="del" aria-label="Delete" title="Delete">${icon("trash")}</button>
       </div>
-    </div>`).join("");
+    </div>`).join("") || `<p class="hint">Snips you take from his menu show up here.</p>`;
   if (captures.length > 1) {
     listEl.insertAdjacentHTML("beforeend", `<button class="btn all" id="all">Delete all</button>`);
     const b = $<HTMLButtonElement>("#all");
@@ -307,6 +312,9 @@ function renderTray() {
     };
     row.onclick = onTrayAction;
   });
+  if (focusedCapture && focusedAction) {
+    listEl.querySelector<HTMLButtonElement>(`.shot[data-id="${CSS.escape(focusedCapture)}"] button[data-act="${CSS.escape(focusedAction)}"]`)?.focus();
+  }
 }
 
 async function trayAct(id: string, act: string, el: HTMLElement) {
@@ -593,7 +601,7 @@ function renderTools() {
     ${sized(kind) ? `<span class="set-of" role="group" aria-label="Size">${([1, 2, 3] as Size[]).map((s) => `<button type="button" class="size${s === sz ? " on" : ""}" data-size="${s}" title="${["Small", "Medium", "Large"][s - 1]}" aria-label="${["Small", "Medium", "Large"][s - 1]}" aria-pressed="${s === sz}"><i style="width:${3 + s * 3}px;height:${3 + s * 3}px"></i></button>`).join("")}</span>` : ""}
     ${m ? `<button type="button" class="plain" data-do="del">${icon("trash")} Delete</button>` : ""}
     ${cropping ? `<button type="button" class="plain" data-do="whole">Whole picture</button><button type="button" class="plain" data-do="cancel-crop">Cancel crop</button><button type="button" class="plain go" data-do="crop">Done</button>` : !m && ["box", "cover"].includes(tool) ? `<button type="button" class="plain" data-do="add-region">Add ${tool === "cover" ? "cover" : "box"}</button>` : ""}`}</div>${regionEditor()}`;
-  if (key) toolsEl.querySelector<HTMLElement>(key)?.focus();
+  if (key) (toolsEl.querySelector<HTMLElement>(key) ?? toolsEl.querySelector<HTMLElement>(`[data-tool="${tool}"]`))?.focus();
 }
 
 /** Numeric geometry is also the non-drag alternative for crop, boxes and manual covers. */
@@ -614,10 +622,22 @@ function changeRegion(event: Event): void {
   const selected = picked();
   const region = cropping ?? selected;
   if (!region) return;
-  const next = editRegion({ region, bounds: { x: 0, y: 0, w: current.w, h: current.h }, field, value: input.valueAsNumber });
-  if (cropping) cropping = next;
-  else if (selected) { pushUndo(); put({ ...selected, ...next }); }
-  paint();
+  let next = region;
+  for (const fieldDescription of REGION_FIELDS) {
+    const fieldInput = toolsEl.querySelector<HTMLInputElement>(`[data-geometry="${fieldDescription.key}"]`);
+    if (!fieldInput || !Number.isFinite(fieldInput.valueAsNumber)) continue;
+    next = editRegion({ region: next, bounds: { x: 0, y: 0, w: current.w, h: current.h }, field: fieldDescription.key, value: fieldInput.valueAsNumber });
+  }
+  const changed = REGION_FIELDS.some((fieldDescription): boolean => next[fieldDescription.key] !== region[fieldDescription.key]);
+  if (changed) {
+    if (cropping) cropping = next;
+    else if (selected) { pushUndo(false); put({ ...selected, ...next }); }
+    paint(false);
+  }
+  for (const fieldDescription of REGION_FIELDS) {
+    const fieldInput = toolsEl.querySelector<HTMLInputElement>(`[data-geometry="${fieldDescription.key}"]`);
+    if (fieldInput) fieldInput.value = String(next[fieldDescription.key]);
+  }
 }
 
 function addRegion(): void {
@@ -908,7 +928,7 @@ async function bootPreview() {
 
 $("#close").onclick = () => win?.close();
 $("#min").onclick = () => win?.minimize();
-window.addEventListener("resize", () => { settle(); paint(); });
+window.addEventListener("resize", (): void => { typed(); paint(); });
 wireDrop();
 wireCanvas();
 wireKeys();

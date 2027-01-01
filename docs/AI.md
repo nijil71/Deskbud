@@ -25,6 +25,12 @@ The Downloads section shows each pack's download size, received bytes and progre
 
 **Downloaded is different from tested.** Each model role shows its saved provider independently of unsaved edits. **Test model** runs a short fixed sample through the selected model; it does not read your selected text, documents or screen, and does not execute tools. Built-in and GGUF tests may load a model into memory. A cloud test sends the sample to your selected service and may incur a small charge. Tests are disabled while the AI master switch is off. Successful results show when the model answered; they are not a promise that a remote service remains reachable or a local model stays loaded. Changing providers or keys invalidates previous results, and late replies cannot mark a different provider as ready.
 
+Tests show separate results for text, image input, structured output and embeddings when applicable. Files and phone tests check a fixed red image and a tiny JSON response; text can pass while images or structured output fail. A built-in/GGUF image test may load its picture reader. A missing picture reader or insufficient memory is a failed image capability, not a successful full test. These samples check compatibility, not the quality of every answer.
+
+**A model server can be elsewhere.** The server option supports loopback servers on this PC, private-network addresses and internet addresses. The saved summary identifies the destination, and the explanation below the address updates while you edit it. A server outside this PC receives the content used by its helpers even when no API key is required. A server on this PC may itself forward requests elsewhere; check that server's settings. URLs are displayed without embedded passwords or query strings.
+
+Model changes retire incompatible cached processes and invalidate old in-flight results. Search vectors are rebuilt for the selected embedding model. Replacing a selected model file is detected from its file metadata; a selected file that is missing produces an error rather than silently using another model.
+
 | Pack | What it is | Download | Used by |
 |---|---|---|---|
 | The AI engine | [llama.cpp](https://github.com/ggml-org/llama.cpp) b13072, CPU build | 26 MB | Every helper that uses a model |

@@ -70,12 +70,6 @@ struct Store {
     embed: String,
 }
 
-/// Which search model makes the vectors now: vectors from two models can't be compared.
-#[cfg(test)]
-fn embed_sig() -> Result<String, String> {
-    Ok(super::modelstate::snapshot(Role::Embed)?.signature)
-}
-
 /// The search model the stored vectors came from.
 static STORE_SIG: Mutex<Option<String>> = Mutex::new(None);
 
@@ -526,7 +520,7 @@ fn office_text(p: &Path) -> String {
 
 // ------------------------------------------------------------------ the two models
 
-use super::aicfg::{Choice, Role};
+use super::aicfg::Role;
 use super::engine::{self, Server};
 use super::provider;
 

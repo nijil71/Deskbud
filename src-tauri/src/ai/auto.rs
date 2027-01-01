@@ -112,7 +112,12 @@ fn transact<T>(change: impl FnOnce(&mut Kept) -> Result<T, String>) -> Result<T,
 
 fn save_error(error: &str) {
     agent::log(error);
-    tell_you(error, false);
+    static LAST_NOTICE: AtomicU64 = AtomicU64::new(0);
+    const NOTICE_INTERVAL: u64 = 60;
+    let now = buddycmd::unix();
+    if LAST_NOTICE.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |last| (now.saturating_sub(last) >= NOTICE_INTERVAL).then_some(now)).is_ok() {
+        tell_you(error, false);
+    }
 }
 
 fn load() {
@@ -819,30 +824,32 @@ pub fn manage(text: &str) -> Option<String> {
         [] => Some("I have no automation like that. Say “show my automations” to see them.".into()),
         l if l.len() > 1 && !many => Some(format!("Which one? {}", l.iter().take(4).map(name).collect::<Vec<_>>().join(", "))),
         l => {
-            for a in l {
-                if delete {
-                    if let Err(error) = remove_result(a.id) { return Some(error); }
-                } else if run {
-                    fire(a, It::just("You asked for it."), true, "");
-                } else {
-                    if let Err(error) = set_on(a.id, turn_on && !turn_off) { return Some(error); }
+            if run {
+                for automation in l { fire(automation, It::just("You asked for it."), true, ""); }
+            } else if let Err(error) = transact(|kept| {
+                if delete { kept.autos.retain(|automation| !l.iter().any(|selected| selected.id == automation.id)); }
+                else {
+                    for automation in kept.autos.iter_mut().filter(|automation| l.iter().any(|selected| selected.id == automation.id)) {
+                        set_enabled(automation, turn_on && !turn_off);
+                    }
                 }
+                Ok(())
+            }) {
+                return Some(error);
             }
             let what = if l.len() == 1 { name(&l[0]) } else { format!("{} automations", l.len()) };
             Some(if delete { format!("Deleted: {what}.") } else if run { format!("Running {what}.") } else if turn_off { format!("Off: {what}.") } else { format!("On: {what}.") })
         }
     }
 }
-fn set_on(id: u64, on: bool) -> Result<(), String> {
-    with_result(id, |a| {
-        a.on = on;
-        a.fails = 0;
-        if on {
-            if let Some(d) = a.when.iter().find(|m| m.on == "time").and_then(due) {
-                a.next = buddycmd::due_at(&d);
-            }
+fn set_enabled(automation: &mut Auto, enabled: bool) {
+    automation.on = enabled;
+    automation.fails = 0;
+    if enabled {
+        if let Some(due) = automation.when.iter().find(|moment| moment.on == "time").and_then(due) {
+            automation.next = buddycmd::due_at(&due);
         }
-    }).map(|_| ())
+    }
 }
 
 // ------------------------------------------------------------------ it's time
@@ -1134,7 +1141,7 @@ fn running() {
         };
         let Some(mut j) = job else { continue };
         // switched off or deleted while it waited
-        if !j.hand && !all().iter().any(|a| a.id == j.auto.id && a.on) {
+        if !all().iter().any(|automation| automation.id == j.auto.id && (j.hand || automation.on) && automation.when == j.auto.when && automation.steps == j.auto.steps) {
             continue;
         }
         if let Some(why) = too_late_for(&j) {
@@ -1448,13 +1455,7 @@ pub fn auto_save(autos: Vec<Auto>, replaces: Option<u64>) -> Result<(), String> 
 pub fn auto_set(id: u64, on: Option<bool>, every: Option<bool>) -> Result<(), String> {
     with_result(id, |automation| {
         if let Some(enabled) = on {
-            automation.on = enabled;
-            automation.fails = 0;
-            if enabled {
-                if let Some(due) = automation.when.iter().find(|moment| moment.on == "time").and_then(due) {
-                    automation.next = buddycmd::due_at(&due);
-                }
-            }
+            set_enabled(automation, enabled);
         }
         if let Some(repeat) = every { automation.every = repeat; }
     }).map(|_| ())

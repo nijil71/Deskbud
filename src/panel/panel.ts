@@ -727,10 +727,13 @@ async function automations() {
       el("[data-try]").onclick = () => invoke("auto_try", { id: a.id }).then(() => toast("Trying it…"), (e) => toast(String(e)));
       el("[data-edit]").onclick = () => { fill(a.said); editing = a; go.textContent = "Update"; };
       askTwice(el("[data-del]"), "Delete?", async (): Promise<void> => {
+        const deleteButton = el<HTMLButtonElement>("[data-del]");
+        deleteButton.disabled = true;
         try {
           await invoke("auto_delete", { id: a.id });
           if (editing?.id === a.id) reset();
         } catch (error: unknown) { toast(String(error)); await draw(); }
+        finally { if (deleteButton.isConnected) deleteButton.disabled = false; }
       });
     });
   };

@@ -48,6 +48,7 @@ struct State {
     show_when_ready: Option<Instant>,
     /// file name of the model the running server loaded
     model: String,
+    signature: String,
     /// the exe you selected in ("ms-teams.exe"), for the rewrites history
     target_app: String,
 }
@@ -1059,11 +1060,9 @@ fn have_model() -> bool {
 /// Stop the engine (the model for writing changed: the next use starts the right one).
 pub(super) fn stop_server(app: &AppHandle) {
     let mut g = st().lock().unwrap();
-    if !g.starting {
-        if let Some(mut c) = g.server.take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
+    if let Some(mut child) = g.server.take() {
+        let _ = child.kill();
+        let _ = child.wait();
     }
     drop(g);
     emit_status(app);
@@ -1124,11 +1123,18 @@ fn ensure_server(app: AppHandle) {
 /// Start the model if it isn't up. `prewarm`: started ahead of use (prewarm.rs), not by a use; a
 /// use that has to start it is a cold start, for pre-warm's counter.
 fn start_if_needed(app: AppHandle, prewarm: bool) {
+    let snapshot = match super::modelstate::snapshot(Role::Writing) {
+        Ok(snapshot) => snapshot,
+        Err(error) => { say(&app, &error); return; }
+    };
     if remote().is_some() {
         return; // nothing to start: the model runs elsewhere
     }
     {
         let mut g = st().lock().unwrap();
+        if !g.starting && g.signature != snapshot.signature {
+            if let Some(mut child) = g.server.take() { let _ = child.kill(); let _ = child.wait(); }
+        }
         let alive = g.server.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
         if alive || g.starting {
             return;
@@ -1143,6 +1149,7 @@ fn start_if_needed(app: AppHandle, prewarm: bool) {
             }
         };
         g.starting = true;
+        g.signature = snapshot.signature.clone();
         g.model = model.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if prewarm {
             g.last_used = Some(Instant::now()); // the idle stop counts from here
@@ -1152,13 +1159,14 @@ fn start_if_needed(app: AppHandle, prewarm: bool) {
             super::prewarm::cold_start(&app);
         }
         emit_status(&app);
-        start_server(app, model);
+        start_server(app, model, snapshot);
     }
 }
 
-fn start_server(app: AppHandle, model: PathBuf) {
+fn start_server(app: AppHandle, model: PathBuf, snapshot: super::modelstate::Snapshot) {
     std::thread::spawn(move || {
-        let done = |g: &mut State| g.starting = false;
+        let done = |state: &mut State| { if state.signature == snapshot.signature { state.starting = false; } };
+        if snapshot.current().is_err() { done(&mut st().lock().unwrap()); return; }
         let exe = llm_dir().join("bin").join("llama-server.exe");
         if !exe.exists() {
             done(&mut st().lock().unwrap());
@@ -1177,7 +1185,7 @@ fn start_server(app: AppHandle, model: PathBuf) {
         .collect();
         args.extend(engine::CPU_FLAGS.iter().map(|s| s.to_string()));
         let child = engine::spawn(&engine::Launch { port: PORT, args: &args, background: true });
-        let child = match child {
+        let mut child = match child {
             Ok(c) => c,
             Err(e) => {
                 done(&mut st().lock().unwrap());
@@ -1187,17 +1195,33 @@ fn start_server(app: AppHandle, model: PathBuf) {
             }
         };
         eprintln!("text model: {}", model.file_name().unwrap_or_default().to_string_lossy());
-        {
-            let mut g = st().lock().unwrap();
-            g.server = Some(child);
-            g.model = model.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if snapshot.current().is_err() {
+            let _ = child.kill(); let _ = child.wait();
+            done(&mut st().lock().unwrap());
+            return;
+        }
+        let mut pending_child = Some(child);
+        if super::modelstate::with_current(&[&snapshot], || {
+            let mut state = st().lock().unwrap();
+            state.server = pending_child.take();
+            state.model = model.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        }).is_err() {
+            if let Some(mut child) = pending_child { let _ = child.kill(); let _ = child.wait(); }
+            done(&mut st().lock().unwrap());
+            return;
         }
         let t0 = Instant::now();
         while !engine::healthy(PORT) && t0.elapsed() < Duration::from_secs(90) {
+            if snapshot.current().is_err() {
+                stop_server(&app);
+                done(&mut st().lock().unwrap());
+                return;
+            }
             std::thread::sleep(Duration::from_millis(250));
         }
         // warm-up: one token
         let _ = engine::http(PORT, "POST", "/completion", r#"{"prompt":"Hi","n_predict":1,"cache_prompt":false}"#, Duration::from_secs(60));
+        if snapshot.current().is_err() { stop_server(&app); done(&mut st().lock().unwrap()); return; }
         done(&mut st().lock().unwrap());
         let _ = app.emit_to(LABEL, "fx:warm", true);
         emit_status(&app);
@@ -1275,6 +1299,9 @@ pub(super) fn chat_json(app: &AppHandle, body: &Value) -> Result<Value, String> 
     if !wait_text_model(app, true) {
         return Err("the model didn't start".into());
     }
+    if st().lock().unwrap().signature != snapshot.signature {
+        return Err("The writing model changed while loading. Try again to load the selected model.".into());
+    }
     let r = engine::http(PORT, "POST", "/v1/chat/completions", &body.to_string(), Duration::from_secs(120));
     snapshot.current()?;
     keep_warm();
@@ -1289,7 +1316,7 @@ pub(super) fn chat_json(app: &AppHandle, body: &Value) -> Result<Value, String> 
 /// Start the biggest model that fits (or swap the running one for it), without waiting: agent.rs
 /// calls it as a voice note comes in, so the model loads while whisper listens.
 pub(super) fn start_biggest(app: &AppHandle) -> Result<(), String> {
-    super::modelstate::selected_file(Role::Writing)?;
+    let snapshot = super::modelstate::snapshot(Role::Writing)?;
     if !llm_dir().join("bin").join("llama-server.exe").exists() || model_path().is_none() {
         return Err("the text model isn't installed (Right-click me → Writing help)".into());
     }
@@ -1307,16 +1334,17 @@ pub(super) fn start_biggest(app: &AppHandle) -> Result<(), String> {
                 return Err(format!("the PC is low on memory ({:.1} GB free)", free as f64 / 1024.0));
             };
             let best_name = best.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            if !alive || g.model != best_name {
+            if !alive || g.model != best_name || g.signature != snapshot.signature {
                 if let Some(mut c) = g.server.take() {
                     let _ = c.kill();
                     let _ = c.wait();
                 }
                 g.starting = true;
+                g.signature = snapshot.signature.clone();
                 g.model = best_name;
                 drop(g);
                 emit_status(app);
-                start_server(app.clone(), best);
+                start_server(app.clone(), best, snapshot);
             }
         }
     }
