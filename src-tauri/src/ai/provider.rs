@@ -31,6 +31,8 @@ pub struct Remote {
     pub vision: bool,
     /// text sent here leaves the PC
     pub cloud: bool,
+    /// Cloud API choices require a key; an intentionally remote model server may not.
+    pub requires_key: bool,
 }
 
 /// Where this role runs, if not on the built-in engine (None: Default or a .gguf file).
@@ -38,11 +40,11 @@ pub fn remote(role: Role) -> Option<Remote> {
     match aicfg::get().models.get(role).clone() {
         Choice::Default | Choice::File { .. } => None,
         // no key: the saved one belongs to the cloud service, not to whatever runs at this address
-        Choice::Local { url, model, vision } => Some(Remote { api: Api::OpenAi, url: trim_url(&url), model, key: None, vision, cloud: false }),
+        Choice::Local { url, model, vision } => Some(Remote { api: Api::OpenAi, cloud: !on_this_pc(&url), url: trim_url(&url), model, key: None, vision, requires_key: false }),
         Choice::Cloud { provider, url, model, vision } => {
             let api = if provider == "anthropic" { Api::Anthropic } else { Api::OpenAi };
             let url = if url.trim().is_empty() && api == Api::Anthropic { "https://api.anthropic.com".into() } else { trim_url(&url) };
-            Some(Remote { api, url, model, key: super::keys::get(role.name()), vision, cloud: true })
+            Some(Remote { api, url, model, key: super::keys::get(role.name()), vision, cloud: true, requires_key: true })
         }
     }
 }
@@ -50,9 +52,17 @@ pub fn remote(role: Role) -> Option<Remote> {
 /// The .gguf you picked for this role, run by the built-in engine.
 pub fn model_file(role: Role) -> Option<std::path::PathBuf> {
     match aicfg::get().models.get(role) {
-        Choice::File { path } if !path.trim().is_empty() => Some(std::path::PathBuf::from(path.trim())),
+        Choice::File { path } => Some(std::path::PathBuf::from(path.trim())),
         _ => None,
     }
+}
+
+/// Only loopback addresses are described as being on this PC. DNS names are never guessed local.
+pub(super) fn on_this_pc(address: &str) -> bool {
+    let Ok(url) = tauri::Url::parse(address) else { return false };
+    if !["http", "https"].contains(&url.scheme()) { return false; }
+    let Some(host) = url.host_str() else { return false };
+    host.eq_ignore_ascii_case("localhost") || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|address| address.is_loopback())
 }
 
 fn trim_url(u: &str) -> String {
@@ -249,7 +259,7 @@ fn why(code: u16, body: &str) -> String {
 }
 
 fn need_key(r: &Remote) -> Result<(), String> {
-    if r.cloud && r.key.as_deref().unwrap_or("").is_empty() {
+    if r.requires_key && r.key.as_deref().unwrap_or("").is_empty() {
         return Err("no API key saved for this model (Settings → AI)".into());
     }
     Ok(())
@@ -408,29 +418,54 @@ pub(super) fn checked_test_embedding(vectors: &[Vec<f32>]) -> Result<usize, Stri
     Ok(vector.len())
 }
 
-/// Ask the selected provider for a fixed sample, without accessing the user's content.
+pub(super) fn image_test_body() -> Value {
+    json!({ "messages": [{ "role": "user", "content": [
+        { "type": "image_url", "image_url": { "url": format!("data:image/png;base64,{RED_PNG}") } },
+        { "type": "text", "text": "What colour is this square? Reply with one word." },
+    ] }], "max_tokens": 16, "temperature": 0 })
+}
+
+pub(super) fn structured_test_body() -> Value {
+    json!({ "messages": [{ "role": "user", "content": "Return the JSON object with ready set to true." }],
+        "max_tokens": 32, "temperature": 0,
+        "response_format": { "type": "json_schema", "json_schema": { "name": "readiness", "strict": true,
+            "schema": { "type": "object", "properties": { "ready": { "type": "boolean", "const": true } }, "required": ["ready"], "additionalProperties": false } } } })
+}
+
+pub(super) fn image_test_passed(response: &Value) -> bool {
+    response["choices"][0]["message"]["content"].as_str().is_some_and(|answer| answer.trim().trim_matches(|character: char| !character.is_alphabetic()).eq_ignore_ascii_case("red"))
+}
+
+pub(super) fn structured_test_passed(response: &Value) -> bool {
+    response["choices"][0]["message"]["content"].as_str().and_then(|answer| serde_json::from_str::<Value>(answer).ok())
+        .is_some_and(|answer| answer.as_object().is_some_and(|object| object.len() == 1 && object.get("ready") == Some(&Value::Bool(true))))
+}
+
+/// Fixed samples only. A text response cannot certify vision or structured-output support.
 pub fn test(role: Role) -> Result<Value, String> {
-    let r = remote(role).ok_or("this role runs on Deskbud's own model")?;
-    let t0 = Instant::now();
+    let snapshot = super::modelstate::snapshot(role)?;
+    let remote = remote(role).ok_or("this role runs on Deskbud's own model")?;
+    let started = Instant::now();
     if role == Role::Embed {
-        let v = embed(&r, &["hello".into()], Duration::from_secs(60))?;
-        return Ok(json!({ "ok": true, "ms": t0.elapsed().as_millis() as u64, "dims": checked_test_embedding(&v)?, "cloud": r.cloud }));
+        let vectors = embed(&remote, &["hello".into()], Duration::from_secs(60))?;
+        let dimensions = checked_test_embedding(&vectors)?;
+        snapshot.current()?;
+        return Ok(json!({ "ok": true, "ms": started.elapsed().as_millis() as u64, "dims": dimensions, "cloud": remote.cloud, "capabilities": { "embeddings": true } }));
     }
     let body = json!({ "messages": [{ "role": "user", "content": "Reply with the single word: ready" }], "max_tokens": 16, "temperature": 0 });
-    let a = chat(&r, &body, Duration::from_secs(90))?;
-    let text = a["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();
-    let ms = t0.elapsed().as_millis() as u64;
-    // can it see? a red square: does it say red
-    let sees = if r.vision {
-        let pic = json!({ "messages": [{ "role": "user", "content": [
-            { "type": "image_url", "image_url": { "url": format!("data:image/png;base64,{RED_PNG}") } },
-            { "type": "text", "text": "What colour is this square? One word." },
-        ] }], "max_tokens": 16, "temperature": 0 });
-        chat(&r, &pic, Duration::from_secs(90)).ok().and_then(|a| a["choices"][0]["message"]["content"].as_str().map(|s| s.to_lowercase().contains("red")))
-    } else {
-        None
-    };
-    Ok(json!({ "ok": !text.is_empty(), "ms": ms, "text": text.chars().take(40).collect::<String>(), "sees": sees, "cloud": r.cloud }))
+    let response = chat(&remote, &body, Duration::from_secs(90))?;
+    let text = response["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();
+    let mut capabilities = json!({ "text": !text.is_empty() });
+    if remote.vision {
+        snapshot.current()?;
+        capabilities["images"] = json!(chat(&remote, &image_test_body(), Duration::from_secs(90)).is_ok_and(|response| image_test_passed(&response)));
+    }
+    if role == Role::Brain {
+        snapshot.current()?;
+        capabilities["structured"] = json!(chat(&remote, &structured_test_body(), Duration::from_secs(90)).is_ok_and(|response| structured_test_passed(&response)));
+    }
+    snapshot.current()?;
+    Ok(json!({ "ok": !text.is_empty(), "ms": started.elapsed().as_millis() as u64, "capabilities": capabilities, "cloud": remote.cloud }))
 }
 
 /// A 16×16 red PNG.
@@ -440,8 +475,31 @@ const RED_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAF0lEQVR4n
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_loopback_model_endpoints_are_on_this_pc() {
+        for endpoint in ["http://localhost:11434/v1", "http://127.0.0.2/v1", "http://[::1]:1234/v1"] {
+            assert!(on_this_pc(endpoint), "{endpoint}");
+        }
+        for endpoint in ["http://192.168.1.2/v1", "https://models.example.com/v1", "https://localhost.example.com/v1", "file:///model", "bad address"] {
+            assert!(!on_this_pc(endpoint), "{endpoint}");
+        }
+        let server = Remote { requires_key: false, key: None, ..remote(Api::OpenAi, "https://models.example.com/v1", false) };
+        assert!(server.cloud && need_key(&server).is_ok());
+        assert!(need_key(&Remote { requires_key: true, ..server }).is_err());
+    }
+
+    #[test]
+    fn capability_tests_check_the_requested_result_not_just_any_answer() {
+        let answer = |text: &str| json!({ "choices": [{ "message": { "content": text } }] });
+        assert!(image_test_passed(&answer("Red.")));
+        assert!(!image_test_passed(&answer("not red")));
+        assert!(!image_test_passed(&answer("blue")));
+        assert!(structured_test_passed(&answer(r#"{"ready":true}"#)));
+        for text in ["ready", r#"{"ready":false}"#, r#"{"ready":true,"extra":1}"#] { assert!(!structured_test_passed(&answer(text))); }
+    }
+
     fn remote(api: Api, url: &str, vision: bool) -> Remote {
-        Remote { api, url: url.into(), model: "m".into(), key: Some("k".into()), vision, cloud: true }
+        Remote { api, url: url.into(), model: "m".into(), key: Some("k".into()), vision, cloud: true, requires_key: true }
     }
 
     #[test]
@@ -536,7 +594,7 @@ mod live {
     #[ignore]
     fn talks_to_a_real_server() {
         let url = std::env::var("PROVIDER_URL").expect("PROVIDER_URL");
-        let r = Remote { api: Api::OpenAi, url, model: std::env::var("PROVIDER_MODEL").unwrap_or("m".into()), key: None, vision: false, cloud: false };
+        let r = Remote { api: Api::OpenAi, url, model: std::env::var("PROVIDER_MODEL").unwrap_or("m".into()), key: None, vision: false, cloud: false, requires_key: false };
         // the same request text actions and the agent send (llama-only fields included)
         let body = json!({ "messages": [{ "role": "system", "content": "Reply with only the result." }, { "role": "user", "content": "<selected_text>\nteh cat sat\n</selected_text>\n\nTask: Fix the spelling." }],
             "max_tokens": 30, "temperature": 0, "id_slot": 1, "cache_prompt": true, "chat_template_kwargs": { "enable_thinking": false }, "logprobs": true });

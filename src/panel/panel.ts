@@ -664,12 +664,15 @@ async function automations() {
     $$("[data-every]").forEach((b) => (b.onclick = () => { const [i, e] = b.dataset.every!.split(":"); cards[+i].auto.every = e === "1"; drawDraft(say); }));
     if (!cards.length) return;
     $("#aun").onclick = () => { reset(); box.focus(); };
-    $("#auy").onclick = async () => {
+    $("#auy").onclick = async (): Promise<void> => {
+      const saveButton = $<HTMLButtonElement>("#auy");
+      saveButton.disabled = true;
       try {
         await invoke("auto_save", { autos: cards.map((c) => c.auto), replaces: editing?.id ?? null });
         toast(editing ? "Saved" : cards.length > 1 ? "They're on" : "It's on");
         reset();
-      } catch (e) { drawDraft(String(e)); }
+      } catch (error: unknown) { drawDraft(String(error)); }
+      finally { if (saveButton.isConnected) saveButton.disabled = false; }
     };
   };
 
@@ -714,12 +717,20 @@ async function automations() {
     $$("#aul li").forEach((li) => {
       const a = r.autos.find((x) => x.id === +li.dataset.id!)!;
       const el = <T extends HTMLElement>(s: string) => li.querySelector(s) as T;
-      el<HTMLInputElement>("[data-on]").onchange = (e) => void invoke("auto_set", { id: a.id, on: (e.target as HTMLInputElement).checked });
+      el<HTMLInputElement>("[data-on]").onchange = async (event: Event): Promise<void> => {
+        const toggle = event.target as HTMLInputElement;
+        toggle.disabled = true;
+        try { await invoke("auto_set", { id: a.id, on: toggle.checked }); }
+        catch (error: unknown) { toggle.checked = a.on; toast(String(error)); }
+        finally { toggle.disabled = false; }
+      };
       el("[data-try]").onclick = () => invoke("auto_try", { id: a.id }).then(() => toast("Trying it…"), (e) => toast(String(e)));
       el("[data-edit]").onclick = () => { fill(a.said); editing = a; go.textContent = "Update"; };
-      askTwice(el("[data-del]"), "Delete?", () => {
-        void invoke("auto_delete", { id: a.id });
-        if (editing?.id === a.id) reset();
+      askTwice(el("[data-del]"), "Delete?", async (): Promise<void> => {
+        try {
+          await invoke("auto_delete", { id: a.id });
+          if (editing?.id === a.id) reset();
+        } catch (error: unknown) { toast(String(error)); await draw(); }
       });
     });
   };

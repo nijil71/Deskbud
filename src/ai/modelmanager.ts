@@ -15,6 +15,39 @@ const ROLE_FEATURES: Record<Role, FeatureId[]> = {
   brain: ["tidy", "find", "phone"],
   embed: ["find"],
 };
+const IPV4_PATTERN = /^\d+\.\d+\.\d+\.\d+$/;
+const IPV6_BRACKETS_PATTERN = /^\[|\]$/g;
+const ROLE_CONTENT: Record<Role, string> = {
+  writing: "the text you select or fix", brain: "file contents, pictures and phone messages used by these helpers", embed: "pieces of file text used for search",
+};
+const CAPABILITY_NAMES: Record<ModelCapability, string> = { text: "Text", images: "Images", embeddings: "Embeddings", structured: "Structured output" };
+export type ModelCapability = "text" | "images" | "embeddings" | "structured";
+export type ModelCapabilities = Partial<Record<ModelCapability, boolean>>;
+export type EndpointLocation = "thisPc" | "network" | "external" | "invalid";
+
+export function endpointLocation(address: string): EndpointLocation {
+  let url: URL;
+  try { url = new URL(address); } catch { return "invalid"; }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "invalid";
+  const hostname = url.hostname.toLowerCase().replace(IPV6_BRACKETS_PATTERN, "");
+  if (hostname === "localhost" || hostname === "::1") return "thisPc";
+  if (IPV4_PATTERN.test(hostname)) {
+    const [first, second] = hostname.split(".").map(Number);
+    if (first === 127) return "thisPc";
+    if (first === 10 || first === 192 && second === 168 || first === 172 && second >= 16 && second <= 31 || first === 169 && second === 254) return "network";
+  }
+  if (hostname.endsWith(".local") || hostname.startsWith("fe80:") || hostname.startsWith("fc") && hostname.includes(":") || hostname.startsWith("fd") && hostname.includes(":")) return "network";
+  return "external";
+}
+
+export function providerDisclosure(choice: Choice, role: Role): string {
+  if (choice.kind !== "local" && choice.kind !== "cloud") return "";
+  const location = endpointLocation(choice.url);
+  if (location === "invalid") return "Enter a valid http:// or https:// model address.";
+  const host = new URL(choice.url).host;
+  const destination = location === "thisPc" ? `the server at ${host} on this PC` : location === "network" ? `${host} on your network, outside this PC` : `${host}, outside this PC`;
+  return `Deskbud sends ${ROLE_CONTENT[role]} to ${destination}. Your server or service may forward or retain requests; its own settings determine that.${choice.kind === "cloud" ? " Your API key is kept encrypted on this PC." : ""}`;
+}
 
 export interface ModelTestReply {
   role: Role;
@@ -22,15 +55,18 @@ export interface ModelTestReply {
   ok: boolean;
   ms?: number;
   error?: string;
+  capabilities?: ModelCapabilities;
+  sees?: boolean | null;
 }
 
 export interface ModelCheck {
   requestId: string;
   fingerprint: string;
-  state: "testing" | "passed" | "failed";
+  state: "testing" | "passed" | "partial" | "failed";
   at: number;
   ms?: number;
   error?: string;
+  capabilities?: ModelCapabilities;
 }
 
 export function modelFingerprint(config: AiCfg, role: Role): string {
@@ -42,7 +78,9 @@ export function providerLabel(choice: Choice, role: Role): string {
   if (choice.kind === "file") return `${choice.path.split(PATH_SEPARATOR).pop() ?? choice.path} · file on this PC`;
   let host = "invalid address";
   try { host = new URL(choice.url).host; } catch { /* The editable address may be incomplete. */ }
-  return `${choice.model || "No model selected"} · ${choice.kind === "cloud" ? "cloud API" : "model server"} · ${host}`;
+  const location = endpointLocation(choice.url);
+  const destination = location === "thisPc" ? " · on this PC" : location === "network" ? " · private network, outside this PC" : location === "external" ? " · outside this PC" : "";
+  return `${choice.model || "No model selected"} · ${choice.kind === "cloud" ? "cloud API" : "model server"} · ${host}${destination}`;
 }
 
 /** Files being present is not evidence that a model can load or answer. */
@@ -53,7 +91,8 @@ export function readinessLabel(options: { config: AiCfg; role: Role; downloads: 
     if (check.state === "testing") return "Testing with a short sample… This may load the model.";
     if (check.state === "failed") return `Test failed: ${check.error ?? "The model did not answer"}`;
     const checkedAt = new Date(check.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    return `Answered a test at ${checkedAt}${check.ms !== undefined ? ` · ${(check.ms / 1000).toFixed(1)} s` : ""}. Models may unload when idle.`;
+    const capabilities = (Object.entries(check.capabilities ?? {}) as [ModelCapability, boolean][]).map(([name, passed]: [ModelCapability, boolean]): string => `${CAPABILITY_NAMES[name]}: ${passed ? "passed" : "failed"}`).join(" · ");
+    return `Answered a test at ${checkedAt}${check.ms !== undefined ? ` · ${(check.ms / 1000).toFixed(1)} s` : ""}.${capabilities ? ` ${capabilities}.` : ""} Models may unload when idle.`;
   }
   const choice = config.models[role];
   if (choice.kind === "cloud") return config.keys[role] ? "Configured; not tested. Test sends a short sample to this provider." : "API key required.";
@@ -75,7 +114,9 @@ export function readinessLabel(options: { config: AiCfg; role: Role; downloads: 
 export function acceptModelTest(options: { config: AiCfg; check?: ModelCheck; reply: ModelTestReply; now: number }): ModelCheck | null {
   const { config, check, reply, now } = options;
   if (!check || check.requestId !== reply.requestId || check.fingerprint !== modelFingerprint(config, reply.role)) return null;
-  return { ...check, state: reply.ok ? "passed" : "failed", at: now, ms: reply.ms, error: reply.error };
+  const capabilities: ModelCapabilities = { ...reply.capabilities, ...(typeof reply.sees === "boolean" ? { images: reply.sees } : {}) };
+  const partial = Object.values(capabilities).some((passed: boolean): boolean => !passed);
+  return { ...check, state: reply.ok ? partial ? "partial" : "passed" : "failed", at: now, ms: reply.ms, error: reply.error, capabilities };
 }
 
 export function downloadPercent(pack: Pick<PackSt, "done" | "size">): number {

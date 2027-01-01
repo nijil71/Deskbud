@@ -1041,7 +1041,7 @@ fn llm_dir() -> PathBuf {
 fn models() -> Vec<(PathBuf, u64)> {
     if let Some(p) = provider::model_file(Role::Writing) {
         let mb = p.metadata().map(|m| m.len() >> 20).unwrap_or(0);
-        return if p.exists() { vec![(p, mb)] } else { Vec::new() };
+        return if p.is_file() { vec![(p, mb)] } else { Vec::new() };
     }
     engine::text_models()
 }
@@ -1265,14 +1265,18 @@ pub(super) fn keep_warm() {
 /// One chat answer from the text model (agent.rs): starts it if needed, waits for it, and counts
 /// as a use, so the idle stop waits. `body` is an OpenAI-style /v1/chat/completions request.
 pub(super) fn chat_json(app: &AppHandle, body: &Value) -> Result<Value, String> {
+    let snapshot = super::modelstate::snapshot(Role::Writing)?;
     if let Some(r) = remote() {
-        return provider::chat(&r, body, Duration::from_secs(120));
+        let answer = provider::chat(&r, body, Duration::from_secs(120))?;
+        snapshot.current()?;
+        return Ok(answer);
     }
     start_biggest(app)?;
     if !wait_text_model(app, true) {
         return Err("the model didn't start".into());
     }
     let r = engine::http(PORT, "POST", "/v1/chat/completions", &body.to_string(), Duration::from_secs(120));
+    snapshot.current()?;
     keep_warm();
     let (code, resp) = r.ok_or("the model didn't answer")?;
     let b = resp.split_once("\r\n\r\n").map(|x| x.1).unwrap_or("");
@@ -1285,6 +1289,7 @@ pub(super) fn chat_json(app: &AppHandle, body: &Value) -> Result<Value, String> 
 /// Start the biggest model that fits (or swap the running one for it), without waiting: agent.rs
 /// calls it as a voice note comes in, so the model loads while whisper listens.
 pub(super) fn start_biggest(app: &AppHandle) -> Result<(), String> {
+    super::modelstate::selected_file(Role::Writing)?;
     if !llm_dir().join("bin").join("llama-server.exe").exists() || model_path().is_none() {
         return Err("the text model isn't installed (Right-click me → Writing help)".into());
     }

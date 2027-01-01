@@ -1638,6 +1638,7 @@ pub(super) mod brain {
         cached: [bool; 4],
         /// it can see (started with its picture reader)
         sees: bool,
+        signature: String,
     }
 
     /// Read: something is being asked. Write: it's starting again with its picture reader, which
@@ -1709,8 +1710,10 @@ pub(super) mod brain {
     /// (for trying other models); else Deskbud Mind.
     pub fn candidates() -> Vec<(PathBuf, u64)> {
         let need = |p: &PathBuf| if p.metadata().is_ok_and(|m| m.len() > 4 << 30) { MIN_FREE_HUGE_MB } else { MIN_FREE_MB };
-        if let Some(p) = provider::model_file(Role::Brain).filter(|p| p.exists()) {
-            return vec![(p.clone(), need(&p))];
+        match super::super::modelstate::selected_file(Role::Brain) {
+            Ok(Some(path)) => return vec![(path.clone(), need(&path))],
+            Err(_) => return Vec::new(),
+            Ok(None) => {}
         }
         let llm = engine::llm_dir();
         let mut all = ggufs(llm.join("agent-models"));
@@ -1759,9 +1762,16 @@ pub(super) mod brain {
     }
     /// `eyes`: with its picture reader, started again for it if need be and there's room.
     fn ensure_with(eyes: bool) -> Result<PathBuf, String> {
+        let snapshot = super::super::modelstate::snapshot(Role::Brain)?;
         let model = {
             let mut g = st().lock().unwrap();
             g.last = Some(Instant::now());
+            if g.signature != snapshot.signature {
+                if let Some(mut child) = g.child.take() { let _ = child.kill(); let _ = child.wait(); }
+                g.cached = [false; 4];
+                g.sees = false;
+                g.signature = snapshot.signature.clone();
+            }
             let alive = g.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
             // stopping it gives its own memory back; the picture reader needs ~700 MB more
             let proj = if alive && eyes && !g.sees && engine::free_ram_mb() >= 1000 { g.model.as_deref().and_then(mmproj) } else { None };
@@ -1929,10 +1939,13 @@ pub(super) mod brain {
 
     /// On one slot: 0 the router, 1 the doer, 2 looking and writing, 3 asked aloud (see spawn).
     pub fn chat_slot(body: &str, slot: usize) -> Result<Value, String> {
+        let snapshot = super::super::modelstate::snapshot(Role::Brain)?;
         // a model elsewhere: no slots to keep, the same request otherwise
         if let Some(r) = provider::remote(Role::Brain) {
             let v: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
-            return provider::chat(&r, &v, Duration::from_secs(240));
+            let answer = provider::chat(&r, &v, Duration::from_secs(240))?;
+            snapshot.current()?;
+            return Ok(answer);
         }
         let _asking = ASKING.read().unwrap_or_else(|e| e.into_inner());
         let model = ensure()?;
@@ -1948,7 +1961,9 @@ pub(super) mod brain {
             Some(rest) => format!("{{\"id_slot\":{},{rest}", at(slot)),
             None => body.to_string(),
         };
+        snapshot.current()?;
         let r = http("POST", "/v1/chat/completions", &body, Duration::from_secs(240));
+        snapshot.current()?;
         if slot != SHARED {
             let mut g = st().lock().unwrap();
             g.last = Some(Instant::now());

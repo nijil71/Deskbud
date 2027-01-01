@@ -5,7 +5,7 @@
 //  • the downloads: progress, Cancel, Retry, Remove
 // The settings live in ai.json (aicfg.rs); downloads in models.rs.
 import "./models.css";
-import { acceptModelTest, downloadLabel, downloadPercent, modelFingerprint, providerLabel, readinessLabel, type ModelCheck, type ModelTestReply } from "./modelmanager.ts";
+import { acceptModelTest, downloadLabel, downloadPercent, modelFingerprint, providerDisclosure, providerLabel, readinessLabel, type ModelCheck, type ModelTestReply } from "./modelmanager.ts";
 import { withKeys } from "../shared/hotkeys";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen, type Event as TauriEvent } from "@tauri-apps/api/event";
@@ -93,7 +93,7 @@ export const group = {
     </section>
     <section class="card folds">
       ${H.fold("aiModels", "Models", "His own, or one of yours", `
-      <p class="muted">Deskbud's own models run on this PC. You can use your own instead: a .gguf file, a model server such as Ollama or LM Studio, or a cloud API with your key.</p>
+      <p class="muted">Deskbud's own models run on this PC. You can use your own instead: a .gguf file, a model server on this PC or another device, such as Ollama or LM Studio, or a cloud API with your key.</p>
       <p class="muted">The active selection below is the saved provider, not unsaved edits. Test sends a short fixed sample, may load a local model, and may incur a small charge with a cloud API. A downloaded file is not a successful test.</p>
       <div id="aiRoles"></div>`, false)}
       ${H.fold("aiToolCard", "Tools", "GitHub, Notion, a database and more", `
@@ -198,7 +198,7 @@ export const group = {
         const status = roles.querySelector<HTMLElement>(`[data-role="${role.id}"] [data-model-readiness]`);
         if (status) {
           status.textContent = readinessLabel({ config: cfg, role: role.id, downloads: dl, check: modelChecks[role.id] });
-          status.classList.toggle("ai-error", modelChecks[role.id]?.state === "failed");
+          status.classList.toggle("ai-error", modelChecks[role.id]?.state === "failed" || modelChecks[role.id]?.state === "partial");
         }
         const testButton = roles.querySelector<HTMLButtonElement>(`[data-role="${role.id}"] [data-act="test"]`);
         if (testButton) {
@@ -216,7 +216,7 @@ export const group = {
 
     const roleHtml = (r: RoleDescription) => {
       const c = choiceOf(r.id);
-      const kinds: [Choice["kind"], string][] = [["default", "Deskbud's model"], ["file", "A .gguf file"], ["local", "A model server on this PC"], ["cloud", "A cloud API"]];
+      const kinds: [Choice["kind"], string][] = [["default", "Deskbud's model"], ["file", "A .gguf file"], ["local", "A model server (this PC or elsewhere)"], ["cloud", "A cloud API"]];
       let f = "";
       if (c.kind === "default") f = `<p class="muted">${DEFAULT_MODEL[r.id]}, on this PC.</p>`;
       else if (c.kind === "file") f = `<label>The model file (.gguf)<input data-k="path" placeholder="C:\\models\\my-model.gguf" value="${H.esc(c.path ?? "")}"></label>
@@ -227,18 +227,18 @@ export const group = {
         ${r.id === "embed" ? "" : `<label class="ck"><input type="checkbox" data-k="vision" ${c.vision ? "checked" : ""}> It can look at pictures</label>`}`;
       else {
         const anth = c.provider === "anthropic";
-        const host = (() => { try { return anth ? "Anthropic" : new URL(c.url || "https://api.openai.com/v1").host; } catch { return "that service"; } })();
         f = `<label>Service<select data-k="provider"><option value="openai" ${anth ? "" : "selected"}>OpenAI, or any OpenAI-compatible API</option>${r.id === "embed" ? "" : `<option value="anthropic" ${anth ? "selected" : ""}>Anthropic (Claude)</option>`}</select></label>
           ${anth ? "" : `<label>Address (ends in /v1)<input data-k="url" placeholder="https://api.openai.com/v1" value="${H.esc(c.url ?? "")}"></label>`}
           <label>Model name<input data-k="model" placeholder="${anth ? "claude-opus-5-5" : r.id === "embed" ? "text-embedding-3-small" : "e.g. gpt-5-mini"}" value="${H.esc(c.model ?? "")}"></label>
           <label>Your API key<input type="password" data-k="key" autocomplete="off" placeholder="${cfg?.keys[r.id] ? "Saved (type a new one to change it)" : "Paste your key"}" value="${H.esc(c.key ?? "")}"></label>
           ${r.id === "embed" ? "" : `<label class="ck"><input type="checkbox" data-k="vision" ${c.vision ? "checked" : ""}> It can look at pictures</label>`}
-          <p class="muted warn">What this work reads goes to ${H.esc(host)}: ${r.id === "writing" ? "the text you select or fix" : r.id === "brain" ? "the contents of files it sorts or reads, pictures, and your phone messages" : "pieces of your files' text, to search them"}. The key is kept encrypted on this PC.</p>`;
+          `;
       }
       return `<div class="ai-role" data-role="${r.id}">
         ${H.row(`<b>${r.title}</b>`, `<small>${r.text}</small>`, `<select data-k="kind" aria-label="${r.title}: model">${kinds.map(([k, l]) => `<option value="${k}" ${c.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
         <p class="ai-model-summary"><strong data-model-summary></strong><small data-model-readiness role="status" aria-live="polite"></small></p>
         <div class="ai-f">${f}
+          <p class="muted warn" data-provider-notice ${c.kind === "local" || c.kind === "cloud" ? "" : "hidden"}>${H.esc(providerDisclosure(c, r.id))}</p>
           <div class="row"><button class="btn primary" data-act="save" hidden>Save</button><button class="btn" data-act="test">Test</button><span class="ai-out" data-out></span></div>
         </div>
       </div>`;
@@ -255,7 +255,11 @@ export const group = {
     const wireRole = (r: RoleDescription) => {
       const el = roles.querySelector<HTMLElement>(`[data-role="${r.id}"]`)!;
       const saveBtn = el.querySelector<HTMLButtonElement>('[data-act="save"]')!;
-      const dirty = () => { saveBtn.hidden = false; };
+      const dirty = (): void => {
+        saveBtn.hidden = false;
+        const notice = el.querySelector<HTMLElement>("[data-provider-notice]");
+        if (notice) notice.textContent = providerDisclosure(read(), r.id);
+      };
       const read = (): Choice & { key?: string } => {
         const v = (k: string) => el.querySelector<HTMLInputElement>(`[data-k="${k}"]`);
         const kind = (v("kind") as unknown as HTMLSelectElement).value as Choice["kind"];
@@ -309,7 +313,7 @@ export const group = {
     const save = async (r: RoleDescription, c: Choice & { key?: string }) => {
       const { key, ...choice } = c;
       if (choice.kind === "file" && !choice.path.toLowerCase().endsWith(".gguf")) return out(r.id, "Pick a .gguf file", "bad");
-      if ((choice.kind === "local" || choice.kind === "cloud") && !/^https?:\/\//.test(choice.url)) return out(r.id, "The address starts with http:// or https://", "bad");
+      if ((choice.kind === "local" || choice.kind === "cloud") && providerDisclosure(choice, r.id).startsWith("Enter a valid")) return out(r.id, "Enter a valid http:// or https:// model address.", "bad");
       if ((choice.kind === "local" || choice.kind === "cloud") && !choice.model) return out(r.id, "Type the model's name", "bad");
       if (choice.kind === "cloud" && !key && !cfg?.keys[r.id]) return out(r.id, "Paste your API key", "bad");
       if (key) await emit("ai:key", { role: r.id, key });

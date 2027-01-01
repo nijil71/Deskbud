@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { acceptModelTest, downloadLabel, downloadPercent, modelFingerprint, providerLabel, readinessLabel, type ModelCheck } from "../src/ai/modelmanager.ts";
+import { acceptModelTest, downloadLabel, downloadPercent, modelFingerprint, endpointLocation, providerDisclosure, providerLabel, readinessLabel, type ModelCheck } from "../src/ai/modelmanager.ts";
 import type { AiCfg, Choice } from "../src/ai/aicfg.ts";
 import type { DlState, PackSt } from "../src/ai/aiplan.ts";
 
@@ -24,7 +24,7 @@ function checkFor(config: AiCfg): ModelCheck {
 
 test("provider summaries identify the saved model without exposing URL credentials or query strings", (): void => {
   const cloud: Choice = { kind: "cloud", provider: "openai", url: "https://user:secret@example.com/v1?token=private", model: "model-one" };
-  assert.equal(providerLabel(cloud, "writing"), "model-one · cloud API · example.com");
+  assert.equal(providerLabel(cloud, "writing"), "model-one · cloud API · example.com · outside this PC");
   assert.equal(providerLabel({ kind: "file", path: "C:\\models\\my-model.gguf" }, "writing"), "my-model.gguf · file on this PC");
   assert.equal(providerLabel({ kind: "local", url: "not a URL", model: "local-model" }, "writing"), "local-model · model server · invalid address");
 });
@@ -78,4 +78,36 @@ test("progress is bounded and finishing the download is not yet installation", (
   assert.equal(downloadPercent({ done: 5, size: 0 }), 0);
   assert.equal(downloadPercent({ done: Number.NaN, size: 100 }), 0);
   assert.match(downloadLabel({ ...PACK, state: "downloading" }), CHECKING_PATTERN);
+});
+
+test("server destinations distinguish loopback, private networks and external services", (): void => {
+  for (const address of ["http://localhost:1234/v1", "http://127.0.0.2/v1", "http://[::1]:1234/v1"]) assert.equal(endpointLocation(address), "thisPc");
+  for (const address of ["http://192.168.1.5/v1", "http://10.1.2.3/v1", "http://172.16.2.3/v1", "http://[fd00::1]/v1"]) assert.equal(endpointLocation(address), "network");
+  for (const address of ["https://models.example.com/v1", "https://localhost.example.com/v1", "http://172.32.1.1/v1"]) assert.equal(endpointLocation(address), "external");
+  assert.equal(endpointLocation("file:///tmp/model"), "invalid");
+  assert.equal(endpointLocation("not an address"), "invalid");
+});
+
+test("a server choice outside this PC has the same data disclosure as an API choice", (): void => {
+  const choice: Choice = { kind: "local", model: "test", url: "https://user:secret@models.example.com/v1?key=private" };
+  const notice = providerDisclosure(choice, "brain");
+  const outsidePattern = /outside this PC/;
+  const contentPattern = /file contents, pictures and phone messages/;
+  const secretPattern = /secret|private|user:/;
+  assert.match(notice, outsidePattern);
+  assert.match(notice, contentPattern);
+  assert.doesNotMatch(notice, secretPattern);
+  assert.match(providerLabel(choice, "brain"), outsidePattern);
+});
+
+test("a text answer cannot hide failed image or structured-output tests", (): void => {
+  const check = checkFor(CONFIG);
+  const result = acceptModelTest({ config: CONFIG, check, reply: { role: "writing", requestId: check.requestId, ok: true, capabilities: { text: true, images: false, structured: true } }, now: 2000 });
+  const imageFailurePattern = /Images: failed/;
+  const structuredSuccessPattern = /Structured output: passed/;
+  assert.equal(result?.state, "partial");
+  const label = readinessLabel({ config: CONFIG, role: "writing", downloads: DOWNLOADS, check: result ?? undefined });
+  assert.match(label, imageFailurePattern);
+  assert.match(label, structuredSuccessPattern);
+  assert.equal(acceptModelTest({ config: CONFIG, check, reply: { role: "writing", requestId: check.requestId, ok: true, sees: false }, now: 2000 })?.state, "partial");
 });

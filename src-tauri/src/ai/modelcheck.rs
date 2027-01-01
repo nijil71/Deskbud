@@ -12,6 +12,7 @@ pub(super) fn test(app: &AppHandle, role: Role) -> Result<Value, String> {
     if !config.on {
         return Err("AI helpers are off. Switch them on before testing a model.".into());
     }
+    let snapshot = super::modelstate::snapshot(role)?;
     if matches!(config.models.get(role), Choice::Cloud { .. } | Choice::Local { .. }) {
         return super::provider::test(role);
     }
@@ -23,10 +24,12 @@ pub(super) fn test(app: &AppHandle, role: Role) -> Result<Value, String> {
     let started = Instant::now();
     let body = json!({ "messages": [{ "role": "user", "content": "Reply with the single word: ready" }],
         "max_tokens": TEST_TOKEN_LIMIT, "temperature": 0 });
+    let mut capabilities = json!({});
     match role {
         Role::Embed => {
             let vectors = super::index::embed_texts(&[TEST_SAMPLE.into()])?;
             super::provider::checked_test_embedding(&vectors)?;
+            capabilities["embeddings"] = json!(true);
         }
         Role::Writing if matches!(config.models.writing, Choice::Default) && super::mind::writes() => {
             let mut answer = String::new();
@@ -35,14 +38,22 @@ pub(super) fn test(app: &AppHandle, role: Role) -> Result<Value, String> {
                 true
             })?;
             if answer.trim().is_empty() { return Err("The writing model returned an empty answer.".into()); }
+            capabilities["text"] = json!(true);
         }
-        Role::Writing => { answered(&super::textfx::chat_json(app, &body)?)?; }
+        Role::Writing => { answered(&super::textfx::chat_json(app, &body)?)?; capabilities["text"] = json!(true); }
         Role::Brain => {
             // The shared text slot does not modify the agent's task or permission state.
             answered(&super::agent::brain::chat_slot(&body.to_string(), 2)?)?;
+            capabilities["text"] = json!(true);
+            snapshot.current()?;
+            capabilities["images"] = json!(super::agent::brain::want_eyes()
+                && super::agent::brain::chat_slot(&super::provider::image_test_body().to_string(), 2).is_ok_and(|response| super::provider::image_test_passed(&response)));
+            snapshot.current()?;
+            capabilities["structured"] = json!(super::agent::brain::chat_slot(&super::provider::structured_test_body().to_string(), 2).is_ok_and(|response| super::provider::structured_test_passed(&response)));
         }
     }
-    Ok(json!({ "ok": true, "ms": started.elapsed().as_millis() as u64, "cloud": false }))
+    snapshot.current()?;
+    Ok(json!({ "ok": true, "ms": started.elapsed().as_millis() as u64, "cloud": false, "capabilities": capabilities }))
 }
 
 fn answered(response: &Value) -> Result<(), String> {
