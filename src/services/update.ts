@@ -103,7 +103,7 @@ export async function checkForUpdate(b: Buddy, ui: Overlay, manual = false) {
 
 /** The version that's waiting, for the right-click menu: what a click does, and what the hint says. */
 export function updateWaiting(b: Buddy, ui: Overlay): { version: string; fn: () => void; tip: string } | null {
-  if (ready) return { version: ready.version, fn: () => void installReady(b, ui, true), tip: "It's downloaded. Click to restart into it now, or I'll do it when you step away" };
+  if (ready) return { version: ready.version, fn: () => void installReady(b, ui, true), tip: "It's downloaded. Click to restart into it now" };
   const { local, remote } = waiting ?? {};
   if (local) return { version: local.version, fn: () => void install(b, ui, local), tip: "Click to update. It takes a few seconds" };
   if (!remote || fetching) return null;
@@ -112,7 +112,7 @@ export function updateWaiting(b: Buddy, ui: Overlay): { version: string; fn: () 
 
 /** You asked, and it's downloaded. */
 function sayReady(b: Buddy, ui: Overlay, r: Ready) {
-  ui.say(`<b class="b-title">Deskbud v${esc(r.version)} is ready</b><small>It takes a few seconds. Or I'll do it when you step away.</small>`, {
+  ui.say(`<b class="b-title">Deskbud v${esc(r.version)} is ready</b><small>It takes a few seconds. You can update now or keep working.</small>`, {
     html: true, ms: 0, key: "!update", prio: PRIO.you, once: true,
     buttons: [
       { label: "Update now", primary: true, fn: () => void installReady(b, ui, true) },
@@ -129,9 +129,9 @@ async function installReady(b: Buddy, ui: Overlay, manual: boolean) {
   try {
     await installPreparedUpdate({
       manual,
-      readPreferences: async () => (await loadSettings()).updates,
+      readPreferences: async (): Promise<{ auto: boolean }> => (await loadSettings()).updates,
       flushBeforeQuit,
-      install: async () => { await invoke("update_install", { path: r.path, version: r.version }); },
+      install: async (): Promise<void> => { await invoke("update_install", { path: r.path, version: r.version }); },
     });
   } catch (error: unknown) {
     ready = null;
