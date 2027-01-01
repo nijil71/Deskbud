@@ -398,14 +398,23 @@ impl Sse {
 
 // ------------------------------------------------------------------ the Test button
 
-/// Ask the role's model for a word (and, with `vision`, to look at a tiny picture): does it
-/// answer, how fast, can it see.
+/// A single fixed sample must produce a usable embedding before a readiness test passes.
+pub(super) fn checked_test_embedding(vectors: &[Vec<f32>]) -> Result<usize, String> {
+    let vector = vectors.first().filter(|_| vectors.len() == 1)
+        .ok_or("The search model did not return one embedding for the test sample.")?;
+    if vector.is_empty() || vector.iter().any(|value| !value.is_finite()) || vector.iter().all(|value| *value == 0.0) {
+        return Err("The search model returned an invalid embedding.".into());
+    }
+    Ok(vector.len())
+}
+
+/// Ask the selected provider for a fixed sample, without accessing the user's content.
 pub fn test(role: Role) -> Result<Value, String> {
     let r = remote(role).ok_or("this role runs on Deskbud's own model")?;
     let t0 = Instant::now();
     if role == Role::Embed {
         let v = embed(&r, &["hello".into()], Duration::from_secs(60))?;
-        return Ok(json!({ "ok": true, "ms": t0.elapsed().as_millis() as u64, "dims": v.first().map(|x| x.len()).unwrap_or(0), "cloud": r.cloud }));
+        return Ok(json!({ "ok": true, "ms": t0.elapsed().as_millis() as u64, "dims": checked_test_embedding(&v)?, "cloud": r.cloud }));
     }
     let body = json!({ "messages": [{ "role": "user", "content": "Reply with the single word: ready" }], "max_tokens": 16, "temperature": 0 });
     let a = chat(&r, &body, Duration::from_secs(90))?;
@@ -433,6 +442,14 @@ mod tests {
 
     fn remote(api: Api, url: &str, vision: bool) -> Remote {
         Remote { api, url: url.into(), model: "m".into(), key: Some("k".into()), vision, cloud: true }
+    }
+
+    #[test]
+    fn an_empty_or_invalid_embedding_does_not_pass_a_model_test() {
+        for vectors in [vec![], vec![vec![]], vec![vec![0.0]], vec![vec![f32::NAN]], vec![vec![1.0], vec![2.0]]] {
+            assert!(checked_test_embedding(&vectors).is_err());
+        }
+        assert_eq!(checked_test_embedding(&[vec![0.1, 0.2]]), Ok(2));
     }
 
     #[test]

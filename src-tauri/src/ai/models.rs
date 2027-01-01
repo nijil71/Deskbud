@@ -179,7 +179,11 @@ pub fn needs(c: &Cfg, total_ram_mb: u64) -> Value {
             _ => x.talk = true,
         }
         let p = plan(&x, total_ram_mb);
-        json!({ "packs": p.packs, "too_small": !p.too_small.is_empty() })
+        let base = engine::base_dir();
+        let missing: Vec<&FileSpec> = p.packs.iter().filter_map(|id| pack(id))
+            .flat_map(|pack| pack.files.iter().filter(|file| !have(file))).collect();
+        let (_, required) = storage_budget(&base, &missing);
+        json!({ "packs": p.packs, "too_small": !p.too_small.is_empty(), "requiredBytes": required })
     };
     let mut o = serde_json::Map::new();
     for f in ["writing", "fix_in_place", "autofix", "tidy", "find", "phone", "talk"] {
@@ -261,15 +265,35 @@ fn part_in(base: &Path, f: &FileSpec) -> PathBuf {
     }
 }
 
-fn free_disk(dir: &Path) -> u64 {
+fn free_disk(dir: &Path) -> Option<u64> {
     use windows::core::HSTRING;
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let mut free = 0u64;
     let _ = std::fs::create_dir_all(dir);
     match unsafe { GetDiskFreeSpaceExW(&HSTRING::from(dir.as_os_str()), Some(&mut free), None, None) } {
-        Ok(()) => free,
-        Err(_) => u64::MAX,
+        Ok(()) => Some(free),
+        Err(_) => None,
     }
+}
+
+fn partial_bytes(base: &Path, file: &FileSpec) -> u64 {
+    part_in(base, file).metadata().ok().map(|metadata| metadata.len())
+        .filter(|bytes| *bytes <= file.size).unwrap_or(0)
+}
+
+const DISK_HEADROOM_BYTES: u64 = 1_000_000_000;
+const ARCHIVE_EXPANSION_FACTOR: u64 = 3;
+
+/// The same conservative estimate is displayed in Settings and enforced by the downloader.
+fn storage_budget(base: &Path, files: &[&FileSpec]) -> (u64, u64) {
+    let remaining = files.iter().map(|file| {
+        let partial = partial_bytes(base, file);
+        file.size.saturating_sub(partial)
+    }).sum::<u64>();
+    let unpacking = files.iter().filter(|file| file.unzip)
+        .map(|file| file.size.saturating_mul(ARCHIVE_EXPANSION_FACTOR)).sum::<u64>();
+    let required = if files.is_empty() { 0 } else { remaining.saturating_add(unpacking).saturating_add(DISK_HEADROOM_BYTES) };
+    (remaining, required)
 }
 
 fn cap(s: &str) -> String {
@@ -336,6 +360,8 @@ pub fn fetch(base: &Path, f: &FileSpec, progress: &mut dyn FnMut(u64) -> bool) -
 fn fetch_from(base: &Path, f: &FileSpec, url: &str, progress: &mut dyn FnMut(u64) -> bool) -> Result<(), Fail> {
     let err = |s: String| Fail::Error(s);
     let part = part_in(base, f);
+    let saved = part.metadata().map(|metadata| metadata.len()).unwrap_or(0).min(f.size);
+    if !progress(saved) { return Err(Fail::Stopped); }
     if let Some(d) = part.parent() {
         std::fs::create_dir_all(d).map_err(|e| err(format!("couldn't make the folder ({e})")))?;
     }
@@ -445,7 +471,7 @@ fn fetch_from(base: &Path, f: &FileSpec, url: &str, progress: &mut dyn FnMut(u64
             return Err(err(format!("the connection dropped at {}%", have * 100 / f.size.max(1))));
         }
     }
-    progress(have);
+    if !progress(have) { return Err(Fail::Stopped); }
     if sum.hex() != f.sha256 {
         let _ = std::fs::remove_file(&part);
         return Err(err("the file came down damaged (its checksum didn't match), so it was deleted".into()));
@@ -490,6 +516,7 @@ struct St {
     /// the pack coming down, and the bytes of its file in progress
     current: Option<&'static str>,
     file_done: u64,
+    current_file: Option<&'static str>,
     /// the pack that failed, and why
     error: Option<(&'static str, String)>,
     /// Cancel was pressed: nothing more until a setting changes or the next start
@@ -504,9 +531,18 @@ fn st() -> &'static Mutex<St> {
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
 /// Bytes of a pack that are here (files in place, and the one coming down).
-fn pack_done(p: &Pack, g: &St) -> u64 {
-    let here: u64 = p.files.iter().filter(|f| have(f)).map(|f| f.size).sum();
-    here + if g.current == Some(p.id.as_str()) { g.file_done } else { 0 }
+fn pack_done(pack: &Pack, state: &St) -> u64 {
+    pack_done_in(&engine::base_dir(), pack, state)
+}
+
+fn pack_done_in(base: &Path, pack: &Pack, state: &St) -> u64 {
+    pack.files.iter().map(|file| {
+        if have_in(base, file) { return file.size; }
+        if state.current == Some(pack.id.as_str()) && state.current_file == Some(file.save.as_str()) {
+            return state.file_done.min(file.size);
+        }
+        partial_bytes(base, file)
+    }).sum()
 }
 
 /// The state for the windows: every pack, whether it's needed, and how far along.
@@ -529,20 +565,25 @@ pub fn status() -> Value {
             } else {
                 "missing"
             };
-            let partial: u64 = if ready { 0 } else { p.files.iter().filter(|f| !have(f)).map(|f| part_in(&engine::base_dir(), f).metadata().map(|m| m.len()).unwrap_or(0)).sum() };
             json!({
                 "id": id, "title": p.title, "source": p.source, "license": p.license, "size": p.size(),
-                "done": if g.current == Some(id) { pack_done(p, &g) } else { p.files.iter().filter(|f| have(f)).map(|f| f.size).sum::<u64>() + partial },
+                "done": pack_done(p, &g),
                 "state": state, "needed": plan.packs.contains(&id),
                 "error": g.error.as_ref().filter(|e| e.0 == id).map(|e| e.1.clone()),
             })
         })
         .collect();
     let (done, total) = needed_progress(&plan, &g);
+    let base = engine::base_dir();
+    let missing: Vec<&FileSpec> = plan.packs.iter().filter_map(|id| pack(id))
+        .flat_map(|pack| pack.files.iter().filter(|file| !have(file))).collect();
+    let (remaining, required) = storage_budget(&base, &missing);
     json!({
         "busy": g.running, "paused": g.paused, "done": done, "total": total,
         "packs": packs, "too_small": plan.too_small, "ram_mb": engine::total_ram_mb(),
         "needs": needs(&aicfg::get(), engine::total_ram_mb()),
+        "storage": { "freeBytes": free_disk(&base), "requiredBytes": required,
+            "remainingBytes": remaining, "directory": base.to_string_lossy() },
     })
 }
 
@@ -601,11 +642,9 @@ pub fn waiting(role: Option<Role>) -> Option<String> {
 pub fn ensure(app: &AppHandle, resume: bool) {
     {
         let mut g = st().lock().unwrap();
-        if resume {
+        if resume && !g.running {
             g.paused = false;
-            if !g.running {
-                g.error = None;
-            }
+            g.error = None;
         }
         let missing = plan_now().packs.iter().any(|id| !ready(id));
         if g.running || g.paused || g.error.is_some() || !missing {
@@ -613,9 +652,9 @@ pub fn ensure(app: &AppHandle, resume: bool) {
             send(app);
             return;
         }
+        CANCEL.store(false, Ordering::SeqCst);
         g.running = true;
     }
-    CANCEL.store(false, Ordering::SeqCst);
     let app = app.clone();
     std::thread::spawn(move || {
         let fetched = run(&app);
@@ -625,6 +664,7 @@ pub fn ensure(app: &AppHandle, resume: bool) {
             let mut g = st().lock().unwrap();
             g.running = false;
             g.current = None;
+            g.current_file = None;
             g.file_done = 0;
         }
         send(&app);
@@ -640,21 +680,23 @@ fn run(app: &AppHandle) -> bool {
     let base = engine::base_dir();
     let mut fetched = false;
     loop {
+        if CANCEL.load(Ordering::SeqCst) { return fetched; }
         let want = plan_now();
         let missing: Vec<(&'static Pack, &'static FileSpec)> = want.packs.iter().filter_map(|id| pack(id)).flat_map(|p| p.files.iter().filter(|f| !have(f)).map(move |f| (p, f))).collect();
         let Some(&(p, f)) = missing.first() else { return fetched };
         let id = p.id.as_str();
         // room for what's left, the zips unpacked beside them, and 1 GB to spare
-        let left: u64 = missing.iter().map(|(_, f)| f.size.saturating_sub(part_in(&base, f).metadata().map(|m| m.len()).unwrap_or(0)) + if f.unzip { f.size * 3 } else { 0 }).sum();
-        let free = free_disk(&base);
-        if free < left + 1_000_000_000 {
-            st().lock().unwrap().error = Some((id, format!("it needs {} free on the disk, and there's {}", gb(left + 1_000_000_000), gb(free))));
+        let files: Vec<&FileSpec> = missing.iter().map(|(_, file)| *file).collect();
+        let (_, required) = storage_budget(&base, &files);
+        if let Some(free) = free_disk(&base).filter(|free| *free < required) {
+            st().lock().unwrap().error = Some((id, format!("it needs {} free on the disk, and there's {}", gb(required), gb(free))));
             return fetched;
         }
         {
             let mut g = st().lock().unwrap();
             g.current = Some(id);
-            g.file_done = 0;
+            g.current_file = Some(f.save.as_str());
+            g.file_done = partial_bytes(&base, f);
         }
         send(app);
         let mut tries = 0;
@@ -723,8 +765,11 @@ pub fn setup(app: &AppHandle) {
     app.listen_any("ai:dl-retry", move |_| ensure(&a, true));
     let a = app.clone();
     app.listen_any("ai:dl-cancel", move |_| {
-        st().lock().unwrap().paused = true;
-        CANCEL.store(true, Ordering::SeqCst);
+        {
+            let mut state = st().lock().unwrap();
+            state.paused = true;
+            CANCEL.store(true, Ordering::SeqCst);
+        }
         send(&a);
     });
     let a = app.clone();
@@ -754,6 +799,60 @@ mod tests {
 
     fn on() -> Cfg {
         Cfg { on: true, ..Default::default() }
+    }
+
+    #[test]
+    fn disk_budget_counts_partial_files_and_archive_headroom() {
+        let base = std::env::temp_dir().join(format!("deskbud-model-space-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut file = pack("mind").unwrap().files[0].clone();
+        file.size = 1000;
+        file.save = "budget-model.gguf".into();
+        let part = part_in(&base, &file);
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(&part, vec![0; 400]).unwrap();
+        assert_eq!(storage_budget(&base, &[&file]), (600, DISK_HEADROOM_BYTES + 600));
+        std::fs::write(&part, vec![0; 1500]).unwrap();
+        assert_eq!(storage_budget(&base, &[&file]), (1000, DISK_HEADROOM_BYTES + 1000));
+        file.unzip = true;
+        file.check = Some("budget-model/marker.exe".into());
+        assert_eq!(storage_budget(&base, &[&file]), (1000, DISK_HEADROOM_BYTES + 4000));
+        assert_eq!(storage_budget(&base, &[]), (0, 0));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn cancellation_stops_before_network_and_before_installation() {
+        let base = std::env::temp_dir().join(format!("deskbud-model-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut file = pack("mind").unwrap().files[0].clone();
+        file.size = 4;
+        file.save = "cancel-model.gguf".into();
+        assert_eq!(fetch(&base, &file, &mut |_| false), Err(Fail::Stopped));
+        assert!(!base.exists(), "cancelling must not create a download or contact the network");
+        std::fs::create_dir_all(&base).unwrap();
+        let part = part_in(&base, &file);
+        std::fs::write(&part, b"test").unwrap();
+        let mut updates = 0;
+        assert_eq!(fetch(&base, &file, &mut |_| { updates += 1; updates < 3 }), Err(Fail::Stopped));
+        assert!(part.exists() && !at(&base, &file.save).exists(), "cancelled complete parts stay resumable and are not installed");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn pack_progress_includes_resumable_parts_without_counting_installed_files_twice() {
+        let base = std::env::temp_dir().join(format!("deskbud-model-progress-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut pack = pack("mind").unwrap().clone();
+        pack.files.truncate(1);
+        pack.files[0].size = 100;
+        pack.files[0].save = "progress-model.gguf".into();
+        std::fs::write(part_in(&base, &pack.files[0]), vec![0; 50]).unwrap();
+        assert_eq!(pack_done_in(&base, &pack, &St::default()), 50);
+        std::fs::write(at(&base, &pack.files[0].save), vec![0; 100]).unwrap();
+        assert_eq!(pack_done_in(&base, &pack, &St { current: Some("mind"), current_file: Some("progress-model.gguf"), file_done: 100, ..Default::default() }), 100);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

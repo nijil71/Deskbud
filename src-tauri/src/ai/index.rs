@@ -630,7 +630,7 @@ fn describe_doc(name: &str, text: &str) -> Result<String, Skip> {
 }
 
 /// Meaning vectors for these texts, normalised, DIM long. Starts the small model if needed.
-fn embed_texts(texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+pub(super) fn embed_texts(texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
     let input: Vec<String> = texts.iter().map(|t| t.chars().take(6000).collect()).collect();
     if let Some(r) = provider::remote(Role::Embed) {
         // any length the model gives: cut or padded to DIM (the same for every vector of one model)

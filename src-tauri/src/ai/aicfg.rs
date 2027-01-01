@@ -316,7 +316,9 @@ pub fn setup(app: &AppHandle) {
     // the Test button: {role} → ai:tested {role, ok, ms, text, sees, cloud | error}
     let a = app.clone();
     app.listen_any("ai:test", move |e| {
-        let role = serde_json::from_str::<Value>(e.payload()).ok().and_then(|v| v["role"].as_str().map(str::to_string)).unwrap_or_default();
+        let request = serde_json::from_str::<Value>(e.payload()).unwrap_or_default();
+        let role = request["role"].as_str().unwrap_or_default().to_string();
+        let request_id = request["requestId"].as_str().unwrap_or_default().to_string();
         let r = match role.as_str() {
             "writing" => Role::Writing,
             "brain" => Role::Brain,
@@ -325,11 +327,12 @@ pub fn setup(app: &AppHandle) {
         };
         let a = a.clone();
         std::thread::spawn(move || {
-            let mut out = match super::provider::test(r) {
+            let mut out = match super::modelcheck::test(&a, r) {
                 Ok(v) => v,
                 Err(e) => serde_json::json!({ "ok": false, "error": e }),
             };
             out["role"] = serde_json::json!(role);
+            out["requestId"] = serde_json::json!(request_id);
             let _ = a.emit("ai:tested", out);
         });
     });

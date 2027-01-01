@@ -9,8 +9,8 @@ interface Ctx {
   voice: { inCall: boolean };
 }
 
-interface PackSt { id: string; title: string; size: number; done: number; state: string; needed: boolean; error: string | null }
-export interface DlState { busy: boolean; paused: boolean; done: number; total: number; packs: PackSt[]; too_small: string[]; ram_mb: number }
+import type { DlState } from "./aiplan";
+export type { DlState } from "./aiplan";
 
 const gb = (b: number) => (b / 1e9 >= 1 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 
@@ -38,7 +38,7 @@ export function init(ctx: object) {
   });
 
   void listen("ai:ready", () => {
-    if (!quiet()) c.ui.say("All downloaded: the AI helpers you switched on are ready ✓", { ms: 6000, key: "ai-dl" });
+    if (!quiet()) c.ui.say("Models downloaded. They load when needed; test them in Settings → AI.", { ms: 6000, key: "ai-dl" });
   });
 
   void emit("ai:dl-get");

@@ -4,12 +4,14 @@
 //    a cloud API with your key (with a Test button, and a plain warning about what leaves the PC)
 //  • the downloads: progress, Cancel, Retry, Remove
 // The settings live in ai.json (aicfg.rs); downloads in models.rs.
+import "./models.css";
+import { acceptModelTest, downloadLabel, downloadPercent, modelFingerprint, providerLabel, readinessLabel, type ModelCheck, type ModelTestReply } from "./modelmanager.ts";
 import { withKeys } from "../shared/hotkeys";
 import { invoke } from "@tauri-apps/api/core";
-import { emit, listen } from "@tauri-apps/api/event";
+import { emit, listen, type Event as TauriEvent } from "@tauri-apps/api/event";
 import { onAiCfg, setAi, type AiCfg, type Choice, type Role } from "./aicfg";
 import { askTwice } from "../shared/sure";
-import { FEATURES, downloadFor, size, type DlState, type FeatureId } from "./aiplan";
+import { FEATURES, downloadFor, size, type DlState, type FeatureId, type PackSt } from "./aiplan";
 
 export interface Helpers {
   row: (label: string, h: string, control: string, cls?: string, id?: string) => string;
@@ -22,7 +24,9 @@ export interface Helpers {
   toast: (msg: string) => void;
 }
 
-const ROLES: { id: Role; title: string; text: string }[] = [
+interface RoleDescription { id: Role; title: string; text: string }
+
+const ROLES: RoleDescription[] = [
   { id: "writing", title: "Writing", text: "Text actions and fixes" },
   { id: "brain", title: "Files and phone", text: "Tidy, Find anything (reading files and pictures) and the phone assistant" },
   { id: "embed", title: "Search", text: "Find anything's search" },
@@ -78,7 +82,9 @@ export const group = {
   about: "Optional helpers, on this PC. Off until you switch them on.",
   html: (H: Helpers) => `
     <section class="card">
-      ${H.row("Use AI helpers", H.hint("Off: no model runs, no hotkeys are taken and nothing downloads.", "Everything runs on this PC on Deskbud's own models, downloaded when you switch a helper on, unless you pick a model of your own below. Each helper is its own switch."), H.sw("aion", false))}
+      ${H.row("Use AI helpers", H.hint("Off: AI helpers stop, their hotkeys are released and no models download.", "Everything runs on this PC on Deskbud's own models, downloaded when you switch a helper on, unless you pick a model of your own below. Each helper is its own switch."), H.sw("aion", false))}
+      <p class="ai-availability">With AI off, focus timers, reminders, offline OCR, file tools, notes, clipboard and coding-agent alerts still work when enabled. AI writing, semantic file search and voice commands stop. Downloaded models stay on this PC.</p>
+      <div id="aiDownloadOverview" class="ai-storage" hidden><p id="aiDownloadOverviewText"></p><div class="ai-download-actions" id="aiDownloadActions"></div></div>
       ${H.subs("aisubs", false, FEATURES.map((f) => H.row(
         `${f.title}${f.experimental ? `<span class="ai-tag">Experimental</span>` : ""}`,
         H.hint(withKeys(f.text), withKeys(f.more)),
@@ -88,7 +94,8 @@ export const group = {
     <section class="card folds">
       ${H.fold("aiModels", "Models", "His own, or one of yours", `
       <p class="muted">Deskbud's own models run on this PC. You can use your own instead: a .gguf file, a model server such as Ollama or LM Studio, or a cloud API with your key.</p>
-      <div id="aiRoles"></div>`, false, "when-on off")}
+      <p class="muted">The active selection below is the saved provider, not unsaved edits. Test sends a short fixed sample, may load a local model, and may incur a small charge with a cloud API. A downloaded file is not a successful test.</p>
+      <div id="aiRoles"></div>`, false)}
       ${H.fold("aiToolCard", "Tools", "GitHub, Notion, a database and more", `
       <p class="muted">Give him tools for other apps: GitHub, Notion, a calendar, a database. Anything with an MCP server works. Then ask in your own words, by typing, by voice or from your phone. He shows you what he's about to send before a tool changes anything.</p>
       <div id="aiTools"></div>
@@ -98,13 +105,15 @@ export const group = {
       <div id="aiNew"></div>`, false, "when-on off")}
       ${H.fold("aiDownloads", "Downloads", "", `
       <p class="muted" id="aiDlSum"></p>
-      <div id="aiDl"></div>`, false, "when-on off")}
+      <div class="ai-storage" id="aiStorage"></div>
+      <div id="aiDl"></div><p class="muted">Turning a helper off keeps its files. Switch off helpers using a pack before removing it. Cancel stops this download session; changing AI settings or restarting Deskbud can resume it.</p>`, false, "when-on off")}
     </section>`,
 
   bind: (view: HTMLElement, H: Helpers) => {
     if (!document.getElementById("ai-css")) document.head.insertAdjacentHTML("beforeend", `<style id="ai-css">${CSS}</style>`);
     const q = <T extends HTMLElement = HTMLElement>(s: string) => view.querySelector<T>(s);
     const offs: (() => void)[] = [];
+    let disposed = false;
     let cfg: AiCfg | null = null;
     let dl: DlState | null = null;
 
@@ -131,9 +140,9 @@ export const group = {
 
     /** models and downloads only matter once the helpers are on (or while something's still on the disk to remove) */
     const drawCards = () => {
-      document.getElementById("aiModels")?.classList.toggle("off", !cfg?.on);
+      document.getElementById("aiModels")?.classList.remove("off");
       document.getElementById("aiToolCard")?.classList.toggle("off", !cfg?.on);
-      document.getElementById("aiDownloads")?.classList.toggle("off", !cfg?.on && !dl?.packs.some((p) => p.done > 0 || p.state === "ready"));
+      document.getElementById("aiDownloads")?.classList.remove("off");
     };
 
     const drawSwitches = () => {
@@ -169,7 +178,7 @@ export const group = {
           else if (on) {
             const total = ps.reduce((a, p) => a + p.size, 0), done = ps.reduce((a, p) => a + Math.min(p.done, p.size), 0);
             text = left.some((p) => p.state === "downloading") ? `Downloading ${Math.floor((done / total) * 100)}%` : dl.paused ? "Paused" : "Waiting to download";
-          } else text = `${size(downloadFor([f.id], dl).bytes)} download`;
+          } else text = `${size(downloadFor([f.id], dl).bytes)} download${n.requiredBytes ? ` · ${size(n.requiredBytes)} free needed` : ""}`;
         } else if (f.id === "autofix") text = on ? "" : "No download";
         el.textContent = text;
         el.className = `ai-st ${cls}`;
@@ -178,11 +187,34 @@ export const group = {
 
     // ---- the models, one kind of work at a time
     const roles = q("#aiRoles")!;
+    const modelChecks: Partial<Record<Role, ModelCheck>> = {};
+    const drawModelSummaries = (): void => {
+      if (!cfg) return;
+      for (const role of ROLES) {
+        const currentCheck = modelChecks[role.id];
+        if (currentCheck && currentCheck.fingerprint !== modelFingerprint(cfg, role.id)) delete modelChecks[role.id];
+        const summary = roles.querySelector<HTMLElement>(`[data-role="${role.id}"] [data-model-summary]`);
+        if (summary) summary.textContent = `Active selection: ${providerLabel(cfg.models[role.id], role.id)}`;
+        const status = roles.querySelector<HTMLElement>(`[data-role="${role.id}"] [data-model-readiness]`);
+        if (status) {
+          status.textContent = readinessLabel({ config: cfg, role: role.id, downloads: dl, check: modelChecks[role.id] });
+          status.classList.toggle("ai-error", modelChecks[role.id]?.state === "failed");
+        }
+        const testButton = roles.querySelector<HTMLButtonElement>(`[data-role="${role.id}"] [data-act="test"]`);
+        if (testButton) {
+          testButton.disabled = !cfg.on || modelChecks[role.id]?.state === "testing";
+          testButton.textContent = modelChecks[role.id]?.state === "testing" ? "Testing…" : "Test model";
+        }
+      }
+      const active = ROLES.map((role: RoleDescription): string => `${role.title}: ${providerLabel(cfg!.models[role.id], role.id)}`).join("; ");
+      const summary = q<HTMLElement>("#aiModels > summary small");
+      if (summary) { summary.textContent = cfg.on ? "Saved providers and readiness" : "AI off · saved providers"; summary.title = active; }
+    };
     /** what's being typed for each role, kept until Save */
     const draft: Partial<Record<Role, Choice & { key?: string }>> = {};
     const choiceOf = (r: Role): Choice & { key?: string } => draft[r] ?? (cfg?.models[r] ?? { kind: "default" });
 
-    const roleHtml = (r: (typeof ROLES)[number]) => {
+    const roleHtml = (r: RoleDescription) => {
       const c = choiceOf(r.id);
       const kinds: [Choice["kind"], string][] = [["default", "Deskbud's model"], ["file", "A .gguf file"], ["local", "A model server on this PC"], ["cloud", "A cloud API"]];
       let f = "";
@@ -205,20 +237,22 @@ export const group = {
       }
       return `<div class="ai-role" data-role="${r.id}">
         ${H.row(`<b>${r.title}</b>`, `<small>${r.text}</small>`, `<select data-k="kind" aria-label="${r.title}: model">${kinds.map(([k, l]) => `<option value="${k}" ${c.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
+        <p class="ai-model-summary"><strong data-model-summary></strong><small data-model-readiness role="status" aria-live="polite"></small></p>
         <div class="ai-f">${f}
           <div class="row"><button class="btn primary" data-act="save" hidden>Save</button><button class="btn" data-act="test">Test</button><span class="ai-out" data-out></span></div>
         </div>
       </div>`;
     };
 
-    const drawRole = (r: (typeof ROLES)[number]) => {
+    const drawRole = (r: RoleDescription) => {
       const old = roles.querySelector(`[data-role="${r.id}"]`);
       const html = roleHtml(r);
       if (old) old.outerHTML = html; else roles.insertAdjacentHTML("beforeend", html);
       wireRole(r);
+      drawModelSummaries();
     };
 
-    const wireRole = (r: (typeof ROLES)[number]) => {
+    const wireRole = (r: RoleDescription) => {
       const el = roles.querySelector<HTMLElement>(`[data-role="${r.id}"]`)!;
       const saveBtn = el.querySelector<HTMLButtonElement>('[data-act="save"]')!;
       const dirty = () => { saveBtn.hidden = false; };
@@ -250,11 +284,21 @@ export const group = {
         draft[r.id] = read(); dirty();
       }));
       saveBtn.onclick = () => void save(r, read());
-      el.querySelector<HTMLButtonElement>('[data-act="test"]')!.onclick = async () => {
-        if (!saveBtn.hidden) await save(r, read());
-        out(r.id, "Testing…", "");
-        void emit("ai:test", { role: r.id });
+      const testModel = async (): Promise<void> => {
+        if (!cfg?.on) return;
+        if (!saveBtn.hidden || draft[r.id]) { out(r.id, "Save your changes before testing the active selection.", "bad"); return; }
+        const requestId = crypto.randomUUID();
+        modelChecks[r.id] = { requestId, fingerprint: modelFingerprint(cfg, r.id), state: "testing", at: Date.now() };
+        drawModelSummaries();
+        try { await emit("ai:test", { role: r.id, requestId }); }
+        catch (error: unknown) {
+          if (modelChecks[r.id]?.requestId === requestId) {
+            modelChecks[r.id] = { ...modelChecks[r.id]!, state: "failed", error: String(error) };
+            drawModelSummaries();
+          }
+        }
       };
+      el.querySelector<HTMLButtonElement>('[data-act="test"]')!.onclick = testModel;
     };
 
     const out = (role: Role, text: string, cls: "" | "ok" | "bad") => {
@@ -262,7 +306,7 @@ export const group = {
       if (o) { o.textContent = text; o.className = `ai-out ${cls}`; }
     };
 
-    const save = async (r: (typeof ROLES)[number], c: Choice & { key?: string }) => {
+    const save = async (r: RoleDescription, c: Choice & { key?: string }) => {
       const { key, ...choice } = c;
       if (choice.kind === "file" && !choice.path.toLowerCase().endsWith(".gguf")) return out(r.id, "Pick a .gguf file", "bad");
       if ((choice.kind === "local" || choice.kind === "cloud") && !/^https?:\/\//.test(choice.url)) return out(r.id, "The address starts with http:// or https://", "bad");
@@ -276,44 +320,74 @@ export const group = {
 
     // ---- downloads
     const dlList = q("#aiDl")!;
-    let shape = "";
-    const drawDownloads = () => {
+    let downloadShape = "";
+    let actionShape = "";
+    const drawDownloads = (): void => {
       if (!dl) return;
-      const sum = q("#aiDlSum")!;
-      const here = dl.packs.filter((p) => p.state === "ready").reduce((a, p) => a + p.size, 0);
-      sum.textContent = dl.busy ? `Downloading: ${size(dl.done)} of ${size(dl.total)}. You can keep working; it carries on after a restart.`
-        : here ? `${size(here)} on this PC, in %LOCALAPPDATA%\\Deskbud. Turning a helper off keeps its files; Remove frees the space.`
-        : "Nothing downloaded yet. Switching a helper on downloads what it needs.";
-      // (folded, it still says what's going on)
-      q("#aiDownloads > summary small")!.textContent = dl.packs.some((p) => p.state === "error") ? "Something didn't download" : dl.busy ? `${size(dl.done)} of ${size(dl.total)}` : here ? `${size(here)} on this PC` : "Nothing yet";
-      // draw again only when something other than the numbers changed (so buttons stay put)
-      const s = dl.packs.map((p) => `${p.id}:${p.state}:${p.needed}:${p.error}`).join("|") + dl.busy;
-      if (s !== shape) {
-        shape = s;
-        dlList.innerHTML = dl.packs.filter((p) => p.state !== "missing" || p.done > 0 || p.needed).map((p) => {
-          const act = p.state === "downloading" ? `<button class="btn" data-dl="cancel">Pause</button>`
-            : p.state === "error" || p.state === "paused" ? `<button class="btn" data-dl="retry">${p.state === "paused" ? "Resume" : "Retry"}</button>`
-            : (p.state === "ready" || p.done > 0) && !p.needed ? `<button class="btn" data-dl="remove" data-id="${p.id}">Remove</button>` : "";
-          return `<div class="ai-dl" data-p="${p.id}"><span><b>${H.esc(p.title[0].toUpperCase() + p.title.slice(1))}</b> <span class="ai-ram" data-sz>${size(p.size)}</span></span>
-            <div class="act"><span class="ai-st" data-pst></span>${act}</div>
-            ${p.state === "downloading" || p.state === "waiting" || p.state === "paused" ? `<span class="ai-bar"><i data-bar></i></span>` : ""}
-            <small>${H.esc(p.source)} · ${H.esc(p.license)}${p.error ? ` · <span class="muted warn">${H.esc(p.error)}</span>` : ""}</small></div>`;
-        }).join("") || `<p class="muted">—</p>`;
-        dlList.querySelectorAll<HTMLButtonElement>("[data-dl]").forEach((b) => (b.onclick = () => {
-          const a = b.dataset.dl!;
-          if (a === "remove") void emit("ai:dl-remove", { id: b.dataset.id });
-          else void emit(a === "cancel" ? "ai:dl-cancel" : "ai:dl-retry");
-        }));
+      const downloadedBytes = dl.packs.filter((pack: PackSt): boolean => pack.state === "ready").reduce((total: number, pack: PackSt): number => total + pack.size, 0);
+      const summary = q<HTMLElement>("#aiDlSum")!;
+      summary.textContent = dl.paused
+        ? dl.busy ? "Cancelling downloads… Partial files are kept so you can resume. A stalled connection may take up to 45 seconds to stop." : "Downloads cancelled. Partial files are kept; Resume downloads continues them."
+        : dl.busy ? `Downloading ${size(dl.done)} of ${size(dl.total)}. You can keep working.`
+        : downloadedBytes ? `${size(downloadedBytes)} of model downloads installed. Models load on demand; this does not mean they are running.`
+        : "Nothing downloaded yet. Enabling a helper downloads only what it needs.";
+      q<HTMLElement>("#aiDownloads > summary small")!.textContent = dl.paused ? "Cancelled · resumable" : dl.busy ? `${size(dl.done)} of ${size(dl.total)}` : downloadedBytes ? "Downloaded models" : "Sizes and free disk space";
+      const storage = q<HTMLElement>("#aiStorage")!;
+      if (dl.storage) {
+        const budget = dl.storage;
+        const lowDisk = budget.freeBytes !== null && budget.freeBytes < budget.requiredBytes;
+        storage.innerHTML = `<p>${size(budget.remainingBytes)} left to download · ${budget.freeBytes === null ? "Free disk space unavailable" : `${size(budget.freeBytes)} free`}</p>
+          <p class="muted${lowDisk ? " ai-error" : ""}">${budget.requiredBytes ? `${size(budget.requiredBytes)} free space needed (estimate, including archive extraction and 1 GB headroom).${lowDisk ? " Free more space before retrying." : ""}` : "No additional space needed for the enabled helpers."}</p>
+          <p class="muted">${H.esc(budget.directory)}</p>`;
+      } else storage.textContent = "Checking available disk space…";
+      const overview = q<HTMLElement>("#aiDownloadOverview")!;
+      overview.hidden = !dl.busy && !dl.paused && !dl.packs.some((pack: PackSt): boolean => pack.state === "error");
+      q<HTMLElement>("#aiDownloadOverviewText")!.textContent = summary.textContent;
+      const nextActions = `${dl.busy}:${dl.paused}:${dl.packs.some((pack: PackSt): boolean => pack.state === "error")}`;
+      if (nextActions !== actionShape) {
+        actionShape = nextActions;
+        const actions = q<HTMLElement>("#aiDownloadActions")!;
+        actions.innerHTML = dl.busy ? `<button class="btn" data-download-action="cancel" ${dl.paused ? "disabled" : ""}>${dl.paused ? "Cancelling…" : "Cancel downloads"}</button>`
+          : dl.paused ? `<button class="btn" data-download-action="resume">Resume downloads</button>`
+          : dl.packs.some((pack: PackSt): boolean => pack.state === "error") ? `<button class="btn" data-download-action="resume">Retry downloads</button>` : "";
+        actions.insertAdjacentHTML("beforeend", `<button class="btn" data-download-action="details">View downloads</button>`);
+        const handleDownloadAction = (event: MouseEvent): void => {
+          const button = event.currentTarget as HTMLButtonElement;
+          if (button.dataset.downloadAction === "details") {
+            const details = q<HTMLDetailsElement>("#aiDownloads")!;
+            details.open = true;
+            details.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+            view.scrollTo({ top: view.scrollTop + details.getBoundingClientRect().top - view.getBoundingClientRect().top, behavior: "instant" });
+            return;
+          }
+          void emit(button.dataset.downloadAction === "cancel" ? "ai:dl-cancel" : "ai:dl-retry");
+        };
+        for (const button of actions.querySelectorAll<HTMLButtonElement>("[data-download-action]")) button.onclick = handleDownloadAction;
       }
-      for (const p of dl.packs) {
-        const row = dlList.querySelector(`[data-p="${p.id}"]`);
+      const nextShape = dl.packs.map((pack: PackSt): string => `${pack.id}:${pack.state}:${pack.needed}:${pack.error}`).join("|");
+      if (nextShape !== downloadShape) {
+        downloadShape = nextShape;
+        dlList.innerHTML = dl.packs.map((pack: PackSt): string => {
+          const canRemove = !pack.needed && pack.state !== "downloading" && (pack.state === "ready" || pack.done > 0);
+          return `<div class="ai-dl" data-p="${pack.id}"><span><b>${H.esc(pack.title)}</b> <span class="ai-ram">${size(pack.size)} download</span></span>
+            <div class="act">${canRemove ? `<button class="btn" data-remove-model="${pack.id}">Remove</button>` : ""}</div>
+            <small data-pst></small><progress class="ai-progress" data-progress max="100" value="0" aria-label="${H.esc(pack.title)} download"></progress>
+            <small>${H.esc(pack.source)} · ${H.esc(pack.license)}${pack.error ? ` · ${H.esc(pack.error)}` : ""}</small></div>`;
+        }).join("");
+        for (const button of dlList.querySelectorAll<HTMLButtonElement>("[data-remove-model]")) {
+          const removeModel = (): void => { void emit("ai:dl-remove", { id: button.dataset.removeModel }); };
+          askTwice(button, "Remove files?", removeModel);
+        }
+      }
+      for (const pack of dl.packs) {
+        const row = dlList.querySelector(`[data-p="${pack.id}"]`);
         if (!row) continue;
-        const pct = Math.floor((Math.min(p.done, p.size) / p.size) * 100);
-        const st = row.querySelector<HTMLElement>("[data-pst]")!;
-        st.textContent = p.state === "ready" ? (p.needed ? "In use" : "Downloaded") : p.state === "downloading" ? `${pct}%` : p.state === "waiting" ? "Waiting" : p.state === "paused" ? `Paused at ${pct}%` : p.state === "error" ? "Failed" : p.done ? `${pct}% downloaded` : "";
-        st.className = `ai-st ${p.state === "error" ? "err" : ""}`;
-        const bar = row.querySelector<HTMLElement>("[data-bar]");
-        if (bar) bar.style.width = `${pct}%`;
+        const status = row.querySelector<HTMLElement>("[data-pst]")!;
+        status.textContent = `${downloadLabel(pack)} · ${size(Math.min(pack.done, pack.size))} / ${size(pack.size)}`;
+        status.classList.toggle("ai-error", pack.state === "error");
+        const progress = row.querySelector<HTMLProgressElement>("[data-progress]")!;
+        progress.value = downloadPercent(pack);
+        progress.hidden = pack.state === "missing" || pack.state === "ready";
       }
     };
 
@@ -377,15 +451,30 @@ export const group = {
       for (const r of ROLES) if (!draft[r.id]) drawRole(r);
     }));
     void emit("ai:get");
-    const on = <T>(ev: string, f: (p: T) => void) => listen<T>(ev, (e) => f(e.payload)).then((u) => offs.push(u));
-    void on<DlState>("ai:dl", (p) => { dl = p; drawStatus(); drawDownloads(); drawCards(); });
-    void on<{ role: Role; ok: boolean; ms?: number; text?: string; sees?: boolean; cloud?: boolean; error?: string }>("ai:tested", (t) => {
-      if (t.ok) out(t.role, `Works · ${((t.ms ?? 0) / 1000).toFixed(1)} s${t.sees === true ? " · sees pictures" : t.sees === false && t.role !== "embed" ? " · can't see pictures" : ""}${t.cloud ? " · cloud" : ""}`, "ok");
-      else out(t.role, t.error ?? "It didn't answer", "bad");
+    const on = async <Payload>(eventName: string, handler: (payload: Payload) => void): Promise<void> => {
+      const receive = (event: TauriEvent<Payload>): void => { if (!disposed) handler(event.payload); };
+      const unsubscribe = await listen<Payload>(eventName, receive);
+      if (disposed) { unsubscribe(); return; }
+      offs.push(unsubscribe);
+    };
+    void on<DlState>("ai:dl", (downloadState: DlState): void => { dl = downloadState; drawStatus(); drawDownloads(); drawCards(); drawModelSummaries(); });
+    void on<ModelTestReply>("ai:tested", (reply: ModelTestReply): void => {
+      if (!cfg) return;
+      const accepted = acceptModelTest({ config: cfg, check: modelChecks[reply.role], reply, now: Date.now() });
+      if (!accepted) return;
+      modelChecks[reply.role] = accepted;
+      drawModelSummaries();
     });
-    void on<{ role: Role; error: string | null }>("ai:key-saved", (k) => { if (k.error) out(k.role, `The key wasn't saved: ${k.error}`, "bad"); });
+    void on<{ role: Role; error: string | null }>("ai:key-saved", (result: { role: Role; error: string | null }): void => {
+      delete modelChecks[result.role];
+      drawModelSummaries();
+      if (result.error) out(result.role, `The key wasn't saved: ${result.error}`, "bad");
+    });
     void on<{ id: string; error: string | null }>("ai:dl-removed", (r) => H.toast(r.error ? r.error : "Removed"));
     void emit("ai:dl-get");
-    return () => offs.forEach((f) => f());
+    return (): void => {
+      disposed = true;
+      for (const unsubscribe of offs) unsubscribe();
+    };
   },
 };
