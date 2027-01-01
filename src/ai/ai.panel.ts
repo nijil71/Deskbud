@@ -5,7 +5,7 @@
 //  • the downloads: progress, Cancel, Retry, Remove
 // The settings live in ai.json (aicfg.rs); downloads in models.rs.
 import "./models.css";
-import { acceptModelTest, downloadLabel, downloadPercent, modelFingerprint, providerDisclosure, providerLabel, readinessLabel, type ModelCheck, type ModelTestReply } from "./modelmanager.ts";
+import { acceptModelTest, downloadLabel, downloadPercent, endpointLocation, modelFingerprint, providerDisclosure, providerLabel, readinessLabel, type ModelCheck, type ModelTestReply } from "./modelmanager.ts";
 import { withKeys } from "../shared/hotkeys";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen, type Event as TauriEvent } from "@tauri-apps/api/event";
@@ -313,7 +313,7 @@ export const group = {
     const save = async (r: RoleDescription, c: Choice & { key?: string }) => {
       const { key, ...choice } = c;
       if (choice.kind === "file" && !choice.path.toLowerCase().endsWith(".gguf")) return out(r.id, "Pick a .gguf file", "bad");
-      if ((choice.kind === "local" || choice.kind === "cloud") && providerDisclosure(choice, r.id).startsWith("Enter a valid")) return out(r.id, "Enter a valid http:// or https:// model address.", "bad");
+      if ((choice.kind === "local" || choice.kind === "cloud") && endpointLocation(choice.url) === "invalid") return out(r.id, providerDisclosure(choice, r.id), "bad");
       if ((choice.kind === "local" || choice.kind === "cloud") && !choice.model) return out(r.id, "Type the model's name", "bad");
       if (choice.kind === "cloud" && !key && !cfg?.keys[r.id]) return out(r.id, "Paste your API key", "bad");
       if (key) await emit("ai:key", { role: r.id, key });
