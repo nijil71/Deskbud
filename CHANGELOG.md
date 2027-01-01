@@ -23,6 +23,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - Model downloads check cancellation before another file starts and before installation. Progress includes resumable partial files and does not double-count a completed file.
 - A writing model selected from your own GGUF file is no longer routed to Deskbud Mind just because Mind is also installed.
+- Turning off automatic updates also stops an already-downloaded update from installing unattended, including while the session is being saved.
+- Failed update checks say they could not check instead of claiming the app is current; transient failures retry sooner.
+- Recurring calendar meetings combine weekday and month-day limits correctly, support negative month days in daily rules, and apply yearly set positions across all selected months.
 - Words that set off an automation keep its limit too: "when I say start the backup, unless I'm in a call" ran in a call.
 - A tool of another app that says it only looks things up asks you the first time. It could be wrong about that.
 - If the AI settings file is damaged, the AI helpers start switched off. On a PC set up long ago they could all come back on.

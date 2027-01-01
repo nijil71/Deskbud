@@ -2,9 +2,9 @@
   "name": "deskbud",
   "private": true,
   "version": "2.1.0",
-  "description": "A hand-drawn desktop buddy for Windows that lives on your taskbar, keeps you Available, and reminds you to look after yourself.",
+  "description": "Free, open-source Windows desktop companion with local AI, coding-agent alerts, focus timers, OCR, and file tools.",
   "license": "MIT",
-  "homepage": "https://github.com/nijil71/Deskbud#readme",
+  "homepage": "https://deskbud-nine.vercel.app/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nijil71/Deskbud.git"
@@ -31,7 +31,7 @@
     "windows-check": "node scripts/windows-check.mjs",
     "real-check": "node scripts/real-check.mjs",
     "noise-check": "node scripts/noise-check.mjs",
-    "test": "node --experimental-strip-types --no-warnings --test tests/state.test.ts tests/news.test.ts tests/features.test.ts tests/report.test.ts tests/guard.test.ts tests/dance.test.ts tests/devtools.test.ts tests/ics.test.ts tests/calendar.test.ts tests/life.test.ts tests/senses.test.ts tests/lines.test.ts tests/diary.test.ts tests/github.test.ts tests/appupdates.test.ts tests/lyrics.test.ts tests/hearing.test.ts tests/activity.test.ts tests/brief.test.ts tests/insight.test.ts tests/onboard.test.ts tests/aiplan.test.ts tests/point.test.ts tests/comic.test.ts tests/focus.test.ts tests/odd.test.ts tests/place.test.ts tests/skins.test.ts tests/look.test.ts tests/characters.test.ts tests/micro.test.ts tests/motion.test.ts tests/focusdial.test.ts tests/polish.test.ts tests/agents.test.ts tests/agentday.test.ts tests/bubble.test.ts tests/calm.test.ts tests/capture.test.ts tests/marks.test.ts tests/windows.test.ts tests/modelmanager.test.ts",
+    "test": "node --experimental-strip-types --no-warnings --test tests/state.test.ts tests/news.test.ts tests/features.test.ts tests/report.test.ts tests/guard.test.ts tests/dance.test.ts tests/devtools.test.ts tests/ics.test.ts tests/calendar.test.ts tests/life.test.ts tests/senses.test.ts tests/lines.test.ts tests/diary.test.ts tests/github.test.ts tests/appupdates.test.ts tests/lyrics.test.ts tests/hearing.test.ts tests/activity.test.ts tests/brief.test.ts tests/insight.test.ts tests/onboard.test.ts tests/aiplan.test.ts tests/point.test.ts tests/comic.test.ts tests/focus.test.ts tests/odd.test.ts tests/place.test.ts tests/skins.test.ts tests/look.test.ts tests/characters.test.ts tests/micro.test.ts tests/motion.test.ts tests/focusdial.test.ts tests/polish.test.ts tests/agents.test.ts tests/agentday.test.ts tests/bubble.test.ts tests/calm.test.ts tests/capture.test.ts tests/marks.test.ts tests/windows.test.ts tests/modelmanager.test.ts tests/update.test.ts",
     "test:rust": "cd src-tauri && cargo test --profile local --lib",
     "film": "node scripts/film.mjs"
   },
