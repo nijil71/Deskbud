@@ -8,8 +8,9 @@
 //! sea" finds "a dog running on a beach"), not only on shared words. It stops the moment you're
 //! back, or when a phone message needs the memory, and carries on later where it left off.
 //!
-//! Stored in %LOCALAPPDATA%\Deskbud\agent\index.json; nothing leaves the PC.
+//! Stored in %LOCALAPPDATA%\Deskbud\agent\index.json. Remote providers receive the content sent to them.
 
+pub mod controls;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -68,15 +69,8 @@ struct Store {
     /// which search model made the vectors (embed_sig); "" in files from before there was a choice
     #[serde(default)]
     embed: String,
-}
-
-/// Which search model makes the vectors now: vectors from two models can't be compared.
-fn embed_sig() -> String {
-    match &super::aicfg::get().models.embed {
-        Choice::Default => String::new(),
-        Choice::File { path } => format!("file:{path}"),
-        Choice::Local { url, model, .. } | Choice::Cloud { url, model, .. } => format!("{url}|{model}"),
-    }
+    #[serde(default)]
+    last_scan: u64,
 }
 
 /// The search model the stored vectors came from.
@@ -84,48 +78,54 @@ static STORE_SIG: Mutex<Option<String>> = Mutex::new(None);
 
 /// The search model changed: the vectors go (the captions and text stay), and are made again
 /// from that text (reembed_one), far quicker than reading every file again.
-fn check_sig() {
-    let now = embed_sig();
-    let mut g = STORE_SIG.lock().unwrap();
-    if g.as_deref() != Some(now.as_str()) {
-        if g.is_some() {
-            log("the search model changed: making the vectors again");
-            for e in store().lock().unwrap().values_mut() {
-                e.vec.clear();
-            }
-        }
-        *g = Some(now);
-        drop(g);
+fn check_sig() -> Result<(), String> {
+    let _ = store();
+    let snapshot = super::modelstate::snapshot(Role::Embed)?;
+    let generation = controls::epoch();
+    super::modelstate::with_current(&[&snapshot], || { controls::commit_if_current(generation, || {
+        let mut signature = STORE_SIG.lock().unwrap();
+        if signature.as_deref() == Some(snapshot.signature.as_str()) { return; }
+        log("the search model changed: making the vectors again");
+        for entry in store().lock().unwrap().values_mut() { entry.vec.clear(); }
+        *signature = Some(snapshot.signature.clone());
+        drop(signature);
         save();
-    }
+    }); })
 }
 
 /// One entry that has its text but no vector (the search model changed): give it one.
 fn reembed_one() -> Option<Result<(), String>> {
-    let (path, text) = store().lock().unwrap().values().find(|e| !e.failed && e.vec.is_empty() && !e.text.is_empty()).map(|e| (e.path.clone(), e.text.clone()))?;
-    let name = Path::new(&path).file_name().unwrap_or_default().to_string_lossy().to_string();
-    Some(embed_texts(&[format!("{name}. {text}")]).map(|v| {
-        if let Some(e) = store().lock().unwrap().get_mut(&path) {
-            e.vec = quantize(&v[0]);
-        }
-        save();
-    }))
+    let generation = controls::epoch();
+    let (path, text) = store().lock().unwrap().values().find(|entry| !entry.failed && entry.vec.is_empty() && !entry.text.is_empty()).map(|entry| (entry.path.clone(), entry.text.clone()))?;
+    Some((|| {
+        let snapshot = super::modelstate::snapshot(Role::Embed)?;
+        check_sig()?;
+        let name = Path::new(&path).file_name().unwrap_or_default().to_string_lossy().to_string();
+        let vectors = embed_texts(&[format!("{name}. {text}")])?;
+        super::modelstate::with_current(&[&snapshot], || { controls::commit_if_current(generation, || {
+            if let Some(entry) = store().lock().unwrap().get_mut(&path) { entry.vec = quantize(&vectors[0]); }
+            save();
+        }); })
+    })())
 }
 
 /// The brain can look at pictures: its own picture reader, or a model elsewhere that sees.
 fn can_see() -> bool {
     match provider::remote(Role::Brain) {
         Some(r) => r.vision,
-        None => vision_files().is_some(),
+        None => vision_files().ok().flatten().is_some(),
     }
 }
 
 /// A request to the brain: the vision server here, or the model elsewhere.
 fn ask_brain(body: &Value, timeout: Duration) -> Result<Value, String> {
-    match provider::remote(Role::Brain) {
-        Some(r) => provider::chat(&r, body, timeout),
+    let snapshot = super::modelstate::snapshot(Role::Brain)?;
+    let result = match provider::remote(Role::Brain) {
+        Some(remote) => provider::chat(&remote, body, timeout),
         None => post(VISION_PORT, "/v1/chat/completions", body, timeout),
-    }
+    }?;
+    snapshot.current()?;
+    Ok(result)
 }
 
 fn dir() -> PathBuf {
@@ -139,6 +139,7 @@ fn store() -> &'static Mutex<HashMap<String, Entry>> {
     static S: std::sync::OnceLock<Mutex<HashMap<String, Entry>>> = std::sync::OnceLock::new();
     S.get_or_init(|| {
         let s: Store = std::fs::read_to_string(store_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        controls::LAST_SCAN.store(s.last_scan, Ordering::Relaxed);
         *STORE_SIG.lock().unwrap() = Some(s.embed.clone());
         Mutex::new(s.files.into_iter().map(|e| (e.path.clone(), e)).collect())
     })
@@ -146,12 +147,11 @@ fn store() -> &'static Mutex<HashMap<String, Entry>> {
 
 fn save() {
     let files: Vec<Entry> = store().lock().unwrap().values().cloned().collect();
-    let _ = std::fs::create_dir_all(dir());
-    let tmp = store_path().with_extension("tmp");
     let embed = STORE_SIG.lock().unwrap().clone().unwrap_or_default();
-    if std::fs::write(&tmp, serde_json::to_string(&Store { files, embed }).unwrap_or_default()).is_ok() {
-        let _ = std::fs::rename(&tmp, store_path());
-    }
+    let result = serde_json::to_vec(&Store { files, embed, last_scan: controls::LAST_SCAN.load(Ordering::Relaxed) })
+        .map_err(|error| error.to_string()).and_then(|bytes| controls::persist(&store_path(), &bytes));
+    let mut error = controls::LAST_ERROR.lock().unwrap();
+    *error = if result.is_ok() { String::new() } else { "Could not save the index. Check free disk space and access to the index folder, then resume or rebuild.".into() };
 }
 
 fn log(s: &str) {
@@ -276,7 +276,21 @@ pub fn setup() {
         std::thread::sleep(Duration::from_secs(90)); // after startup's own work
         let mut last_scan: Option<Instant> = None;
         let mut queue: Vec<Found> = Vec::new();
+        let mut generation = controls::epoch();
         loop {
+            if generation != controls::epoch() {
+                generation = controls::epoch();
+                queue.clear();
+                last_scan = None;
+            }
+            controls::QUEUED.store(queue.len(), Ordering::Relaxed);
+            if controls::paused() {
+                WORKING.store(false, Ordering::Relaxed);
+                vision().lock().unwrap().take();
+                embed().lock().unwrap().take();
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
             // stop what isn't needed
             if embed().lock().unwrap().as_ref().is_some_and(|s| s.1.elapsed() > EMBED_IDLE) {
                 embed().lock().unwrap().take();
@@ -290,7 +304,11 @@ pub fn setup() {
                 continue;
             }
             let _ = store();
-            check_sig();
+            if let Err(error) = check_sig() {
+                log(&error);
+                std::thread::sleep(Duration::from_secs(30));
+                continue;
+            }
             if let Err(why) = away() {
                 if vision().lock().unwrap().take().is_some() {
                     log(&format!("stopped: {why}"));
@@ -304,13 +322,20 @@ pub fn setup() {
                 Some(Ok(())) => continue,
                 Some(Err(why)) => {
                     log(&format!("later: {why}"));
+                    *controls::LAST_ERROR.lock().unwrap() = format!("Model or resources unavailable: {why}. Check Settings → AI and retry when resources are available.");
+                    WORKING.store(false, Ordering::Relaxed);
                     std::thread::sleep(Duration::from_secs(30));
                     continue;
                 }
                 None => {}
             }
             if last_scan.is_none_or(|t| t.elapsed() > Duration::from_secs(30 * 60)) || queue.is_empty() && last_scan.is_some_and(|t| t.elapsed() > Duration::from_secs(5 * 60)) {
-                queue = to_do();
+                if !controls::commit_if_current(generation, || {
+                    queue = to_do();
+                    controls::LAST_SCAN.store(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(), Ordering::Relaxed);
+                    controls::QUEUED.store(queue.len(), Ordering::Relaxed);
+                    save();
+                }) { continue; }
                 last_scan = Some(Instant::now());
             }
             let Some(f) = queue.first() else {
@@ -321,25 +346,37 @@ pub fn setup() {
             };
             WORKING.store(true, Ordering::Relaxed);
             let t0 = Instant::now();
+            let snapshots = (super::modelstate::snapshot(Role::Brain), super::modelstate::snapshot(Role::Embed));
+            let (Ok(brain_snapshot), Ok(embed_snapshot)) = snapshots else {
+                std::thread::sleep(Duration::from_secs(30));
+                continue;
+            };
+            if let Err(error) = check_sig() { log(&error); continue; }
             match look_at(f) {
                 Ok(e) => {
                     // the caption or summary only, not the document's own text
                     log(&format!("{} in {:.1} s: {}", f.path.display(), t0.elapsed().as_secs_f32(), clip(e.text.split(" — ").next().unwrap_or(""), 140)));
-                    store().lock().unwrap().insert(e.path.clone(), e);
-                    DONE.fetch_add(1, Ordering::Relaxed);
-                    save();
+                    if let Err(error) = super::modelstate::with_current(&[&brain_snapshot, &embed_snapshot], || { controls::commit_if_current(generation, || {
+                        store().lock().unwrap().insert(e.path.clone(), e);
+                        DONE.fetch_add(1, Ordering::Relaxed);
+                        save();
+                    }); }) { log(&error); continue; }
                     queue.remove(0);
                 }
                 Err(Skip::Later(why)) => {
                     // the model stopped (you came back, a phone message) or memory is short
                     log(&format!("later: {why}"));
+                    *controls::LAST_ERROR.lock().unwrap() = format!("Model or resources unavailable: {why}. Check Settings → AI and retry when resources are available.");
+                    WORKING.store(false, Ordering::Relaxed);
                     std::thread::sleep(Duration::from_secs(30));
                 }
                 Err(Skip::Never(why)) => {
                     log(&format!("can't read {}: {why}", f.path.display()));
                     let e = Entry { path: f.path.to_string_lossy().into(), size: f.size, mtime: f.mtime, kind: f.kind.into(), text: String::new(), vec: vec![], failed: true };
-                    store().lock().unwrap().insert(e.path.clone(), e);
-                    save();
+                    controls::commit_if_current(generation, || {
+                        store().lock().unwrap().insert(e.path.clone(), e);
+                        save();
+                    });
                     queue.remove(0);
                 }
             }
@@ -513,18 +550,29 @@ fn office_text(p: &Path) -> String {
 
 // ------------------------------------------------------------------ the two models
 
-use super::aicfg::{Choice, Role};
+use super::aicfg::Role;
 use super::engine::{self, Server};
 use super::provider;
 
 /// The model that reads files, and whether its picture reader is loaded with it.
-fn vision() -> &'static Mutex<Option<(Server, bool)>> {
-    static V: Mutex<Option<(Server, bool)>> = Mutex::new(None);
+fn vision() -> &'static Mutex<Option<(Server, bool, String)>> {
+    static V: Mutex<Option<(Server, bool, String)>> = Mutex::new(None);
     &V
 }
-fn embed() -> &'static Mutex<Option<(Server, Instant)>> {
-    static E: Mutex<Option<(Server, Instant)>> = Mutex::new(None);
+fn embed() -> &'static Mutex<Option<(Server, Instant, String)>> {
+    static E: Mutex<Option<(Server, Instant, String)>> = Mutex::new(None);
     &E
+}
+
+/// A settings change retires only obsolete servers; a concurrently started replacement survives.
+pub(super) fn retire_old_models() {
+    let brain = super::modelstate::snapshot(Role::Brain).ok();
+    let search = super::modelstate::snapshot(Role::Embed).ok();
+    let mut vision_server = vision().lock().unwrap();
+    if vision_server.as_ref().is_some_and(|cached| brain.as_ref().is_none_or(|snapshot| cached.2 != snapshot.signature)) { vision_server.take(); }
+    drop(vision_server);
+    let mut embed_server = embed().lock().unwrap();
+    if embed_server.as_ref().is_some_and(|cached| search.as_ref().is_none_or(|snapshot| cached.2 != snapshot.signature)) { embed_server.take(); }
 }
 
 fn llm() -> PathBuf {
@@ -532,15 +580,15 @@ fn llm() -> PathBuf {
 }
 
 /// The model you picked (Settings → AI), else Deskbud Mind.
-fn brain_file() -> Option<PathBuf> {
-    provider::model_file(Role::Brain).filter(|p| p.exists()).or_else(|| engine::text_models().into_iter().next().map(|m| m.0))
+fn brain_file() -> Result<Option<PathBuf>, String> {
+    if let Some(path) = super::modelstate::selected_file(Role::Brain)? { return Ok(Some(path)); }
+    Ok(engine::text_models().into_iter().next().map(|model| model.0))
 }
 
 /// The vision model: that one, with its picture reader.
-fn vision_files() -> Option<(PathBuf, PathBuf)> {
-    let m = brain_file()?;
-    let proj = engine::mmproj_for(&m)?;
-    Some((m, proj))
+fn vision_files() -> Result<Option<(PathBuf, PathBuf)>, String> {
+    let Some(model) = brain_file()? else { return Ok(None) };
+    Ok(engine::mmproj_for(&model).map(|projector| (model, projector)))
 }
 
 fn embed_file() -> Option<PathBuf> {
@@ -568,17 +616,19 @@ fn brain_args(model: &Path, proj: Option<&Path>) -> Vec<String> {
 /// The model that reads files, running. `eyes`: with its picture reader (0.7 GB more), started again
 /// for it if need be; for a document's text it's left out.
 fn ensure_brain(eyes: bool) -> Result<(), Skip> {
+    let snapshot = super::modelstate::snapshot(Role::Brain).map_err(Skip::Later)?;
     if provider::remote(Role::Brain).is_some() {
-        return Ok(()); // nothing to start: the model runs elsewhere
+        vision().lock().unwrap().take();
+        return snapshot.current().map_err(Skip::Later); // nothing to start: the model runs elsewhere
     }
     {
         let mut v = vision().lock().unwrap();
-        if v.as_ref().is_none_or(|(_, sees)| eyes && !sees) {
+        if v.as_ref().is_none_or(|(_, sees, signature)| signature != &snapshot.signature || eyes && !sees) {
             let (model, proj) = if eyes {
-                let (m, p) = vision_files().ok_or_else(|| Skip::Later("no vision model (Deskbud Mind and its picture reader)".into()))?;
+                let (m, p) = vision_files().map_err(Skip::Later)?.ok_or_else(|| Skip::Later("no vision model (Deskbud Mind and its picture reader)".into()))?;
                 (m, Some(p))
             } else {
-                (brain_file().ok_or_else(|| Skip::Later("no model to read with (Deskbud Mind)".into()))?, None)
+                (brain_file().map_err(Skip::Later)?.ok_or_else(|| Skip::Later("no model to read with (Deskbud Mind)".into()))?, None)
             };
             v.take(); // the one without a picture reader makes room for the one with it
             let (free, need) = (engine::free_ram_mb(), if eyes { VISION_FREE_MB } else { TEXT_FREE_MB });
@@ -586,7 +636,7 @@ fn ensure_brain(eyes: bool) -> Result<(), Skip> {
                 return Err(Skip::Later(format!("{:.1} GB free, {} need {:.1}", free as f64 / 1024.0, if eyes { "pictures" } else { "documents" }, need as f64 / 1024.0)));
             }
             let t0 = Instant::now();
-            *v = Some((spawn(&brain_args(&model, proj.as_deref()), VISION_PORT, true).map_err(Skip::Later)?, eyes));
+            *v = Some((spawn(&brain_args(&model, proj.as_deref()), VISION_PORT, true).map_err(Skip::Later)?, eyes, snapshot.signature.clone()));
             log(&format!("model up in {:.1} s{}", t0.elapsed().as_secs_f32(), if eyes { ", with its picture reader" } else { "" }));
         }
     }
@@ -630,14 +680,17 @@ fn describe_doc(name: &str, text: &str) -> Result<String, Skip> {
 }
 
 /// Meaning vectors for these texts, normalised, DIM long. Starts the small model if needed.
-fn embed_texts(texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+pub(super) fn embed_texts(texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+    let snapshot = super::modelstate::snapshot(Role::Embed)?;
     let input: Vec<String> = texts.iter().map(|t| t.chars().take(6000).collect()).collect();
     if let Some(r) = provider::remote(Role::Embed) {
+        embed().lock().unwrap().take();
         // any length the model gives: cut or padded to DIM (the same for every vector of one model)
         let vs = provider::embed(&r, &input, Duration::from_secs(120))?;
         if vs.len() != texts.len() || vs.iter().any(|v| v.is_empty()) {
             return Err("the search model gave odd vectors".into());
         }
+        snapshot.current()?;
         return Ok(vs.into_iter().map(|v| {
             let mut v: Vec<f32> = v.into_iter().take(DIM).collect();
             v.resize(DIM, 0.0);
@@ -648,15 +701,17 @@ fn embed_texts(texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
     }
     {
         let mut e = embed().lock().unwrap();
+        if e.as_ref().is_some_and(|cached| cached.2 != snapshot.signature) { e.take(); }
         match e.as_mut() {
             Some(s) => s.1 = Instant::now(),
             None => {
-                let f = provider::model_file(Role::Embed).filter(|p| p.exists()).or_else(embed_file).ok_or_else(|| super::models::waiting(Some(Role::Embed)).unwrap_or_else(|| "the search model isn't installed (llm\\embed)".into()))?;
+                let f = super::modelstate::selected_file(Role::Embed)?.or_else(embed_file).ok_or_else(|| super::models::waiting(Some(Role::Embed)).unwrap_or_else(|| "the search model isn't installed (llm\\embed)".into()))?;
                 let args: Vec<String> = ["-m", &f.to_string_lossy(), "--embedding", "--pooling", "last", "-c", "2048", "-b", "2048", "-ub", "2048", "-np", "1", "-t", "4", "--device", "none", "-ngl", "0"].iter().map(|s| s.to_string()).collect();
-                *e = Some((spawn(&args, EMBED_PORT, false)?, Instant::now()));
+                *e = Some((spawn(&args, EMBED_PORT, false)?, Instant::now(), snapshot.signature.clone()));
             }
         }
     }
+    snapshot.current()?;
     let r = post(EMBED_PORT, "/v1/embeddings", &json!({ "input": input }), Duration::from_secs(120))?;
     let data = r["data"].as_array().ok_or("no vectors")?;
     let out: Vec<Vec<f32>> = data
@@ -671,6 +726,7 @@ fn embed_texts(texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
     if out.len() != texts.len() || out.iter().any(|v| v.len() != DIM) {
         return Err("the search model gave odd vectors".into());
     }
+    snapshot.current()?;
     Ok(out)
 }
 
@@ -725,6 +781,8 @@ fn score(q: &[f32], qwords: &[String], e: &Entry) -> f32 {
 /// Files whose content matches what you described, best first. kind: "image", "pdf",
 /// "document" or "any"; during: only files changed in that time.
 pub fn search(query: &str, kind: &str, during: Option<(SystemTime, SystemTime)>) -> Result<Vec<Hit>, String> {
+    let snapshot = super::modelstate::snapshot(Role::Embed)?;
+    check_sig()?;
     let s = store().lock().unwrap().values().filter(|e| !e.failed && !e.vec.is_empty()).cloned().collect::<Vec<_>>();
     if s.is_empty() {
         return Ok(vec![]);
@@ -745,6 +803,7 @@ pub fn search(query: &str, kind: &str, during: Option<(SystemTime, SystemTime)>)
         .map(|e| Hit { path: PathBuf::from(&e.path), text: e.text.clone(), score: score(&q, &qw, e), mtime: e.mtime })
         .collect();
     hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+    snapshot.current()?;
     Ok(close_ones(hits))
 }
 

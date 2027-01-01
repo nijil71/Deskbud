@@ -35,6 +35,7 @@ export interface Note { id: string; text: string; color: string; ts: number; }
 export interface Meeting { id: string; time: string; title: string; date: string; } // date YYYY-MM-DD
 
 export interface Settings {
+  panelTextSize: "compact" | "comfortable" | "large";
   keep: KeepCfg;
   /** Built-in id (`ink`, `night`, `color`, `neon`, `paper`) or a custom pack id from skins/. */
   skin: string;
@@ -175,6 +176,7 @@ export const HUSH_DEFAULTS = [
 ];
 
 export const DEFAULTS: Settings = {
+  panelTextSize: "comfortable",
   keep: {
     enabled: true, thresholdS: 210, workHoursOnly: true,
     days: [false, true, true, true, true, true, false], startMin: 9 * 60, endMin: 18 * 60, pauseInCall: true,

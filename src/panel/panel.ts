@@ -1,6 +1,8 @@
 // Panel window: focus timer, reminders & meetings, notes, clipboard, phone, launcher, settings, animation lab.
 import { HOTKEYS, HOTKEY_DEFAULTS, comboFrom, keyCaps, keysOf, withKeys, type HotkeyId } from "../shared/hotkeys";
 import "./panel.css";
+import { mountAutomations } from "./automations.ts";
+import { applyPanelTextSize, mountNavigationOverflow, normalizePanelTextSize, PANEL_TEXT_SIZES } from "./display.ts";
 import qrcode from "qrcode-generator";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -82,6 +84,7 @@ function nameFields(root: ParentNode) {
 }
 new MutationObserver(() => nameFields(view)).observe(view, { childList: true, subtree: true });
 const tabsEl = document.getElementById("tabs")!;
+mountNavigationOverflow(tabsEl);
 const tabPill = mountPill(tabsEl, "button");
 mountTips(document);
 let setPill: PillHandle | null = null;
@@ -625,107 +628,8 @@ async function clipboard() {
 
 // ------------------------------------------------------------------ Automations: "when X happens, do Y" (src-tauri/src/ai/auto.rs)
 
-interface AutoShown { id: number; on: boolean; said: string; when: string; doing: string; every: boolean; timed: boolean; next: number; runs: number; last: { at: number; ok: boolean; text: string } | null; note: string; kind: string }
-interface AutoCard { auto: { every: boolean }; show: AutoShown }
-
-const AUTO_ICON: Record<string, string> = {
-  time: "clock", call_start: "phone", call_end: "phone", meeting: "calendar", claude_done: "check", claude_asks: "chat", ci_fail: "branch", review: "branch", focus_end: "headphones", screenshot: "camera", download: "download", file: "folder",
-  message: "chat", mail: "send", battery_low: "charging", battery_full: "charging", plugged: "plug", unplugged: "plug", headphones: "headphones", headphones_out: "headphones", screen_in: "monitor", screen_out: "monitor", usb: "plug", wifi: "globe", offline: "globe", online: "globe",
-  copy: "copy", phrase: "mic", screen: "eye", lock: "laptop", unlock: "laptop", startup: "laptop", app_open: "external", app_close: "x",
-};
-const AUTO_IDEAS = [
-  "When my call ends, unmute the sound", "Every weekday at 9, open Outlook and Teams", "When a PDF downloads, move it to Documents", "When I lock the PC, pause the music",
-  "When Claude finishes, tell me on my phone", "When the battery drops below 20%, dim the screen", "When the download finishes, shut down the PC", "When I copy a link, save it as a note",
-];
-
-async function automations() {
-  let cards: AutoCard[] = [], editing: AutoShown | null = null, turn = 0;
-  view.innerHTML = `
-    <section class="card au-new">
-      <h3><label for="aut">When something happens, I'll do the rest</label></h3>
-      <form class="row gap" id="auf"><input id="aut" class="grow" maxlength="400" autocomplete="off" spellcheck="true" placeholder="When my call ends, unmute the sound"><button class="btn primary" id="aug">Set it up</button></form>
-      <div id="aud" aria-live="polite"></div>
-    </section>
-    <ul class="list au-list" id="aul"></ul>
-    <section class="au-ideas"><p class="muted">Try one, or say it your own way</p><div class="chips">${AUTO_IDEAS.slice(0, 5).map((t) => `<button class="chip" data-t="${esc(t)}">${esc(t)}</button>`).join("")}</div></section>
-    <p class="muted center">You can also say these to me, or send them from your phone. They run on this PC only, and I always ask before I send or delete anything.</p>`;
-  const box = $<HTMLInputElement>("#aut"), out = $("#aud"), go = $<HTMLButtonElement>("#aug");
-
-  const reset = () => { cards = []; editing = null; box.value = ""; out.innerHTML = ""; go.textContent = "Set it up"; };
-  const line = (a: AutoShown) => `<span class="au-ico">${icon(AUTO_ICON[a.kind] ?? "then")}</span><span class="grow"><b>${esc(a.when)}</b><span class="au-do">${esc(a.doing)}</span></span>`;
-
-  const drawDraft = (say = "") => {
-    out.innerHTML = (say ? `<p class="au-say">${esc(say)}</p>` : "") + cards.map(({ auto, show: a }, i) => `
-      <div class="au-draft">${line(a)}
-        ${a.timed ? "" : `<div class="au-often" role="group" aria-label="How often"><button type="button" data-every="${i}:1" aria-pressed="${auto.every}">Every time</button><button type="button" data-every="${i}:0" aria-pressed="${!auto.every}">Just once</button></div>`}
-        ${a.note ? `<p class="muted">${esc(a.note)}</p>` : ""}
-      </div>`).join("")
-      + (cards.length ? `<div class="row gap au-btns"><button class="btn primary" id="auy">${editing ? "Save it" : "Turn it on"}</button><button class="btn" id="aun">Never mind</button></div>` : "");
-    $$("[data-every]").forEach((b) => (b.onclick = () => { const [i, e] = b.dataset.every!.split(":"); cards[+i].auto.every = e === "1"; drawDraft(say); }));
-    if (!cards.length) return;
-    $("#aun").onclick = () => { reset(); box.focus(); };
-    $("#auy").onclick = async () => {
-      try {
-        await invoke("auto_save", { autos: cards.map((c) => c.auto), replaces: editing?.id ?? null });
-        toast(editing ? "Saved" : cards.length > 1 ? "They're on" : "It's on");
-        reset();
-      } catch (e) { drawDraft(String(e)); }
-    };
-  };
-
-  $("#auf").onsubmit = async (e) => {
-    e.preventDefault();
-    const text = box.value.trim();
-    if (!text) { box.focus(); return; }
-    const my = ++turn;
-    go.disabled = true; cards = [];
-    // (his model may have to load for this one)
-    const slow = setTimeout(() => { if (my === turn) out.innerHTML = `<p class="au-say">Working out what you mean…</p>`; }, 250);
-    const r = await invoke<{ say?: string; cards?: AutoCard[] }>("auto_draft", { text }).catch(() => ({ say: "I couldn't work that one out. Try other words?" } as { say?: string; cards?: AutoCard[] }));
-    clearTimeout(slow);
-    if (my !== turn || current !== "automations") return;
-    go.disabled = false;
-    cards = r.cards ?? [];
-    drawDraft(r.say);
-    if (cards.length) $("#auy").focus(); else box.focus();
-  };
-  box.oninput = () => { if (cards.length || out.innerHTML) { cards = []; out.innerHTML = ""; } };
-  const fill = (t: string) => { box.value = t; cards = []; out.innerHTML = ""; box.focus(); box.setSelectionRange(t.length, t.length); view.scrollTo({ top: 0, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); };
-  $$(".au-ideas .chip").forEach((c) => (c.onclick = () => { editing = null; go.textContent = "Set it up"; fill(c.dataset.t!); }));
-
-  const nextAt = (t: number) => {
-    const d = new Date(t * 1000), days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86_400_000);
-    return `${days === 0 ? "today" : days === 1 ? "tomorrow" : d.toLocaleDateString([], days < 7 ? { weekday: "long" } : { day: "numeric", month: "short" })} at ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
-  };
-  const how = (a: AutoShown) => [
-    a.timed ? "" : a.every ? "Every time" : "Just once",
-    a.on && a.timed && a.next ? `Next ${nextAt(a.next)}` : "",
-    a.last ? `<span class="${a.last.ok ? "" : "au-bad"}" title="${esc(a.last.text)}">${a.last.ok ? "Ran" : "Didn't work"} ${whenAgo(a.last.at * 1000)}${a.last.ok ? "" : `: ${esc(a.last.text)}`}</span>` : a.timed ? "" : "Hasn't run yet",
-  ].filter(Boolean).join(" · ");
-  const draw = async () => {
-    const r = await invoke<{ autos: AutoShown[]; edit: string }>("auto_list").catch(() => ({ autos: [] as AutoShown[], edit: "" }));
-    if (current !== "automations") return;
-    if (r.edit) fill(r.edit); // "Change it", on his bubble
-    $("#aul").innerHTML = r.autos.map((a) => `
-      <li class="${a.on ? "" : "off"}" data-id="${a.id}">${line(a)}
-        <label class="switch" title="${a.on ? "On" : "Off"}"><input type="checkbox" data-on ${a.on ? "checked" : ""} aria-label="${esc(`${a.when}: ${a.doing}`)}"><i></i></label>
-        <span class="au-foot"><small>${how(a)}</small><button class="mini" data-try title="Try it now">${icon("play")}</button><button class="mini" data-edit title="Change it">${icon("pencil")}</button><button class="mini" data-del title="Delete">${icon("trash")}</button></span>
-      </li>`).join("");
-    $$("#aul li").forEach((li) => {
-      const a = r.autos.find((x) => x.id === +li.dataset.id!)!;
-      const el = <T extends HTMLElement>(s: string) => li.querySelector(s) as T;
-      el<HTMLInputElement>("[data-on]").onchange = (e) => void invoke("auto_set", { id: a.id, on: (e.target as HTMLInputElement).checked });
-      el("[data-try]").onclick = () => invoke("auto_try", { id: a.id }).then(() => toast("Trying it…"), (e) => toast(String(e)));
-      el("[data-edit]").onclick = () => { fill(a.said); editing = a; go.textContent = "Update"; };
-      askTwice(el("[data-del]"), "Delete?", () => {
-        void invoke("auto_delete", { id: a.id });
-        if (editing?.id === a.id) reset();
-      });
-    });
-  };
-  listen("auto:changed", () => draw()).then((u) => cleanup.push(u));
-  await draw();
-  startIn(box);
+function automations(): void {
+  cleanup.push(mountAutomations({ view, esc, toast }));
 }
 
 // ------------------------------------------------------------------ Phone: text, links and files to your phone (Telegram)
@@ -1589,6 +1493,7 @@ async function settings() {
     <section class="card">
       ${row("How much he speaks up", hint("Meetings, and anything waiting for your answer, always get through.", "A lot: up to 5 things an hour, and he wanders and climbs your windows. Now and then: at most 2, and he stays on the taskbar. Hardly ever: quiet. He sits still, with no small talk, offers or break reminders."),
         `<span class="seg" role="radiogroup" aria-label="How much he speaks up">${([["chill", "A lot"], ["work", "Now and then"], ["quiet", "Hardly ever"]] as const).map(([m, l]) => `<button class="segb ${S.mode === m ? "on" : ""}" data-mode="${m}" role="radio" aria-checked="${S.mode === m}">${l}</button>`).join("")}</span>`)}
+      ${row("Panel text size", "Comfortable is the default. Compact fits more; Large makes controls easier to read.", `<select id="panel-text-size">${PANEL_TEXT_SIZES.map(([value, label]: [Settings["panelTextSize"], string]): string => `<option value="${value}" ${normalizePanelTextSize(S.panelTextSize) === value ? "selected" : ""}>${label}</option>`).join("")}</select>`)}
       ${row("Start with Windows", "", sw("as", auto))}
       ${row("Hide from screen sharing", hint("Calls, recordings and screenshots won't see him. You still will.", "Turn this off to record or screenshot him."), sw("hcap", S.hideFromCapture))}
       ${row("Colours", hint("For his bubbles, his menu and this window."),
@@ -1956,6 +1861,12 @@ async function settings() {
   cleanup.push(bindScrollFade($(".sjump")));
 
   // ---- Basics
+  function changePanelTextSize(event: Event): void {
+    S.panelTextSize = normalizePanelTextSize((event.target as HTMLSelectElement).value);
+    applyPanelTextSize(S.panelTextSize);
+    save();
+  }
+  $<HTMLSelectElement>("#panel-text-size").onchange = changePanelTextSize;
   const chk = (id: string, f: (v: boolean) => void) => ($<HTMLInputElement>(id).onchange = (e) => { f((e.target as HTMLInputElement).checked); save(); });
   const sel = (id: string, f: (v: string) => void) => ($<HTMLSelectElement>(id).onchange = (e) => { f((e.target as HTMLSelectElement).value); save(); });
   const list = (id: string, max: number, f: (v: string[]) => void, msg = "Saved") => ($<HTMLInputElement>(id).onchange = (e) => {
@@ -2731,8 +2642,9 @@ function watchWork() {
 
 (async () => {
   S = await loadSettings();
+  applyPanelTextSize(S.panelTextSize);
   // update in place: open tabs hold references like `const K = S.keep` (see assignDeep)
-  onSettings((s) => { assignDeep(S, s); });
+  onSettings((s) => { assignDeep(S, s); applyPanelTextSize(s.panelTextSize); });
   show(location.hash.slice(1) || "focus");
   listen<string>("tab", (e) => show(e.payload));
   // files dropped on the panel: to the Phone tab's list while it's open (Tauri's drop gives real paths)

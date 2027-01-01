@@ -42,8 +42,16 @@ export const FEATURES: Feature[] = [
 // ------------------------------------------------------------------ downloads and memory
 
 export interface PackSt { id: string; title: string; source: string; license: string; size: number; done: number; state: string; needed: boolean; error: string | null }
-export interface Need { packs: string[]; too_small: boolean }
+export interface Need { packs: string[]; too_small: boolean; requiredBytes?: number }
+export interface ModelStorage {
+  freeBytes: number | null;
+  requiredBytes: number;
+  remainingBytes: number;
+  directory: string;
+}
+
 export interface DlState {
+  storage?: ModelStorage;
   busy: boolean; paused: boolean; done: number; total: number;
   packs: PackSt[]; too_small: string[]; ram_mb: number;
   /** what each switch would download on its own (models.rs needs) */
@@ -72,7 +80,7 @@ export function memoryFor(packs: string[]): number {
   return ears + 2 + (packs.includes("eyes") ? 0.5 : 0) + (packs.includes("search") ? 0.5 : 0);
 }
 
-export const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
+export const size = (b: number) => (b <= 0 ? "0 MB" : b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 
 /** "1.3 GB download · about 2 GB of memory while it works", for a set of switches. */
 export function costLine(ids: FeatureId[], dl: DlState): string {

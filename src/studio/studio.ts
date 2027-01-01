@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { icon } from "../shared/icons";
+import { editRegion, initialRegion, REGION_FIELDS } from "./geometry";
 import {
   clampBox, coversForLine, exportScale, findSecretsInLines, inflateBox, joinCovers, layoutShot, smartName,
   type Aspect, type Box, type CaptureMeta, type OcrWord, type Pad, type Radius, type Shadow,
@@ -235,7 +236,7 @@ function renderSide() {
 }
 
 const now = (): Work => structuredClone({ redacts, marks, crop });
-function pushUndo() { undo.push(now()); if (undo.length > 100) undo.shift(); redo = []; renderTools(); }
+function pushUndo(refreshControls: boolean = true): void { undo.push(now()); if (undo.length > 100) undo.shift(); redo = []; if (refreshControls) renderTools(); }
 function step(from: Work[], to: Work[]) {
   const w = from.pop();
   if (!w) return;
@@ -246,11 +247,12 @@ function step(from: Work[], to: Work[]) {
   paint(); renderSide();
 }
 
-function paint() {
+function paint(refreshControls: boolean = true): void {
   if (!image || !current) {
     canvas.hidden = true;
     empty.hidden = loading; // (not "take a snip" while the ones you took are still loading)
-    renderTools(); renderOver();
+    if (refreshControls) renderTools();
+    renderOver();
     return;
   }
   empty.hidden = true;
@@ -266,22 +268,25 @@ function paint() {
   const sx = rect.width / lay.canvasW;
   const sy = rect.height / lay.canvasH;
   imgView = { x: rect.left + lay.imgX * sx, y: rect.top + lay.imgY * sy, w: lay.imgW * sx, h: lay.imgH * sy };
-  renderTools(); renderOver();
+  if (refreshControls) renderTools();
+  renderOver();
 }
 
 function renderTray() {
-  listEl.innerHTML = captures.map((c) => `
-    <div class="shot${current?.id === c.id ? " on" : ""}" data-id="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(`${appName(c)}, ${taken(c)}`)}" title="${esc(c.name)}">
-      <img alt="" src="${thumbs.get(c.id) ?? ""}">
-      <div class="meta">
-        <div class="name">${esc(appName(c))}</div>
-        <div class="dim">${esc(taken(c))}</div>
-        <div class="acts">
-          <button class="mini copy" data-act="copy" title="Copy">${copySwap()}</button>
-          <button class="mini" data-act="pin" title="Keep it on top of other windows">${icon("monitor")}</button>
-          <button class="mini" data-act="reveal" title="Save the original to Downloads">${icon("folder")}</button>
-          <button class="mini" data-act="del" title="Delete">${icon("trash")}</button>
-        </div>
+  const focusedButton = document.activeElement?.closest<HTMLButtonElement>(".shot button[data-act]");
+  const focusedCapture = focusedButton?.closest<HTMLElement>(".shot")?.dataset.id;
+  const focusedAction = focusedButton?.dataset.act;
+  listEl.innerHTML = captures.map((capture: CaptureMeta): string => `
+    <div class="shot${current?.id === capture.id ? " on" : ""}" data-id="${esc(capture.id)}">
+      <button type="button" class="shot-select" data-act="select" aria-label="${esc(`${appName(capture)}, ${taken(capture)}`)}" aria-pressed="${current?.id === capture.id}" title="${esc(capture.name)}">
+        <img alt="" src="${thumbs.get(capture.id) ?? ""}">
+        <span class="meta"><span class="name">${esc(appName(capture))}</span><span class="dim">${esc(taken(capture))}</span></span>
+      </button>
+      <div class="acts">
+        <button type="button" class="mini copy" data-act="copy" aria-label="Copy" title="Copy">${copySwap()}</button>
+        <button type="button" class="mini" data-act="pin" aria-label="Keep it on top of other windows" title="Keep it on top of other windows">${icon("monitor")}</button>
+        <button type="button" class="mini" data-act="reveal" aria-label="Save the original to Downloads" title="Save the original to Downloads">${icon("folder")}</button>
+        <button type="button" class="mini" data-act="del" aria-label="Delete" title="Delete">${icon("trash")}</button>
       </div>
     </div>`).join("") || `<p class="hint">Snips you take from his menu show up here.</p>`;
   if (captures.length > 1) {
@@ -296,15 +301,20 @@ function renderTray() {
     };
   }
 
-  listEl.querySelectorAll<HTMLElement>(".shot").forEach((row) => {
-    const id = row.dataset.id!;
-    row.onclick = (e) => {
-      const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;
-      if (act) { e.stopPropagation(); void trayAct(id, act, e.target as HTMLElement); return; }
-      void openCapture(id);
+  listEl.querySelectorAll<HTMLElement>(".shot").forEach((row: HTMLElement): void => {
+    const onTrayAction = (event: MouseEvent): void => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-act]");
+      const action = button?.dataset.act;
+      const id = row.dataset.id;
+      if (!action || !id || !button) return;
+      if (action === "select") { void openCapture(id); return; }
+      void trayAct(id, action, button);
     };
-    row.onkeydown = (e) => { if (e.target === row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); void openCapture(id); } };
+    row.onclick = onTrayAction;
   });
+  if (focusedCapture && focusedAction) {
+    listEl.querySelector<HTMLButtonElement>(`.shot[data-id="${CSS.escape(focusedCapture)}"] button[data-act="${CSS.escape(focusedAction)}"]`)?.focus();
+  }
 }
 
 async function trayAct(id: string, act: string, el: HTMLElement) {
@@ -578,7 +588,7 @@ const sized = (t: Tool | Mark["t"]) => colored(t) && t !== "hi";
 
 function renderTools() {
   const at = document.activeElement as HTMLElement | null, d = toolsEl.contains(at) ? at!.dataset : {};
-  const key = d.tool ? `[data-tool="${d.tool}"]` : d.ink ? `[data-ink="${d.ink}"]` : d.size ? `[data-size="${d.size}"]` : d.do ? `[data-do="${d.do}"]` : "";
+  const key = d.geometry ? `[data-geometry="${d.geometry}"]` : d.tool ? `[data-tool="${d.tool}"]` : d.ink ? `[data-ink="${d.ink}"]` : d.size ? `[data-size="${d.size}"]` : d.do ? `[data-do="${d.do}"]` : "";
   const m = picked(), kind = m?.t ?? tool, def = TOOLS.find((t) => t.id === tool)!, off = image ? "" : "disabled";
   const ink = m?.color || inks[kind === "hi" ? "hi" : "mark"], sz = m?.size ?? size;
   toolsEl.innerHTML = `<div class="bar main" role="toolbar" aria-label="Mark up the picture">${TOOLS.map((t) =>
@@ -590,8 +600,56 @@ function renderTools() {
     ${colored(kind) ? `<span class="set-of" role="group" aria-label="Colour">${COLORS.map((c) => `<button type="button" class="ink${c.id === ink ? " on" : ""}" data-ink="${c.id}" title="${c.name}" aria-label="${c.name}" aria-pressed="${c.id === ink}"><i style="background:${c.id}"></i></button>`).join("")}</span>` : ""}
     ${sized(kind) ? `<span class="set-of" role="group" aria-label="Size">${([1, 2, 3] as Size[]).map((s) => `<button type="button" class="size${s === sz ? " on" : ""}" data-size="${s}" title="${["Small", "Medium", "Large"][s - 1]}" aria-label="${["Small", "Medium", "Large"][s - 1]}" aria-pressed="${s === sz}"><i style="width:${3 + s * 3}px;height:${3 + s * 3}px"></i></button>`).join("")}</span>` : ""}
     ${m ? `<button type="button" class="plain" data-do="del">${icon("trash")} Delete</button>` : ""}
-    ${cropping ? `<button type="button" class="plain" data-do="whole">Whole picture</button><button type="button" class="plain go" data-do="crop">Done</button>` : ""}`}</div>`;
-  if (key) toolsEl.querySelector<HTMLElement>(key)?.focus();
+    ${cropping ? `<button type="button" class="plain" data-do="whole">Whole picture</button><button type="button" class="plain" data-do="cancel-crop">Cancel crop</button><button type="button" class="plain go" data-do="crop">Done</button>` : !m && ["box", "cover"].includes(tool) ? `<button type="button" class="plain" data-do="add-region">Add ${tool === "cover" ? "cover" : "box"}</button>` : ""}`}</div>${regionEditor()}`;
+  if (key) (toolsEl.querySelector<HTMLElement>(key) ?? toolsEl.querySelector<HTMLElement>(`[data-tool="${tool}"]`))?.focus();
+}
+
+/** Numeric geometry is also the non-drag alternative for crop, boxes and manual covers. */
+function regionEditor(): string {
+  const selected = picked();
+  const region = cropping ?? (selected && ["box", "cover"].includes(selected.t) ? selected : null);
+  if (!region || !current) return "";
+  const label = cropping ? "Crop area" : selected?.t === "cover" ? "Covered area" : "Box area";
+  return `<fieldset class="region-editor"><legend>${label} in pixels</legend>${REGION_FIELDS.map((field: (typeof REGION_FIELDS)[number]): string =>
+    `<label>${field.label}<input type="number" data-geometry="${field.key}" min="${field.key === "x" || field.key === "y" ? 0 : 1}" max="${field.key === "x" || field.key === "w" ? current!.w : current!.h}" step="1" value="${Math.round(region[field.key])}" aria-describedby="region-help"></label>`).join("")}
+    <small id="region-help">Enter a value, then Tab to apply it. Values stay inside the picture.</small></fieldset>`;
+}
+
+function changeRegion(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const field = REGION_FIELDS.find((candidate: (typeof REGION_FIELDS)[number]): boolean => candidate.key === input.dataset.geometry)?.key;
+  if (!field || !current || !Number.isFinite(input.valueAsNumber)) return;
+  const selected = picked();
+  const region = cropping ?? selected;
+  if (!region) return;
+  let next = region;
+  for (const fieldDescription of REGION_FIELDS) {
+    const fieldInput = toolsEl.querySelector<HTMLInputElement>(`[data-geometry="${fieldDescription.key}"]`);
+    if (!fieldInput || !Number.isFinite(fieldInput.valueAsNumber)) continue;
+    next = editRegion({ region: next, bounds: { x: 0, y: 0, w: current.w, h: current.h }, field: fieldDescription.key, value: fieldInput.valueAsNumber });
+  }
+  const changed = REGION_FIELDS.some((fieldDescription: (typeof REGION_FIELDS)[number]): boolean => next[fieldDescription.key] !== region[fieldDescription.key]);
+  if (changed) {
+    if (cropping) cropping = next;
+    else if (selected) { pushUndo(false); put({ ...selected, ...next }); }
+    paint(false);
+  }
+  for (const fieldDescription of REGION_FIELDS) {
+    const fieldInput = toolsEl.querySelector<HTMLInputElement>(`[data-geometry="${fieldDescription.key}"]`);
+    if (fieldInput) fieldInput.value = String(next[fieldDescription.key]);
+  }
+}
+
+function addRegion(): void {
+  if (!current || !image || (tool !== "box" && tool !== "cover")) return;
+  const region = initialRegion({ x: 0, y: 0, w: current.w, h: current.h });
+  const id = newId();
+  pushUndo();
+  if (tool === "cover") redacts.push({ id, box: { x: region.x / current.w, y: region.y / current.h, w: region.w / current.w, h: region.h / current.h }, on: true, manual: true, label: "Manual cover" });
+  else marks.push({ ...region, id, t: "box", color: inks.mark, size });
+  sel = id;
+  paint(); renderSide();
+  toolsEl.querySelector<HTMLInputElement>('[data-geometry="x"]')?.focus();
 }
 
 /** What you picked up, with grips to pull, or the part to keep: over the picture, never in it. */
@@ -697,6 +755,7 @@ function typed() {
 
 function wireCanvas() {
   toolsEl.addEventListener("pointerdown", (e) => { if (typing) e.preventDefault(); }); // (the words keep the keyboard while you pick their colour)
+  toolsEl.addEventListener("change", changeRegion);
   toolsEl.onclick = (e) => {
     const d = (e.target as HTMLElement).closest<HTMLElement>("button")?.dataset;
     if (!d) return;
@@ -707,6 +766,8 @@ function wireCanvas() {
     else if (d.do === "redo") { typed(); step(redo, undo); }
     else if (d.do === "del") drop();
     else if (d.do === "crop") settle();
+    else if (d.do === "cancel-crop") { cropping = null; tool = "arrow"; paint(); }
+    else if (d.do === "add-region") addRegion();
     else if (d.do === "whole" && current) { cropping = { x: 0, y: 0, w: current.w, h: current.h }; settle(); }
   };
 
@@ -867,7 +928,7 @@ async function bootPreview() {
 
 $("#close").onclick = () => win?.close();
 $("#min").onclick = () => win?.minimize();
-window.addEventListener("resize", () => { settle(); paint(); });
+window.addEventListener("resize", (): void => { typed(); paint(); });
 wireDrop();
 wireCanvas();
 wireKeys();

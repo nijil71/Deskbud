@@ -4,6 +4,8 @@ This is the full list. For a quick overview, see the [README](../README.md).
 
 Most features can be turned on or off in **Settings** (right-click the buddy → **Settings**, or use the tray icon).
 
+Automations also have an editable **When / Only if / Do / Repeat** review, a non-executing **Preview**, a separately confirmed **Run now**, search and a bounded local run journal. Settings → **Privacy and data** shows configured access, provider destinations, index roots/status and cache controls. Settings → **Him** offers Compact/Comfortable/Large panel text. Details and retention limits: [Audit Batch 2](AUDIT-BATCH-TWO.md).
+
 | Area | Feature | Animation |
 |---|---|---|
 | **Teams keep-alive** | After about 3.5 min idle (work hours only, Mon–Fri 09:00–18:00 by default; change it in Settings), it moves the mouse 1 px and back and taps the invisible **F15** key. That resets the Windows idle timer Teams uses to decide "Away". It pauses while your mic is in use (you're in a call) and when the PC is locked. | Notices, runs to the cursor, shoves it, dusts off its hands: "Still green ✓" |

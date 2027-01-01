@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'fix/**']
   pull_request:
 
 permissions:
@@ -41,4 +41,29 @@ jobs:
 
       - name: Rust tests
         working-directory: src-tauri
-        run: cargo test --locked
+        run: cargo test --locked --profile local
+
+      - name: Build test installer
+        env:
+          DESKBUD_REPO_RELEASE: '1'
+        run: npm run release -- test
+
+      - name: Smoke-test native startup
+        shell: pwsh
+        run: |
+          $executable = Resolve-Path 'src-tauri/target/local/deskbud.exe'
+          $process = Start-Process -FilePath $executable -PassThru
+          try {
+            Start-Sleep -Seconds 10
+            $process.Refresh()
+            if ($process.HasExited) { throw "Deskbud exited during startup ($($process.ExitCode))." }
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+          }
+
+      - name: Keep test installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: deskbud-test-installer
+          path: releases/*-setup.exe
+          if-no-files-found: error
