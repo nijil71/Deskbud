@@ -1,0 +1,13 @@
+.privacy-row { display: flex; align-items: start; gap: 12px; padding: 14px 0; border-top: 1px solid var(--hair); }
+.privacy-row > div:first-child { flex: 1; min-width: 0; }
+.privacy-row h4 { margin: 0 0 5px; font-size: var(--fs-3); }
+.privacy-row small { display: block; margin-top: 4px; font-weight: 400; color: var(--muted); }
+.privacy-row p { margin: 0; font-size: var(--fs-2); overflow-wrap: anywhere; }
+.privacy-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.privacy-row > .btn { flex-shrink: 0; }
+.index-counts { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.index-counts dt { color: var(--muted); font-size: var(--fs-2); }
+.index-counts dd { margin: 4px 0 0; font-size: var(--fs-4); font-weight: 700; }
+#index-status { overflow-wrap: anywhere; }
+#index-status summary { cursor: pointer; }
+@media (max-width: 640px) { .privacy-row { flex-direction: column; } }

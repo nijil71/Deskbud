@@ -12,6 +12,7 @@
 //! - one that sets itself off, runs wild or keeps failing is switched off, and he tells you.
 //!
 //! Kept in %LOCALAPPDATA%\Deskbud\automations.json, on this PC only.
+pub mod experience;
 use super::callname::plain;
 use super::control::{self, Cmd, Outcome};
 use super::happens::{self, cap, describe, you, It, Seen};
@@ -60,11 +61,12 @@ pub struct Ran {
 #[serde(default)]
 struct Kept {
     autos: Vec<Auto>,
+    history: Vec<experience::RunEntry>,
     /// when you last signed in to Windows, so "when the PC starts" is once per start
     session: u64,
 }
 
-static KEPT: Mutex<Kept> = Mutex::new(Kept { autos: Vec::new(), session: 0 });
+static KEPT: Mutex<Kept> = Mutex::new(Kept { autos: Vec::new(), history: Vec::new(), session: 0 });
 
 fn file() -> PathBuf {
     // (never your own in a test)
@@ -855,6 +857,7 @@ fn set_enabled(automation: &mut Auto, enabled: bool) {
 // ------------------------------------------------------------------ it's time
 
 struct Job {
+    run_id: u64,
     auto: Auto,
     it: It,
     at: Instant,
@@ -980,7 +983,7 @@ fn fire(a: &Auto, it: It, hand: bool, only: &str) {
         return;
     }
     agent::log(&format!("automations: {} came", a.when.first().map_or("", |m| m.on.as_str())));
-    j.push_back(Job { auto: a.clone(), it, at: Instant::now(), hand, only: only.into() });
+    j.push_back(Job { run_id: experience::begin(a.id), auto: a.clone(), it, at: Instant::now(), hand, only: only.into() });
 }
 /// Something another part of Deskbud noticed (Claude's done, a check failed, a copy).
 pub fn event(on: &str, it: It) {
@@ -1131,6 +1134,7 @@ fn running() {
             while let Some(i) = q.iter().position(|j| j.at.elapsed() > Duration::from_secs(4 * 3600)) {
                 let j = q.remove(i).unwrap();
                 drop(q);
+                experience::update(j.run_id, "skipped", "The queued run expired after four hours. Wait for the next trigger or use Run now.");
                 record(&j.auto, false, "You weren't at the PC, so I left it.", false);
                 if !j.auto.every && !j.hand {
                     remove(j.auto.id);
@@ -1142,9 +1146,11 @@ fn running() {
         let Some(mut j) = job else { continue };
         // switched off or deleted while it waited
         if !all().iter().any(|automation| automation.id == j.auto.id && (j.hand || automation.on) && automation.when == j.auto.when && automation.steps == j.auto.steps) {
+            experience::update(j.run_id, "cancelled", "The automation was paused, edited or removed before it started.");
             continue;
         }
         if let Some(why) = too_late_for(&j) {
+            experience::update(j.run_id, "skipped", "The condition no longer passes. Wait for a matching trigger.");
             record(&j.auto, false, &why, false);
             // (its one time has been; what waits for something to happen waits on)
             if !j.auto.every && j.auto.when.iter().any(|m| m.on == "time") {
@@ -1156,34 +1162,40 @@ fn running() {
             let mut o = OURS.lock().unwrap();
             o.retain(|x| x.1.elapsed() < Duration::from_secs(600));
             if o.iter().any(|x| x.0 == *f) {
+                experience::update(j.run_id, "skipped", "Self-trigger protection: Deskbud already handled this file.");
                 continue;
             }
             drop(o);
             *f = moved_to(f);
             if !f.exists() {
+                experience::update(j.run_id, "blocked", "The source file is missing. Check the trigger folder and wait for another file.");
                 record(&j.auto, false, "The file was moved or deleted before I got to it.", false);
                 continue;
             }
         }
         // one going wrong is never the end of the others
         let a = j.auto.clone();
+        let run_id = j.run_id;
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| start(j))).is_err() {
+            experience::update(run_id, "failed", "The action stopped unexpectedly. Inspect the automation and try again.");
             record(&a, false, "I stumbled over it and stopped halfway.", true);
         }
     }
 }
 fn start(j: Job) {
     if !j.auto.every && !j.hand {
-        if with(j.auto.id, |automation| automation.on = false).is_none() { return; } // save before a one-time action starts
+        if with(j.auto.id, |automation| automation.on = false).is_none() { experience::update(j.run_id, "blocked", "Could not save the one-time state. Free disk space and try again."); return; } // save before a one-time action starts
     }
     if let Some(f) = &j.it.file {
         filejobs::note(f);
     }
     voice::stoppable();
-    go(Run { steps: filled(&j.auto, &j.it).into(), auto: j.auto, it: j.it, said: Vec::new(), hand: j.hand });
+    experience::update(j.run_id, "running", "Conditions checked. Starting the action steps.");
+    go(Run { run_id: j.run_id, steps: filled(&j.auto, &j.it).into(), auto: j.auto, it: j.it, said: Vec::new(), hand: j.hand });
 }
 
 struct Run {
+    run_id: u64,
     auto: Auto,
     it: It,
     steps: VecDeque<Step>,
@@ -1197,6 +1209,7 @@ fn go(mut r: Run) {
         if voice::called_off() {
             return finish(r, Err("You stopped it.".into()));
         }
+        experience::update(r.run_id, "running", "Starting the next action step.");
         let left: Vec<Step> = std::iter::once(s.clone()).chain(r.steps.iter().cloned()).collect();
         mute(&left, 60);
         if let Some((c, says)) = power(&s) {
@@ -1204,6 +1217,7 @@ fn go(mut r: Run) {
         }
         // (on its own: the other automations don't wait along)
         if let Some(secs) = (s.intent == "wait").then(|| buddycmd::secs_in(s.slot("n"))).flatten().filter(|s| *s > 5) {
+            experience::update(r.run_id, "waiting", "Waiting for the delay specified in the action.");
             std::thread::spawn(move || {
                 voice::stoppable();
                 let until = Instant::now() + Duration::from_secs(secs);
@@ -1215,6 +1229,7 @@ fn go(mut r: Run) {
                 }
                 // switched off or deleted meanwhile (one for just once is off by now anyway)
                 if r.auto.every && !r.hand && !all().iter().any(|a| a.id == r.auto.id && a.on) {
+                    experience::update(r.run_id, "cancelled", "The automation was paused or removed during its delay.");
                     return;
                 }
                 go(r);
@@ -1225,6 +1240,7 @@ fn go(mut r: Run) {
             let t = if s.slot("text").is_empty() { r.it.what.clone() } else { cap(&you(s.slot("text"))) };
             tell_you(&t, s.slot("where") == "phone");
             r.said.push(t);
+            experience::update(r.run_id, "running", "Action step completed.");
             continue;
         }
         // (on its own, too: a video takes minutes)
@@ -1253,6 +1269,7 @@ fn took(mut r: Run, d: Did) {
     match d {
         Did::Done(t) | Did::Opened(t) => {
             r.said.push(t);
+            experience::update(r.run_id, "running", "Action step completed.");
             go(r);
         }
         // it wasn't open to be closed: that's what you wanted
@@ -1286,6 +1303,7 @@ fn finish(r: Run, end: Result<(), String>) {
         Err(e) => (false, e),
     };
     let left_it = text.starts_with("OK, I left it") || text.starts_with("You stopped it");
+    experience::update(r.run_id, if ok { "succeeded" } else if left_it { "cancelled" } else { "failed" }, if ok { "All action steps completed." } else if left_it { "Stopped or approval not given. No automatic retry." } else { "An action failed. Inspect the saved action and its last result before retrying; earlier steps may have completed." });
     // (what somebody wrote to you isn't kept or logged)
     record(&r.auto, ok, if ok && !r.it.text.is_empty() { "Done." } else { &text }, !left_it && !r.hand);
     if !r.auto.every && !r.hand {
@@ -1302,6 +1320,7 @@ fn finish(r: Run, end: Result<(), String>) {
     }
 }
 fn question(r: Run, q: String, v: Vec<(String, Act)>) {
+    experience::update(r.run_id, "approval", "Waiting for your answer in Deskbud or on your linked phone. No answer cancels this run.");
     let auto = r.auto.clone();
     let q = format!("{}: {q}", when_says(&auto));
     // only the first answer counts, and no answer is a no
@@ -1333,6 +1352,7 @@ fn question(r: Run, q: String, v: Vec<(String, Act)>) {
 }
 /// Half a minute's notice before the PC goes off.
 fn countdown(r: Run, c: Cmd, says: &'static str) {
+    experience::update(r.run_id, "waiting", "Power action countdown: 30 seconds to cancel in Deskbud.");
     static NTH: AtomicU64 = AtomicU64::new(0);
     static STOPPED: AtomicU64 = AtomicU64::new(0);
     let n = NTH.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1421,7 +1441,7 @@ fn special(s: &Step, it: &It) -> Option<Did> {
 
 fn shown(a: &Auto) -> Value {
     json!({
-        "id": a.id, "on": a.on, "said": a.said, "when": when_says(a), "doing": do_says(a), "every": a.every, "timed": a.when.iter().any(|m| m.on == "time"),
+        "raw": a, "id": a.id, "on": a.on, "said": a.said, "when": when_says(a), "doing": do_says(a), "every": a.every, "timed": a.when.iter().any(|m| m.on == "time"),
         "next": a.next, "runs": a.runs, "last": a.last, "note": note_of(a), "kind": a.when.first().map_or("", |m| m.on.as_str()),
     })
 }
@@ -1466,14 +1486,8 @@ pub fn auto_delete(id: u64) -> Result<(), String> {
 }
 #[tauri::command]
 pub fn auto_try(id: u64) -> Result<(), String> {
-    let a = all().into_iter().find(|a| a.id == id).ok_or("It's gone.")?;
-    // (it needs a file to try it with: the newest one that fits)
-    let file = a.when.iter().find_map(|m| newest(m));
-    if file.is_none() && a.when.iter().any(|m| ["download", "file", "screenshot", "usb", "message", "mail", "copy"].contains(&m.on.as_str())) && a.steps.iter().any(|s| about_it(s)) {
-        return Err("There's nothing to try it with yet. It runs by itself when the moment comes.".into());
-    }
-    fire(&a, It { what: "You tried it out.".into(), file, ..Default::default() }, true, "");
-    Ok(())
+    let _ = id;
+    Err("Open Automations → Run now to review the exact target before executing.".into())
 }
 fn about_it(s: &Step) -> bool {
     s.intent == "to_phone" || s.intent.starts_with("file_") && s.slot("name").is_empty() || s.slots.iter().any(|x| plain(&x.1) == "it")
@@ -1501,6 +1515,7 @@ fn signed_in() -> u64 {
 
 pub fn setup(app: &AppHandle) {
     load();
+    experience::recover();
     // what other parts of him notice
     app.listen_any("calendar-state", |e| happens::calendar(&serde_json::from_str(e.payload()).unwrap_or_default()));
     app.listen_any("auto:event", |e| {
@@ -1573,7 +1588,7 @@ mod tests {
     fn a_limit_still_counts_after_the_wait() {
         let day = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wDayOfWeek as usize;
         let on = |d: usize| format!("only on {}", ["sundays", "mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays"][d % 7]);
-        let job = |only: &str, hand| Job { auto: Auto::default(), it: It::just("x"), at: Instant::now(), hand, only: only.into() };
+        let job = |only: &str, hand| Job { run_id: 0, auto: Auto::default(), it: It::just("x"), at: Instant::now(), hand, only: only.into() };
         for d in 0..7 { assert!(when::limits(&on(d)).is_some(), "{}", on(d)) }
         assert!(too_late_for(&job("", false)).is_none() && too_late_for(&job(&on(day), false)).is_none());
         assert!(too_late_for(&job(&on(day + 3), false)).unwrap().contains(&on(day + 3)));
@@ -1667,7 +1682,7 @@ mod tests {
     #[test]
     fn a_failed_write_keeps_the_entire_previous_state() {
         let original = Auto { id: 42, said: "Original".into(), on: true, ..draft_for_test() };
-        let mut kept = Kept { autos: vec![original.clone()], session: 1 };
+        let mut kept = Kept { autos: vec![original.clone()], session: 1, history: Vec::new() };
         let result = commit(&mut kept, |proposed| { proposed.autos.clear(); proposed.session = 2; Ok(()) }, |_| Err("disk write failed".into()));
         assert!(result.is_err());
         assert_eq!(kept.autos, vec![original]);
@@ -1677,7 +1692,7 @@ mod tests {
     #[test]
     fn every_card_is_validated_before_any_is_saved() {
         let original = draft_for_test();
-        let mut kept = Kept { autos: vec![original.clone()], session: 0 };
+        let mut kept = Kept { autos: vec![original.clone()], session: 0, history: Vec::new() };
         let mut invalid = draft_for_test();
         invalid.steps.clear();
         let mut wrote = false;
@@ -1689,7 +1704,7 @@ mod tests {
 
     #[test]
     fn editing_at_capacity_keeps_identity_and_does_not_turn_an_off_rule_on() {
-        let mut kept = Kept { autos: (1..=MOST as u64).map(|id| Auto { id, made: 123, on: false, ..draft_for_test() }).collect(), session: 0 };
+        let mut kept = Kept { autos: (1..=MOST as u64).map(|id| Auto { id, made: 123, on: false, ..draft_for_test() }).collect(), session: 0, history: Vec::new() };
         let updated = commit(&mut kept, |proposed| merge_autos(proposed, vec![draft_for_test()], Some(1)), |_| Ok(())).unwrap();
         assert_eq!(kept.autos.len(), MOST);
         assert_eq!(updated[0].id, 1);
@@ -1703,7 +1718,7 @@ mod tests {
     #[test]
     fn stale_edits_and_empty_batches_never_delete_the_original() {
         let original = Auto { id: 17, ..draft_for_test() };
-        let mut kept = Kept { autos: vec![original.clone()], session: 0 };
+        let mut kept = Kept { autos: vec![original.clone()], session: 0, history: Vec::new() };
         assert!(commit(&mut kept, |proposed| merge_autos(proposed, vec![draft_for_test()], Some(99)), |_| Ok(())).is_err());
         assert!(commit(&mut kept, |proposed| merge_autos(proposed, vec![], Some(17)), |_| Ok(())).is_err());
         assert_eq!(kept.autos, vec![original]);

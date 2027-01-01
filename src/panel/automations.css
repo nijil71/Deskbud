@@ -1,0 +1,18 @@
+.au-editor, .au-trigger { min-width: 0; display: grid; gap: 12px; border: 1px solid var(--hair); border-radius: var(--r-2); margin: 12px 0; padding: 12px; }
+.au-editor legend, .au-trigger legend { font-weight: 700; padding: 0 5px; }
+.au-editor label { display: grid; gap: 5px; min-width: 0; }
+.au-editor input, .au-editor select, .au-editor textarea { width: 100%; box-sizing: border-box; }
+.au-editor small { color: var(--muted); }
+.au-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; padding-top: 10px; }
+.au-actions, .au-foot { flex-wrap: wrap; }
+.au-list li { flex-wrap: wrap; overflow-wrap: anywhere; }
+.au-list .grow { min-width: 0; flex-basis: 100%; }
+.au-list .au-foot { width: 100%; display: flex; gap: 8px; align-items: center; }
+.au-new .chips { margin: 12px 0; }
+.au-run { padding: 10px 0; border-top: 1px solid var(--hair); overflow-wrap: anywhere; }
+.au-run summary, .au-editor summary { cursor: pointer; }
+.au-preview { padding: 12px 20px; overflow-wrap: anywhere; }
+.au-preview ol { padding-left: 22px; }
+.au-bad { color: var(--red-ink); }
+#automation-search { width: 100%; box-sizing: border-box; margin: 6px 0 12px; }
+#automation-message { overflow-wrap: anywhere; }

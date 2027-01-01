@@ -9,7 +9,7 @@ import { flashBtn } from "./polish-ui";
 /** Close whatever is open (the page under it is about to change). */
 export const closeSheet = () => document.querySelector<HTMLDialogElement>("dialog.sheet")?.close();
 
-function openSheet(title: string, body: string, foot: string) {
+export function openSheet(title: string, body: string, foot: string): HTMLDialogElement {
   closeSheet();
   const d = document.createElement("dialog");
   d.className = "sheet";

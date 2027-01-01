@@ -892,3 +892,12 @@ nav button.on, .sj.on { background: transparent; color: var(--ink); }
   .hk > .switch { margin-left: auto; }
 }
 @media (prefers-reduced-motion: reduce) { #him, #him.in { transform: none; transition: opacity .14s; } }
+
+/* Panel-only scale: shared type tokens keep settings, labels and controls together. */
+:root[data-panel-text="comfortable"] { --fs-1: 12px; --fs-2: 13px; --fs-3: 14px; --fs-4: 16px; --fs-5: 20px; }
+:root[data-panel-text="large"] { --fs-1: 14px; --fs-2: 15px; --fs-3: 16px; --fs-4: 18px; --fs-5: 22px; }
+.navigation-overflow { display: flex; min-width: 0; align-items: center; }
+.navigation-overflow #tabs { flex: 1; min-width: 0; }
+.navigation-scroll { flex: none; width: 30px; min-height: 44px; border: 1px solid var(--hair); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-size: var(--fs-5); cursor: pointer; }
+.navigation-scroll:disabled { opacity: .4; cursor: default; }
+.shell.in-settings .navigation-overflow { display: none; }

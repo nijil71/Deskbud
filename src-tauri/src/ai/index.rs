@@ -8,8 +8,9 @@
 //! sea" finds "a dog running on a beach"), not only on shared words. It stops the moment you're
 //! back, or when a phone message needs the memory, and carries on later where it left off.
 //!
-//! Stored in %LOCALAPPDATA%\Deskbud\agent\index.json; nothing leaves the PC.
+//! Stored in %LOCALAPPDATA%\Deskbud\agent\index.json. Remote providers receive the content sent to them.
 
+pub mod controls;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -68,6 +69,8 @@ struct Store {
     /// which search model made the vectors (embed_sig); "" in files from before there was a choice
     #[serde(default)]
     embed: String,
+    #[serde(default)]
+    last_scan: u64,
 }
 
 /// The search model the stored vectors came from.
@@ -78,7 +81,8 @@ static STORE_SIG: Mutex<Option<String>> = Mutex::new(None);
 fn check_sig() -> Result<(), String> {
     let _ = store();
     let snapshot = super::modelstate::snapshot(Role::Embed)?;
-    super::modelstate::with_current(&[&snapshot], || {
+    let generation = controls::epoch();
+    super::modelstate::with_current(&[&snapshot], || { controls::commit_if_current(generation, || {
         let mut signature = STORE_SIG.lock().unwrap();
         if signature.as_deref() == Some(snapshot.signature.as_str()) { return; }
         log("the search model changed: making the vectors again");
@@ -86,21 +90,22 @@ fn check_sig() -> Result<(), String> {
         *signature = Some(snapshot.signature.clone());
         drop(signature);
         save();
-    })
+    }); })
 }
 
 /// One entry that has its text but no vector (the search model changed): give it one.
 fn reembed_one() -> Option<Result<(), String>> {
+    let generation = controls::epoch();
     let (path, text) = store().lock().unwrap().values().find(|entry| !entry.failed && entry.vec.is_empty() && !entry.text.is_empty()).map(|entry| (entry.path.clone(), entry.text.clone()))?;
     Some((|| {
         let snapshot = super::modelstate::snapshot(Role::Embed)?;
         check_sig()?;
         let name = Path::new(&path).file_name().unwrap_or_default().to_string_lossy().to_string();
         let vectors = embed_texts(&[format!("{name}. {text}")])?;
-        super::modelstate::with_current(&[&snapshot], || {
+        super::modelstate::with_current(&[&snapshot], || { controls::commit_if_current(generation, || {
             if let Some(entry) = store().lock().unwrap().get_mut(&path) { entry.vec = quantize(&vectors[0]); }
             save();
-        })
+        }); })
     })())
 }
 
@@ -134,6 +139,7 @@ fn store() -> &'static Mutex<HashMap<String, Entry>> {
     static S: std::sync::OnceLock<Mutex<HashMap<String, Entry>>> = std::sync::OnceLock::new();
     S.get_or_init(|| {
         let s: Store = std::fs::read_to_string(store_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        controls::LAST_SCAN.store(s.last_scan, Ordering::Relaxed);
         *STORE_SIG.lock().unwrap() = Some(s.embed.clone());
         Mutex::new(s.files.into_iter().map(|e| (e.path.clone(), e)).collect())
     })
@@ -141,12 +147,11 @@ fn store() -> &'static Mutex<HashMap<String, Entry>> {
 
 fn save() {
     let files: Vec<Entry> = store().lock().unwrap().values().cloned().collect();
-    let _ = std::fs::create_dir_all(dir());
-    let tmp = store_path().with_extension("tmp");
     let embed = STORE_SIG.lock().unwrap().clone().unwrap_or_default();
-    if std::fs::write(&tmp, serde_json::to_string(&Store { files, embed }).unwrap_or_default()).is_ok() {
-        let _ = std::fs::rename(&tmp, store_path());
-    }
+    let result = serde_json::to_vec(&Store { files, embed, last_scan: controls::LAST_SCAN.load(Ordering::Relaxed) })
+        .map_err(|error| error.to_string()).and_then(|bytes| controls::persist(&store_path(), &bytes));
+    let mut error = controls::LAST_ERROR.lock().unwrap();
+    *error = if result.is_ok() { String::new() } else { "Could not save the index. Check free disk space and access to the index folder, then resume or rebuild.".into() };
 }
 
 fn log(s: &str) {
@@ -271,7 +276,21 @@ pub fn setup() {
         std::thread::sleep(Duration::from_secs(90)); // after startup's own work
         let mut last_scan: Option<Instant> = None;
         let mut queue: Vec<Found> = Vec::new();
+        let mut generation = controls::epoch();
         loop {
+            if generation != controls::epoch() {
+                generation = controls::epoch();
+                queue.clear();
+                last_scan = None;
+            }
+            controls::QUEUED.store(queue.len(), Ordering::Relaxed);
+            if controls::paused() {
+                WORKING.store(false, Ordering::Relaxed);
+                vision().lock().unwrap().take();
+                embed().lock().unwrap().take();
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
             // stop what isn't needed
             if embed().lock().unwrap().as_ref().is_some_and(|s| s.1.elapsed() > EMBED_IDLE) {
                 embed().lock().unwrap().take();
@@ -303,13 +322,20 @@ pub fn setup() {
                 Some(Ok(())) => continue,
                 Some(Err(why)) => {
                     log(&format!("later: {why}"));
+                    *controls::LAST_ERROR.lock().unwrap() = format!("Model or resources unavailable: {why}. Check Settings → AI and retry when resources are available.");
+                    WORKING.store(false, Ordering::Relaxed);
                     std::thread::sleep(Duration::from_secs(30));
                     continue;
                 }
                 None => {}
             }
             if last_scan.is_none_or(|t| t.elapsed() > Duration::from_secs(30 * 60)) || queue.is_empty() && last_scan.is_some_and(|t| t.elapsed() > Duration::from_secs(5 * 60)) {
-                queue = to_do();
+                if !controls::commit_if_current(generation, || {
+                    queue = to_do();
+                    controls::LAST_SCAN.store(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(), Ordering::Relaxed);
+                    controls::QUEUED.store(queue.len(), Ordering::Relaxed);
+                    save();
+                }) { continue; }
                 last_scan = Some(Instant::now());
             }
             let Some(f) = queue.first() else {
@@ -330,23 +356,27 @@ pub fn setup() {
                 Ok(e) => {
                     // the caption or summary only, not the document's own text
                     log(&format!("{} in {:.1} s: {}", f.path.display(), t0.elapsed().as_secs_f32(), clip(e.text.split(" — ").next().unwrap_or(""), 140)));
-                    if let Err(error) = super::modelstate::with_current(&[&brain_snapshot, &embed_snapshot], || {
+                    if let Err(error) = super::modelstate::with_current(&[&brain_snapshot, &embed_snapshot], || { controls::commit_if_current(generation, || {
                         store().lock().unwrap().insert(e.path.clone(), e);
                         DONE.fetch_add(1, Ordering::Relaxed);
                         save();
-                    }) { log(&error); continue; }
+                    }); }) { log(&error); continue; }
                     queue.remove(0);
                 }
                 Err(Skip::Later(why)) => {
                     // the model stopped (you came back, a phone message) or memory is short
                     log(&format!("later: {why}"));
+                    *controls::LAST_ERROR.lock().unwrap() = format!("Model or resources unavailable: {why}. Check Settings → AI and retry when resources are available.");
+                    WORKING.store(false, Ordering::Relaxed);
                     std::thread::sleep(Duration::from_secs(30));
                 }
                 Err(Skip::Never(why)) => {
                     log(&format!("can't read {}: {why}", f.path.display()));
                     let e = Entry { path: f.path.to_string_lossy().into(), size: f.size, mtime: f.mtime, kind: f.kind.into(), text: String::new(), vec: vec![], failed: true };
-                    store().lock().unwrap().insert(e.path.clone(), e);
-                    save();
+                    controls::commit_if_current(generation, || {
+                        store().lock().unwrap().insert(e.path.clone(), e);
+                        save();
+                    });
                     queue.remove(0);
                 }
             }
