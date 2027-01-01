@@ -18,6 +18,8 @@ export function mountAutomations(options: AutomationOptions): () => void {
   let disposed = false;
   let generation = 0;
   let autos: AutomationShown[] = [];
+  let refreshVersion = 0;
+  let listFingerprint = "";
   const query = <ElementType extends HTMLElement>(selector: string): ElementType => view.querySelector<ElementType>(selector)!;
   view.innerHTML = `<section class="card au-new"><h3><label for="automation-goal">What would you like Deskbud to do?</label></h3>
     <form id="automation-goal-form" class="row gap"><input id="automation-goal" class="grow" maxlength="400" autocomplete="off" placeholder="When my call ends, unmute the sound"><button class="btn primary">Review goal</button></form>
@@ -136,7 +138,7 @@ export function mountAutomations(options: AutomationOptions): () => void {
       await invoke("auto_save", { autos: editorState.autos, replaces: editorState.replacing });
       if (disposed || currentGeneration !== generation) return;
       discard();
-      message.textContent = "Saved on this PC. The automation will wait for its trigger.";
+      message.textContent = "Saved on this PC. Check its Enabled or Paused status below.";
       await refresh();
     } catch (error: unknown) { report(error); }
     finally { if (button.isConnected) button.disabled = false; }
@@ -177,8 +179,22 @@ export function mountAutomations(options: AutomationOptions): () => void {
     } catch (error: unknown) { report(error); }
   }
 
+  function editAutomation(automation: AutomationShown): void {
+    ++generation;
+    editorState = { autos: [structuredClone(automation.raw)], replacing: automation.id, reviewed: true, sentence: automation.said };
+    goal.value = automation.said;
+    drawEditor();
+    message.textContent = "Edit the fields, then review changes. Saving preserves its enabled or paused state.";
+    const editor = query<HTMLElement>("#automation-editor");
+    view.scrollTo({ top: view.scrollTop + editor.getBoundingClientRect().top - view.getBoundingClientRect().top });
+    query<HTMLSelectElement>("#automation-editor select").focus({ preventScroll: true });
+  }
+
   function drawList(): void {
     const filtered = autos.filter((automation: AutomationShown): boolean => automationMatches(automation, query<HTMLInputElement>("#automation-search").value));
+    const activeElement = document.activeElement as HTMLElement | null;
+    const focusedRowId = activeElement?.closest<HTMLElement>("[data-automation]")?.dataset.automation;
+    const focusedAction = activeElement ? ["data-enabled", "data-preview", "data-run", "data-edit", "data-delete"].find((attribute: string): boolean => activeElement.hasAttribute(attribute)) : undefined;
     query<HTMLElement>("#automation-list").innerHTML = filtered.length ? filtered.map((automation: AutomationShown): string => `<li data-automation="${automation.id}" class="${automation.on ? "" : "off"}"><span class="grow"><b>${esc(automation.when)}</b><span class="au-do">${esc(automation.doing)}</span><small>${automation.on ? "Enabled" : "Paused"} · ${automation.every ? "Repeating" : "Once"}${automation.next && automation.on ? ` · Next: ${esc(new Date(automation.next * 1000).toLocaleString())}` : ""}</small>${automation.note ? `<p class="muted">${esc(automation.note)}</p>` : ""}${automation.last ? `<p class="${automation.last.ok ? "muted" : "au-bad"}">Last result: ${esc(automation.last.text)}</p>` : ""}</span><span class="au-foot"><label class="switch"><input data-enabled type="checkbox" ${automation.on ? "checked" : ""} aria-label="Enable ${esc(automation.when)}"><i></i></label><button class="btn" data-preview>Preview</button><button class="btn" data-run>Run now</button><button class="btn" data-edit>Edit</button><button class="btn" data-delete>Delete</button></span></li>`).join("") : `<li>No matching automations. Create one above.</li>`;
     query<HTMLElement>("#automation-list").querySelectorAll<HTMLElement>("[data-automation]").forEach((row: HTMLElement): void => {
       const automation = autos.find((candidate: AutomationShown): boolean => candidate.id === Number(row.dataset.automation))!;
@@ -189,7 +205,7 @@ export function mountAutomations(options: AutomationOptions): () => void {
         catch (error: unknown) { toggle.checked = automation.on; report(error); }
         finally { toggle.disabled = false; }
       }
-      function edit(): void { ++generation; editorState = { autos: [structuredClone(automation.raw)], replacing: automation.id, reviewed: true, sentence: automation.said }; goal.value = automation.said; drawEditor(); message.textContent = "Edit the fields, then review changes. Saving preserves its enabled or paused state."; query<HTMLElement>("#automation-editor").scrollIntoView({ block: "start" }); }
+      function edit(): void { editAutomation(automation); }
       async function previewSaved(): Promise<void> { try { const preview = await invoke<AutomationPreview>("auto_preview", { automation: automation.raw }); if (!disposed) openSheet("Preview — no actions will run", previewHtml(preview), "Sample trigger only. Nothing was executed."); } catch (error: unknown) { report(error); } }
       async function runSaved(): Promise<void> { await runNow(automation); }
       async function deleteSaved(): Promise<void> { try { await invoke("auto_delete", { id: automation.id }); await refresh(); } catch (error: unknown) { report(error); } }
@@ -199,17 +215,28 @@ export function mountAutomations(options: AutomationOptions): () => void {
       row.querySelector<HTMLButtonElement>("[data-run]")!.onclick = runSaved;
       askTwice(row.querySelector<HTMLButtonElement>("[data-delete]")!, "Delete automation?", deleteSaved);
     });
+    if (focusedRowId && focusedAction) view.querySelector<HTMLElement>(`[data-automation="${focusedRowId}"] [${focusedAction}]`)?.focus({ preventScroll: true });
   }
 
   async function refresh(): Promise<void> {
+    const version = ++refreshVersion;
     try {
       const [list, history] = await Promise.all([invoke<{ autos: AutomationShown[]; edit: string }>("auto_list"), invoke<RunEntry[]>("auto_history", { clear: false })]);
-      if (disposed) return;
+      if (disposed || version !== refreshVersion) return;
       autos = list.autos;
-      drawList();
+      const fingerprint = JSON.stringify(autos);
+      if (listFingerprint !== fingerprint) { listFingerprint = fingerprint; drawList(); }
       if (list.edit) { goal.value = list.edit; editorState.sentence = list.edit; goal.focus(); }
-      query<HTMLElement>("#automation-history").innerHTML = history.length ? history.map((entry: RunEntry): string => `<details class="au-run"><summary><b class="${jobNeedsAttention(entry.state) ? "au-bad" : ""}">${esc(jobLabel(entry.state))}</b> · ${esc(new Date(entry.at * 1000).toLocaleString())} · Automation ${entry.automation}</summary><ol>${entry.events.map((event: string): string => `<li>${esc(event)}</li>`).join("")}</ol></details>`).join("") : "<p class=\"muted\">No runs yet. Preview a draft safely, or review Run now for a saved automation.</p>";
-    } catch (error: unknown) { if (!disposed) report(error); }
+      const openRuns = new Set(Array.from(view.querySelectorAll<HTMLDetailsElement>("[data-run-id][open]"), (details: HTMLDetailsElement): string => details.dataset.runId!));
+      query<HTMLElement>("#automation-history").innerHTML = history.length ? history.map((entry: RunEntry): string => `<details class="au-run" data-run-id="${entry.id}" ${openRuns.has(String(entry.id)) ? "open" : ""}><summary><b class="${jobNeedsAttention(entry.state) ? "au-bad" : ""}">${esc(jobLabel(entry.state))}</b> · ${esc(new Date(entry.at * 1000).toLocaleString())} · ${esc(autos.find((automation: AutomationShown): boolean => automation.id === entry.automation)?.when ?? `Removed automation ${entry.automation}`)}</summary>${autos.some((automation: AutomationShown): boolean => automation.id === entry.automation) ? `<button class="btn" data-history-edit="${entry.automation}">Inspect automation</button>` : ""}<ol>${entry.events.map((event: string): string => `<li>${esc(event)}</li>`).join("")}</ol></details>`).join("") : "<p class=\"muted\">No runs yet. Preview a draft safely, or review Run now for a saved automation.</p>";
+      view.querySelectorAll<HTMLButtonElement>("[data-history-edit]").forEach((button: HTMLButtonElement): void => {
+        function inspect(): void {
+          const automation = autos.find((candidate: AutomationShown): boolean => candidate.id === Number(button.dataset.historyEdit));
+          if (automation) editAutomation(automation);
+        }
+        button.onclick = inspect;
+      });
+    } catch (error: unknown) { if (!disposed && version === refreshVersion) report(error); }
   }
 
   function create(): void { ++generation; editorState = { autos: [emptyAutomation()], replacing: null, reviewed: false, sentence: "" }; goal.value = ""; drawEditor(); }

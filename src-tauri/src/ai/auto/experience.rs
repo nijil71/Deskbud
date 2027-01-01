@@ -22,7 +22,8 @@ fn prune(history: &mut Vec<RunEntry>, now: u64) {
 
 pub(super) fn begin(automation: u64) -> u64 {
     static NEXT_RUN: AtomicU64 = AtomicU64::new(0);
-    let id = NEXT_RUN.fetch_add(1, Ordering::SeqCst) + buddycmd::unix() * 1000;
+    let minimum = KEPT.lock().unwrap().history.iter().map(|entry| entry.id).max().unwrap_or(0).max(buddycmd::unix() * 1000);
+    let id = NEXT_RUN.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |previous| Some(previous.max(minimum) + 1)).unwrap().max(minimum) + 1;
     let result = transact(|kept| {
         prune(&mut kept.history, buddycmd::unix());
         kept.history.push(RunEntry { id, automation, at: buddycmd::unix(), state: "queued".into(), events: vec!["Trigger observed. Waiting for Deskbud and a safe moment to run.".into()] });
@@ -36,6 +37,7 @@ pub(super) fn begin(automation: u64) -> u64 {
 /// Only fixed descriptions belong here: never raw trigger text, file paths or action results.
 pub(super) fn update(id: u64, state: &str, message: &str) {
     if id == 0 { return; }
+    if !KEPT.lock().unwrap().history.iter().any(|entry| entry.id == id && (entry.state != state || entry.events.last().is_none_or(|event| event != message))) { return; }
     let result = transact(|kept| {
         prune(&mut kept.history, buddycmd::unix());
         if let Some(entry) = kept.history.iter_mut().find(|entry| entry.id == id) {
@@ -51,7 +53,7 @@ pub(super) fn recover() {
     let result = transact(|kept| {
         prune(&mut kept.history, buddycmd::unix());
         for entry in &mut kept.history {
-            if ["queued", "running", "waiting", "approval"].contains(&entry.state.as_str()) {
+            if ["queued", "running", "waiting", "approval", "blocked"].contains(&entry.state.as_str()) {
                 entry.state = "interrupted".into();
                 if entry.events.len() < EVENT_LIMIT { entry.events.push("Deskbud closed before this run finished. It was not retried automatically.".into()); }
             }
@@ -120,6 +122,7 @@ pub async fn auto_review(moments: Vec<Moment>, doing: String, every: bool) -> Re
         if moments.is_empty() || moments.len() > 8 { return Err("Choose between one and eight triggers.".into()); }
         if doing.trim().is_empty() || doing.len() > 2000 { return Err("Describe an action in 1–2000 characters.".into()); }
         if moments.iter().any(|moment| !happens::KINDS.contains(&moment.on.as_str())) { return Err("That trigger is not supported. Choose one from the list.".into()); }
+        if moments.len() > 1 && moments.iter().any(|moment| moment.on == "time") { return Err("Use a separate automation for each schedule. A schedule cannot be combined with other triggers.".into()); }
         for moment in &moments { validate_moment(moment)?; }
         let rule = Rule { now: String::new(), when: moments, doing, each: Some(every) };
         let mut automation = build(&rule, "")?;
@@ -175,7 +178,7 @@ pub fn auto_run_review(id: u64, confirmation: Option<String>) -> Result<Value, S
     if let Some(confirmation) = confirmation {
         if confirmation != token { return Err("The automation or selected file changed. Review Run now again before continuing.".into()); }
         // Manual runs deliberately bypass scheduling/conditions; disclose that in the review.
-        fire(&automation, context, true, "");
+        if !fire(&automation, context, true, "") { return Err("This automation already has a matching run queued. Inspect Run history before trying again.".into()); }
         return Ok(json!({"queued": true}));
     }
     Ok(json!({"token": token, "target": context.file.map(|path| path.to_string_lossy().to_string()), "preview": inspection(&automation)}))
@@ -202,5 +205,28 @@ mod tests {
         assert_eq!(original, fingerprint(&automation, &context));
         automation.every = true;
         assert_ne!(original, fingerprint(&automation, &context));
+    }
+    #[test]
+    fn structured_fields_reject_unsupported_conditions_and_invalid_thresholds() {
+        let mut moment = Moment { on: "call_end".into(), only: "when it rains".into(), ..Default::default() };
+        assert!(validate_moment(&moment).is_err());
+        moment.only = "on weekdays".into();
+        assert!(validate_moment(&moment).is_ok());
+        moment.on = "battery_low".into();
+        for threshold in ["twenty", "101", "-1"] {
+            moment.n = threshold.into();
+            assert!(validate_moment(&moment).is_err());
+        }
+        moment.n = "20".into();
+        assert!(validate_moment(&moment).is_ok());
+    }
+    #[test]
+    fn preview_reports_each_action_and_its_guards() {
+        let automation = Auto { when: vec![Moment { on: "call_end".into(), ..Default::default() }],
+            steps: vec![step("shut down the PC", "shutdown", &[]), step("delete it", "file_trash", &[])], ..Default::default() };
+        let preview = inspection(&automation);
+        assert_eq!(preview["steps"][0]["countdown"], true);
+        assert_eq!(preview["steps"][1]["approval"], true);
+        assert_eq!(preview["steps"].as_array().unwrap().len(), 2);
     }
 }

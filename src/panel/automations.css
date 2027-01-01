@@ -9,6 +9,8 @@
 .au-list .grow { min-width: 0; flex-basis: 100%; }
 .au-list .au-foot { width: 100%; display: flex; gap: 8px; align-items: center; }
 .au-new .chips { margin: 12px 0; }
+.au-new form { flex-wrap: wrap; }
+.au-new form input { min-width: 0; flex: 1 1 220px; }
 .au-run { padding: 10px 0; border-top: 1px solid var(--hair); overflow-wrap: anywhere; }
 .au-run summary, .au-editor summary { cursor: pointer; }
 .au-preview { padding: 12px 20px; overflow-wrap: anywhere; }

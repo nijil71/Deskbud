@@ -674,7 +674,7 @@ main:not(.two) .go-set a:hover { color: var(--ink); text-decoration-color: curre
 .au-often button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .au-btns { margin-top: 12px; }
 .au-list li { flex-wrap: wrap; align-items: flex-start; padding: 12px 0 8px; }
-.au-list li.off .au-ico, .au-list li.off .grow { opacity: .5; }
+.au-list li.off .au-ico { opacity: .5; }
 .au-foot { flex-basis: 100%; display: flex; align-items: center; gap: 2px; padding-left: 28px; }
 .list .au-foot small { flex: 1; min-width: 0; margin-right: 6px; white-space: normal; overflow-wrap: anywhere; }
 .au-foot .mini .i { width: 15px; height: 15px; }
@@ -901,3 +901,9 @@ nav button.on, .sj.on { background: transparent; color: var(--ink); }
 .navigation-scroll { flex: none; width: 30px; min-height: 44px; border: 1px solid var(--hair); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-size: var(--fs-5); cursor: pointer; }
 .navigation-scroll:disabled { opacity: .4; cursor: default; }
 .shell.in-settings .navigation-overflow { display: none; }
+
+@media (min-width: 641px) {
+  .navigation-overflow { grid-area: 2 / 1; min-height: 0; align-items: stretch; }
+  .navigation-overflow #tabs { min-height: 0; scrollbar-width: thin; }
+  .navigation-overflow #tabs button { white-space: normal; overflow-wrap: anywhere; padding-top: 7px; padding-bottom: 7px; }
+}

@@ -1,3 +1,4 @@
+import { batchTwoPreview } from "./batch-two-preview.ts";
 // Dev-only: boot the real panel with the fake Tauri bridge so it can be opened in a browser.
 import "./tauri-stub";
 
@@ -55,6 +56,8 @@ if (q.get("run") === "1") {
 }
 
 w.__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+  const batchTwoResult = batchTwoPreview({ command: cmd, args: args ?? {}, emit: fire });
+  if (batchTwoResult !== undefined) return batchTwoResult;
   if (cmd === "plugin:store|get") {
     if (args?.key === "notes") return [notes, true];
     if (args?.key === "settings") return [previewSettings, true];

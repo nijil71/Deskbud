@@ -5,6 +5,8 @@
 .privacy-row p { margin: 0; font-size: var(--fs-2); overflow-wrap: anywhere; }
 .privacy-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .privacy-row > .btn { flex-shrink: 0; }
+.privacy-row:has(> .privacy-actions) { flex-wrap: wrap; }
+.privacy-row:has(> .privacy-actions) > div:first-child { flex-basis: 100%; }
 .index-counts { display: flex; flex-wrap: wrap; gap: 12px 24px; }
 .index-counts dt { color: var(--muted); font-size: var(--fs-2); }
 .index-counts dd { margin: 4px 0 0; font-size: var(--fs-4); font-weight: 700; }

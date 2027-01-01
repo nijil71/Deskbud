@@ -27,7 +27,7 @@ export function mountNavigationOverflow(tabs: HTMLElement): void {
   function scrollPrevious(): void { tabs.scrollBy({ left: -tabs.clientWidth * 0.7, behavior: "instant" }); }
   function scrollNext(): void { tabs.scrollBy({ left: tabs.clientWidth * 0.7, behavior: "instant" }); }
   function update(): void {
-    const overflows = tabs.scrollWidth > tabs.clientWidth + 2;
+    const overflows = matchMedia("(max-width: 640px)").matches && tabs.scrollWidth > tabs.clientWidth + 2;
     previous.hidden = !overflows;
     next.hidden = !overflows;
     previous.disabled = tabs.scrollLeft <= 1;

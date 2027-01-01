@@ -66,6 +66,9 @@ struct Kept {
     session: u64,
 }
 
+#[cfg(test)]
+static TEST_STATE: Mutex<()> = Mutex::new(());
+
 static KEPT: Mutex<Kept> = Mutex::new(Kept { autos: Vec::new(), history: Vec::new(), session: 0 });
 
 fn file() -> PathBuf {
@@ -960,7 +963,7 @@ fn allowed(only: &str) -> bool {
 }
 
 /// It came: in line it goes.
-fn fire(a: &Auto, it: It, hand: bool, only: &str) {
+fn fire(a: &Auto, it: It, hand: bool, only: &str) -> bool {
     if !hand {
         let mut l = LATELY.lock().unwrap();
         let q = l.get_or_insert_with(HashMap::new).entry(a.id).or_default();
@@ -974,16 +977,17 @@ fn fire(a: &Auto, it: It, hand: bool, only: &str) {
                 a.last = Some(Ran { at: buddycmd::unix(), ok: false, text: "It ran 60 times in an hour, so I switched it off.".into() });
             });
             tell_you(&format!("I switched an automation off, because it ran {HOURLY} times in an hour: “{}: {}”.", when_says(a), do_says(a)), false);
-            return;
+            return false;
         }
     }
     let mut j = JOBS.lock().unwrap();
     // the same one, still waiting for its turn
     if j.iter().any(|x| x.auto.id == a.id && x.it == it) || it.file.is_none() && it.text.is_empty() && j.iter().any(|x| x.auto.id == a.id) {
-        return;
+        return false;
     }
     agent::log(&format!("automations: {} came", a.when.first().map_or("", |m| m.on.as_str())));
     j.push_back(Job { run_id: experience::begin(a.id), auto: a.clone(), it, at: Instant::now(), hand, only: only.into() });
+    true
 }
 /// Something another part of Deskbud noticed (Claude's done, a check failed, a copy).
 pub fn event(on: &str, it: It) {
@@ -992,8 +996,9 @@ pub fn event(on: &str, it: It) {
     }
     for a in all().iter().filter(|a| a.on) {
         if let Some(m) = a.when.iter().find(|m| m.on == on) {
-            if (on != "copy" || happens::is_copied(&m.of, &it.text)) && allowed(&m.only) {
-                fire(a, it.clone(), false, &m.only);
+            if on != "copy" || happens::is_copied(&m.of, &it.text) {
+                if allowed(&m.only) { fire(a, it.clone(), false, &m.only); }
+                else { experience::update(experience::begin(a.id), "skipped", "The trigger arrived but its Only if condition did not pass. Wait for a matching trigger."); }
             }
         }
     }
@@ -1028,8 +1033,9 @@ fn watching() {
         for a in &autos {
             for (i, m) in a.when.iter().enumerate() {
                 for it in happens::look(m, seen.entry((a.id, i)).or_default(), &now) {
-                    if !muted(&m.on) && allowed(&m.only) {
-                        fire(a, it, false, &m.only);
+                    if !muted(&m.on) {
+                        if allowed(&m.only) { fire(a, it, false, &m.only); }
+                        else { experience::update(experience::begin(a.id), "skipped", "The trigger arrived but its Only if condition did not pass. Wait for a matching trigger."); }
                     }
                 }
             }
@@ -1048,12 +1054,15 @@ fn on_time(autos: &[Auto]) {
             d => buddycmd::due_at(&d) });
         if with(a.id, |automation| automation.next = next).is_none() { continue; }
         if too_late {
+            experience::update(experience::begin(a.id), "skipped", "The scheduled time was missed. The PC may have been asleep or Deskbud closed. Check the schedule before retrying.");
             record(a, false, "The PC was off or asleep then.", false);
             if !a.every {
                 remove(a.id);
             }
         } else if allowed(&m.only) {
             fire(a, It::just(format!("It's {}.", clock())), false, &m.only);
+        } else {
+            experience::update(experience::begin(a.id), "skipped", "The scheduled time arrived but its Only if condition did not pass.");
         }
     }
 }
@@ -1125,11 +1134,40 @@ fn ready(j: &Job) -> bool {
 fn too_late_for(j: &Job) -> Option<String> {
     (!j.hand && !allowed(&j.only)).then(|| format!("It came, but by the time I could start, your “{}” was in the way.", j.only))
 }
+
+fn waiting_status(job: &Job) -> Option<(&'static str, &'static str)> {
+    if super::doer::busy() || voice::occupied() { return Some(("waiting", "Another task is using Deskbud. This run stays queued until it can start.")); }
+    if job.it.file.is_some() && MAKING.load(Ordering::SeqCst) > 0 { return Some(("waiting", "Waiting for the current file task to finish.")); }
+    if job.hand { return None; }
+    if job.auto.steps.iter().any(asks) && crate::notify::is_away() && crate::notify::linked_chat().is_none() {
+        return Some(("blocked", "An approval will be needed. Return to this PC or link your phone so Deskbud can ask you."));
+    }
+    if job.auto.steps.iter().any(asks) && !crate::notify::is_away() && !in_sight() {
+        return Some(("blocked", "An approval will be needed. Show Deskbud so you can see its question."));
+    }
+    if job.auto.steps.iter().any(on_screen) { return Some(("waiting", "Waiting for an unlocked PC and a pause in your input before interacting with an app.")); }
+    None
+}
+
+fn current_job(job: &Job, automations: &[Auto]) -> bool {
+    automations.iter().any(|automation| automation.id == job.auto.id && (job.hand || automation.on)
+        && automation.when == job.auto.when && automation.steps == job.auto.steps && automation.every == job.auto.every)
+}
 fn running() {
     loop {
         std::thread::sleep(Duration::from_millis(400));
+        let current = all();
         let job = {
             let mut q = JOBS.lock().unwrap();
+            // An edited rule keeps its ID. Retire its old job before expiry can remove the new rule.
+            q.retain(|pending| {
+                let valid = current_job(pending, &current);
+                if !valid { experience::update(pending.run_id, "cancelled", "The automation was paused, edited or removed before it started."); }
+                valid
+            });
+            for pending in q.iter().filter(|pending| !ready(pending)) {
+                if let Some((state, message)) = waiting_status(pending) { experience::update(pending.run_id, state, message); }
+            }
             // waited since this morning: it's not that moment any more
             while let Some(i) = q.iter().position(|j| j.at.elapsed() > Duration::from_secs(4 * 3600)) {
                 let j = q.remove(i).unwrap();
@@ -1145,7 +1183,7 @@ fn running() {
         };
         let Some(mut j) = job else { continue };
         // switched off or deleted while it waited
-        if !all().iter().any(|automation| automation.id == j.auto.id && (j.hand || automation.on) && automation.when == j.auto.when && automation.steps == j.auto.steps) {
+        if !current_job(&j, &all()) {
             experience::update(j.run_id, "cancelled", "The automation was paused, edited or removed before it started.");
             continue;
         }
@@ -1209,7 +1247,7 @@ fn go(mut r: Run) {
         if voice::called_off() {
             return finish(r, Err("You stopped it.".into()));
         }
-        experience::update(r.run_id, "running", "Starting the next action step.");
+        experience::update(r.run_id, "running", &format!("Starting action step {} of {}.", r.auto.steps.len().saturating_sub(r.steps.len()), r.auto.steps.len()));
         let left: Vec<Step> = std::iter::once(s.clone()).chain(r.steps.iter().cloned()).collect();
         mute(&left, 60);
         if let Some((c, says)) = power(&s) {
@@ -1586,6 +1624,7 @@ mod tests {
     /// The limit is looked at again when its turn comes, and never when you started it yourself.
     #[test]
     fn a_limit_still_counts_after_the_wait() {
+        let _state_guard = TEST_STATE.lock().unwrap();
         let day = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wDayOfWeek as usize;
         let on = |d: usize| format!("only on {}", ["sundays", "mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays"][d % 7]);
         let job = |only: &str, hand| Job { run_id: 0, auto: Auto::default(), it: It::just("x"), at: Instant::now(), hand, only: only.into() };
@@ -1599,6 +1638,16 @@ mod tests {
         let mut q = JOBS.lock().unwrap();
         let i = q.iter().position(|j| j.auto.id == a.id).unwrap();
         assert_eq!(q.remove(i).unwrap().only, on(day));
+    }
+
+    #[test]
+    fn editing_repeat_or_pausing_invalidates_an_old_queued_job() {
+        let original = Auto { id: 42, on: true, every: false, ..Default::default() };
+        let job = Job { run_id: 0, auto: original.clone(), it: It::default(), at: Instant::now(), hand: false, only: String::new() };
+        assert!(current_job(&job, &[original.clone()]));
+        assert!(!current_job(&job, &[Auto { every: true, ..original.clone() }]));
+        assert!(!current_job(&job, &[Auto { on: false, ..original }]));
+        assert!(!current_job(&job, &[]));
     }
 
     /// The rules alone, as on a PC without Deskbud Mind.
@@ -1749,6 +1798,7 @@ mod tests {
     /// Kept, changed, switched off after three that didn't work, gone.
     #[test]
     fn kept_in_a_file() {
+        let _state_guard = TEST_STATE.lock().unwrap();
         let _ = std::fs::remove_file(file());
         let Made::Cards { autos, .. } = make("when my call ends unmute the sound") else { panic!() };
         let a = add(autos[0].clone()).unwrap();

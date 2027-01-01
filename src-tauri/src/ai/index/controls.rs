@@ -15,11 +15,17 @@ fn control() -> &'static Mutex<Control> {
 }
 pub(super) fn epoch() -> u64 { *EPOCH.read().unwrap() }
 pub(super) fn paused() -> bool { control().lock().unwrap().paused }
-pub(super) fn commit_if_current(generation: u64, operation: impl FnOnce()) -> bool {
+fn with_epoch<T>(generation: u64, operation: impl FnOnce() -> T) -> Option<T> {
     let guard = EPOCH.read().unwrap();
-    if *guard != generation || paused() || !super::super::aicfg::has(super::super::aicfg::Feature::Find) { return false; }
-    operation();
-    true
+    if *guard != generation { return None; }
+    Some(operation())
+}
+pub(super) fn commit_if_current(generation: u64, operation: impl FnOnce()) -> bool {
+    with_epoch(generation, || {
+        if paused() || !super::super::aicfg::has(super::super::aicfg::Feature::Find) { return false; }
+        operation();
+        true
+    }).unwrap_or(false)
 }
 
 pub(super) fn persist(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -96,8 +102,10 @@ mod tests {
     fn stale_index_response_cannot_commit_after_reset() {
         // A future generation always fails, without mutating files or global controls.
         let mut committed = false;
-        let accepted = commit_if_current(epoch().wrapping_add(1), || committed = true);
-        assert!(!accepted);
+        let accepted = with_epoch(epoch().wrapping_add(1), || committed = true);
+        assert!(accepted.is_none());
         assert!(!committed);
+        assert!(with_epoch(epoch(), || committed = true).is_some());
+        assert!(committed);
     }
 }

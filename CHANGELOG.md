@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Understandable automations and background work (audit Batch 2).** Review editable When/Only if/Do/Repeat fields, preview without execution, separately review real Run now targets, and inspect bounded local run history. Settings → Privacy and data shows configured access, provider destinations and index status with pause/rebuild/delete controls. Comfortable panel text is now the default, with Compact/Large options and visible navigation overflow controls.
 - **Model management in Settings → AI.** See the saved provider for each role, the download sizes, remaining bytes, available disk space and estimated free-space requirement. Cancel or resume downloads from the top of the page. Test built-in models, your own GGUF files and model servers with a fixed sample; downloaded files are no longer described as models running in memory. The page explains which everyday features still work with AI off.
 - **Skip ads on YouTube.** He can press the Skip button for you, a second or two after it shows up. Switch it on in Settings → Him → What he does.
 - **Your words as you say them.** After "Hey buddy" (or while you hold the talk key) his bubble shows what he hears while you're still talking. Short, clear orders like "open Chrome" or "next song" are done almost as soon as you stop talking: he acts on those words, and can tell from your voice that you've finished. What closes, deletes, sends or types something is still listened to a second time first.
