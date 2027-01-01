@@ -202,3 +202,42 @@ test("ics: join links from Zoom, Webex, a location or a description", () => {
   // Teams wins over a Zoom link further down
   assert.match(joinLink("https://zoom.us/j/1", "https://teams.microsoft.com/l/meetup-join/x"), /teams/);
 });
+
+test("ics: month days and weekdays both limit a monthly recurrence", (): void => {
+  const calendar = cal(`BEGIN:VEVENT
+UID:first-monday
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+RRULE:FREQ=MONTHLY;BYMONTHDAY=1,2,3,4,5,6,7;BYDAY=MO
+END:VEVENT`);
+  const events = eventsBetween(calendar, Date.parse("2026-01-01T00:00:00Z"), Date.parse("2026-04-01T00:00:00Z"));
+  assert.deepEqual(events.map((event: { start: number }): string => iso(event.start)), [
+    "2026-01-05T09:00", "2026-02-02T09:00", "2026-03-02T09:00",
+  ]);
+});
+
+test("ics: negative month days work with daily rules and leap years", (): void => {
+  const calendar = cal(`BEGIN:VEVENT
+UID:month-end
+DTSTART:20240131T090000Z
+DTEND:20240131T100000Z
+RRULE:FREQ=DAILY;BYMONTHDAY=-1;COUNT=3
+END:VEVENT`);
+  const events = eventsBetween(calendar, Date.parse("2024-01-01T00:00:00Z"), Date.parse("2024-04-01T00:00:00Z"));
+  assert.deepEqual(events.map((event: { start: number }): string => iso(event.start)), [
+    "2024-01-31T09:00", "2024-02-29T09:00", "2024-03-31T09:00",
+  ]);
+});
+
+test("ics: yearly set positions select across all months before counting", (): void => {
+  const calendar = cal(`BEGIN:VEVENT
+UID:first-monday-of-year
+DTSTART:20260105T090000Z
+DTEND:20260105T100000Z
+RRULE:FREQ=YEARLY;BYMONTH=1,2;BYDAY=MO;BYSETPOS=1,-1;COUNT=3
+END:VEVENT`);
+  const events = eventsBetween(calendar, Date.parse("2026-01-01T00:00:00Z"), Date.parse("2028-01-01T00:00:00Z"));
+  assert.deepEqual(events.map((event: { start: number }): string => iso(event.start)), [
+    "2026-01-05T09:00", "2026-02-23T09:00", "2027-01-04T09:00",
+  ]);
+});

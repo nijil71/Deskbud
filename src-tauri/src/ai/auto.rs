@@ -56,7 +56,7 @@ pub struct Ran {
     pub ok: bool,
     pub text: String,
 }
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Kept {
     autos: Vec<Auto>,
@@ -70,16 +70,56 @@ fn file() -> PathBuf {
     // (never your own in a test)
     if cfg!(test) { std::env::temp_dir().join("deskbud-automations-test.json") } else { super::engine::base_dir().join("automations.json") }
 }
-fn save(k: &Kept) {
-    let (f, t) = (file(), file().with_extension("tmp"));
-    let ok = std::fs::create_dir_all(f.parent().unwrap()).is_ok() && std::fs::write(&t, serde_json::to_string_pretty(k).unwrap_or_default()).is_ok() && std::fs::rename(&t, &f).is_ok();
-    if !ok {
-        agent::log("automations: couldn't save them");
+/// Publish a change only after its replacement file is durable. The old state survives any error.
+fn save_to(path: &std::path::Path, kept: &Kept) -> Result<(), String> {
+    use std::io::Write;
+    let parent = path.parent().ok_or("The automation data folder is missing.")?;
+    let temporary = path.with_extension("tmp");
+    let write = || -> Result<(), String> {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        let bytes = serde_json::to_vec_pretty(kept).map_err(|error| error.to_string())?;
+        let mut output = std::fs::File::create(&temporary).map_err(|error| error.to_string())?;
+        output.write_all(&bytes).map_err(|error| error.to_string())?;
+        output.sync_all().map_err(|error| error.to_string())?;
+        drop(output);
+        std::fs::rename(&temporary, path).map_err(|error| error.to_string())
+    };
+    if let Err(error) = write() {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("I couldn't save your automations on this PC. Nothing was changed. Check the data folder and free disk space, then try again. ({error})"));
     }
-    if let Some(a) = voice::app() {
-        let _ = a.emit("auto:changed", ());
+    Ok(())
+}
+
+fn commit<T>(kept: &mut Kept, change: impl FnOnce(&mut Kept) -> Result<T, String>, persist: impl FnOnce(&Kept) -> Result<(), String>) -> Result<T, String> {
+    let mut proposed = kept.clone();
+    let result = change(&mut proposed)?;
+    persist(&proposed)?;
+    *kept = proposed;
+    Ok(result)
+}
+
+fn transact<T>(change: impl FnOnce(&mut Kept) -> Result<T, String>) -> Result<T, String> {
+    let result = {
+        let mut kept = KEPT.lock().unwrap();
+        commit(&mut kept, change, |proposed| save_to(&file(), proposed))?
+    };
+    if let Some(app) = voice::app() {
+        let _ = app.emit("auto:changed", ());
+    }
+    Ok(result)
+}
+
+fn save_error(error: &str) {
+    agent::log(error);
+    static LAST_NOTICE: AtomicU64 = AtomicU64::new(0);
+    const NOTICE_INTERVAL: u64 = 60;
+    let now = buddycmd::unix();
+    if LAST_NOTICE.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |last| (now.saturating_sub(last) >= NOTICE_INTERVAL).then_some(now)).is_ok() {
+        tell_you(error, false);
     }
 }
+
 fn load() {
     let Ok(t) = std::fs::read_to_string(file()) else { return };
     match serde_json::from_str::<Kept>(&t) {
@@ -94,38 +134,74 @@ fn load() {
 pub fn all() -> Vec<Auto> {
     KEPT.lock().unwrap().autos.clone()
 }
-/// Change one, and keep it.
-fn with(id: u64, f: impl FnOnce(&mut Auto)) -> Option<Auto> {
-    let mut k = KEPT.lock().unwrap();
-    let a = k.autos.iter_mut().find(|a| a.id == id)?;
-    f(a);
-    let a = a.clone();
-    save(&k);
-    Some(a)
+/// Change one, and keep it. Background callers also announce a failed save.
+fn with_result(id: u64, change: impl FnOnce(&mut Auto)) -> Result<Auto, String> {
+    transact(|kept| {
+        let automation = kept.autos.iter_mut().find(|automation| automation.id == id).ok_or("That automation is gone.")?;
+        change(automation);
+        Ok(automation.clone())
+    })
+}
+fn with(id: u64, change: impl FnOnce(&mut Auto)) -> Option<Auto> {
+    with_result(id, change).map_err(|error| save_error(&error)).ok()
+}
+fn remove_result(id: u64) -> Result<Auto, String> {
+    transact(|kept| {
+        let index = kept.autos.iter().position(|automation| automation.id == id).ok_or("That automation is gone.")?;
+        Ok(kept.autos.remove(index))
+    })
 }
 fn remove(id: u64) -> Option<Auto> {
-    let mut k = KEPT.lock().unwrap();
-    let i = k.autos.iter().position(|a| a.id == id)?;
-    let a = k.autos.remove(i);
-    save(&k);
-    Some(a)
+    remove_result(id).map_err(|error| save_error(&error)).ok()
 }
 const MOST: usize = 60;
-fn add(mut a: Auto) -> Result<Auto, String> {
-    let mut k = KEPT.lock().unwrap();
-    if k.autos.len() >= MOST {
-        return Err(format!("You have {MOST} automations already. Delete one you don't need first."));
+
+/// Validate all cards before modifying the proposed collection. Editing at capacity is allowed.
+fn merge_autos(kept: &mut Kept, autos: Vec<Auto>, replaces: Option<u64>) -> Result<Vec<Auto>, String> {
+    if autos.is_empty() || autos.iter().any(|automation| automation.when.is_empty() || automation.steps.is_empty() || !automation.steps.iter().all(|step| ["tell", "to_phone", "words"].contains(&step.intent.as_str()) || doable(step))) {
+        return Err("That automation isn't complete. Nothing was changed.".into());
     }
-    a.id = k.autos.iter().map(|a| a.id).max().unwrap_or(0).max(buddycmd::unix()) + 1;
-    a.on = true;
-    a.made = buddycmd::unix();
-    // (the card may have been up for a while)
-    if let Some(m) = a.when.iter().find(|m| m.on == "time") {
-        a.next = due(m).map(|d| buddycmd::due_at(&d)).unwrap_or(a.next);
+    let previous = match replaces {
+        Some(id) => Some(kept.autos.iter().find(|automation| automation.id == id).cloned().ok_or("The automation you were editing is gone. Nothing was changed.")?),
+        None => None,
+    };
+    if kept.autos.len() - usize::from(previous.is_some()) + autos.len() > MOST {
+        return Err(format!("You can keep {MOST} automations. Delete one you don't need first. Nothing was changed."));
     }
-    k.autos.push(a.clone());
-    save(&k);
-    Ok(a)
+    let now = buddycmd::unix();
+    let mut next_id = kept.autos.iter().map(|automation| automation.id).max().unwrap_or(0).max(now);
+    let mut additions = Vec::new();
+    for (index, mut automation) in autos.into_iter().enumerate() {
+        next_id += 1;
+        automation.id = next_id;
+        automation.on = true;
+        automation.made = now;
+        automation.said = automation.said.trim().into();
+        if index == 0 {
+            if let Some(original) = &previous {
+                automation.id = original.id;
+                automation.made = original.made;
+                automation.on = original.on;
+            }
+        }
+        if let Some(moment) = automation.when.iter().find(|moment| moment.on == "time") {
+            automation.next = due(moment).map(|due| buddycmd::due_at(&due)).unwrap_or(automation.next);
+        }
+        additions.push(automation);
+    }
+    if let Some(original) = previous {
+        kept.autos.retain(|automation| automation.id != original.id);
+    }
+    kept.autos.extend(additions.clone());
+    Ok(additions)
+}
+
+fn save_batch(autos: Vec<Auto>, replaces: Option<u64>) -> Result<Vec<Auto>, String> {
+    transact(|kept| merge_autos(kept, autos, replaces))
+}
+#[cfg(test)]
+fn add(automation: Auto) -> Result<Auto, String> {
+    save_batch(vec![automation], None)?.into_iter().next().ok_or_else(|| "No automation was saved.".into())
 }
 
 // ------------------------------------------------------------------ making one
@@ -682,10 +758,8 @@ fn offer(autos: Vec<Auto>, phone: bool) -> Did {
 fn keep_all(v: Vec<Auto>) -> Did {
     let n = v.len();
     let every = v.iter().all(|a| a.every);
-    for a in v {
-        if let Err(e) = add(a) {
-            return Did::Cant(e);
-        }
+    if let Err(error) = save_batch(v, None) {
+        return Did::Cant(error);
     }
     Did::Done(if n > 1 { "Done, both are on. They're in the Automations tab.".into() } else if every { "Done, it's on. You'll find it in the Automations tab.".into() } else { "Done. I'll do that once.".to_string() })
 }
@@ -750,30 +824,32 @@ pub fn manage(text: &str) -> Option<String> {
         [] => Some("I have no automation like that. Say “show my automations” to see them.".into()),
         l if l.len() > 1 && !many => Some(format!("Which one? {}", l.iter().take(4).map(name).collect::<Vec<_>>().join(", "))),
         l => {
-            for a in l {
-                if delete {
-                    remove(a.id);
-                } else if run {
-                    fire(a, It::just("You asked for it."), true, "");
-                } else {
-                    set_on(a.id, turn_on && !turn_off);
+            if run {
+                for automation in l { fire(automation, It::just("You asked for it."), true, ""); }
+            } else if let Err(error) = transact(|kept| {
+                if delete { kept.autos.retain(|automation| !l.iter().any(|selected| selected.id == automation.id)); }
+                else {
+                    for automation in kept.autos.iter_mut().filter(|automation| l.iter().any(|selected| selected.id == automation.id)) {
+                        set_enabled(automation, turn_on && !turn_off);
+                    }
                 }
+                Ok(())
+            }) {
+                return Some(error);
             }
             let what = if l.len() == 1 { name(&l[0]) } else { format!("{} automations", l.len()) };
             Some(if delete { format!("Deleted: {what}.") } else if run { format!("Running {what}.") } else if turn_off { format!("Off: {what}.") } else { format!("On: {what}.") })
         }
     }
 }
-fn set_on(id: u64, on: bool) {
-    with(id, |a| {
-        a.on = on;
-        a.fails = 0;
-        if on {
-            if let Some(d) = a.when.iter().find(|m| m.on == "time").and_then(due) {
-                a.next = buddycmd::due_at(&d);
-            }
+fn set_enabled(automation: &mut Auto, enabled: bool) {
+    automation.on = enabled;
+    automation.fails = 0;
+    if enabled {
+        if let Some(due) = automation.when.iter().find(|moment| moment.on == "time").and_then(due) {
+            automation.next = buddycmd::due_at(&due);
         }
-    });
+    }
 }
 
 // ------------------------------------------------------------------ it's time
@@ -967,7 +1043,7 @@ fn on_time(autos: &[Auto]) {
         let too_late = late > if a.steps.iter().any(|s| power(s).is_some()) { 120 } else { LATE };
         let next = due(m).filter(|_| a.every).map_or(0, |d| match d { buddycmd::Due::Again(e) => e.next(now), // (slept through a few: once, not each of them)
             d => buddycmd::due_at(&d) });
-        with(a.id, |a| a.next = next);
+        if with(a.id, |automation| automation.next = next).is_none() { continue; }
         if too_late {
             record(a, false, "The PC was off or asleep then.", false);
             if !a.every {
@@ -986,13 +1062,14 @@ fn clock() -> String {
 /// How it went, kept with it. `counts`: three in a row that didn't work, and it's switched off.
 fn record(a: &Auto, ok: bool, text: &str, counts: bool) {
     let mut off = false;
-    with(a.id, |a| {
+    let recorded = with(a.id, |a| {
         a.last = Some(Ran { at: buddycmd::unix(), ok, text: text.chars().take(200).collect() });
         a.runs += u32::from(ok);
         a.fails = if ok { 0 } else { a.fails + u32::from(counts) };
         off = a.fails >= 3 && a.on;
         a.on &= !off;
     });
+    if recorded.is_none() { return; }
     agent::log(&format!("automations: {} {}", if ok { "did:" } else { "didn't:" }, text.lines().next().unwrap_or_default().chars().take(120).collect::<String>()));
     if off {
         tell_you(&format!("“{}: {}” didn't work three times in a row, so I switched it off. {text}", when_says(a), do_says(a)), false);
@@ -1064,7 +1141,7 @@ fn running() {
         };
         let Some(mut j) = job else { continue };
         // switched off or deleted while it waited
-        if !j.hand && !all().iter().any(|a| a.id == j.auto.id && a.on) {
+        if !all().iter().any(|automation| automation.id == j.auto.id && (j.hand || automation.on) && automation.when == j.auto.when && automation.steps == j.auto.steps) {
             continue;
         }
         if let Some(why) = too_late_for(&j) {
@@ -1097,7 +1174,7 @@ fn running() {
 }
 fn start(j: Job) {
     if !j.auto.every && !j.hand {
-        with(j.auto.id, |a| a.on = false); // (once: not again while it's at it)
+        if with(j.auto.id, |automation| automation.on = false).is_none() { return; } // save before a one-time action starts
     }
     if let Some(f) = &j.it.file {
         filejobs::note(f);
@@ -1372,30 +1449,20 @@ pub async fn auto_draft(text: String) -> Value {
 /// `replaces`: the one you were changing.
 #[tauri::command]
 pub fn auto_save(autos: Vec<Auto>, replaces: Option<u64>) -> Result<(), String> {
-    for mut a in autos {
-        if a.when.is_empty() || a.steps.is_empty() || !a.steps.iter().all(|s| ["tell", "to_phone", "words"].contains(&s.intent.as_str()) || doable(s)) {
-            return Err("That one isn't complete.".into());
+    save_batch(autos, replaces).map(|_| ())
+}
+#[tauri::command]
+pub fn auto_set(id: u64, on: Option<bool>, every: Option<bool>) -> Result<(), String> {
+    with_result(id, |automation| {
+        if let Some(enabled) = on {
+            set_enabled(automation, enabled);
         }
-        a.said = a.said.trim().into();
-        add(a)?;
-    }
-    if let Some(id) = replaces {
-        remove(id);
-    }
-    Ok(())
+        if let Some(repeat) = every { automation.every = repeat; }
+    }).map(|_| ())
 }
 #[tauri::command]
-pub fn auto_set(id: u64, on: Option<bool>, every: Option<bool>) {
-    if let Some(on) = on {
-        set_on(id, on);
-    }
-    if let Some(e) = every {
-        with(id, |a| a.every = e);
-    }
-}
-#[tauri::command]
-pub fn auto_delete(id: u64) {
-    remove(id);
+pub fn auto_delete(id: u64) -> Result<(), String> {
+    remove_result(id).map(|_| ())
 }
 #[tauri::command]
 pub fn auto_try(id: u64) -> Result<(), String> {
@@ -1456,17 +1523,11 @@ pub fn setup(app: &AppHandle) {
         std::thread::sleep(Duration::from_secs(4)); // (the window that knows your calendar is up by then)
         let _ = a.emit("calendar-query", ());
         let since = signed_in();
-        let first = {
-            let mut k = KEPT.lock().unwrap();
-            let new = since > k.session + 5 && buddycmd::unix().saturating_sub(since) < 15 * 60;
-            if since > k.session + 5 {
-                k.session = since;
-                if !k.autos.is_empty() {
-                    save(&k);
-                }
-            }
-            new
-        };
+        let first = transact(|kept| {
+            let new = since > kept.session + 5 && buddycmd::unix().saturating_sub(since) < 15 * 60;
+            if since > kept.session + 5 { kept.session = since; }
+            Ok(new)
+        }).unwrap_or_else(|error| { save_error(&error); false });
         if first {
             event("startup", It::just("You signed in to Windows."));
         }
@@ -1598,6 +1659,78 @@ mod tests {
         assert!(causes(&step("lock the pc", "words", &[])).contains(&"lock"));
         assert!(causes(&step("mute", "words", &[])).is_empty());
     }
+    fn draft_for_test() -> Auto {
+        let Made::Cards { autos, .. } = make("when my call ends unmute the sound") else { panic!("valid automation") };
+        autos[0].clone()
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_entire_previous_state() {
+        let original = Auto { id: 42, said: "Original".into(), on: true, ..draft_for_test() };
+        let mut kept = Kept { autos: vec![original.clone()], session: 1 };
+        let result = commit(&mut kept, |proposed| { proposed.autos.clear(); proposed.session = 2; Ok(()) }, |_| Err("disk write failed".into()));
+        assert!(result.is_err());
+        assert_eq!(kept.autos, vec![original]);
+        assert_eq!(kept.session, 1);
+    }
+
+    #[test]
+    fn every_card_is_validated_before_any_is_saved() {
+        let original = draft_for_test();
+        let mut kept = Kept { autos: vec![original.clone()], session: 0 };
+        let mut invalid = draft_for_test();
+        invalid.steps.clear();
+        let mut wrote = false;
+        let result = commit(&mut kept, |proposed| merge_autos(proposed, vec![draft_for_test(), invalid], None), |_| { wrote = true; Ok(()) });
+        assert!(result.is_err());
+        assert!(!wrote);
+        assert_eq!(kept.autos, vec![original]);
+    }
+
+    #[test]
+    fn editing_at_capacity_keeps_identity_and_does_not_turn_an_off_rule_on() {
+        let mut kept = Kept { autos: (1..=MOST as u64).map(|id| Auto { id, made: 123, on: false, ..draft_for_test() }).collect(), session: 0 };
+        let updated = commit(&mut kept, |proposed| merge_autos(proposed, vec![draft_for_test()], Some(1)), |_| Ok(())).unwrap();
+        assert_eq!(kept.autos.len(), MOST);
+        assert_eq!(updated[0].id, 1);
+        assert_eq!(updated[0].made, 123);
+        assert!(!updated[0].on);
+        assert_eq!(kept.autos.iter().filter(|automation| automation.id == 1).count(), 1);
+        assert!(commit(&mut kept, |proposed| merge_autos(proposed, vec![draft_for_test()], None), |_| Ok(())).is_err());
+        assert_eq!(kept.autos.len(), MOST);
+    }
+
+    #[test]
+    fn stale_edits_and_empty_batches_never_delete_the_original() {
+        let original = Auto { id: 17, ..draft_for_test() };
+        let mut kept = Kept { autos: vec![original.clone()], session: 0 };
+        assert!(commit(&mut kept, |proposed| merge_autos(proposed, vec![draft_for_test()], Some(99)), |_| Ok(())).is_err());
+        assert!(commit(&mut kept, |proposed| merge_autos(proposed, vec![], Some(17)), |_| Ok(())).is_err());
+        assert_eq!(kept.autos, vec![original]);
+    }
+
+    #[test]
+    fn replacement_file_errors_are_returned_and_a_retry_survives_reload() {
+        let directory = std::env::temp_dir().join(format!("deskbud-auto-transaction-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let blocked = directory.join("blocked");
+        std::fs::write(&blocked, b"not a folder").unwrap();
+        let mut kept = Kept::default();
+        assert!(commit(&mut kept, |proposed| merge_autos(proposed, vec![draft_for_test()], None), |proposed| save_to(&blocked.join("automations.json"), proposed)).is_err());
+        assert!(kept.autos.is_empty());
+        let target = directory.join("automations.json");
+        std::fs::create_dir(&target).unwrap();
+        assert!(commit(&mut kept, |proposed| merge_autos(proposed, vec![draft_for_test()], None), |proposed| save_to(&target, proposed)).is_err());
+        assert!(kept.autos.is_empty());
+        assert!(!target.with_extension("tmp").exists());
+        std::fs::remove_dir(&target).unwrap();
+        commit(&mut kept, |proposed| merge_autos(proposed, vec![draft_for_test()], None), |proposed| save_to(&target, proposed)).unwrap();
+        let restored: Kept = serde_json::from_slice(&std::fs::read(&target).unwrap()).unwrap();
+        assert_eq!(restored.autos, kept.autos);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
     /// Kept, changed, switched off after three that didn't work, gone.
     #[test]
     fn kept_in_a_file() {

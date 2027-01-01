@@ -164,3 +164,14 @@ button:focus-visible, .tool:focus-visible, summary:focus-visible, .pill:focus-vi
   .ico-swap > span, .shot.collapsing, details.group > summary .i { transition: none !important; }
   .ico-to, .copied .ico-from { filter: none; }
 }
+
+/* Capture selection and actions are siblings so every button keeps its own semantics. */
+.shot-select { grid-column: 1 / -1; display: grid; grid-template-columns: 72px 1fr; gap: 8px; align-items: start; width: 100%; padding: 0; border: 0; border-radius: 8px; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.shot-select .name, .shot-select .dim { display: block; }
+.shot .acts { grid-column: 1 / -1; padding-left: 80px; }
+.region-editor { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; margin: 8px 0 0; border: 1px solid var(--hair-2); border-radius: 12px; padding: 8px; }
+.region-editor legend { font-size: var(--fs-2); color: var(--muted); }
+.region-editor label { display: grid; gap: 3px; flex: 1 1 68px; font-size: var(--fs-2); }
+.region-editor input { width: 100%; min-width: 0; box-sizing: border-box; padding: 5px; border: 1px solid var(--hair-2); border-radius: 6px; background: var(--card); color: var(--ink); font: inherit; }
+.region-editor input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.region-editor small { flex-basis: 100%; color: var(--muted); }
