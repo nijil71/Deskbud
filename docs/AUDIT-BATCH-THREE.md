@@ -22,7 +22,7 @@ Verdict: the changed utility paths are immediate and retain static feedback. Cha
 
 ## Verification and limits
 
-- `npm test`: 422 tests, including state priority/fallback, canvas normalization, alpha margins, scale/flip/squash/rotation, rotated pointer strips, frame tiers and standalone SVG names.
+- `npm test`: 423 tests, including state priority/fallback, canvas normalization, alpha margins, scale/flip/squash/rotation, rotated pointer strips, frame tiers and standalone SVG names.
 - `npm run build`: strict TypeScript and production bundling.
 - `npm run test:characters`: real Edge renderer at 30 and 10 fps; finite pose/SVG values, attached bottle/book, voice/agent states, transformed sprite hit tests, all preview meanings, failed save/cancel, reduced-motion source restoration and immediate utility commitment. Its live scheduler probe observes settled sleep for four seconds after a two-second blend allowance, requiring only a 10 fps target while effects remain active. This is a renderer proxy, not a native battery measurement.
 - `npm run film` at 30 and 10 fps: contact sheets for held drink/sleep/thumb poses. Inspect spacing and prop attachment frame by frame; long holds are intentional character acting.

@@ -14,7 +14,7 @@ const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? proces
 const anims = process.argv[2] && !process.argv[2].startsWith("--") ? process.argv[2] : "wave";
 const OUT = arg("--out", join(tmpdir(), "deskbud-film"));
 const NAME = arg("--name", "film");
-const qs = new URLSearchParams({ a: anims, fps: arg("--fps", "30"), every: arg("--every", "2"), cell: arg("--cell", "0.42"), max: arg("--max", "28"), lead: arg("--lead", "0.6"), onion: process.argv.includes("--onion") ? "1" : "0" });
+const qs = new URLSearchParams({ a: anims, seconds: arg("--seconds", "0"), fps: arg("--fps", "30"), every: arg("--every", "2"), cell: arg("--cell", "0.42"), max: arg("--max", "28"), lead: arg("--lead", "0.6"), onion: process.argv.includes("--onion") ? "1" : "0" });
 
 if (arg("--bg")) qs.set("bg", arg("--bg"));       // white, dark or busy
 if (arg("--view")) qs.set("view", arg("--view")); // x,y,w,h of his drawing, for actions that leave his box

@@ -315,7 +315,6 @@ async function run(a: Act | null, custom = "") {
   pick.hidden = true;
   out.hidden = false;
   what.textContent = a ? a.label : custom.length > 34 ? custom.slice(0, 32) + "…" : custom;
-  what.style.animation = "none"; void what.offsetWidth; what.style.animation = "";
   note.textContent = ""; note.classList.remove("on");
   doodle.toggleAttribute("hidden", false); textEl.textContent = ""; textEl.className = ""; acts.innerHTML = "";
   boil(true);

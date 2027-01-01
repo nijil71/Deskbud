@@ -45,9 +45,9 @@ jobs:
       - name: Character filmstrips at 30 and 10 fps
         shell: pwsh
         run: |
-          npm run film -- 'menuHold:{"pose":"drink"},menuHold:{"pose":"sleep"},menuHold:{"pose":"thumb"}' --fps 30 --every 15 --max 12 --out test-results/characters --name poses-30fps
+          npm run film -- 'menuHold:{"pose":"drink"},menuHold:{"pose":"sleep"},menuHold:{"pose":"thumb"}' --seconds 6 --fps 30 --every 15 --max 12 --out test-results/characters --name poses-30fps
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm run film -- 'menuHold:{"pose":"drink"},menuHold:{"pose":"sleep"},menuHold:{"pose":"thumb"}' --fps 10 --every 5 --max 12 --out test-results/characters --name poses-10fps
+          npm run film -- 'menuHold:{"pose":"drink"},menuHold:{"pose":"sleep"},menuHold:{"pose":"thumb"}' --seconds 6 --fps 10 --every 5 --max 12 --out test-results/characters --name poses-10fps
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Keep character verification artifacts

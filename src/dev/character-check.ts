@@ -116,6 +116,10 @@ await check("preview is isolated, complete and handles failed saves", async (): 
   await wait(150); button.click(); await wait(30);
   assert(attempts === 1 && dialog.open && dialog.textContent!.includes("Fixture save failed"), "failed save should stay recoverable");
   assert(DEFAULTS.character === "builtin", "preview mutated selection");
+  dialog.querySelector<HTMLDetailsElement>("details")!.open = true;
+  await wait(30);
+  assert(dialog.getBoundingClientRect().height <= innerHeight - 30, "expanded compatibility cannot fit the viewport");
+  assert(getComputedStyle(dialog).overflowY === "auto", "expanded compatibility is not scrollable");
   dialog.querySelector<HTMLButtonElement>("[data-cancel]")!.click();
   await wait(50);
   assert(!dialog.isConnected, "preview did not clean up");

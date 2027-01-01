@@ -573,8 +573,17 @@ fn with_pack_source<T>(path: &Path, operation: impl FnOnce(&Path) -> Result<T, S
 pub fn preview_path(path: &Path) -> Result<PreviewResult, String> {
     with_pack_source(path, |source| {
         let root = pack_root(source)?;
-        let pack = load_pack_dir(&root).ok_or("That isn't a valid character pack.")?;
-        Ok(PreviewResult { token: review_token(&pack)?, pack })
+        let original = load_pack_dir(&root).ok_or("That isn't a valid character pack.")?;
+        let temporary = temporary_import(&std::env::temp_dir());
+        let staged = temporary.join(&original.id);
+        // Preview exactly the same sanitized copy that installation will validate.
+        let result = (|| {
+            copy_pack_files(&root, &staged)?;
+            let pack = load_pack_dir(&staged).ok_or("Couldn't read the character preview.")?;
+            Ok(PreviewResult { token: review_token(&pack)?, pack })
+        })();
+        let _ = fs::remove_dir_all(&temporary);
+        result
     })
 }
 
@@ -917,6 +926,16 @@ mod tests {
         let updated = preview_path(&source).unwrap();
         install_pack_in(&source, &library, Some(&updated.token)).unwrap();
         assert_ne!(fs::read(library.join("safe-pack/idle.svg")).unwrap(), original);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reviewed_svg_entities_match_the_staged_copy() {
+        let root = tmp();
+        let source = root.join("source");
+        write_pack(&source, r#"{"id":"text-cat","states":{"idle":"idle.svg"}}"#, r#"<svg viewBox="0 0 200 100"><text x="10" y="20">One &amp; Two</text></svg>"#);
+        let preview = preview_path(&source).unwrap();
+        install_pack_in(&source, &root.join("library"), Some(&preview.token)).unwrap();
         fs::remove_dir_all(root).unwrap();
     }
 

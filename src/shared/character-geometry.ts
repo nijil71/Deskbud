@@ -70,3 +70,11 @@ export function characterHitRects(rect: CharacterRect, transform: CharacterTrans
   }
   return result;
 }
+
+/** Round outward so fractional DPI cannot leave one-pixel gaps between adjacent strips. */
+export function physicalCharacterRect(options: { rect: CharacterRect; origin: CharacterPoint; scale: number }): CharacterRect {
+  const { rect, origin, scale } = options;
+  if (rect.w <= 0 || rect.h <= 0) return { ...EMPTY_RECT };
+  const left = Math.floor(origin.x + rect.x * scale), top = Math.floor(origin.y + rect.y * scale);
+  return { x: left, y: top, w: Math.ceil(origin.x + (rect.x + rect.w) * scale) - left, h: Math.ceil(origin.y + (rect.y + rect.h) * scale) - top };
+}

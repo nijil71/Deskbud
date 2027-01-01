@@ -1,3 +1,4 @@
+dialog.character-sheet { width:min(560px, calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow-y:auto; }
 .character-controls { display:flex; flex-wrap:wrap; gap:10px; padding:12px 0; }
 .character-controls label { display:flex; flex-direction:column; gap:4px; flex:1 1 130px; font-size:12px; }
 .character-controls select { width:100%; min-height:34px; }

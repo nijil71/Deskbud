@@ -35,6 +35,7 @@ export function openCharacterPreview(options: CharacterPreviewOptions): HTMLDial
     <p class="character-notice" data-description></p>
     <details class="character-coverage"><summary>Compatibility and state fallbacks</summary><p data-geometry></p><p>Missing artwork uses the listed fallback. Animated images use one decoded frame for automatic pointer bounds; pack authors should supply a hit area covering every frame. Preview sizes are relative, not a Windows DPI test.</p><table><thead><tr><th>Meaning</th><th>Artwork used</th></tr></thead><tbody>${coverage}</tbody></table></details>`,
     `<span class="sheet-say" role="status" aria-live="polite">Loading preview…</span><button type="button" class="btn" data-cancel>Cancel</button><button type="button" class="btn primary" data-apply disabled>${options.pack ? "Import and use" : "Use character"}</button>`);
+  dialog.classList.add("character-sheet");
   const stage = dialog.querySelector<HTMLElement>(".character-stage")!;
   const status = dialog.querySelector<HTMLElement>(".sheet-say")!;
   const description = dialog.querySelector<HTMLElement>("[data-description]")!;

@@ -1,7 +1,7 @@
 // The living core: frame loop, action playback with blending, and the always-on
 // "alive" layers (breathing, blinking, looking, facing).
 import { FRAME_FPS as FPS, frameTier, type Fps } from "./frame-budget.ts";
-import type { CharacterRect } from "../shared/character-geometry.ts";
+import { physicalCharacterRect, type CharacterRect } from "../shared/character-geometry.ts";
 import { characterStateForAction, CHARACTER_STATE_LABELS, type CharacterState } from "../shared/character-state.ts";
 import { invoke } from "@tauri-apps/api/core";
 import { Rig } from "./rig";
@@ -561,10 +561,11 @@ export class Buddy {
     const b = this.sprite.active ? (spriteRects[0] ?? { x: 0, y: 0, w: 0, h: 0 }) : this.rig.bbox(this.pose);
     const o = this.world.windowOrigin();
     const s = this.world.scale;
-    const px = (x: number, y: number, w: number, h: number) => ({ x: Math.round(o.x + x * s), y: Math.round(o.y + y * s), w: Math.round(w * s), h: Math.round(h * s) });
-    // he and each thing beside him on its own: one box around them all would swallow clicks on what shows between
+    const physical = (rect: CharacterRect): CharacterRect => physicalCharacterRect({ rect, origin: o, scale: s });
+    // Keep artwork strips and adjacent controls separate so empty space stays clickable.
+    const additional = extra.map((rect: { x: number; y: number; width: number; height: number }): CharacterRect => physical({ x: rect.x, y: rect.y, w: rect.width, h: rect.height }));
     const hb = this.inWindow ? { x: 0, y: 0, w: 0, h: 0, more: [], lock: false }
-      : { ...px(b.x, b.y, b.w, b.h), more: [...spriteRects.slice(1).map((rect: CharacterRect): ReturnType<typeof px> => px(rect.x, rect.y, rect.w, rect.h)), ...extra.map((r) => px(r.x, r.y, r.width, r.height))], lock };
+      : { ...physical(b), more: [...spriteRects.slice(1).map(physical), ...additional], lock };
     const key = JSON.stringify(hb);
     const now = performance.now();
     if (key === this.lastHit && now - this.lastHitAt < 1000) return;

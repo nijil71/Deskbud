@@ -2,6 +2,7 @@
 // window's own corner (him.ts). Loaded on demand, and his loop stops while he can't be seen.
 import "../buddy/rig.css";
 import { type Action, Buddy } from "../buddy/buddy";
+import { gait } from "../buddy/anims/util";
 import { registerCore } from "../buddy/anims/core";
 import { registerPlay } from "../buddy/anims/play";
 import { registerWork } from "../buddy/anims/work";
@@ -58,8 +59,7 @@ export function mountPreview(box: HTMLElement): Preview {
     const update = (buddy: Buddy, time: number, delta: number, target: Pose): void => {
       source.update(buddy, still() ? 2 : time, still() ? 0 : delta, target);
       if (state === "walking" && !still()) {
-        target.lL1 = Math.sin(time * 6) * 22; target.lR1 = -target.lL1;
-        target.aL1 = -target.lL1 * 0.5; target.aR1 = -target.lR1 * 0.5;
+        gait(target, time * 6);
       }
       target.rot += rotation;
     };

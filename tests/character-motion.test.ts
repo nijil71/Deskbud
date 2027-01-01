@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { characterStateForAction, characterStateForVoice } from "../src/shared/character-state.ts";
 import { parseCharacter, parseManifest, resolvedAssetState } from "../src/shared/characters.ts";
-import { alphaBounds, characterBounds, characterContains, characterHitRects, fittedCharacterRect, localCharacterRect, normalizeCharacterGeometry, transformCharacterPoint } from "../src/shared/character-geometry.ts";
+import { alphaBounds, characterBounds, characterContains, characterHitRects, fittedCharacterRect, localCharacterRect, normalizeCharacterGeometry, physicalCharacterRect, transformCharacterPoint } from "../src/shared/character-geometry.ts";
 import { sanitizeSvg } from "../src/shared/skins.ts";
 import { FRAME_FPS, frameTier } from "../src/buddy/frame-budget.ts";
 
@@ -84,4 +84,16 @@ test("standalone SVG retains case-sensitive bounds, gradients and clip paths", (
   const clean = sanitizeSvg(source);
   for (const token of ["viewBox=", "preserveAspectRatio=", "gradientUnits=", "<linearGradient", "</linearGradient>", "<clipPath"]) assert.ok(clean.includes(token), token);
   assert.equal(sanitizeSvg(clean), clean);
+});
+
+test("fractional DPI rounds adjacent native pointer strips outward without gaps", (): void => {
+  for (const scale of [1, 1.25, 1.5, 1.75, 2]) {
+    const origin = { x: -1920.3, y: 100.2 };
+    const first = physicalCharacterRect({ rect: { x: 12.3, y: 15.2, w: 32.1, h: 7.3 }, origin, scale });
+    const second = physicalCharacterRect({ rect: { x: 12.3, y: 22.5, w: 32.1, h: 7.3 }, origin, scale });
+    assert.ok(first.y + first.h >= second.y);
+    assert.ok(first.x <= origin.x + 12.3 * scale);
+    assert.ok(first.x + first.w >= origin.x + 44.4 * scale);
+  }
+  assert.deepEqual(physicalCharacterRect({ rect: { x: 0, y: 0, w: 0, h: 0 }, origin: { x: -1920, y: 0 }, scale: 1.5 }), { x: 0, y: 0, w: 0, h: 0 });
 });
