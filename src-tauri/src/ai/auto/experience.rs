@@ -16,8 +16,16 @@ pub(super) struct RunEntry {
 
 fn prune(history: &mut Vec<RunEntry>, now: u64) {
     history.retain(|entry| now.saturating_sub(entry.at) <= HISTORY_SECONDS);
+    for entry in history.iter_mut() { entry.events.truncate(EVENT_LIMIT); }
     let excess = history.len().saturating_sub(HISTORY_LIMIT);
     history.drain(..excess);
+}
+
+fn append_event(entry: &mut RunEntry, message: &str) {
+    if entry.events.last().is_some_and(|event| event == message) { return; }
+    // Keep the first events and the latest outcome, including for a long-running multi-step job.
+    entry.events.truncate(EVENT_LIMIT - 1);
+    entry.events.push(message.into());
 }
 
 pub(super) fn begin(automation: u64) -> u64 {
@@ -42,7 +50,7 @@ pub(super) fn update(id: u64, state: &str, message: &str) {
         prune(&mut kept.history, buddycmd::unix());
         if let Some(entry) = kept.history.iter_mut().find(|entry| entry.id == id) {
             entry.state = state.into();
-            if entry.events.len() < EVENT_LIMIT { entry.events.push(message.into()); }
+            append_event(entry, message);
         }
         Ok(())
     });
@@ -55,7 +63,7 @@ pub(super) fn recover() {
         for entry in &mut kept.history {
             if ["queued", "running", "waiting", "approval", "blocked"].contains(&entry.state.as_str()) {
                 entry.state = "interrupted".into();
-                if entry.events.len() < EVENT_LIMIT { entry.events.push("Deskbud closed before this run finished. It was not retried automatically.".into()); }
+                append_event(entry, "Deskbud closed before this run finished. It was not retried automatically.");
             }
         }
         Ok(())
@@ -205,6 +213,16 @@ mod tests {
         assert_eq!(original, fingerprint(&automation, &context));
         automation.every = true;
         assert_ne!(original, fingerprint(&automation, &context));
+    }
+    #[test]
+    fn a_long_run_keeps_its_latest_outcome_without_duplicate_events() {
+        let mut entry = RunEntry::default();
+        for index in 0..100 { append_event(&mut entry, &format!("Action step {index}.")); }
+        append_event(&mut entry, "All action steps completed.");
+        append_event(&mut entry, "All action steps completed.");
+        assert_eq!(entry.events.len(), EVENT_LIMIT);
+        assert_eq!(entry.events[0], "Action step 0.");
+        assert_eq!(entry.events.last().unwrap(), "All action steps completed.");
     }
     #[test]
     fn structured_fields_reject_unsupported_conditions_and_invalid_thresholds() {

@@ -10,6 +10,9 @@ let autos: Automation[] = [INITIAL_AUTOMATION];
 let history: RunEntry[] = [{ id: 1, automation: 1001, at: PREVIEW_NOW - 3600, state: "succeeded", events: ["Trigger observed.", "Conditions checked.", "Action step completed.", "All action steps completed."] }];
 let paused = false;
 let indexed = 148;
+let failed = 2;
+let queued = 12;
+let lastScan = PREVIEW_NOW - 600;
 const CONFIGURATION: AiCfg = { on: true, writing: true, fix_in_place: false, autofix: false, tidy: true, find: true, phone: false, talk: false, prewarm: false,
   models: { writing: { kind: "default" }, brain: { kind: "default" }, embed: { kind: "default" } }, keys: { writing: false, brain: false, embed: false } };
 
@@ -63,9 +66,9 @@ export function batchTwoPreview(request: PreviewRequest): unknown {
     }
     return { token: "fixture-review", target: automation.when[0].on === "download" ? "C:\\Users\\Preview\\Downloads\\invoice.pdf" : null, preview: preview(automation) };
   }
-  if (command === "index_status") return { state: paused ? "paused" : "waiting", reason: paused ? "Paused by you." : "Waiting: you're here. Indexing resumes while you're away.", paused, enabled: true, indexed, failed: 2, queued: 12, waitingVectors: 0, lastScan: PREVIEW_NOW - 600,
+  if (command === "index_status") return { state: paused ? "paused" : "waiting", reason: paused ? "Paused by you." : "Waiting: you're here. Indexing resumes while you're away.", paused, enabled: true, indexed, failed, queued, waitingVectors: 0, lastScan,
     roots: ["Downloads", "Screenshots", "Pictures", "Documents", "Desktop"].map((name: string): { name: string; path: string } => ({ name, path: `C:\\Users\\Preview\\${name}` })), excludedFolders: ["node_modules", "target", "dist"], projectMarkers: [".git", "package.json"], path: "C:\\Users\\Preview\\AppData\\Local\\Deskbud\\agent\\index.json" };
-  if (command === "index_control") { paused = args.action === "pause" || args.action === "delete"; if (args.action === "delete" || args.action === "rebuild") indexed = 0; return null; }
+  if (command === "index_control") { paused = args.action === "pause" || args.action === "delete"; if (args.action === "delete" || args.action === "rebuild") { indexed = 0; failed = 0; queued = 0; lastScan = 0; } return null; }
   if (command === "my_details") return [];
   if (command === "gh_status") return { installed: false, login: "", error: "Browser fixture: GitHub CLI is not queried." };
   if (command === "plugs_list" || command === "plugs_found") return [];

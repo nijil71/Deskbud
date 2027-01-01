@@ -1057,7 +1057,7 @@ fn on_time(autos: &[Auto]) {
             experience::update(experience::begin(a.id), "skipped", "The scheduled time was missed. The PC may have been asleep or Deskbud closed. Check the schedule before retrying.");
             record(a, false, "The PC was off or asleep then.", false);
             if !a.every {
-                remove(a.id);
+                remove_matching(a);
             }
         } else if allowed(&m.only) {
             fire(a, It::just(format!("It's {}.", clock())), false, &m.only);
@@ -1150,8 +1150,25 @@ fn waiting_status(job: &Job) -> Option<(&'static str, &'static str)> {
 }
 
 fn current_job(job: &Job, automations: &[Auto]) -> bool {
-    automations.iter().any(|automation| automation.id == job.auto.id && (job.hand || automation.on)
-        && automation.when == job.auto.when && automation.steps == job.auto.steps && automation.every == job.auto.every)
+    automations.iter().any(|automation| (job.hand || automation.on) && same_rule(automation, &job.auto))
+}
+fn same_rule(current: &Auto, original: &Auto) -> bool {
+    current.id == original.id && current.when == original.when && current.steps == original.steps && current.every == original.every
+}
+fn remove_matching(original: &Auto) {
+    if let Err(error) = transact(|kept| {
+        kept.autos.retain(|automation| !same_rule(automation, original));
+        Ok(())
+    }) { save_error(&error); }
+}
+fn expire_current(kept: &mut Kept, job: &Job, now: u64) -> bool {
+    if !current_job(job, &kept.autos) { return false; }
+    if !job.auto.every && !job.hand {
+        kept.autos.retain(|automation| automation.id != job.auto.id);
+    } else if let Some(automation) = kept.autos.iter_mut().find(|automation| automation.id == job.auto.id) {
+        automation.last = Some(Ran { at: now, ok: false, text: "The queued run expired after four hours.".into() });
+    }
+    true
 }
 fn running() {
     loop {
@@ -1173,9 +1190,10 @@ fn running() {
                 let j = q.remove(i).unwrap();
                 drop(q);
                 experience::update(j.run_id, "skipped", "The queued run expired after four hours. Wait for the next trigger or use Run now.");
-                record(&j.auto, false, "You weren't at the PC, so I left it.", false);
-                if !j.auto.every && !j.hand {
-                    remove(j.auto.id);
+                match transact(|kept| Ok(expire_current(kept, &j, buddycmd::unix()))) {
+                    Ok(true) => {},
+                    Ok(false) => experience::update(j.run_id, "cancelled", "The automation changed while this run was queued. The new rule was kept."),
+                    Err(error) => save_error(&error),
                 }
                 q = JOBS.lock().unwrap();
             }
@@ -1192,7 +1210,7 @@ fn running() {
             record(&j.auto, false, &why, false);
             // (its one time has been; what waits for something to happen waits on)
             if !j.auto.every && j.auto.when.iter().any(|m| m.on == "time") {
-                remove(j.auto.id);
+                remove_matching(&j.auto);
             }
             continue;
         }
@@ -1345,7 +1363,7 @@ fn finish(r: Run, end: Result<(), String>) {
     // (what somebody wrote to you isn't kept or logged)
     record(&r.auto, ok, if ok && !r.it.text.is_empty() { "Done." } else { &text }, !left_it && !r.hand);
     if !r.auto.every && !r.hand {
-        remove(r.auto.id);
+        remove_matching(&r.auto);
     }
     // what it did, in a small bubble; when it only told you something, you've read that already
     let told = r.auto.steps.iter().any(|s| tasks::tells(s) || ["weather", "use"].contains(&s.intent.as_str()) || s.intent == "words" && ["tell me ", "what"].iter().any(|w| plain(&s.said).starts_with(w)));
@@ -1648,6 +1666,19 @@ mod tests {
         assert!(!current_job(&job, &[Auto { every: true, ..original.clone() }]));
         assert!(!current_job(&job, &[Auto { on: false, ..original }]));
         assert!(!current_job(&job, &[]));
+    }
+
+    #[test]
+    fn queue_expiry_cannot_delete_an_edited_rule_with_the_same_id() {
+        let original = Auto { id: 42, on: true, every: false, ..Default::default() };
+        let updated = Auto { every: true, ..original.clone() };
+        let job = Job { run_id: 0, auto: original.clone(), it: It::default(), at: Instant::now(), hand: false, only: String::new() };
+        let mut kept = Kept { autos: vec![updated.clone()], ..Default::default() };
+        assert!(!expire_current(&mut kept, &job, 100));
+        assert_eq!(kept.autos, vec![updated]);
+        kept.autos = vec![original];
+        assert!(expire_current(&mut kept, &job, 100));
+        assert!(kept.autos.is_empty());
     }
 
     /// The rules alone, as on a PC without Deskbud Mind.

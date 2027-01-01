@@ -134,17 +134,19 @@ export const group = {
     let stopSettings: (() => void) | null = null;
     void onSettings((current: Settings): void => { settings = current; drawAccess(); }).then((unlisten: () => void): void => { if (disposed) unlisten(); else stopSettings = unlisten; });
     async function loadAccess(): Promise<void> {
-      settings = await loadSettings();
+      if (!settings) { const loaded = await loadSettings(); if (!settings) settings = loaded; }
       const results = await Promise.allSettled([invoke<ToolServer[]>("plugs_list"), invoke<PhoneStatus>("tg_status"), invoke<number>("auto_screen_access", { pause: false })]);
       if (disposed) return;
+      const previousAccess = JSON.stringify({ tools, phone, screenAutomations });
       tools = results[0].status === "fulfilled" ? results[0].value : null;
       phone = results[1].status === "fulfilled" ? results[1].value : null;
       screenAutomations = results[2].status === "fulfilled" ? results[2].value : null;
-      drawAccess();
+      if (previousAccess !== JSON.stringify({ tools, phone, screenAutomations })) drawAccess();
     }
     void loadAccess().catch((error: unknown): void => { if (!disposed) query<HTMLElement>("#privacy-access").textContent = String(error); });
     void refreshIndex();
-    const timer = window.setInterval(refreshIndex, 10000);
+    function refreshStatuses(): void { void refreshIndex(); void loadAccess().catch((error: unknown): void => { if (!disposed) query<HTMLElement>("#privacy-message").textContent = String(error); }); }
+    const timer = window.setInterval(refreshStatuses, 10000);
     return (): void => { disposed = true; stopAi(); stopSettings?.(); window.clearInterval(timer); };
   },
 };
