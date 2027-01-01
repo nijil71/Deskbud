@@ -19,7 +19,11 @@ Turn them on in the welcome window (the **AI helpers** step) or later in **Setti
 
 ## Downloads, disk and memory
 
-Turning a helper on downloads only what it needs and what isn't on your PC already. Everything comes from Hugging Face and GitHub, at a fixed version: Deskbud Mind from [its own page](https://huggingface.co/nmnijilkhan/deskbud-mind) (with a copy on Deskbud's GitHub release if that fails), the rest straight from the original publishers. Each file is checked against its SHA-256 before it's used. Downloads resume after a restart, and you can pause them or remove them in **Settings → AI → Downloads**.
+Turning a helper on downloads only what it needs and what isn't on your PC already. Everything comes from Hugging Face and GitHub, at a fixed version: Deskbud Mind from [its own page](https://huggingface.co/nmnijilkhan/deskbud-mind) (with a copy on Deskbud's GitHub release if that fails), the rest straight from the original publishers. Each file is checked against its SHA-256 before it's used. Downloads resume after a restart. In **Settings → AI**, an active download has **Cancel downloads** and **View downloads** controls above the helper switches. Cancellation stops the current download session and keeps partial files. **Resume downloads**, changing AI settings, or restarting Deskbud can resume them. A stalled connection can take up to its 45-second network timeout to stop; an extraction already underway finishes before the next file is considered. Switch off helpers that require a pack before removing its files in **Downloads**.
+
+The Downloads section shows each pack's download size, received bytes and progress, plus available disk space on the model drive. Before enabling a helper, its switch shows its remaining download and estimated free-space requirement. The estimate uses the same calculation as the downloader: remaining bytes, conservative archive-extraction space and 1 GB of headroom. It is not an exact installed-size measurement. If the free-space query fails, the panel says it is unavailable rather than presenting a made-up capacity.
+
+**Downloaded is different from tested.** Each model role shows its saved provider independently of unsaved edits. **Test model** runs a short fixed sample through the selected model; it does not read your selected text, documents or screen, and does not execute tools. Built-in and GGUF tests may load a model into memory. A cloud test sends the sample to your selected service and may incur a small charge. Tests are disabled while the AI master switch is off. Successful results show when the model answered; they are not a promise that a remote service remains reachable or a local model stays loaded. Changing providers or keys invalidates previous results, and late replies cannot mark a different provider as ready.
 
 | Pack | What it is | Download | Used by |
 |---|---|---|---|
@@ -106,6 +110,8 @@ Settings → AI → Tools connects MCP servers (small programs that give an AI t
 A Mind trained for it (`"tools": true` in its .json) does this in one line instead of two forms: `use | tool=GitHub/create_issue | title=…`. It does the same for files (`make | name=lease | result=under 2 MB`) and spreadsheets (`table | name=expenses | q=…`). The questions before anything is changed stay in the code. The plan: [agent-plan.md](agent-plan.md).
 
 ## Turn it all off
+
+Focus timers, meeting and break reminders, Windows OCR, file-conversion tools, notes, clipboard and coding-agent alerts remain available when enabled. AI text actions, semantic document search, AI folder classification, the phone assistant and voice commands require their AI switches. Downloaded models remain on disk until you remove them. Existing automations that already have saved non-AI steps can continue; creating or executing model-dependent work still needs the relevant AI helper.
 
 **Settings → AI → AI helpers** switches everything off at once. When off, Deskbud registers no AI hotkeys, starts no model, reads no files for the index and downloads nothing. To free the disk space too, press **Remove** on each download.
 

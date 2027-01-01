@@ -1091,7 +1091,7 @@ fn http(method: &str, path: &str, body: &str, timeout: Duration) -> Option<(u16,
 /// Deskbud Mind writes too (its model says so): the jobs go to its server, and the text model
 /// isn't loaded at all. Not when you chose a model elsewhere for writing.
 fn mind() -> bool {
-    remote().is_none() && super::mind::writes()
+    matches!(super::aicfg::get().models.writing, super::aicfg::Choice::Default) && super::mind::writes()
 }
 /// The server a writing job goes to.
 fn port() -> u16 {

@@ -34,6 +34,7 @@ mod look;
 mod matcher;
 pub mod mind;
 pub mod models;
+mod modelcheck;
 mod orders;
 mod pagesum;
 pub mod organize;

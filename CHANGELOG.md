@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Model management in Settings → AI.** See the saved provider for each role, the download sizes, remaining bytes, available disk space and estimated free-space requirement. Cancel or resume downloads from the top of the page. Test built-in models, your own GGUF files and model servers with a fixed sample; downloaded files are no longer described as models running in memory. The page explains which everyday features still work with AI off.
 - **Skip ads on YouTube.** He can press the Skip button for you, a second or two after it shows up. Switch it on in Settings → Him → What he does.
 - **Your words as you say them.** After "Hey buddy" (or while you hold the talk key) his bubble shows what he hears while you're still talking. Short, clear orders like "open Chrome" or "next song" are done almost as soon as you stop talking: he acts on those words, and can tell from your voice that you've finished. What closes, deletes, sends or types something is still listened to a second time first.
 
@@ -20,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **"Hey buddy"** hears his name more often in a noisy room or while somebody else is talking, and listening takes about 130 MB less memory. The first time you start this version he downloads a new 32 MB listening model, and "Hey buddy" is back as soon as it's here. The old one (141 MB) is deleted.
 
 ### Fixed
+- Model downloads check cancellation before another file starts and before installation. Progress includes resumable partial files and does not double-count a completed file.
+- A writing model selected from your own GGUF file is no longer routed to Deskbud Mind just because Mind is also installed.
 - Words that set off an automation keep its limit too: "when I say start the backup, unless I'm in a call" ran in a call.
 - A tool of another app that says it only looks things up asks you the first time. It could be wrong about that.
 - If the AI settings file is damaged, the AI helpers start switched off. On a PC set up long ago they could all come back on.
