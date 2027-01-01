@@ -9,6 +9,7 @@ export interface AutomationShown {
   timed: boolean; next: number; runs: number; last: Automation["last"]; note: string; kind: string;
 }
 export interface AutomationCard { auto: Automation; show: AutomationShown }
+export interface AutomationEditorState { autos: Automation[]; replacing: number | null; reviewed: boolean; sentence: string }
 export interface RunEntry { id: number; automation: number; at: number; state: string; events: string[] }
 export interface AutomationPreview {
   conditions: { trigger: string; condition: string; passesNow: boolean; folder: string | null }[];
@@ -63,4 +64,8 @@ export function emptyAutomation(): Automation {
 
 export function automationMatches(automation: AutomationShown, query: string): boolean {
   return `${automation.when} ${automation.doing}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+}
+
+export function draftForGoal(state: AutomationEditorState, sentence: string): AutomationEditorState {
+  return { ...state, sentence, autos: [], reviewed: false };
 }

@@ -4,14 +4,13 @@ import { askTwice } from "../shared/sure";
 import { jobIsActive, jobLabel, jobNeedsAttention } from "../shared/jobs.ts";
 import { openSheet } from "./viewer";
 import {
-  AUTOMATION_IDEAS, AUTOMATION_TRIGGERS, MOMENT_DETAIL_LABELS, momentDetailFields, automationMatches, emptyAutomation,
-  type Automation, type AutomationCard, type AutomationMoment, type AutomationPreview, type AutomationShown, type RunEntry,
+  AUTOMATION_IDEAS, AUTOMATION_TRIGGERS, MOMENT_DETAIL_LABELS, momentDetailFields, automationMatches, draftForGoal, emptyAutomation,
+  type Automation, type AutomationCard, type AutomationEditorState, type AutomationMoment, type AutomationPreview, type AutomationShown, type RunEntry,
 } from "./automation-data.ts";
 import "./automations.css";
 
 interface AutomationOptions { view: HTMLElement; esc: (text: string) => string; toast: (text: string) => void }
-interface EditorState { autos: Automation[]; replacing: number | null; reviewed: boolean; sentence: string }
-let editorState: EditorState = { autos: [], replacing: null, reviewed: false, sentence: "" };
+let editorState: AutomationEditorState = { autos: [], replacing: null, reviewed: false, sentence: "" };
 
 export function mountAutomations(options: AutomationOptions): () => void {
   const { view, esc, toast } = options;
@@ -21,6 +20,7 @@ export function mountAutomations(options: AutomationOptions): () => void {
   let refreshVersion = 0;
   let listFingerprint = "";
   let activeRuns = new Map<number, string>();
+  let draftingGoal = false;
   const query = <ElementType extends HTMLElement>(selector: string): ElementType => view.querySelector<ElementType>(selector)!;
   view.innerHTML = `<section class="card au-new"><h3><label for="automation-goal">What would you like Deskbud to do?</label></h3>
     <form id="automation-goal-form" class="row gap"><input id="automation-goal" class="grow" maxlength="400" autocomplete="off" placeholder="When my call ends, unmute the sound"><button class="btn primary">Review goal</button></form>
@@ -115,10 +115,11 @@ export function mountAutomations(options: AutomationOptions): () => void {
   }
 
   async function previewDraft(): Promise<void> {
+    const version = generation;
     try {
       const previews: AutomationPreview[] = [];
       for (const automation of editorState.autos) previews.push(await invoke<AutomationPreview>("auto_preview", { automation }));
-      if (!disposed) openSheet("Preview — no actions will run", previews.map(previewHtml).join(""), "Sample trigger only. File-dependent actions use the future matching file; no real file is selected here.");
+      if (!disposed && version === generation) openSheet("Preview — no actions will run", previews.map(previewHtml).join(""), "Sample trigger only. File-dependent actions use the future matching file; no real file is selected here.");
     } catch (error: unknown) { report(error); }
   }
 
@@ -147,9 +148,14 @@ export function mountAutomations(options: AutomationOptions): () => void {
 
   async function draftGoal(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    if (draftingGoal) return;
     if (!goal.value.trim()) { goal.focus(); return; }
+    draftingGoal = true;
+    const submitButton = query<HTMLButtonElement>("#automation-goal-form button");
+    submitButton.disabled = true;
     const currentGeneration = ++generation;
-    editorState.sentence = goal.value;
+    editorState = draftForGoal(editorState, goal.value);
+    drawEditor();
     message.textContent = "Working out your goal…";
     try {
       const result = await invoke<{ cards?: AutomationCard[]; say?: string }>("auto_draft", { text: goal.value.trim() });
@@ -159,6 +165,7 @@ export function mountAutomations(options: AutomationOptions): () => void {
       drawEditor();
       message.textContent = result.say ?? "Review each field, then preview or enable it.";
     } catch (error: unknown) { if (!disposed && currentGeneration === generation) report(error); }
+    finally { draftingGoal = false; if (submitButton.isConnected) submitButton.disabled = false; }
   }
 
   async function runNow(automation: AutomationShown): Promise<void> {
@@ -243,7 +250,12 @@ export function mountAutomations(options: AutomationOptions): () => void {
   }
 
   function create(): void { ++generation; editorState = { autos: [emptyAutomation()], replacing: null, reviewed: false, sentence: "" }; goal.value = ""; drawEditor(); }
-  function updateGoal(): void { ++generation; editorState.sentence = goal.value; }
+  function updateGoal(): void {
+    ++generation;
+    const hadDraft = editorState.autos.length > 0;
+    editorState = draftForGoal(editorState, goal.value);
+    if (hadDraft) { drawEditor(); message.textContent = "Goal changed. Review it to create a new draft before saving."; }
+  }
   query<HTMLFormElement>("#automation-goal-form").onsubmit = draftGoal;
   goal.oninput = updateGoal;
   query<HTMLButtonElement>("#automation-create").onclick = create;

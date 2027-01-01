@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { emptyAutomation, automationMatches, momentDetailFields, type AutomationShown } from "../src/panel/automation-data.ts";
+import { emptyAutomation, automationMatches, draftForGoal, momentDetailFields, type AutomationEditorState, type AutomationShown } from "../src/panel/automation-data.ts";
 import { normalizePanelTextSize } from "../src/panel/display.ts";
 import { JOB_LABELS, jobIsActive, jobLabel, jobNeedsAttention } from "../src/shared/jobs.ts";
 
@@ -9,6 +9,16 @@ test("new automation drafts do not share mutable trigger or step state", (): voi
   first.when[0].only = "on weekdays";
   assert.equal(emptyAutomation().when[0].only, "");
   assert.equal(emptyAutomation().steps.length, 0);
+});
+test("typing a new goal retires the old reviewed draft without losing the edited rule identity", (): void => {
+  const original: AutomationEditorState = { autos: [emptyAutomation()], replacing: 42, reviewed: true, sentence: "old goal" };
+  const updated = draftForGoal(original, "new goal");
+  assert.equal(updated.replacing, 42);
+  assert.equal(updated.sentence, "new goal");
+  assert.equal(updated.reviewed, false);
+  assert.deepEqual(updated.autos, []);
+  assert.equal(original.autos.length, 1);
+  assert.equal(original.reviewed, true);
 });
 test("automation search checks action and trigger with case-insensitive whitespace handling", (): void => {
   const automation = { when: "When a PDF downloads", doing: "Move it to Documents" } as AutomationShown;
