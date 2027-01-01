@@ -44,7 +44,7 @@ pub fn remote(role: Role) -> Option<Remote> {
         Choice::Cloud { provider, url, model, vision } => {
             let api = if provider == "anthropic" { Api::Anthropic } else { Api::OpenAi };
             let url = if url.trim().is_empty() && api == Api::Anthropic { "https://api.anthropic.com".into() } else { trim_url(&url) };
-            Some(Remote { api, url, model, key: super::keys::get(role.name()), vision, cloud: true, requires_key: true })
+            Some(Remote { api, cloud: !on_this_pc(&url), url, model, key: super::keys::get(role.name()), vision, requires_key: true })
         }
     }
 }
@@ -92,7 +92,7 @@ fn to_openai(r: &Remote, body: &Value, stream: bool) -> Value {
     // "don't think" (enable_thinking: false) keeps thinking models (Qwen3…) from spending the whole
     // answer thinking: llama.cpp and vLLM read it, other servers on your PC ignore it. Clouds
     // refuse fields they don't know.
-    if r.cloud {
+    if r.requires_key {
         o.remove("chat_template_kwargs");
     } else if !o.contains_key("chat_template_kwargs") {
         // every Deskbud task is short: no thinking unless a request asks for it
@@ -525,7 +525,7 @@ mod tests {
         // can't see: the picture is dropped, the words stay
         assert_eq!(o["messages"][0]["content"].as_array().unwrap().len(), 1);
         // on your own server "don't think" stays
-        let o = translate(&Remote { cloud: false, ..remote(Api::OpenAi, "http://localhost:11434/v1", false) }, &body, false);
+        let o = translate(&Remote { cloud: false, requires_key: false, ..remote(Api::OpenAi, "http://localhost:11434/v1", false) }, &body, false);
         assert_eq!(o["chat_template_kwargs"]["enable_thinking"], false);
         // OpenAI's own API: max_completion_tokens
         let o = translate(&remote(Api::OpenAi, "https://api.openai.com/v1", true), &json!({ "max_tokens": 5, "messages": [] }), false);

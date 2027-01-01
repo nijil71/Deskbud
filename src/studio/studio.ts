@@ -236,7 +236,7 @@ function renderSide() {
 }
 
 const now = (): Work => structuredClone({ redacts, marks, crop });
-function pushUndo(refreshControls = true): void { undo.push(now()); if (undo.length > 100) undo.shift(); redo = []; if (refreshControls) renderTools(); }
+function pushUndo(refreshControls: boolean = true): void { undo.push(now()); if (undo.length > 100) undo.shift(); redo = []; if (refreshControls) renderTools(); }
 function step(from: Work[], to: Work[]) {
   const w = from.pop();
   if (!w) return;
@@ -247,7 +247,7 @@ function step(from: Work[], to: Work[]) {
   paint(); renderSide();
 }
 
-function paint(refreshControls = true): void {
+function paint(refreshControls: boolean = true): void {
   if (!image || !current) {
     canvas.hidden = true;
     empty.hidden = loading; // (not "take a snip" while the ones you took are still loading)
@@ -610,14 +610,14 @@ function regionEditor(): string {
   const region = cropping ?? (selected && ["box", "cover"].includes(selected.t) ? selected : null);
   if (!region || !current) return "";
   const label = cropping ? "Crop area" : selected?.t === "cover" ? "Covered area" : "Box area";
-  return `<fieldset class="region-editor"><legend>${label} in pixels</legend>${REGION_FIELDS.map((field): string =>
+  return `<fieldset class="region-editor"><legend>${label} in pixels</legend>${REGION_FIELDS.map((field: (typeof REGION_FIELDS)[number]): string =>
     `<label>${field.label}<input type="number" data-geometry="${field.key}" min="${field.key === "x" || field.key === "y" ? 0 : 1}" max="${field.key === "x" || field.key === "w" ? current!.w : current!.h}" step="1" value="${Math.round(region[field.key])}" aria-describedby="region-help"></label>`).join("")}
     <small id="region-help">Enter a value, then Tab to apply it. Values stay inside the picture.</small></fieldset>`;
 }
 
 function changeRegion(event: Event): void {
   const input = event.target as HTMLInputElement;
-  const field = REGION_FIELDS.find((candidate): boolean => candidate.key === input.dataset.geometry)?.key;
+  const field = REGION_FIELDS.find((candidate: (typeof REGION_FIELDS)[number]): boolean => candidate.key === input.dataset.geometry)?.key;
   if (!field || !current || !Number.isFinite(input.valueAsNumber)) return;
   const selected = picked();
   const region = cropping ?? selected;
@@ -628,7 +628,7 @@ function changeRegion(event: Event): void {
     if (!fieldInput || !Number.isFinite(fieldInput.valueAsNumber)) continue;
     next = editRegion({ region: next, bounds: { x: 0, y: 0, w: current.w, h: current.h }, field: fieldDescription.key, value: fieldInput.valueAsNumber });
   }
-  const changed = REGION_FIELDS.some((fieldDescription): boolean => next[fieldDescription.key] !== region[fieldDescription.key]);
+  const changed = REGION_FIELDS.some((fieldDescription: (typeof REGION_FIELDS)[number]): boolean => next[fieldDescription.key] !== region[fieldDescription.key]);
   if (changed) {
     if (cropping) cropping = next;
     else if (selected) { pushUndo(false); put({ ...selected, ...next }); }
